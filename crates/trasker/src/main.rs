@@ -1,4 +1,4 @@
-//! The `trasker` binary: the command line, the listener and the configuration.
+//! The client: the command line, the listener and the client configuration.
 
 use std::io::{self, Write};
 

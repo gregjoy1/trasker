@@ -13,7 +13,7 @@ The rules that `trasker` must obey. These files are authoritative for behaviour.
 | [External content](external-content.md) | Text from outside, such as email |
 | [Queries and search](queries.md) | Filters, order, the summary, text search |
 | [Architecture](architecture.md) | Crates, dependency rules, code structure, driver traits |
-| [Running trasker](running.md) | `init`, connections, tokens, the local server, the listener |
+| [Running trasker](running.md) | The two programs, `init`, connections, tokens, both configurations, the local server, the listener |
 | [Command line](command-line.md) | The form of a command, output, exit codes, confirmation |
 | [Storage](storage.md) | SQLite rules, artifact files, snapshots, restore, upgrades |
 | [Walkthrough](walkthrough.md) | One email from start to end, and how humans take part |
@@ -26,7 +26,7 @@ The tracker stores tasks, moves them through configurable workflows, and publish
 
 It has five goals:
 
-1. **Small and disposable.** One program and one local data directory are sufficient. To discard everything, delete the directory. A disposable project can have its own data directory.
+1. **Small and disposable.** Two small programs and one local data directory are sufficient. To discard everything, delete the directory. A disposable project can have its own data directory.
 2. **Shared by humans and agents.** Both use the same objects and commands. Access grants limit what each one sees.
 3. **Observable.** Each successful write adds a permanent event. Humans, agents and scripts can read or follow the events.
 4. **Open to extension.** Other programs react to events and send commands. The tracker does not know what they do.
@@ -65,7 +65,7 @@ A task is **closed** when its status type is `done` or `canceled`. Otherwise it 
 
 The first version is a local task tracker for ad hoc projects. It includes:
 
-- `trasker init`, lanes, tasks, sub-tasks, relations, labels and simple projects.
+- The start of a workspace, lanes, tasks, sub-tasks, relations, labels and simple projects.
 - Comments, questions, artifacts and metadata.
 - `take`, `next` and `release`.
 - Actors with tokens, and a grant for each lane.

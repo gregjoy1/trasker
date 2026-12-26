@@ -1,38 +1,65 @@
 # Running trasker
 
-The modes of the program, the first start, connections and the listener.
+The two programs, the first start, connections and the listener.
 
-## One program, separate modes [first]
+## Two programs [first]
 
-One Rust binary contains all modes. The arguments select the mode.
+The project builds two binaries. One download contains both.
 
-| Mode | Function |
+| Binary | Function |
 | --- | --- |
-| Server | Owns the store. Enforces all rules. Runs without a user interface by default. |
-| Client | The [command line](command-line.md) for humans and agents. It sends commands and queries to a server. |
-| Listener | Follows the event stream and runs a shell command for each event. |
+| `trasker` | The client: the [command line](command-line.md) for humans and agents, and the [listener](#listener-first). It sends commands and queries to a server. |
+| `trasker-server` | Owns the store. Enforces all rules. Has no user interface. |
 
-Each mode is as separate and simple as possible:
+Each program is as separate and simple as possible:
 
-- Only the server and the offline commands use `trasker-operations` and the drivers.
-- The client and the listener use only the HTTP API of the server.
-- Each mode has its own module, and later its own crate. See [Crates](architecture.md#crates).
+- Only `trasker-server` contains `trasker-operations` and the drivers.
+- `trasker` uses only the HTTP API of the server. It never starts a server and never opens a store.
+- Each program has its own [configuration](#files). Neither one reads the configuration of the other.
+- A container or a sandbox needs only `trasker`.
 
 In the first version, one server is the only writer, so agents in many worktrees do not conflict.
 
 ### Offline commands
 
-Three commands open a store without a server: `init` for a new workspace, `restore`, and the reset of a lost token. They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands of `trasker-server` open a store without a server: `init`, `restore`, and the reset of a lost token. They use the same lock as the server. Thus they refuse to operate while a server uses the store.
 
 ## Start a workspace [first]
 
-`trasker init` connects a directory to a workspace and a lane. It makes the workspace or the lane if it does not exist. It writes nothing in the repository.
+A human starts a workspace one time, and then connects each repository to it.
 
-| Workspace | Lane | What `init` does |
-| --- | --- | --- |
-| New | New | Makes the workspace and its first lane, then adds the directory |
-| Exists | Exists | Adds the directory |
-| Exists | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
+```sh
+trasker-server init personal    # one time for each workspace
+trasker-server start personal
+trasker init --as human         # makes the first lane, and connects this directory to it
+```
+
+### Make a workspace
+
+`trasker-server init <workspace>` makes a store. It never changes the client configuration.
+
+- A workspace name has a maximum of 32 characters: lowercase letters, digits and single hyphens. It starts with a letter.
+- `init` asks for the handle of the human, and suggests the user name on the computer. A flag can give it. The handle of the agent is `agent`.
+- Without a terminal, `init` refuses unless the caller gives `--yes`.
+
+It does these steps:
+
+1. It checks that the path of the socket is short enough. If not, it refuses.
+2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
+3. It creates one human admin, one agent without grants, and the starter labels for the agent skills, such as `ready-for-agent`. It creates no lane.
+4. It saves the two tokens under the names `human` and `agent`.
+5. It writes the [server configuration](#server-configuration) last.
+
+If the workspace has a directory or a server configuration, `init` refuses and names it. It never deletes or uses it. If an earlier `init` stopped too soon, the user deletes the directory.
+
+### Connect a directory
+
+`trasker init` connects a directory to a workspace and a lane. It makes the lane if it does not exist. It writes nothing in the repository.
+
+| Lane | What `init` does |
+| --- | --- |
+| Exists | Adds the directory |
+| New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
@@ -42,38 +69,30 @@ If the configuration already has an entry for exactly this directory, `init` cha
 
 | Value | Asked | Suggested value |
 | --- | --- | --- |
-| Workspace | Always | None. The prompt lists the existing workspaces. |
+| Workspace | Always | None. The prompt lists the workspaces in the client configuration and in the usual [location](#files). |
 | Lane name | Always | The name of the directory |
 | Lane key | For a new lane | Made from the lane name |
-| Handle of the human | For a new workspace | The user name on the computer |
-| Handle of the agent | Never | `agent` |
-| Starter labels for the agent skills, such as `ready-for-agent` | Never | Included in a new workspace |
 
 - Each value also has a flag.
-- Before it changes anything, `init` shows all values. It says for the workspace and the lane if it creates them or uses them. Thus the user sees a spelling mistake.
+- Before it changes anything, `init` shows all values. It says if it creates the lane or uses it. Thus the user sees a spelling mistake.
 - Without a terminal, `init` refuses unless the caller gives `--workspace` and `--yes`.
-- A workspace name has a maximum of 32 characters: lowercase letters, digits and single hyphens. It starts with a letter.
+- If the workspace is not in the client configuration, `init` looks for its socket and its tokens in the usual location. It adds the workspace with the default token `agent`, and tells the user to act as the human with `--as human`.
+- If the workspace is not there either, `init` refuses and names `trasker-server init`.
 
-**A new workspace.** `init` does these steps:
-
-1. It checks that the path of the socket is short enough. If not, it refuses.
-2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
-3. It creates one human admin, one first lane, and one agent with `work` on that lane.
-4. It saves the two tokens under the names `human` and `agent`.
-5. It adds the workspace and the directory to the [client configuration](#client-configuration). The default token is `agent`. It tells the user to act as the human with `--as human`.
-
-**An existing workspace.** `init` sends its commands to the server with the selected token, as each other command does. The server decides:
+**Access.** `init` sends its commands to the server with the selected token, as each other command does. The server decides:
 
 - A new lane needs `admin` on the workspace. The default `agent` token does not have it, so a human uses `trasker init --as human`.
 - The refusal says that the command needs a token with `admin`. It does not suggest `--as human`, because an agent could follow that suggestion without permission.
 - An agent that helps a human can use `--as human` when that human wants it. The history then shows the kind `human`. For a separate record, an admin can make a token of the kind `agent` for the human, and save it under its own name.
 
-**A failure.** `init` writes the configuration last.
+**A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory.
 
-- If a workspace has a directory but no entry in the configuration, `init` refuses and names the directory. The user deletes it. `init` never deletes or uses it.
-- If only the lane exists, run `init` again. It finds the lane and adds the directory.
+### Remove a workspace
 
-**Remove a workspace.** Stop its server. Delete its directory and its entries in the configuration. If its snapshots are in a different directory, delete them too.
+1. Stop its server.
+2. Delete its server configuration. Thus no one can start it by name.
+3. Delete its directory. If its snapshots are in a different directory, delete them too.
+4. Delete its entries in the client configuration.
 
 The two tokens prevent mistakes. They do not stop an agent that has the same user account and looks for the admin token. In a deployed environment, the token of the human is not present, so the limit is firm.
 
@@ -84,19 +103,18 @@ The two tokens prevent mistakes. They do not stop an agent that has the same use
 - Each command and query of the model has one request. For example, `POST /tasks/ENG-40/take` takes a task.
 - The event stream uses the same API, as a response that stays open.
 - Locally, the API uses a Unix socket. By default, the server opens no network port.
-- Remote connections come later, as the first work after the first version. Until then, an agent on a different computer, such as a cloud agent, cannot use the tracker. Remote connections use a host and port, and the configuration must switch them on.
+- Remote connections come later, as the first work after the first version. Until then, an agent on a different computer, such as a cloud agent, cannot use the tracker. Remote connections use a host and port, and the server configuration must switch them on.
 - A remote connection must use HTTPS, because each request contains the token. The server must refuse a remote address without it.
 
 **MCP [later].** The server can also offer MCP for agents, as an option. Until then, agents use the command line. MCP uses the same operations as the HTTP API. MCP tool names have a prefix. Many agents have their own tools for tasks, and the names could conflict.
 
 ### Client configuration
 
-The client reads one TOML file. It gives each workspace a connection and its saved tokens. It also gives directories their workspace and lane.
+The client reads one TOML file for all workspaces. It gives each workspace a connection and its saved tokens. It also gives directories their workspace and lane.
 
 ```toml
 [workspaces.personal]
 connection = "unix:///path/to/personal/run/socket"
-data_dir = "/path/to/personal/data"   # only where the client can start the server
 default_as = "agent"
 
 [workspaces.personal.tokens]          # a name for each token, and the file with its secret
@@ -126,8 +144,9 @@ The client finds each value separately, in this order: the flag, the variable, t
 | Secret of a token | None, because other processes can read arguments | `TRASKER_TOKEN` | |
 | Session | `--session` | `TRASKER_SESSION` | |
 
+- **Workspace names.** The name in this file is local. `--workspace` and the directories use only this name. It can differ from the name in the store, which is only for display. A change of the name in the store changes no file.
 - **Different setups.** A different file can hold a different setup, for example for a sandbox or to test one agent.
-- **Missing file.** If the caller names a configuration file that does not exist, the client refuses. It does not use the usual file. Only `trasker init` creates the missing file, because it makes a new setup.
+- **Missing file.** If the caller names a configuration file that does not exist, the client refuses. It does not use the usual file. Only `trasker init` creates the missing file.
 - **Network.** A connection can later be `https://host:port`. The first version refuses it with a clear message.
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.
@@ -149,20 +168,39 @@ If a user moves a repository, its entry no longer matches. The user must change 
 
 In a container, a repository often has a different path. Use `TRASKER_WORKSPACE` and `TRASKER_LANE` there.
 
+### Server configuration
+
+Each server reads one TOML file. Only `data_dir` and `socket` are necessary.
+
+```toml
+data_dir = "/path/to/personal/data"
+socket = "/path/to/personal/run/socket"
+
+[snapshots]
+directory = "/Volumes/backup/trasker"   # the default is in the data directory
+keep = 7                                # the default
+```
+
+- **What belongs here.** This file holds the facts about the computer, such as paths. A rule about the content of the workspace belongs in the store. There, a change needs `admin` and makes an event, and a restore keeps it. The first version has no such setting.
+- **Changes.** A user edits the file and restarts the server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
+- **Unknown keys.** The server refuses to start, and names the key. Otherwise a spelling mistake in the snapshot settings has no visible effect.
+- **A different file.** Each command that takes a workspace name also accepts `--config` with a path. The server ignores `TRASKER_CONFIG`, which belongs to the client.
+
 ### Files
 
-macOS and Linux use the same locations. The client obeys `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
+macOS and Linux use the same locations. Both programs obey `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
 
 | Path | Contents |
 | --- | --- |
-| `~/.config/trasker/config.toml` | The client configuration |
+| `~/.config/trasker/cli/config.toml` | The [client configuration](#client-configuration), for all workspaces |
+| `~/.config/trasker/server/<workspace>.toml` | The [server configuration](#server-configuration) of one workspace |
 | `~/.local/share/trasker/<workspace>/data/` | The database, the artifacts and the snapshots |
 | `~/.local/share/trasker/<workspace>/tokens/` | One file for each secret, such as `human` and `agent` |
 | `~/.local/share/trasker/<workspace>/run/socket` | The socket |
 
 - **Tokens** are not in `~/.config`, because many users keep that directory in a repository.
 - **The socket** is not in `XDG_RUNTIME_DIR`, because Linux can delete that directory while the server runs. The socket has its own directory, so a container can get it without the data.
-- **One directory for each workspace** makes a workspace easy to remove. All worktrees use the same server.
+- **One directory for each workspace** makes a workspace easy to [remove](#remove-a-workspace). All worktrees use the same server.
 
 ### Identity
 
@@ -170,7 +208,7 @@ The token decides the actor and the kind. A client cannot send a different actor
 
 - **Default.** `trasker init` sets the `agent` token as the default. Thus a caller that selects nothing does not get the access of the admin. Later, MCP also uses the `agent` token, and the terminal UI uses the `human` token.
 - **Act as the human.** Use `--as human`, or a shell alias such as `alias tg='trasker --as human'`. Do not export `TRASKER_AS=human`. Each agent that starts from that shell inherits it, and then acts as the admin.
-- **Names.** The name of a saved token exists only in the configuration. It is not the handle of an actor. `--as` does not search the actors on the server.
+- **Names.** The name of a saved token exists only in the client configuration. It is not the handle of an actor. `--as` does not search the actors on the server.
 - **Unknown name.** If no saved token has the name, the client refuses before it contacts the server. It lists the saved names.
 - **Two selections.** `--as` replaces both variables. If `TRASKER_AS` and `TRASKER_TOKEN` are both set without `--as`, the client refuses.
 - **No second choice.** If the selected token is missing or not valid, the command fails. It never uses the default token instead.
@@ -186,24 +224,32 @@ The token decides the actor and the kind. A client cannot send a different actor
 
 If a sandbox contains the agent:
 
-- Permit the one socket, if the sandbox can do that. Start the server first, outside the sandbox. Give the agent a configuration without `data_dir`, so that its client never starts a server.
+- Permit the one socket, if the sandbox can do that. Start the server first, outside the sandbox. Install only `trasker` in the sandbox.
 - Otherwise, run `trasker` outside the sandbox, for example as a tool that the program provides. `trasker` then has the full access of the user.
 - Block the file of the human token.
 
-A skill teaches an agent the commands. The identity does not depend on it.
+A skill teaches an agent the commands, and how to start a server that does not answer. The identity does not depend on it.
 
 ### Local server
 
-- The client starts the server only if all these conditions are true:
-  1. The configuration gives a `data_dir` for the workspace.
-  2. No flag or variable replaces the connection.
-  3. The socket file is missing (`ENOENT`), or no server listens on it (`ECONNREFUSED`).
-- If the socket gives `EPERM` or `EACCES`, a sandbox or a file permission blocks it. A server can still be running. The client does not start one. It stops with the exit code `4` and explains the cause.
-- If the client cannot write to the data directory, it does not try again. It stops with the exit code `4` and explains the cause.
-- If a user stops the server with the stop command, the automatic start does not operate. A user must start the server again. Thus an agent cannot start it during a restore or a removal.
-- The automatic start never makes a new workspace. If there is none, the client tells the user to run `trasker init`.
-- With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two clients can start it at the same time without damage.
-- The server is independent of the process that started it. It does not stop when an agent stops.
+| Command | Function |
+| --- | --- |
+| `trasker-server start <workspace>` | Starts the server in the background, and returns when the server answers. If the server already runs, the command succeeds and changes nothing. |
+| `trasker-server run <workspace>` | Runs the server in the foreground, for `launchd`, `systemd` or a container |
+| `trasker-server stop <workspace>` | Stops the server |
+| `trasker-server list` | Lists the workspaces that have a server configuration |
+
+- **The client never starts a server.** If it cannot reach one, it stops with the exit code `4` and explains the cause:
+
+  | Cause | Message |
+  | --- | --- |
+  | The socket file is missing (`ENOENT`), or no server listens on it (`ECONNREFUSED`) | No server answers. If it is on this computer, start it with `trasker-server start <workspace>`, outside any sandbox. `trasker-server list` shows the names. |
+  | `EPERM` or `EACCES` | A sandbox or a file permission blocks the socket. A server can still be running. The message does not suggest a start. |
+
+- A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
+- With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
+- `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.
+- The server is independent of the process that started it. It does not stop when an agent stops. But a server that starts inside a sandbox keeps the limits of that sandbox, so start it outside.
 - The socket path must be short, because macOS permits only 104 bytes.
 - The client and the server compare their protocol versions. If they differ, the client explains how to restart the server.
 - The server operates until a user stops it.

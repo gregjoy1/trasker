@@ -11,10 +11,10 @@ trasker task create "Fix login" --parent ENG-1 --label ready-for-agent
 trasker task next
 trasker task set-status ENG-2 Done
 trasker question ask ENG-2 "7 or 30 days?" --to greg
-trasker server stop
 ```
 
-- **Exceptions.** Four commands cover the whole workspace and stand alone: `trasker init`, `trasker restore`, `trasker summary` and `trasker search`.
+- **Exceptions.** Three commands stand alone: `trasker init`, `trasker summary` and `trasker search`.
+- **Server.** The commands that start, stop, make or restore a store belong to a different program, `trasker-server`. See [Running trasker](running.md#local-server).
 - **Names.** An operation has the name that the model gives it, with a hyphen for each underscore. Thus `set_status` becomes `set-status`. `list` and `show` read objects.
 - **Source.** The code makes the basic commands from the list of operations. See [Architecture](architecture.md#code-structure-first).
 
@@ -53,7 +53,7 @@ trasker server stop
 | `1` | The command was refused, or it failed |
 | `2` | The arguments are wrong |
 | `3` | `task next` found nothing to take |
-| `4` | The client cannot reach the server |
+| `4` | The client cannot reach the server. It never starts one. See [Local server](running.md#local-server). |
 
 The exit code gives only the class. The error code in the output gives the exact reason.
 

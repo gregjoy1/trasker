@@ -7,7 +7,7 @@ allowed='{
   "trasker-protocol": ["trasker-domain"],
   "trasker-operations": ["trasker-domain", "trasker-protocol"],
   "trasker-server": ["trasker-domain", "trasker-protocol", "trasker-operations"],
-  "trasker": ["trasker-domain", "trasker-protocol", "trasker-operations", "trasker-server"]
+  "trasker": ["trasker-domain", "trasker-protocol"]
 }'
 
 violations="$(cargo metadata --format-version 1 --no-deps | jq -r --argjson allowed "$allowed" '

@@ -1,6 +1,6 @@
 [package]
 name = "trasker-server"
-description = "The server mode of trasker"
+description = "The server of trasker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

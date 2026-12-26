@@ -33,12 +33,12 @@ The design tried these ideas first. Read this before you suggest one of them aga
 
 | Subject | First idea | Now | Reason |
 | --- | --- | --- | --- |
-| Inline mode (a command opens the store directly, with no server) | Included | Set aside for now | Subagents in separate worktrees could run it at the same time and conflict. A simple server, started if none is running, replaces it. |
+| Inline mode (a command opens the store directly, with no server) | Included | Set aside for now | Subagents in separate worktrees could run it at the same time and conflict. A simple server replaces it. |
 | Agent runs with a time-limited claim | Proposed | Removed | Execution belongs to the factory. |
 | Taking a task | A normal assignment update | A separate atomic `take` operation, and `release` | Two agents must not get the same task. |
 | Core crate | One `trasker-core` crate | `trasker-domain` for the rules and `trasker-operations` for the steps | The compiler keeps storage and network code out of the domain. |
 | Client connection | A private protocol, with an optional REST API later | One HTTP API in the first version | One interface is easier to build, test and protect. A web UI can use it immediately. |
-| Listener | A separate binary called `relay` | A mode of the main binary, called the listener | One program is simpler to install and run, and the name describes the function. |
+| Listener | A separate binary called `relay` | A part of the `trasker` binary, called the listener | It is a client, as the command line is, and the name describes the function. |
 | Listener outputs | Shell command, web request and WebSocket | Shell command only | A command can do the other two. |
 | Read log | Proposed, for incident investigation | Removed. The tracker records writes only | Consequence: the log cannot show which information an agent read. |
 | Name of the unit of work | Issue | Task | The word also suits company work. MCP tool names need a prefix, because agents often have their own task tools. |
@@ -49,6 +49,8 @@ The design tried these ideas first. Read this before you suggest one of them aga
 | Default status | Triage | Todo | Agents look for ready work and do not see tasks in Triage. |
 | Default token of the command line | The human token. The settings of the agent tool, and a skill, select the agent token. | The agent token. A human uses `--as human`. | Any program can run an agent, and one missing setting made the agent an admin. A human who forgets the flag only gets less access. |
 | Workspace and lane of a repository | A file in the repository, and a default workspace | Entries for directories in the client configuration. There is no default workspace. | The names are personal, and a public repository must not contain them. A new worktree does not have an uncommitted file. |
+| Binaries | One binary with a mode for each function | `trasker` for the clients and `trasker-server` for the store. See [ADR-0008](../adr/0008-separate-client-and-server-binaries.md). | The client cannot contain store code, and a sandbox needs only the client. |
+| Start of the server | The client started it if none answered | A user or an agent runs `trasker-server start` | The client had many rules for when it could start a server, and it had to know the data directory. |
 | Size limits of metadata and files | Settings of the workspace | Fixed limits, and a workspace has no settings | No one needs a different limit yet. A setting needs rules for old data that is above a new limit. |
 | First version | 13 crates, journal, roles, MCP and access by status | 5 crates, without the other items | A simple tracker does not need them at the start. |
 | Write log | An inbox that is written before the database | A journal that follows the database | Two systems could disagree, and a failure of the log would stop all writes. |
