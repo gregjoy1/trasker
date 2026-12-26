@@ -95,7 +95,7 @@ A state that lasts only until the next start, such as an incomplete redaction, i
 
 ## Failures and crashes [first]
 
-**A failed save.** The test adds a trigger to its temporary database. The trigger refuses each insert into the last table that `commit` writes. Everything that `commit` wrote before must then disappear.
+**A failed save.** The test adds a trigger to its temporary database. The trigger refuses each insert into the last table that `prepare` writes. Everything that `prepare` wrote before must then disappear.
 
 **A panic.** The test gives the write thread a closure that opens a `Writer` and then panics. The store must not change, and the next command must operate.
 

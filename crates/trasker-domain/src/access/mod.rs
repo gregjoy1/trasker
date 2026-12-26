@@ -9,7 +9,7 @@ mod workspace;
 
 pub use actor::{Actor, ActorKind, ActorState, Origin, StoredActor};
 pub use grant::{Grant, Level, Scope};
-pub use grants::{Access, LaneSight};
+pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
 pub use token::{StoredToken, Token, TokenInvalid, TokenKind};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};

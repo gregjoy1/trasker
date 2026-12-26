@@ -43,16 +43,16 @@ pub fn create_lane(
     credentials: &Credentials,
     request: CreateLane,
 ) -> Answer<protocol::Lane> {
-    context.command(credentials, |writer, caller| {
+    context.command(credentials, |reader, caller| {
         let CreateLane {
             key,
             name,
             description,
         } = request;
 
-        caller.check(Operation::LaneCreate, Scope::Workspace)?;
+        let permit = caller.check(Operation::LaneCreate, Scope::Workspace)?;
 
-        let key_exists = writer.lane_by_key(&key)?.is_some();
+        let key_exists = reader.lane_by_key(&key)?.is_some();
 
         let new = Lane::create(
             LaneId::new(context.ids.next()),
@@ -63,19 +63,21 @@ pub fn create_lane(
             key_exists,
         )?;
 
-        let mut changes = caller.changes();
+        let mut changes = permit.changes();
 
         changes.add_new_lane(context.ids, new);
-        writer.commit(changes)?;
 
         // From the store, and not from memory: each command replies with the
         // saved state, in the same form as the query.
-        let reader = context.store.reader()?;
-        let lane = reader
-            .lane_by_key(&key)?
-            .ok_or_else(|| StoreError::Damaged(format!("the new lane {key} is missing")))?;
+        let read_reply = move |saved: &dyn Reader| {
+            let lane = saved
+                .lane_by_key(&key)?
+                .ok_or_else(|| StoreError::Damaged(format!("the new lane {key} is missing")))?;
 
-        reply(&*reader, &lane, LaneSight::Full).map_err(Into::into)
+            reply(saved, &lane, LaneSight::Full)
+        };
+
+        Ok((changes, read_reply))
     })
 }
 

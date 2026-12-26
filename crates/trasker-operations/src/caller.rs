@@ -1,17 +1,20 @@
 //! The steps that all operations share: open the store, check the token and
 //! find the access of the caller.
 
+use std::fmt::Display;
+
 use trasker_domain::{
     Name, Timestamp,
-    access::{Access, Scope, Token, TokenInvalid},
+    access::{Access, Guarded, Scope, Token, TokenInvalid},
     events::Cause,
+    flow::{Lane, LaneKey},
 };
 use trasker_protocol::Operation;
 
 use crate::{
     Clock, Identifiers, OperationError,
     access::SecretHash,
-    store::{Changes, Position, Reader, Store, StoreError, Writer},
+    store::{Changes, Position, Reader, Store, StoreError},
 };
 
 /// What an operation uses from outside.
@@ -56,14 +59,25 @@ pub(crate) struct Caller {
     now: Timestamp,
 }
 
+/// Proves that the access of the caller was checked. Only a permit starts the
+/// changes of a command, so a command cannot save without a check.
+#[must_use]
+pub(crate) struct Permit<'a>(&'a Caller);
+
 impl Context<'_> {
-    /// Runs the steps of a command in one write transaction. If the steps do
-    /// not commit the `Writer`, nothing is saved.
-    pub(crate) fn command<T>(
+    /// Runs a command in one write transaction, and saves it.
+    ///
+    /// The steps only read. They return the changes, and a function that reads
+    /// the reply from the state after these changes. That function runs before
+    /// the commit, so an error always means that nothing is saved.
+    pub(crate) fn command<T, R>(
         &self,
         credentials: &Credentials,
-        steps: impl FnOnce(Box<dyn Writer + '_>, &Caller) -> Result<T, OperationError>,
-    ) -> Answer<T> {
+        steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R), OperationError>,
+    ) -> Answer<T>
+    where
+        R: FnOnce(&dyn Reader) -> Result<T, StoreError>,
+    {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
@@ -75,7 +89,14 @@ impl Context<'_> {
 
         match started {
             Ok((writer, caller)) => Answer {
-                result: steps(writer, &caller),
+                result: steps(&*writer, &caller).and_then(|(changes, read_reply)| {
+                    let prepared = writer.prepare(changes)?;
+                    let reply = read_reply(&*prepared)?;
+
+                    prepared.commit()?;
+
+                    Ok(reply)
+                }),
                 has_no_grants: caller.access.is_empty(),
                 position: None,
             },
@@ -145,25 +166,202 @@ impl Caller {
     }
 
     /// Checks that the caller has the level of the operation in this scope.
-    pub(crate) fn check(&self, operation: Operation, scope: Scope) -> Result<(), OperationError> {
+    ///
+    /// For an object that the request names, use a method such as `lane`. This
+    /// one gives `access_denied`, which shows that the object exists.
+    pub(crate) fn check(
+        &self,
+        operation: Operation,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
         match operation.entry().level {
             Some(level) if !self.access.permits(level, scope) => {
                 Err(OperationError::AccessDenied { level, scope })
             }
-            _ => Ok(()),
+            _ => Ok(Permit(self)),
         }
     }
 
+    /// Loads the lane that a request names, for a caller with the level of the
+    /// operation.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the first task operation uses it")
+    )]
+    pub(crate) fn lane(
+        &self,
+        operation: Operation,
+        reader: &dyn Reader,
+        key: &LaneKey,
+    ) -> Result<(Lane, Permit<'_>), OperationError> {
+        self.permit_object(operation, "lane", key, reader.lane_by_key(key)?)
+    }
+
+    /// Gives a loaded object to the caller. `object` is its type, and `name` is
+    /// the text in the request. A hidden object gets the error of a missing one.
+    fn permit_object<T: Guarded>(
+        &self,
+        operation: Operation,
+        object: &'static str,
+        name: &impl Display,
+        loaded: Option<T>,
+    ) -> Result<(T, Permit<'_>), OperationError> {
+        let not_found = || OperationError::NotFound {
+            object,
+            name: name.to_string(),
+        };
+        let found = loaded.ok_or_else(not_found)?;
+
+        if !found.is_visible(&self.access) {
+            return Err(not_found());
+        }
+
+        let permit = self.check(operation, found.scope())?;
+
+        Ok((found, permit))
+    }
+}
+
+impl Permit<'_> {
     /// Starts the changes of the command. The caller is their cause.
     pub(crate) fn changes(&self) -> Changes {
+        let Caller {
+            token,
+            session,
+            now,
+            ..
+        } = self.0;
         let cause = Cause {
-            actor: self.token.actor(),
-            session: self.session.clone(),
-            token: Some((self.token.id(), self.token.kind())),
+            actor: token.actor(),
+            session: session.clone(),
+            token: Some((token.id(), token.kind())),
             caused_by: None,
             request_id: None,
         };
 
-        Changes::new(cause, self.now)
+        Changes::new(cause, *now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use trasker_domain::{
+        GrantId, HistoryId, LaneId,
+        access::{Grant, Handle, Level, WorkspaceName},
+    };
+    use trasker_protocol::{ErrorBody, ErrorClass};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        RandomIdentifiers, SystemClock,
+        access::{Secret, initialize},
+        flow::{CreateLane, create_lane},
+        store::{
+            Change,
+            sqlite::{SqliteStore, StoreLock},
+        },
+    };
+
+    /// It needs `admin`, so each lower level is too low.
+    const OPERATION: Operation = Operation::LaneCreate;
+
+    fn credentials(secret: &Secret) -> Credentials {
+        Credentials {
+            token: secret.hash(),
+            session: None,
+        }
+    }
+
+    fn load_lane(context: Context<'_>, agent: &Credentials, key: &str) -> Result<Lane, ErrorBody> {
+        context
+            .query(agent, |reader, caller| {
+                let key = LaneKey::new(key).unwrap();
+
+                caller
+                    .lane(OPERATION, reader, &key)
+                    .map(|(lane, _permit)| lane)
+            })
+            .result
+            .map_err(|error| error.body())
+    }
+
+    fn give_agent(context: Context<'_>, level: Level, scope: Scope) {
+        let writer = context.store.writer().unwrap();
+        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
+        let grant = Grant::give(
+            GrantId::new(context.ids.next()),
+            actor(Handle::first_agent()),
+            level,
+            scope,
+        );
+        let mut changes = Changes::new(Cause::system(actor(Handle::system())), context.clock.now());
+
+        changes.add(context.ids, Change::Grant(grant));
+        writer.prepare(changes).unwrap().commit().unwrap();
+    }
+
+    #[test]
+    fn a_hidden_lane_looks_missing_and_a_visible_one_can_be_denied() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+        let store = SqliteStore::create(lock, HistoryId::new(Uuid::now_v7())).unwrap();
+        let context = Context {
+            store: &store,
+            clock: &SystemClock,
+            ids: &RandomIdentifiers,
+        };
+        let secrets = initialize(
+            &store,
+            context.clock,
+            context.ids,
+            WorkspaceName::new("personal").unwrap(),
+            Handle::new("greg").unwrap(),
+        )
+        .unwrap();
+        let agent = credentials(&secrets.agent);
+        let load = |key| load_lane(context, &agent, key);
+
+        let missing = load("SHOP").unwrap_err();
+
+        assert_eq!(
+            (missing.class, missing.code.as_str()),
+            (ErrorClass::NotFound, "not_found")
+        );
+        assert_eq!(missing.details["object"], "lane");
+        assert_eq!(missing.details["name"], "SHOP");
+        assert!(
+            missing
+                .message
+                .contains("does not exist, or you cannot read it")
+        );
+
+        let [shop, eng] = ["SHOP", "ENG"].map(|key| {
+            let request = CreateLane {
+                key: LaneKey::new(key).unwrap(),
+                name: Name::new("A lane").unwrap(),
+                description: None,
+            };
+            let created = create_lane(context, &credentials(&secrets.human), request);
+
+            Scope::Lane(LaneId::new(created.result.unwrap().id))
+        });
+
+        give_agent(context, Level::Admin, eng);
+        assert_eq!(load("SHOP").unwrap_err(), missing);
+        assert_eq!(load("ENG").unwrap().key().as_str(), "ENG");
+
+        // `submit` shows the lane, so the caller can learn the level it needs.
+        for level in [Level::Submit, Level::Read, Level::Work] {
+            give_agent(context, level, shop);
+
+            let denied = load("SHOP").unwrap_err();
+
+            assert_eq!(denied.code, "access_denied", "{level:?}");
+            assert_eq!(denied.details["level"], "admin");
+        }
+
+        give_agent(context, Level::Admin, shop);
+        assert_eq!(load("SHOP").unwrap().key().as_str(), "SHOP");
     }
 }

@@ -63,9 +63,13 @@ trasker-domain/src/
 2. Check the token and the access of the caller.
 3. Load the objects and all necessary facts.
 4. Call the domain method. It returns the changed objects and their events.
-5. Give them to `commit`, which saves everything or nothing.
+5. Give them to `prepare`, which writes them into the transaction.
+6. Read the reply from the same transaction. It contains the state after the changes.
+7. Call `commit`, which saves everything or nothing.
 
-Steps 1 and 2 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation then checks the level in its own scope. A new operation thus cannot forget the token.
+Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and a function that reads the reply, and the shared code saves them. A new operation thus cannot forget the token.
+
+The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
 
 All operations share the type `OperationError`. It gives each error its class, code and message in one place.
 
@@ -149,7 +153,7 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 2. The queue holds a maximum of 1,024 commands. If it is full, the caller gets `server_not_ready`.
 3. If the client is gone before its command starts, the thread skips the command. A command that started always finishes.
 4. Each command has its own commit.
-5. The thread reads the reply directly after the commit, before the next command starts. Thus the reply shows the result of this command, and not a later change.
+5. The command reads its reply in its own transaction, directly before the commit. Thus the reply shows the result of this command, and not a later change. If the read fails, nothing is saved. Thus an error never comes from a saved command, and the read does not wait for one of the read connections.
 6. If a command panics, the thread drops the `Writer`, so nothing is saved. The caller gets `internal_error`, and the thread continues with the next command.
 
 **Reads.** A `GET` of JSON uses one `Reader` for the token, the access, all queries and the position. The `Reader` sees one fixed state, and writes do not wait for it. `Trasker-Position` contains the highest event number in that state.
@@ -200,17 +204,24 @@ trait Reader {
 }
 
 trait Writer: Reader {
-    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError>;
+    fn prepare<'a>(self: Box<Self>, changes: Changes) -> Result<Box<dyn Prepared + 'a>, StoreError>
+    where
+        Self: 'a;
+}
+
+trait Prepared: Reader {
+    fn commit(self: Box<Self>) -> Result<Committed, StoreError>;
 }
 ```
 
-- **One save.** `commit` is the only method that saves a command. A `Writer` that is dropped without it saves nothing.
+- **One save.** `commit` is the only method that saves a command. A `Writer` or a `Prepared` that is dropped without it saves nothing.
+- **Reply before the commit.** `Prepared` reads the state after the changes, which no other reader sees yet.
 - **`Changes`** contains each changed object together with its events. A domain method returns the two as one value, `Changed<T>`, and only the domain can make one. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
 - **Copy.** `copy_to` writes a complete copy of the store at one event number, and returns that number. Writes continue. SQLite uses `VACUUM INTO`.
 - **Erase.** `erase_deleted` removes deleted text from the disk. It succeeds only if no deleted text remains. SQLite uses `VACUUM` and empties the WAL file.
-- **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `commit`.
+- **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `prepare` and `commit`.
 - **All facts first.** An operation loads everything before it calls the domain. The domain calculates each further effect in memory, such as `task.unblocked` after many sub-tasks are canceled.
-- **Event numbers.** `commit` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
+- **Event numbers.** `prepare` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
 - **Time and identifiers.** An operation gets a clock and a source of identifiers as arguments. It reads the clock one time, after the `Writer` opens. Thus the wait in the queue does not put the times of events in the wrong order. All events of one command have the same time.
 - **Larger loads.** Start with small methods. Add a method that loads many facts together only when a measurement shows the need.
 
