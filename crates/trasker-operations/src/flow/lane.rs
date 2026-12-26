@@ -58,7 +58,7 @@ pub fn create_lane(
             local_agent_works,
         } = request;
 
-        let permit = caller.check(Scope::Workspace)?;
+        let permit = caller.check(reader, Scope::Workspace)?;
 
         let key_exists = reader.lane_by_key(&key)?.is_some();
         let local_agent = if local_agent_works {

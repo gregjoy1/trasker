@@ -39,7 +39,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
 | | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
 | `unauthenticated` | `token_invalid` | A missing, unknown, expired or revoked token, or a deactivated actor | Tell a human |
-| `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope. |
+| `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope, with the key of a lane. |
 | `not_found` | `not_found` | Any object or name, such as an unknown label | Check the name. The error gives the type of the object. |
 | `conflict` | `version_conflict` | The task has a newer version | Read the task again |
 | | `task_held` | An actor holds the task | Use `task next` |

@@ -1,12 +1,18 @@
+use std::fmt;
+
 use serde_json::json;
 use thiserror::Error;
 use trasker_domain::{
+    LaneId,
     access::{Level, Scope, TokenInvalid},
-    flow::LaneKeyTaken,
+    flow::{LaneKey, LaneKeyTaken},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
-use crate::{fields::Mistakes, store::StoreError};
+use crate::{
+    fields::Mistakes,
+    store::{Reader, StoreError},
+};
 
 /// The reason that an operation did not succeed.
 ///
@@ -32,13 +38,13 @@ pub enum OperationError {
     /// The caller sees the object, but cannot do this to it.
     #[error(
         "This command needs the level {} on {}. Stop, and ask an admin.",
-        level_name(*level), scope_text(*scope)
+        level_name(*level), scope
     )]
     AccessDenied {
         /// The level that the operation needs.
         level: Level,
         /// The scope in which the caller needs it.
-        scope: Scope,
+        scope: DeniedScope,
     },
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
@@ -52,6 +58,45 @@ pub enum OperationError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// A [`Scope`] with the name that a person knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeniedScope {
+    /// The complete workspace.
+    Workspace,
+    /// One lane.
+    Lane {
+        /// The permanent identifier.
+        id: LaneId,
+        /// The visible name.
+        key: LaneKey,
+    },
+}
+
+impl DeniedScope {
+    pub(crate) fn load(reader: &dyn Reader, scope: Scope) -> Result<Self, StoreError> {
+        let Scope::Lane(id) = scope else {
+            return Ok(Self::Workspace);
+        };
+        let lane = reader
+            .lane(id)?
+            .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+
+        Ok(Self::Lane {
+            id,
+            key: lane.key().clone(),
+        })
+    }
+}
+
+impl fmt::Display for DeniedScope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Workspace => formatter.write_str("the workspace"),
+            Self::Lane { key, .. } => write!(formatter, "the lane {key}"),
+        }
+    }
 }
 
 impl From<Mistakes> for OperationError {
@@ -88,8 +133,10 @@ impl OperationError {
             }
             Self::AccessDenied { level, scope } => {
                 let scope = match scope {
-                    Scope::Workspace => json!({"type": "workspace"}),
-                    Scope::Lane(lane) => json!({"type": "lane", "id": lane.to_string()}),
+                    DeniedScope::Workspace => json!({"type": "workspace"}),
+                    DeniedScope::Lane { id, key } => {
+                        json!({"type": "lane", "id": id.to_string(), "key": key.as_str()})
+                    }
                 };
 
                 ErrorBody::new(ErrorClass::Denied, "access_denied", message)
@@ -126,12 +173,5 @@ fn level_name(level: Level) -> &'static str {
         Level::Comment => "comment",
         Level::Work => "work",
         Level::Admin => "admin",
-    }
-}
-
-fn scope_text(scope: Scope) -> String {
-    match scope {
-        Scope::Workspace => "the workspace".to_owned(),
-        Scope::Lane(lane) => format!("the lane {lane}"),
     }
 }

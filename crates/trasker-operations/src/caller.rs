@@ -15,6 +15,7 @@ use trasker_protocol::{Call, Operation};
 use crate::{
     Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
     access::SecretHash,
+    error::DeniedScope,
     fields::{FromFields, ResponseTo},
     store::{Changes, Position, Reader, Store, StoreError},
 };
@@ -184,9 +185,15 @@ impl Caller {
     ///
     /// For an object that the request names, use a method such as `lane`. This
     /// one gives `access_denied`, which shows that the object exists.
-    pub(crate) fn check(&self, scope: Scope) -> Result<Permit<'_>, OperationError> {
+    pub(crate) fn check(
+        &self,
+        reader: &dyn Reader,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
         match self.operation.entry().level {
             Some(level) if !self.access.permits(level, scope) => {
+                let scope = DeniedScope::load(reader, scope)?;
+
                 Err(OperationError::AccessDenied { level, scope })
             }
             _ => Ok(Permit(self)),
@@ -205,7 +212,7 @@ impl Caller {
             Reference::Name(key) => reader.lane_by_key(key)?,
         };
 
-        self.permit_object("lane", lane, loaded)
+        self.permit_object(reader, "lane", lane, loaded)
     }
 
     /// The same for the task that a request names.
@@ -219,13 +226,14 @@ impl Caller {
             Reference::Name(key) => reader.task_by_key(key)?,
         };
 
-        self.permit_object("task", task, loaded)
+        self.permit_object(reader, "task", task, loaded)
     }
 
     /// Gives a loaded object to the caller. `object` is its type, and `name` is
     /// the text in the request. A hidden object gets the error of a missing one.
     fn permit_object<T: Guarded>(
         &self,
+        reader: &dyn Reader,
         object: &'static str,
         name: &impl Display,
         loaded: Option<T>,
@@ -240,7 +248,7 @@ impl Caller {
             return Err(not_found());
         }
 
-        let permit = self.check(found.scope())?;
+        let permit = self.check(reader, found.scope())?;
 
         Ok((found, permit))
     }
@@ -410,6 +418,8 @@ mod tests {
 
             assert_eq!(denied.code, "access_denied", "{level:?}");
             assert_eq!(denied.details["level"], "admin");
+            assert_eq!(denied.details["scope"]["key"], "SHOP");
+            assert!(denied.message.contains("admin on the lane SHOP."));
         }
 
         give_agent(context, Level::Admin, shop);

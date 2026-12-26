@@ -16,6 +16,6 @@ pub mod work;
 
 pub use caller::{Answer, Context, Credentials};
 pub use environment::{Clock, Identifiers, RandomIdentifiers, SystemClock};
-pub use error::OperationError;
+pub use error::{DeniedScope, OperationError};
 pub use page::PageRequest;
 pub use reference::{LaneReference, Reference, TaskReference};
