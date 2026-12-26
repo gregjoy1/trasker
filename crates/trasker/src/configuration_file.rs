@@ -1,11 +1,15 @@
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{self, Path, PathBuf},
-    process,
+    process, thread,
+    time::{Duration, Instant},
 };
 
 use crate::configuration::{Configuration, ConfigurationError, read_contents, usual_path};
+
+/// Long for a change that takes milliseconds, and short for a person.
+const LOCK_LIMIT: Duration = Duration::from_secs(10);
 
 /// The file of the client configuration, for a command that adds to it. The
 /// file can be missing.
@@ -25,6 +29,9 @@ impl ConfigurationFile {
             path: path.clone(),
             source,
         })?;
+
+        resolve(&path)?;
+
         let configuration = match read_contents(&path)? {
             Some(contents) => Configuration::parse(&path, &contents)?,
             None => Configuration::default(),
@@ -36,26 +43,99 @@ impl ConfigurationFile {
         })
     }
 
-    /// Fails if `add` cannot write these additions in the form of the file.
+    /// Fails if `add` cannot write these additions in the form of the file, or
+    /// if the user made the file read-only.
     pub(crate) fn check(&self, additions: &Configuration) -> Result<(), ConfigurationError> {
-        self.contents_with(additions).map(|_| ())
+        let target = resolve(&self.path)?;
+        let existing = read_contents(&target)?.unwrap_or_default();
+
+        self.contents_with(&existing, additions)?;
+        check_writable(&target).map_err(|source| self.write_error(source))
     }
 
     /// Adds to the end of the file. Thus the text and the comments of the user
     /// stay as they are.
     pub(crate) fn add(&self, additions: &Configuration) -> Result<(), ConfigurationError> {
-        // Again from the disk: the user can edit the file during the questions.
-        let contents = self.contents_with(additions)?;
-
-        replace(&self.path, &contents).map_err(|source| ConfigurationError::Write {
-            path: self.path.clone(),
-            source,
-        })
+        self.update(|existing| self.contents_with(existing, additions))
     }
 
-    fn contents_with(&self, additions: &Configuration) -> Result<String, ConfigurationError> {
-        let text = additions.to_toml()?;
-        let existing = read_contents(&self.path)?.unwrap_or_default();
+    /// Changes the contents of the file. Each command that writes the file must
+    /// use this: it holds the lock from the read to the write, so no command
+    /// loses the change of another one.
+    fn update(
+        &self,
+        change: impl FnOnce(&str) -> Result<String, ConfigurationError>,
+    ) -> Result<(), ConfigurationError> {
+        let target = resolve(&self.path)?;
+        let directory = target.parent().unwrap_or(&target);
+
+        fs::create_dir_all(directory).map_err(|source| self.write_error(source))?;
+
+        let _lock = self.lock(directory, LOCK_LIMIT)?;
+        let existing = read_contents(&target)?;
+        let contents = change(existing.as_deref().unwrap_or_default())?;
+
+        if existing.as_ref() == Some(&contents) {
+            return Ok(());
+        }
+
+        check_writable(&target).map_err(|source| self.write_error(source))?;
+
+        let temporary = target.with_extension(format!("new-{}", process::id()));
+        let result = write_new(&temporary, &target, &contents)
+            .map_err(|source| self.write_error(source))
+            .and_then(|()| {
+                // A text editor does not use the lock.
+                if read_contents(&target)? != existing {
+                    return Err(self.changed());
+                }
+
+                fs::rename(&temporary, &target).map_err(|source| self.write_error(source))
+            });
+
+        if result.is_err() {
+            fs::remove_file(&temporary).ok();
+        }
+
+        result
+    }
+
+    /// Locks the directory and not the file, because each change replaces the
+    /// file. A separate lock file would stay in a directory of the user.
+    fn lock(&self, directory: &Path, limit: Duration) -> Result<File, ConfigurationError> {
+        let file = File::open(directory).map_err(|source| self.write_error(source))?;
+        let start = Instant::now();
+
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::Error(source)) => return Err(self.write_error(source)),
+                Err(TryLockError::WouldBlock) => {}
+            }
+
+            if start.elapsed() > limit {
+                return Err(ConfigurationError::Locked {
+                    path: self.path.clone(),
+                    directory: directory.to_owned(),
+                });
+            }
+
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn contents_with(
+        &self,
+        existing: &str,
+        additions: &Configuration,
+    ) -> Result<String, ConfigurationError> {
+        let missing = self.missing_from(existing, additions)?;
+
+        if missing.workspaces.is_empty() && missing.directories.is_empty() {
+            return Ok(existing.to_owned());
+        }
+
+        let text = missing.to_toml()?;
         let contents = if existing.trim().is_empty() {
             format!("{existing}{text}")
         } else {
@@ -72,26 +152,80 @@ impl ConfigurationFile {
             }),
         }
     }
-}
 
-/// Replaces a file in one step, so no one reads a part of it. A file that is a
-/// symbolic link stays one, because many users keep this file elsewhere.
-fn replace(path: &Path, contents: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    /// The additions that another command did not make in the meantime. It
+    /// fails if the file now has a different value for one of them.
+    fn missing_from(
+        &self,
+        existing: &str,
+        additions: &Configuration,
+    ) -> Result<Configuration, ConfigurationError> {
+        let current = Configuration::parse(&self.path, existing)?;
+        let mut missing = Configuration::default();
+
+        for (name, workspace) in &additions.workspaces {
+            match current.workspaces.get(name) {
+                Some(same) if same == workspace => {}
+                Some(_) => return Err(self.changed()),
+                None => {
+                    missing.workspaces.insert(name.clone(), workspace.clone());
+                }
+            }
+        }
+
+        for entry in &additions.directories {
+            match current.entry_of(&entry.path) {
+                Some(same) if same.workspace == entry.workspace && same.lane == entry.lane => {}
+                Some(_) => return Err(self.changed()),
+                None => missing.directories.push(entry.clone()),
+            }
+        }
+
+        Ok(missing)
     }
 
-    let target = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let temporary = target.with_extension(format!("new-{}", process::id()));
-    let result = write_new(&temporary, &target, contents);
-
-    if result.is_err() {
-        fs::remove_file(&temporary).ok();
+    fn write_error(&self, source: io::Error) -> ConfigurationError {
+        ConfigurationError::Write {
+            path: self.path.clone(),
+            source,
+        }
     }
 
-    result
+    fn changed(&self) -> ConfigurationError {
+        ConfigurationError::Changed(self.path.clone())
+    }
 }
 
+/// The file behind symbolic links. A change replaces this file, so a link stays
+/// one, because many users keep the configuration elsewhere.
+fn resolve(path: &Path) -> Result<PathBuf, ConfigurationError> {
+    match path.canonicalize() {
+        Ok(target) => Ok(target),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if path.is_symlink() {
+                Err(ConfigurationError::LinkBroken(path.to_owned()))
+            } else {
+                Ok(path.to_owned())
+            }
+        }
+        Err(source) => Err(ConfigurationError::File {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// A rename needs no permission on the file itself, so it would also replace a
+/// read-only file.
+fn check_writable(target: &Path) -> io::Result<()> {
+    match OpenOptions::new().write(true).open(target) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Writes a complete file next to the target. A rename then replaces the target
+/// in one step, so no one reads a part of it.
 fn write_new(temporary: &Path, target: &Path, contents: &str) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -103,6 +237,76 @@ fn write_new(temporary: &Path, target: &Path, contents: &str) -> io::Result<()> 
     }
 
     file.write_all(contents.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(temporary, target)
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file_in(directory: &Path) -> ConfigurationFile {
+        ConfigurationFile::find(Some(directory.join("config.toml"))).unwrap()
+    }
+
+    #[test]
+    fn an_edit_during_a_change_stays() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+
+        fs::write(&file.path, "# Old\n").unwrap();
+
+        let result = file.update(|existing| {
+            fs::write(&file.path, "# From the editor\n").unwrap();
+            Ok(format!("{existing}# From the command\n"))
+        });
+
+        assert!(matches!(result, Err(ConfigurationError::Changed(_))));
+        assert_eq!(
+            fs::read_to_string(&file.path).unwrap(),
+            "# From the editor\n"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_wait_for_the_lock_has_a_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+        let lock = |limit| file.lock(directory.path(), limit);
+        let held = lock(Duration::ZERO).unwrap();
+
+        assert!(matches!(
+            lock(Duration::from_millis(20)),
+            Err(ConfigurationError::Locked { .. })
+        ));
+
+        drop(held);
+        lock(Duration::ZERO).unwrap();
+    }
+
+    #[test]
+    fn an_addition_never_replaces_a_new_entry_of_another_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+        let entry = |lane: &str| {
+            Configuration::parse(
+                &file.path,
+                &format!(
+                    "[[directories]]\npath = \"/shop\"\nworkspace = \"personal\"\nlane = \"{lane}\"\n"
+                ),
+            )
+            .unwrap()
+        };
+
+        file.add(&entry("SHOP")).unwrap();
+
+        let before = fs::read_to_string(&file.path).unwrap();
+
+        file.add(&entry("SHOP")).unwrap();
+        assert!(matches!(
+            file.add(&entry("WEB")),
+            Err(ConfigurationError::Changed(_))
+        ));
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), before);
+    }
 }
