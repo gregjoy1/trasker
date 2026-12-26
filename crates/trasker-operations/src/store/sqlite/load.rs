@@ -1,11 +1,11 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use trasker_domain::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp,
-    TokenId, WorkspaceId,
+    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
+    TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::Label,
+    work::{Label, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
 };
 use uuid::Uuid;
 
@@ -16,6 +16,14 @@ use crate::{
     store::{Position, Reader, StoreError},
     stored_name::{StoredName, stored_scope},
 };
+
+/// Selects the values of tasks. A `WHERE` can follow it.
+const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
+        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
+        due_at, created_by, created_at, updated_at, version
+     FROM tasks
+     JOIN lanes ON lanes.id = tasks.lane_id
+     JOIN statuses ON statuses.id = tasks.status_id";
 
 impl<T: HasConnection> Reader for T {
     fn position(&self) -> Result<Position, StoreError> {
@@ -127,6 +135,15 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, key, name, description, default_status_id FROM lanes WHERE id = ?1",
+            params![id.to_string()],
+            lane,
+        )
+    }
+
     fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
@@ -163,6 +180,35 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError> {
+        let number = one(
+            self.connection(),
+            "SELECT next_task_number FROM lanes WHERE id = ?1",
+            params![lane.to_string()],
+            |row| task_number(row, "next_task_number"),
+        )?;
+
+        number.ok_or_else(|| StoreError::Damaged(format!("the lane {lane} is missing")))
+    }
+
+    fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{TASKS} WHERE tasks.id = ?1"),
+            params![id.to_string()],
+            task,
+        )
+    }
+
+    fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{TASKS} WHERE lanes.key = ?1 AND tasks.number = ?2"),
+            params![key.lane().as_str(), key.number().get()],
+            task,
+        )
+    }
+
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError> {
         many(
             self.connection(),
@@ -194,6 +240,36 @@ fn lane(row: &Row<'_>) -> Result<Lane, StoreError> {
         description: optional_text(row, "description")?,
         default_status: StatusId::new(uuid(row, "default_status_id")?),
     }))
+}
+
+fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
+    let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+    let description: Option<String> = row.get("description")?;
+    let due_at: Option<i64> = row.get("due_at")?;
+
+    Ok(SavedTask {
+        task: Task::from_stored(StoredTask {
+            id: TaskId::new(uuid(row, "id")?),
+            key: TaskKey::new(lane_key, task_number(row, "number")?),
+            title: checked(row, "title", |title| Title::new(title).ok())?,
+            description: description
+                .map(|text| LongText::new(text).map_err(|_| damaged("description")))
+                .transpose()?,
+            lane: LaneId::new(uuid(row, "lane_id")?),
+            status: StatusId::new(uuid(row, "status_id")?),
+            status_type: named(row, "status_type")?,
+            priority: named(row, "priority")?,
+            due_at: due_at.map(Timestamp::from_unix_millis),
+            created_by: ActorId::new(uuid(row, "created_by")?),
+            created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+            updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
+        }),
+        version: EventNumber::new(row.get("version")?),
+    })
+}
+
+fn task_number(row: &Row<'_>, column: &'static str) -> Result<TaskNumber, StoreError> {
+    TaskNumber::new(row.get(column)?).ok_or_else(|| damaged(column))
 }
 
 fn event(row: &Row<'_>) -> Result<Event, StoreError> {

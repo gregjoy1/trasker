@@ -14,7 +14,7 @@ pub mod work;
 
 pub use changed::Changed;
 pub use identifier::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, StatusId, TokenId, WorkspaceId,
+    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, StatusId, TaskId, TokenId, WorkspaceId,
 };
 pub use text::{LongText, Name, ShortText, Summary, TextError};
 pub use time::Timestamp;

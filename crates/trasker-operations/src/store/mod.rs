@@ -9,11 +9,11 @@ use std::error::Error as StdError;
 
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId, LaneId,
+    ActorId, HistoryId, LaneId, TaskId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber},
     flow::{Lane, LaneKey, Status},
-    work::Label,
+    work::{Label, SavedTask, TaskKey, TaskNumber},
 };
 
 use crate::access::SecretHash;
@@ -63,6 +63,9 @@ pub trait Reader {
     /// The labels of the workspace, from the oldest to the newest.
     fn workspace_labels(&self) -> Result<Vec<Label>, StoreError>;
 
+    /// The lane with this identifier.
+    fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError>;
+
     /// The lane with this key.
     fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError>;
 
@@ -72,6 +75,16 @@ pub trait Reader {
     /// The statuses of a lane, by position.
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError>;
 
+    /// The number for the next task of a lane. No task has or had it. When a
+    /// task is saved, the store increases it.
+    fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError>;
+
+    /// The task with this identifier.
+    fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError>;
+
+    /// The task with this key.
+    fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError>;
+
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
 }
@@ -80,6 +93,7 @@ pub trait Reader {
 /// drops it, it saves nothing.
 pub trait Writer: Reader {
     /// Writes the changes into the transaction. No other reader sees them yet.
+    /// It also gives each changed task its new version.
     ///
     /// # Errors
     ///

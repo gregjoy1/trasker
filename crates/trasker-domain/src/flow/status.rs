@@ -37,6 +37,32 @@ pub enum StatusType {
     Canceled,
 }
 
+/// How a caller selects a status of a lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusChoice {
+    /// The status with this identifier.
+    Id(StatusId),
+    /// The status with this name, in any case.
+    Name(Name),
+    /// The first status of this type, by position.
+    Type(StatusType),
+}
+
+impl StatusChoice {
+    /// Finds the status among the statuses of a lane.
+    #[must_use]
+    pub fn find<'a>(&self, statuses: &'a [Status]) -> Option<&'a Status> {
+        statuses
+            .iter()
+            .filter(|status| match self {
+                Self::Id(id) => status.id() == *id,
+                Self::Name(name) => status.name().is_same_name(name),
+                Self::Type(status_type) => status.status_type() == *status_type,
+            })
+            .min_by_key(|status| status.position())
+    }
+}
+
 /// A step in the workflow of one lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status(StoredStatus);

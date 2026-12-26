@@ -8,11 +8,12 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
+    ActorId, GrantId, LabelId, LaneId, LongText, Name, ShortText, StatusId, TaskId, Timestamp,
+    TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, Subject},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::Label,
+    work::{Label, StoredTask, Task, TaskKey, Title},
 };
 use uuid::Uuid;
 
@@ -123,6 +124,22 @@ struct StatusChanges {
     position: Values<u32>,
 }
 
+/// It has no `updated_at`, because that is the time of the event, and no version,
+/// because that is the number of the event.
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskChanges {
+    key: Values<String>,
+    title: Values<String>,
+    description: Values<String>,
+    lane: Values<Uuid>,
+    status: Values<Uuid>,
+    status_type: Values<String>,
+    priority: Values<String>,
+    due_at: Values<i64>,
+    created_by: Values<Uuid>,
+    created_at: Values<i64>,
+}
+
 /// Changes an event to its stored form.
 pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
     let (event_type, changes) = match data {
@@ -189,6 +206,21 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
                 name: Values::created(status.name().to_string()),
                 status_type: created_name(status.status_type()),
                 position: Values::created(status.position()),
+            })?,
+        ),
+        EventData::TaskCreated(task) => (
+            "task.created",
+            serde_json::to_string(&TaskChanges {
+                key: Values::created(task.key().to_string()),
+                title: Values::created(task.title().to_string()),
+                description: Values::created_optional(task.description().map(ToString::to_string)),
+                lane: Values::created(task.lane().as_uuid()),
+                status: Values::created(task.status().as_uuid()),
+                status_type: created_name(task.status_type()),
+                priority: created_name(task.priority()),
+                due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
+                created_by: Values::created(task.created_by().as_uuid()),
+                created_at: Values::created(task.created_at().unix_millis()),
             })?,
         ),
     };
@@ -298,8 +330,42 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 },
             )))
         }
+        "task.created" => decode_task(stored),
         unknown => Err(FormatError::Type(unknown.to_owned())),
     }
+}
+
+fn decode_task(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskChanges = parse(stored)?;
+    let created_at = changes.created_at.read("created_at", |millis| {
+        Some(Timestamp::from_unix_millis(millis))
+    })?;
+
+    Ok(EventData::TaskCreated(Task::from_stored(StoredTask {
+        id: TaskId::new(stored.subject),
+        key: changes.key.read("key", |key| TaskKey::parse(&key).ok())?,
+        title: changes
+            .title
+            .read("title", |title| Title::new(title).ok())?,
+        description: changes
+            .description
+            .new
+            .map(LongText::new)
+            .transpose()
+            .map_err(|_| FormatError::Field("description"))?,
+        lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
+        status: changes
+            .status
+            .read("status", |id| Some(StatusId::new(id)))?,
+        status_type: read_name(changes.status_type, "status_type")?,
+        priority: read_name(changes.priority, "priority")?,
+        due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
+        created_by: changes
+            .created_by
+            .read("created_by", |id| Some(ActorId::new(id)))?,
+        created_at,
+        updated_at: created_at,
+    })))
 }
 
 fn parse<T: DeserializeOwned>(stored: &StoredData) -> Result<T, FormatError> {
@@ -334,5 +400,6 @@ fn subject_id(subject: Subject) -> Uuid {
         Subject::Label(id) => id.as_uuid(),
         Subject::Lane(id) => id.as_uuid(),
         Subject::Status(id) => id.as_uuid(),
+        Subject::Task(id) => id.as_uuid(),
     }
 }

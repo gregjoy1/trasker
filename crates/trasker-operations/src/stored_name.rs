@@ -2,6 +2,7 @@ use trasker_domain::{
     LaneId,
     access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
     flow::StatusType,
+    work::Priority,
 };
 
 /// Gives each case of a domain type its name in the tables and the events.
@@ -64,6 +65,12 @@ stored_names! {
         Review = "review",
         Done = "done",
         Canceled = "canceled",
+    }
+    Priority {
+        Low = "low",
+        Medium = "medium",
+        High = "high",
+        Urgent = "urgent",
     }
     TokenKind {
         Human = "human",
