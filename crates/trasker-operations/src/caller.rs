@@ -10,11 +10,12 @@ use trasker_domain::{
     flow::Lane,
     work::SavedTask,
 };
-use trasker_protocol::Operation;
+use trasker_protocol::{Call, Operation};
 
 use crate::{
     Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
     access::SecretHash,
+    fields::{FromFields, ResponseTo},
     store::{Changes, Position, Reader, Store, StoreError},
 };
 
@@ -54,6 +55,7 @@ pub struct Answer<T> {
 
 /// The actor that sent a request, in the transaction of its operation.
 pub(crate) struct Caller {
+    pub(crate) operation: Operation,
     pub(crate) access: Access,
     token: Token,
     session: Option<Name>,
@@ -72,26 +74,28 @@ impl Context<'_> {
     /// The steps only read. They return the changes, and a function that reads
     /// the reply from the state after these changes. That function runs before
     /// the commit, so an error always means that nothing is saved.
-    pub(crate) fn command<T, R>(
+    pub(crate) fn command<Q, R>(
         &self,
         credentials: &Credentials,
-        steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R), OperationError>,
-    ) -> Answer<T>
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, R), OperationError>,
+    ) -> Answer<ResponseTo<Q>>
     where
-        R: FnOnce(&dyn Reader) -> Result<T, StoreError>,
+        Q: FromFields,
+        R: FnOnce(&dyn Reader) -> Result<ResponseTo<Q>, StoreError>,
     {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
         let started = opened.and_then(|writer| {
-            let caller = Caller::find(&*writer, credentials, now)?;
+            let caller = Caller::find(Q::Call::OPERATION, &*writer, credentials, now)?;
 
             Ok((writer, caller))
         });
 
         match started {
             Ok((writer, caller)) => Answer {
-                result: steps(&*writer, &caller).and_then(|(changes, read_reply)| {
+                result: steps(&*writer, &caller, request).and_then(|(changes, read_reply)| {
                     let prepared = writer.prepare(changes)?;
                     let reply = read_reply(&*prepared)?;
 
@@ -107,17 +111,19 @@ impl Context<'_> {
     }
 
     /// Runs the steps of a query on one fixed state.
-    pub(crate) fn query<T>(
+    pub(crate) fn query<Q: FromFields>(
         &self,
         credentials: &Credentials,
-        steps: impl FnOnce(&dyn Reader, &Caller) -> Result<T, OperationError>,
-    ) -> Answer<T> {
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<ResponseTo<Q>, OperationError>,
+    ) -> Answer<ResponseTo<Q>> {
         let started = self
             .store
             .reader()
             .map_err(OperationError::from)
             .and_then(|reader| {
-                let caller = Caller::find(&*reader, credentials, self.clock.now())?;
+                let now = self.clock.now();
+                let caller = Caller::find(Q::Call::OPERATION, &*reader, credentials, now)?;
                 let position = reader.position()?;
 
                 Ok((reader, caller, position))
@@ -125,7 +131,7 @@ impl Context<'_> {
 
         match started {
             Ok((reader, caller, position)) => Answer {
-                result: steps(&*reader, &caller),
+                result: steps(&*reader, &caller, request),
                 has_no_grants: caller.access.is_empty(),
                 position: Some(position),
             },
@@ -146,6 +152,7 @@ impl<T> Answer<T> {
 
 impl Caller {
     fn find(
+        operation: Operation,
         reader: &dyn Reader,
         credentials: &Credentials,
         now: Timestamp,
@@ -160,6 +167,7 @@ impl Caller {
         token.check(&actor, now)?;
 
         Ok(Self {
+            operation,
             access: Access::new(reader.grants(actor.id())?),
             token,
             session: credentials.session.clone(),
@@ -176,12 +184,8 @@ impl Caller {
     ///
     /// For an object that the request names, use a method such as `lane`. This
     /// one gives `access_denied`, which shows that the object exists.
-    pub(crate) fn check(
-        &self,
-        operation: Operation,
-        scope: Scope,
-    ) -> Result<Permit<'_>, OperationError> {
-        match operation.entry().level {
+    pub(crate) fn check(&self, scope: Scope) -> Result<Permit<'_>, OperationError> {
+        match self.operation.entry().level {
             Some(level) if !self.access.permits(level, scope) => {
                 Err(OperationError::AccessDenied { level, scope })
             }
@@ -193,7 +197,6 @@ impl Caller {
     /// operation.
     pub(crate) fn lane(
         &self,
-        operation: Operation,
         reader: &dyn Reader,
         lane: &LaneReference,
     ) -> Result<(Lane, Permit<'_>), OperationError> {
@@ -202,13 +205,12 @@ impl Caller {
             Reference::Name(key) => reader.lane_by_key(key)?,
         };
 
-        self.permit_object(operation, "lane", lane, loaded)
+        self.permit_object("lane", lane, loaded)
     }
 
     /// The same for the task that a request names.
     pub(crate) fn task(
         &self,
-        operation: Operation,
         reader: &dyn Reader,
         task: &TaskReference,
     ) -> Result<(SavedTask, Permit<'_>), OperationError> {
@@ -217,14 +219,13 @@ impl Caller {
             Reference::Name(key) => reader.task_by_key(key)?,
         };
 
-        self.permit_object(operation, "task", task, loaded)
+        self.permit_object("task", task, loaded)
     }
 
     /// Gives a loaded object to the caller. `object` is its type, and `name` is
     /// the text in the request. A hidden object gets the error of a missing one.
     fn permit_object<T: Guarded>(
         &self,
-        operation: Operation,
         object: &'static str,
         name: &impl Display,
         loaded: Option<T>,
@@ -239,7 +240,7 @@ impl Caller {
             return Err(not_found());
         }
 
-        let permit = self.check(operation, found.scope())?;
+        let permit = self.check(found.scope())?;
 
         Ok((found, permit))
     }
@@ -268,6 +269,7 @@ impl Permit<'_> {
 
 #[cfg(test)]
 mod tests {
+    use serde::Serialize;
     use trasker_domain::{
         GrantId, HistoryId, LaneId,
         access::{Grant, Handle, Level, WorkspaceName},
@@ -280,6 +282,7 @@ mod tests {
     use crate::{
         RandomIdentifiers, SystemClock,
         access::{Secret, initialize},
+        fields::Fields,
         flow::{CreateLane, create_lane},
         store::{
             Change,
@@ -287,8 +290,26 @@ mod tests {
         },
     };
 
-    /// It needs `admin`, so each lower level is too low.
-    const OPERATION: Operation = Operation::LaneCreate;
+    /// A query of the test. `lane create` needs `admin`, so each lower level is
+    /// too low.
+    struct LoadLane(LaneReference);
+
+    impl FromFields for LoadLane {
+        type Call = LoadLaneCall;
+
+        fn from_fields(_: &mut Fields) -> Option<Self> {
+            None
+        }
+    }
+
+    #[derive(Serialize)]
+    struct LoadLaneCall;
+
+    impl Call for LoadLaneCall {
+        const OPERATION: Operation = Operation::LaneCreate;
+
+        type Response = String;
+    }
 
     fn credentials(secret: &Secret) -> Credentials {
         Credentials {
@@ -297,14 +318,19 @@ mod tests {
         }
     }
 
-    fn load_lane(context: Context<'_>, agent: &Credentials, key: &str) -> Result<Lane, ErrorBody> {
-        context
-            .query(agent, |reader, caller| {
-                let lane = Reference::Name(LaneKey::new(key).unwrap());
+    /// Gives the key of the lane.
+    fn load_lane(
+        context: Context<'_>,
+        agent: &Credentials,
+        key: &str,
+    ) -> Result<String, ErrorBody> {
+        let request = LoadLane(Reference::Name(LaneKey::new(key).unwrap()));
 
-                caller
-                    .lane(OPERATION, reader, &lane)
-                    .map(|(lane, _permit)| lane)
+        context
+            .query(agent, request, |reader, caller, LoadLane(lane)| {
+                let (lane, _permit) = caller.lane(reader, &lane)?;
+
+                Ok(lane.key().to_string())
             })
             .result
             .map_err(|error| error.body())
@@ -374,7 +400,7 @@ mod tests {
 
         give_agent(context, Level::Admin, eng);
         assert_eq!(load("SHOP").unwrap_err(), missing);
-        assert_eq!(load("ENG").unwrap().key().as_str(), "ENG");
+        assert_eq!(load("ENG").unwrap(), "ENG");
 
         // `submit` shows the lane, so the caller can learn the level it needs.
         for level in [Level::Submit, Level::Read, Level::Work] {
@@ -387,6 +413,6 @@ mod tests {
         }
 
         give_agent(context, Level::Admin, shop);
-        assert_eq!(load("SHOP").unwrap().key().as_str(), "SHOP");
+        assert_eq!(load("SHOP").unwrap(), "SHOP");
     }
 }

@@ -9,7 +9,7 @@ use trasker_domain::{
     work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Operation, Page, TaskOrKey,
+    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Page, TaskOrKey,
     time_from_text, time_to_text,
 };
 use uuid::Uuid;
@@ -38,6 +38,8 @@ pub struct CreateTask {
 }
 
 impl FromFields for CreateTask {
+    type Call = protocol::CreateTask;
+
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let lane = fields.required("lane", |text| {
             Reference::parse(text, LaneId::new, LaneKey::new)
@@ -80,8 +82,8 @@ pub fn create_task(
     credentials: &Credentials,
     request: CreateTask,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, |reader, caller| {
-        let (lane, permit) = caller.lane(Operation::TaskCreate, reader, &request.lane)?;
+    context.command(credentials, request, |reader, caller, request| {
+        let (lane, permit) = caller.lane(reader, &request.lane)?;
 
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
@@ -131,6 +133,8 @@ pub struct ListTasks {
 }
 
 impl FromFields for ListTasks {
+    type Call = protocol::ListTasks;
+
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let lanes = fields.list("lane", |text| {
             Reference::parse(text, LaneId::new, LaneKey::new)
@@ -152,14 +156,14 @@ pub fn list_tasks(
     credentials: &Credentials,
     request: ListTasks,
 ) -> Answer<Page<protocol::TaskRow>> {
-    context.query(credentials, |reader, caller| {
+    context.query(credentials, request, |reader, caller, request| {
         let ListTasks {
             lanes,
             closed,
             page,
         } = request;
         let named = named_lanes(reader, caller, &lanes)?;
-        let list = identity(named.as_deref(), closed);
+        let list = identity(caller, named.as_deref(), closed);
         let after = page.after::<SavedPlace>(&list)?.map(TaskPlace::from);
 
         let lanes = match named {
@@ -202,7 +206,7 @@ fn named_lanes(
     let lanes: Result<BTreeSet<_>, _> = references
         .iter()
         .map(|reference| {
-            let (lane, _permit) = caller.lane(Operation::TaskList, reader, reference)?;
+            let (lane, _permit) = caller.lane(reader, reference)?;
 
             Ok::<_, OperationError>(lane.id())
         })
@@ -222,7 +226,7 @@ fn readable_lanes(reader: &dyn Reader, caller: &Caller) -> Result<Vec<LaneId>, S
 }
 
 /// Without a named lane, the filter stays the same if the access changes.
-fn identity(lanes: Option<&[LaneId]>, closed: bool) -> ListIdentity {
+fn identity(caller: &Caller, lanes: Option<&[LaneId]>, closed: bool) -> ListIdentity {
     let mut filters = Map::new();
 
     if let Some(lanes) = lanes {
@@ -235,7 +239,7 @@ fn identity(lanes: Option<&[LaneId]>, closed: bool) -> ListIdentity {
         filters.insert("closed".to_owned(), true.into());
     }
 
-    ListIdentity::new(Operation::TaskList, &filters.into())
+    ListIdentity::new(caller.operation, &filters.into())
 }
 
 /// The form of a place in a cursor.
@@ -297,6 +301,8 @@ pub struct ShowTask {
 }
 
 impl FromFields for ShowTask {
+    type Call = protocol::ShowTask;
+
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let task = fields.required("task", |text| {
             Reference::parse(text, TaskId::new, |key| TaskKey::parse(&key))
@@ -312,9 +318,8 @@ pub fn show_task(
     credentials: &Credentials,
     request: ShowTask,
 ) -> Answer<protocol::Task> {
-    context.query(credentials, |reader, caller| {
-        let ShowTask { task } = request;
-        let (task, _permit) = caller.task(Operation::TaskShow, reader, &task)?;
+    context.query(credentials, request, |reader, caller, request| {
+        let (task, _permit) = caller.task(reader, &request.task)?;
 
         Ok(reply(reader, &task)?)
     })

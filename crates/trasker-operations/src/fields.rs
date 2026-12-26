@@ -4,15 +4,22 @@ use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 
 use serde_json::{Map, Value, json};
 use trasker_domain::{TextError, flow::LaneKeyError, work::TaskKeyError};
-use trasker_protocol::{Choice, TimeError};
+use trasker_protocol::{Call, Choice, TimeError};
 
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
+    /// The request that a client sends. It gives the operation and the reply, so
+    /// no other code names the operation of these steps.
+    type Call: Call;
+
     /// Takes each value from the request. `None` says that `fields` recorded a
     /// mistake. Read all values before the first `?`, so that the caller gets
     /// all mistakes together.
     fn from_fields(fields: &mut Fields) -> Option<Self>;
 }
+
+/// The reply to a checked request.
+pub type ResponseTo<Q> = <<Q as FromFields>::Call as Call>::Response;
 
 /// The values of a request that no one checked yet, and the mistakes in them.
 #[derive(Debug, Default)]
