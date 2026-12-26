@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, Write},
     os::unix::fs::FileTypeExt,
     path::{Path, PathBuf},
@@ -22,6 +22,7 @@ use trasker_operations::store::{
     sqlite::{SqliteStore, StoreLock},
 };
 
+use super::client::{ClientError, connect};
 use crate::{
     arguments::ServerArguments,
     configuration::{ConfigurationError, ConfiguredWorkspace},
@@ -55,7 +56,7 @@ pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
 
 async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
     let mut stop_signals = StopSignals::listen().map_err(RunError::Runtime)?;
-    let listener = bind(socket)?;
+    let listener = bind(socket).await?;
     let shared = Arc::new(Shared {
         store: OnceLock::new(),
     });
@@ -71,13 +72,15 @@ async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
     // take some time.
     let result = operate(&shared, socket, lock, &mut stop_signals).await;
 
+    // Remove the file while this process still listens. Later, a different
+    // server could replace it, and this process would remove that socket.
+    let removed = fs::remove_file(socket).map_err(socket_error(socket));
+
     drop(stop);
 
     if timeout(STOP_LIMIT, serving).await.is_err() {
         log("stopped before all connections were closed");
     }
-
-    let removed = fs::remove_file(socket).map_err(socket_error(socket));
 
     result.and(removed)
 }
@@ -106,10 +109,22 @@ async fn operate(
 }
 
 /// Replaces the socket file of a server that stopped without its last steps.
-/// The caller has the lock, so no server of this store uses the file.
-fn bind(socket: &Path) -> Result<UnixListener, RunError> {
+/// The caller has the lock, so no server of this store uses the file. But a
+/// different process can listen on it.
+async fn bind(socket: &Path) -> Result<UnixListener, RunError> {
+    // Two servers with the same socket path have different store locks. Without
+    // this lock, one could remove the new socket of the other. It ends with the
+    // function.
+    let directory = File::open(socket.parent().unwrap_or(socket)).map_err(socket_error(socket))?;
+
+    directory.lock().map_err(socket_error(socket))?;
+
     match fs::symlink_metadata(socket) {
         Ok(metadata) if metadata.file_type().is_socket() => {
+            if connect(socket).await?.is_some() {
+                return Err(RunError::SocketInUse(socket.to_owned()));
+            }
+
             fs::remove_file(socket).map_err(socket_error(socket))?;
         }
         Ok(_) => return Err(RunError::NotASocket(socket.to_owned())),
@@ -166,6 +181,14 @@ pub(crate) enum RunError {
     Panic(#[from] JoinError),
     #[error("cannot start the network code")]
     Runtime(#[source] io::Error),
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    #[error(
+        "a different process listens on the socket {}. \
+         Each workspace needs its own socket path in its server configuration",
+        .0.display()
+    )]
+    SocketInUse(PathBuf),
     #[error("{} is not a socket, and the server does not delete it", .0.display())]
     NotASocket(PathBuf),
     #[error("cannot use the socket {}", path.display())]

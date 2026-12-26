@@ -320,7 +320,17 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 
 - **The log.** `run` writes its log to standard error. `start` adds it to `server.log` in the data directory. If the server stops before it is ready, `start` shows the reason from the log.
 - **A store in use.** `run` stops with the exit code `3`. Thus `start` knows that a different server won, and waits for that one.
-- **How `stop` finds the server.** It connects to the socket, and the operating system names the process that listens. It then sends `SIGTERM`. No file holds a process number, because an old number could belong to a different program. The server gives open connections 10 seconds to end.
+- **How `stop` finds the server.** It sends `SIGTERM` only if two sources name the same process:
+
+  1. It connects to the socket, and the operating system names the process that listens.
+  2. It reads the process number in `store.lock`. The owner of the lock writes it there. The number is valid only while the lock is held, because an old number could belong to a different program.
+
+  If no process holds the lock, no server runs, even if a different program listens on the socket. If the lock is held but the two numbers differ, `stop` waits: the server starts or stops, or an offline command uses the store. After 30 seconds it fails. It sends the signal immediately after the check of the lock. The operating system could give the number to a new process only in that short time.
+
+  The server first removes its socket file. It then gives open connections 10 seconds to end.
+- **How `start` finds the server.** It makes the same comparison, and accepts only an answer from the server of this workspace.
+- **Containers.** A container has its own process numbers. If the server runs in a container, use `start` and `stop` in the same container.
+- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.

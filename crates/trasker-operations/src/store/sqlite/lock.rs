@@ -1,12 +1,19 @@
 use std::{
     fs::{File, OpenOptions, TryLockError},
-    io,
+    io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    process,
     sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::store::StoreError;
+
+/// How long an owner waits for the checks of other processes. Each check takes
+/// much less than a millisecond.
+const CHECK_LIMIT: Duration = Duration::from_secs(1);
 
 /// The right to use one store. Only one process at a time has it, and the
 /// operating system takes it back when that process ends.
@@ -33,13 +40,14 @@ impl Drop for LockedFile {
 
 impl StoreLock {
     /// Gets the lock of a store, which does not need to exist yet. It does not
-    /// wait.
+    /// wait for a different owner.
     ///
     /// # Errors
     ///
     /// Fails with [`StoreError::InUse`] if a different owner has the lock.
     pub fn acquire(store: &Path) -> Result<Self, StoreError> {
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
+            .read(true)
             .write(true)
             .create(true)
             .truncate(false)
@@ -47,10 +55,12 @@ impl StoreLock {
             .open(lock_path(store))
             .map_err(failed)?;
 
-        file.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => StoreError::InUse,
-            TryLockError::Error(error) => failed(error),
-        })?;
+        lock(&file)?;
+
+        // Only the owner writes, and the number is valid only during its lock.
+        file.set_len(0)
+            .and_then(|()| writeln!(file, "{}", process::id()))
+            .map_err(failed)?;
 
         Ok(Self {
             store: store.to_owned(),
@@ -64,21 +74,76 @@ impl StoreLock {
     ///
     /// Fails if the lock file cannot be read.
     pub fn is_held(store: &Path) -> Result<bool, StoreError> {
-        let file = match File::open(lock_path(store)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(failed(error)),
-        };
+        Ok(open_held(store)?.is_some())
+    }
 
-        match file.try_lock_shared() {
-            Ok(()) => Ok(false),
-            Err(TryLockError::WouldBlock) => Ok(true),
-            Err(TryLockError::Error(error)) => Err(failed(error)),
-        }
+    /// Gives the number of the process that uses the store. There is none if no
+    /// process uses it, or if the owner did not write its number yet.
+    ///
+    /// An owner that ended without its last steps leaves its number, and the
+    /// next owner replaces it immediately after it gets the lock. So compare the
+    /// number with a different source before you send a signal.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the lock file cannot be read.
+    pub fn owner(store: &Path) -> Result<Option<u32>, StoreError> {
+        let Some(mut file) = open_held(store)? else {
+            return Ok(None);
+        };
+        let mut number = String::new();
+
+        file.read_to_string(&mut number).map_err(failed)?;
+
+        Ok(number.trim_end().parse().ok())
     }
 
     pub(super) fn store(&self) -> &Path {
         &self.store
+    }
+}
+
+/// Gets the lock, although a check can have a shared lock for a moment.
+fn lock(file: &File) -> Result<(), StoreError> {
+    let start = Instant::now();
+
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::Error(error)) => return Err(failed(error)),
+            Err(TryLockError::WouldBlock) => {}
+        }
+
+        if has_owner(file)? || start.elapsed() > CHECK_LIMIT {
+            return Err(StoreError::InUse);
+        }
+
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Opens the lock file of a store that has an owner.
+fn open_held(store: &Path) -> Result<Option<File>, StoreError> {
+    let file = match File::open(lock_path(store)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(error)),
+    };
+
+    Ok(has_owner(&file)?.then_some(file))
+}
+
+/// An owner has an exclusive lock, and a check has a shared one. So a shared
+/// lock is possible only if there is no owner.
+fn has_owner(file: &File) -> Result<bool, StoreError> {
+    match file.try_lock_shared() {
+        Ok(()) => {
+            file.unlock().map_err(failed)?;
+
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(failed(error)),
     }
 }
 
