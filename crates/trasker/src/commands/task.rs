@@ -308,7 +308,11 @@ fn update(
 }
 
 /// Joins a flag that gives a value with `--clear`, which removes it.
-fn edit(flag: &str, value: Option<String>, clear: bool) -> Result<Edit<String>, ClientError> {
+pub(super) fn edit(
+    flag: &str,
+    value: Option<String>,
+    clear: bool,
+) -> Result<Edit<String>, ClientError> {
     match (value, clear) {
         (Some(_), true) => Err(ClientError::Argument(format!(
             "{flag} gives a value, and --clear removes it. Use only one of them."
@@ -358,7 +362,7 @@ fn name_read_version(error: ClientError, given: Option<i64>, sent: i64) -> Clien
 }
 
 /// The command line accepts a key in each case, and the API only one.
-fn key(text: &str) -> String {
+pub(super) fn key(text: &str) -> String {
     text.to_ascii_uppercase()
 }
 

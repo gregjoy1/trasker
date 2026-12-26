@@ -71,6 +71,9 @@ event_types! {
     }
     Label = "label" {
         LabelCreated = "label.created",
+        LabelUpdated = "label.updated",
+        LabelArchived = "label.archived",
+        LabelRestored = "label.restored",
     }
     Lane = "lane" {
         LaneCreated = "lane.created",

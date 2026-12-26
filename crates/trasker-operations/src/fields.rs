@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
-    TextError,
+    ColorError, TextError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
     work::{Edit, TaskKeyError},
@@ -354,6 +354,12 @@ impl From<TextError> for Problem {
             message: error.to_string(),
             size,
         }
+    }
+}
+
+impl From<ColorError> for Problem {
+    fn from(error: ColorError) -> Self {
+        Self::new(error.to_string())
     }
 }
 

@@ -2,9 +2,9 @@
 
 use super::EventType;
 use crate::{
-    ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    TokenId, WorkspaceId,
-    access::{Actor, Grant, Token, TokenKind, Workspace},
+    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, Summary, TaskId,
+    Timestamp, TokenId, WorkspaceId,
+    access::{Actor, Grant, Scope, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
     work::{Label, Priority, Task, Title},
 };
@@ -87,6 +87,9 @@ pub enum EventData {
     GrantGiven(Grant),
     TokenCreated(Token),
     LabelCreated(Label),
+    LabelUpdated(LabelUpdated),
+    LabelArchived(LabelArchiving),
+    LabelRestored(LabelArchiving),
     LaneCreated(Lane),
     StatusCreated(Status),
     TaskCreated(Task),
@@ -100,6 +103,25 @@ pub enum EventData {
 pub struct Replaced<T> {
     pub old: T,
     pub new: T,
+}
+
+/// New values of a label. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Label` describe the values")]
+pub struct LabelUpdated {
+    pub label: LabelId,
+    pub scope: Scope,
+    pub name: Option<Replaced<Name>>,
+    pub color: Option<Replaced<Option<Color>>>,
+    pub description: Option<Replaced<Option<Summary>>>,
+}
+
+/// An archive or a restore of a label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Label` describe the values")]
+pub struct LabelArchiving {
+    pub label: LabelId,
+    pub scope: Scope,
 }
 
 /// New content of a task. A value that did not change is `None`.
@@ -152,6 +174,9 @@ impl EventData {
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::TokenCreated(_) => EventType::TokenCreated,
             Self::LabelCreated(_) => EventType::LabelCreated,
+            Self::LabelUpdated(_) => EventType::LabelUpdated,
+            Self::LabelArchived(_) => EventType::LabelArchived,
+            Self::LabelRestored(_) => EventType::LabelRestored,
             Self::LaneCreated(_) => EventType::LaneCreated,
             Self::StatusCreated(_) => EventType::StatusCreated,
             Self::TaskCreated(_) => EventType::TaskCreated,
@@ -169,6 +194,10 @@ impl EventData {
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::LabelCreated(label) => Subject::Label(label.id()),
+            Self::LabelUpdated(change) => Subject::Label(change.label),
+            Self::LabelArchived(change) | Self::LabelRestored(change) => {
+                Subject::Label(change.label)
+            }
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
             Self::StatusCreated(status) => Subject::Status(status.id()),
             Self::TaskCreated(task) => Subject::Task(task.id()),
@@ -188,10 +217,14 @@ impl EventData {
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
-            Self::WorkspaceInitialized(_)
-            | Self::ActorCreated(_)
-            | Self::TokenCreated(_)
-            | Self::LabelCreated(_) => Vec::new(),
+            Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
+            Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
+            Self::LabelArchived(change) | Self::LabelRestored(change) => {
+                change.scope.lane().into_iter().collect()
+            }
+            Self::WorkspaceInitialized(_) | Self::ActorCreated(_) | Self::TokenCreated(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -208,6 +241,9 @@ impl EventData {
             | Self::GrantGiven(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)
+            | Self::LabelUpdated(_)
+            | Self::LabelArchived(_)
+            | Self::LabelRestored(_)
             | Self::LaneCreated(_)
             | Self::StatusCreated(_) => None,
         }

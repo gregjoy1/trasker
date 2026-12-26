@@ -6,10 +6,10 @@ use std::thread;
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::Handle,
+    access::{Handle, Scope},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
-    work::{Label, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
+    work::{Label, NewLabel, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
 };
 use trasker_operations::{
     Identifiers,
@@ -25,7 +25,14 @@ fn for_each_driver(test: impl Fn(&dyn Store)) {
 
 fn add_label(ids: &FixedIdentifiers, writer: &dyn Writer, name: &str) -> Changes {
     let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
-    let label = Label::create(LabelId::new(ids.next()), Name::new(name).unwrap(), None);
+    let new = NewLabel {
+        id: LabelId::new(ids.next()),
+        scope: Scope::Workspace,
+        name: Name::new(name).unwrap(),
+        color: None,
+        description: None,
+    };
+    let label = Label::create(new, &writer.labels().unwrap()).unwrap();
     let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
     changes.add(ids, Change::Label(label));
@@ -34,7 +41,7 @@ fn add_label(ids: &FixedIdentifiers, writer: &dyn Writer, name: &str) -> Changes
 }
 
 fn has_label(reader: &dyn Reader, name: &str) -> bool {
-    let labels = reader.workspace_labels().unwrap();
+    let labels = reader.labels().unwrap();
 
     labels.iter().any(|label| label.name().as_str() == name)
 }

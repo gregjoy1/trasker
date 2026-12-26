@@ -85,10 +85,15 @@ CREATE TABLE tokens (
     revoked_at INTEGER
 ) STRICT;
 
+-- The domain checks that a name is unique, because SQLite ignores the case only
+-- for ASCII.
 CREATE TABLE labels (
     id TEXT PRIMARY KEY,
+    lane_id TEXT REFERENCES lanes (id), -- NULL: a label of the workspace
     name TEXT NOT NULL,
-    description TEXT
+    color TEXT,
+    description TEXT,
+    is_archived INTEGER NOT NULL
 ) STRICT;
 
 -- AUTOINCREMENT, so that no number is given a second time.

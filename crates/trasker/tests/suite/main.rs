@@ -18,6 +18,7 @@ mod client_home;
 mod event;
 mod init;
 mod kill;
+mod label;
 mod lane;
 mod lost_reply;
 mod sample;

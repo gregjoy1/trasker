@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LaneId, StatusId, Timestamp,
     access::Scope,
-    events::{Event, EventData, Replaced, TaskUpdated},
+    events::{Event, EventData, LabelUpdated, Replaced, TaskUpdated},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
@@ -76,8 +76,16 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         ]),
         EventData::LabelCreated(label) => created([
             ("name", text(label.name())),
+            (
+                "lane",
+                optional(label.scope().lane().as_ref(), |id| lane(*id)),
+            ),
+            ("color", optional(label.color(), text)),
             ("description", optional(label.description(), text)),
         ]),
+        EventData::LabelUpdated(change) => label_updated(change),
+        EventData::LabelArchived(_) => archiving(true),
+        EventData::LabelRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -113,6 +121,50 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
     };
 
     Ok(changes)
+}
+
+/// It has only the fields that changed.
+fn label_updated(change: &LabelUpdated) -> Changes {
+    let LabelUpdated {
+        label: _,
+        scope: _,
+        name,
+        color,
+        description,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        (
+            "color",
+            color
+                .as_ref()
+                .map(|color| both(color, |color| optional(color.as_ref(), text))),
+        ),
+        (
+            "description",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), text)
+                })
+            }),
+        ),
+    ];
+
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
+fn archiving(is_archived: bool) -> Changes {
+    replaced([(
+        "archived",
+        Change {
+            old: (!is_archived).into(),
+            new: is_archived.into(),
+        },
+    )])
 }
 
 /// It has only the fields that changed.

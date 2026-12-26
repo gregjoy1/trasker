@@ -6,7 +6,7 @@ use trasker_domain::{
         TokenKind, Workspace, WorkspaceName,
     },
     events::Cause,
-    work::Label,
+    work::{Label, LabelNameTaken, NewLabel},
 };
 
 use super::{Secret, SecretError};
@@ -89,7 +89,15 @@ pub fn initialize(
     changes.add(ids, Change::Token(agent_token, secrets.agent.hash()));
 
     for (name, description) in Label::starters() {
-        let label = Label::create(LabelId::new(ids.next()), name, Some(description));
+        let new = NewLabel {
+            id: LabelId::new(ids.next()),
+            scope: Scope::Workspace,
+            name,
+            color: None,
+            description: Some(description),
+        };
+        // The store is empty, and the starters have different names.
+        let label = Label::create(new, &[])?;
 
         changes.add(ids, Change::Label(label));
     }
@@ -108,6 +116,9 @@ pub enum InitializeError {
     /// The human cannot have the handle.
     #[error(transparent)]
     HandleTaken(#[from] HandleTaken),
+    /// Two of the first labels have the same name.
+    #[error(transparent)]
+    LabelNameTaken(#[from] LabelNameTaken),
     /// The computer cannot make a secret.
     #[error(transparent)]
     Secret(#[from] SecretError),

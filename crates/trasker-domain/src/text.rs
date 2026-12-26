@@ -56,7 +56,14 @@ impl<const MAX: usize> ShortText<MAX> {
     /// Says if two names are the same name. The tracker ignores the case.
     #[must_use]
     pub fn is_same_name(&self, other: &Self) -> bool {
-        self.0.to_lowercase() == other.0.to_lowercase()
+        self.without_case() == other.without_case()
+    }
+
+    /// The form that is equal for each spelling of the same name. Lists of names
+    /// also use it for their order.
+    #[must_use]
+    pub fn without_case(&self) -> String {
+        self.0.to_lowercase()
     }
 }
 

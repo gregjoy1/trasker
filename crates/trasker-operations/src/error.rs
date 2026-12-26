@@ -7,6 +7,7 @@ use trasker_domain::{
     access::{Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
+    work::LabelNameTaken,
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
@@ -51,6 +52,13 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The name belongs to a label. A lane and the workspace share their names.
+    #[error(
+        "The label name {} is not available, because each name must mean one label for a task. \
+         Select a different one.",
+        .0.0
+    )]
+    LabelNameTaken(#[from] LabelNameTaken),
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
@@ -162,6 +170,11 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
+            }
+            Self::LabelNameTaken(LabelNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "label")
+                    .with("name", name.as_str())
             }
             Self::VersionConflict(changed) => {
                 let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);

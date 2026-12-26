@@ -1,8 +1,10 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
+use std::fmt::Display;
+
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, LongText, ShortText, Timestamp,
+    Changed, Color, LongText, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     events::SavedRequest,
     flow::{Lane, Status},
@@ -24,7 +26,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Actor(changed) => actor(connection, changed.object())?,
             Change::Grant(changed) => grant(connection, changed.object())?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
-            Change::Label(changed) => label(connection, changed.object())?,
+            Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed.object())?,
             Change::Status(changed) => status(connection, changed.object())?,
             Change::Task(changed) => task(connection, changed)?,
@@ -136,14 +138,40 @@ fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<()
     Ok(())
 }
 
-fn label(connection: &Connection, label: &Label) -> Result<(), StoreError> {
-    connection
-        .prepare_cached("INSERT INTO labels (id, name, description) VALUES (?1, ?2, ?3)")?
-        .execute(params![
-            label.id().to_string(),
-            label.name().as_str(),
-            label.description().map(ShortText::as_str),
-        ])?;
+const NEW_LABEL: &str = "INSERT INTO labels
+     (id, lane_id, name, color, description, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
+/// It has the same values as `NEW_LABEL`.
+const EXISTING_LABEL: &str = "UPDATE labels SET
+     lane_id = ?2, name = ?3, color = ?4, description = ?5, is_archived = ?6
+     WHERE id = ?1";
+
+fn label(connection: &Connection, changed: &Changed<Label>) -> Result<(), StoreError> {
+    let label = changed.object();
+    let sql = if changed.is_new() {
+        NEW_LABEL
+    } else {
+        EXISTING_LABEL
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        label.id().to_string(),
+        label.scope().lane().map(|lane| lane.to_string()),
+        label.name().as_str(),
+        label.color().map(Color::as_str),
+        label.description().map(ShortText::as_str),
+        label.is_archived(),
+    ])?;
+
+    check_saved(saved, "label", label.id())
+}
+
+/// An update of a missing row changes nothing, and gives no error.
+fn check_saved(rows: usize, object: &str, id: impl Display) -> Result<(), StoreError> {
+    if rows != 1 {
+        return Err(StoreError::Damaged(format!("the {object} {id} is missing")));
+    }
 
     Ok(())
 }
@@ -219,12 +247,7 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.updated_at().unix_millis(),
     ])?;
 
-    if saved != 1 {
-        return Err(StoreError::Damaged(format!(
-            "the task {} is missing",
-            task.id()
-        )));
-    }
+    check_saved(saved, "task", task.id())?;
 
     connection
         .prepare_cached(

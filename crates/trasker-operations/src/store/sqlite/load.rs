@@ -1,12 +1,14 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::Value;
 use trasker_domain::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
-    TaskId, Timestamp, TokenId, WorkspaceId,
-    access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
+    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText,
+    StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    access::{
+        Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
+    },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::{Label, Priority, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
+    work::{Label, Priority, SavedTask, StoredLabel, StoredTask, Task, TaskKey, TaskNumber, Title},
 };
 use uuid::Uuid;
 
@@ -149,18 +151,21 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
-    fn workspace_labels(&self) -> Result<Vec<Label>, StoreError> {
+    fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, lane_id, name, color, description, is_archived FROM labels WHERE id = ?1",
+            params![id.to_string()],
+            label,
+        )
+    }
+
+    fn labels(&self) -> Result<Vec<Label>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, name, description FROM labels ORDER BY id",
+            "SELECT id, lane_id, name, color, description, is_archived FROM labels ORDER BY id",
             [],
-            |row| {
-                Ok(Label::from_stored(
-                    LabelId::new(uuid(row, "id")?),
-                    checked(row, "name", |name| Name::new(name).ok())?,
-                    optional_text(row, "description")?,
-                ))
-            },
+            label,
         )
     }
 
@@ -326,6 +331,22 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
         kind: named(row, "kind")?,
         origin: named(row, "origin")?,
         state: named(row, "state")?,
+    }))
+}
+
+fn label(row: &Row<'_>) -> Result<Label, StoreError> {
+    let color: Option<String> = row.get("color")?;
+
+    Ok(Label::from_stored(StoredLabel {
+        id: LabelId::new(uuid(row, "id")?),
+        scope: optional_uuid(row, "lane_id")?
+            .map_or(Scope::Workspace, |lane| Scope::Lane(LaneId::new(lane))),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        color: color
+            .map(|text| Color::new(text).map_err(|_| damaged("color")))
+            .transpose()?,
+        description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
     }))
 }
 

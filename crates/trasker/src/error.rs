@@ -39,6 +39,15 @@ pub(crate) enum ClientError {
     )]
     LaneNotSelected,
     #[error(
+        "{} has the name {name}, or you cannot read it. For a label of a lane, give --lane with \
+         its key.",
+        .lane.as_ref().map_or_else(
+            || "No label of the workspace".to_owned(),
+            |lane| format!("No label of the lane {lane}"),
+        )
+    )]
+    LabelNotFound { name: String, lane: Option<String> },
+    #[error(
         "A change to a title or a description needs --version, because it replaces the text that \
          you read. Read the task first: trasker task show {task}"
     )]
@@ -123,7 +132,7 @@ pub(crate) enum ClientError {
 impl ClientError {
     /// The error in the form that the server also uses.
     pub(crate) fn body(&self) -> ErrorBody {
-        use ErrorClass::{Internal, Invalid, Refused, Unavailable};
+        use ErrorClass::{Internal, Invalid, NotFound, Refused, Unavailable};
 
         let new = |class, code| ErrorBody::new(class, code, self.to_string());
 
@@ -142,6 +151,9 @@ impl ClientError {
             Self::SavedTokenUnknown { saved, .. } => {
                 new(Invalid, "saved_token_unknown").with("saved", saved.clone())
             }
+            Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
+                .with("object", "label")
+                .with("name", name.as_str()),
             Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
                 new(Invalid, "version_required")
             }

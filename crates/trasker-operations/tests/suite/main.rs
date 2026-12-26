@@ -14,5 +14,6 @@ mod pages;
 mod repeat;
 mod store_contract;
 mod store_sqlite;
+mod work_label;
 mod work_task;
 mod work_task_change;

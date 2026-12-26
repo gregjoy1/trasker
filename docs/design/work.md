@@ -189,6 +189,8 @@ Sub-tasks, relations and mentions together make a graph of tasks. One query retu
 - **Attributes.** `name`, `color`, `description`, and a scope: the workspace or one lane.
 - **Commands.** `create`, `update`, `archive`, `restore`, `redact`.
 - **Constraints.** The name is unique in its scope, and a lane label cannot have the name of a workspace label. See [Unique names](text.md#unique-names-first). A lane label applies only to tasks of that lane. Labels do not control access. A command that names an unknown label is refused, so a spelling mistake does not become a label.
+- **Scope.** The scope of a label never changes.
+- **Archived labels.** `update` also operates on an archived label. Thus a user can give it a different name, and use the old name for a new label.
 
 ## Why the model has this form
 

@@ -9,10 +9,10 @@ use crate::common::{
 use rusqlite::Connection;
 use trasker_domain::{
     HistoryId, LabelId, LongText, Name,
-    access::{Handle, WorkspaceName},
+    access::{Handle, Scope, WorkspaceName},
     events::{Cause, EventNumber},
     flow::LaneKey,
-    work::{Label, Title},
+    work::{Label, NewLabel, Title},
 };
 use trasker_operations::{
     OperationError, Reference,
@@ -104,7 +104,10 @@ fn the_stored_form_of_an_event_does_not_change() {
         stored("label.created"),
         concat!(
             r#"{"name":{"old":null,"new":"ready-for-agent"},"#,
-            r#""description":{"old":null,"new":"An agent can do this task without a human"}}"#
+            r#""color":{"old":null,"new":null},"#,
+            r#""description":{"old":null,"new":"An agent can do this task without a human"},"#,
+            r#""scope":{"old":null,"new":"workspace"},"#,
+            r#""lane":{"old":null,"new":null}}"#
         )
     );
     assert_eq!(
@@ -323,13 +326,17 @@ fn an_event_number_is_never_given_again() {
     let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
     let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
+    let new = NewLabel {
+        id: LabelId::new(Uuid::from_u128(999)),
+        scope: Scope::Workspace,
+        name: Name::new("urgent").unwrap(),
+        color: None,
+        description: None,
+    };
+
     changes.add(
         &FixedIdentifiers::starting_at(1_000),
-        Change::Label(Label::create(
-            LabelId::new(Uuid::from_u128(999)),
-            Name::new("urgent").unwrap(),
-            None,
-        )),
+        Change::Label(Label::create(new, &[]).unwrap()),
     );
 
     let committed = writer.prepare(changes).unwrap().commit().unwrap();

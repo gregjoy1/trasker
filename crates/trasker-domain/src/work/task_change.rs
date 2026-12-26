@@ -160,7 +160,7 @@ impl Task {
 impl<T: Clone + PartialEq> Edit<T> {
     /// Changes the value, and gives the old and the new one if they are
     /// different.
-    fn apply(self, value: &mut Option<T>) -> Option<Replaced<Option<T>>> {
+    pub(super) fn apply(self, value: &mut Option<T>) -> Option<Replaced<Option<T>>> {
         match self {
             Self::Keep => None,
             Self::Set(new) => replace(value, Some(new)),
@@ -169,7 +169,7 @@ impl<T: Clone + PartialEq> Edit<T> {
     }
 }
 
-fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
+pub(super) fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
     if *value == new {
         return None;
     }

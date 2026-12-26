@@ -34,6 +34,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
 13. `--due-at` takes a date, which means the end of that day in the time zone of the user, or a time with an offset. If the client cannot find the time zone, it refuses a date.
+14. `label update`, `label archive` and `label restore` take the name of a label of the workspace. For a label of a lane, the caller also gives `--lane`. An identifier needs no lane. These commands and `label create` ignore the lane of the directory, because a label for the workspace and one for a lane are different.
 
 **Wrong arguments**
 
