@@ -87,7 +87,12 @@ fn write(client: &ClientHome, name: &str, is_lane: bool) -> Finished {
     if is_lane {
         as_human(client, &["lane", "create", name, "--key", name])
     } else {
-        as_human(client, &["task", "create", name, "--lane", "ENG"])
+        let label = ["--label", "ready-for-agent"];
+
+        as_human(
+            client,
+            &[&["task", "create", name, "--lane", "ENG"], &label[..]].concat(),
+        )
     }
 }
 
@@ -156,6 +161,11 @@ fn assert_nothing_is_half_saved(store: &Connection) {
             "a task whose version is not its event",
             "SELECT tasks.id FROM tasks JOIN events ON events.number = tasks.version
              WHERE events.subject_id <> tasks.id",
+        ),
+        (
+            "a task without its one label",
+            "SELECT id FROM tasks
+             WHERE (SELECT count(*) FROM task_labels WHERE task_id = tasks.id) <> 1",
         ),
         (
             "a lane without its seven statuses",

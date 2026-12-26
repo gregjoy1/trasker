@@ -1,9 +1,11 @@
 //! The format of the events of a task.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
-    ActorId, LaneId, LongText, StatusId, TaskId, Timestamp,
-    events::{EventData, TaskStatusChanged, TaskUpdated},
+    ActorId, LabelId, LaneId, LongText, StatusId, TaskId, Timestamp,
+    events::{EventData, TaskLabelsChanged, TaskStatusChanged, TaskUpdated},
     work::{StoredTask, Task, TaskKey, Title},
 };
 use uuid::Uuid;
@@ -25,6 +27,7 @@ struct TaskChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
     priority: Values<String>,
+    labels: Values<Vec<Uuid>>,
     due_at: Values<i64>,
     created_by: Values<Uuid>,
     created_at: Values<i64>,
@@ -49,6 +52,11 @@ struct TaskStatusChanges {
     status_type: Values<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskLabelsChanges {
+    labels: Values<Vec<Uuid>>,
+}
+
 pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
     serde_json::to_string(&TaskChanges {
         key: Values::created(task.key().to_string()),
@@ -58,6 +66,7 @@ pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
         status: Values::created(task.status().as_uuid()),
         status_type: created_name(task.status_type()),
         priority: created_name(task.priority()),
+        labels: Values::created(uuids(task.labels())),
         due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
         created_by: Values::created(task.created_by().as_uuid()),
         created_at: Values::created(task.created_at().unix_millis()),
@@ -92,6 +101,20 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
     })
 }
 
+pub(super) fn encode_labels_changed(change: &TaskLabelsChanged) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskLabelsChanges {
+        labels: replaced(&change.labels, uuids),
+    })
+}
+
+fn uuids(labels: &BTreeSet<LabelId>) -> Vec<Uuid> {
+    labels.iter().map(|label| label.as_uuid()).collect()
+}
+
+fn labels(ids: Vec<Uuid>) -> BTreeSet<LabelId> {
+    ids.into_iter().map(LabelId::new).collect()
+}
+
 pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatError> {
     let changes: TaskChanges = parse(stored)?;
     let created_at = changes.created_at.read("created_at", |millis| {
@@ -116,6 +139,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
             .read("status", |id| Some(StatusId::new(id)))?,
         status_type: read_name(changes.status_type, "status_type")?,
         priority: read_name(changes.priority, "priority")?,
+        labels: changes.labels.read("labels", |ids| Some(labels(ids)))?,
         due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
         created_by: changes
             .created_by
@@ -166,5 +190,17 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
         status_type: changes
             .status_type
             .read_both("status_type", |name| StoredName::from_stored_name(&name))?,
+    }))
+}
+
+pub(super) fn decode_labels_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskLabelsChanges = parse(stored)?;
+
+    Ok(EventData::TaskLabelsChanged(TaskLabelsChanged {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
+        labels: changes
+            .labels
+            .read_both("labels", |ids| Some(labels(ids)))?,
     }))
 }

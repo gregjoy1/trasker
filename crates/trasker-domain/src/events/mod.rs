@@ -6,7 +6,7 @@ mod request;
 
 pub use event::{
     Cause, Event, EventData, EventNumber, LabelArchiving, LabelUpdated, Replaced, Subject,
-    TaskStatusChanged, TaskUpdated,
+    TaskLabelsChanged, TaskStatusChanged, TaskUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

@@ -108,3 +108,12 @@ pub struct Label {
     /// Says that no task can get the label now.
     pub archived: bool,
 }
+
+/// A label in the reply for a different object.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedLabel {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The name, in the case that the caller gave.
+    pub name: String,
+}

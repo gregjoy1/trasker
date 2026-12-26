@@ -59,6 +59,14 @@ pub enum OperationError {
         .0.0
     )]
     LabelNameTaken(#[from] LabelNameTaken),
+    /// New data cannot use an archived object.
+    #[error("The {object} {name} is archived. Restore it, or use a different one.")]
+    Archived {
+        /// The type of the object.
+        object: &'static str,
+        /// Its name.
+        name: String,
+    },
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
@@ -174,6 +182,11 @@ impl OperationError {
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")
+                    .with("name", name.as_str())
+            }
+            Self::Archived { object, name } => {
+                ErrorBody::new(ErrorClass::Refused, "archived", message)
+                    .with("object", *object)
                     .with("name", name.as_str())
             }
             Self::VersionConflict(changed) => {

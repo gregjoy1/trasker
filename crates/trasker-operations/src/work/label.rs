@@ -3,13 +3,13 @@ use trasker_domain::{
     Color, LabelId, LaneId, Name, Summary,
     access::{Guarded, Scope},
     flow::{Lane, LaneKey},
-    work::{Label, LabelUpdate, NewLabel},
+    work::{Label, LabelChoice, LabelError, LabelUpdate, NewLabel},
 };
-use trasker_protocol::{self as protocol, LinkedLane, Page};
+use trasker_protocol::{self as protocol, LinkedLabel, LinkedLane, Page};
 use uuid::Uuid;
 
 use crate::{
-    Answer, Context, Credentials, LaneReference, PageRequest, Reference,
+    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     page::ListIdentity,
@@ -195,6 +195,67 @@ pub fn restore_label(
     })
 }
 
+/// Reads the labels that a request gives to a task or takes from it.
+pub(super) fn label_choices(fields: &mut Fields, field: &str) -> Option<Vec<LabelChoice>> {
+    let labels = fields.list(field, |text| {
+        Reference::parse(text, LabelId::new, Name::new)
+    })?;
+
+    Some(
+        labels
+            .into_iter()
+            .map(|label| match label {
+                Reference::Id(id) => LabelChoice::Id(id),
+                Reference::Name(name) => LabelChoice::Name(name),
+            })
+            .collect(),
+    )
+}
+
+/// The labels that the caller can give to a task. A caller with only `submit`
+/// cannot read the labels of the lane, so they are unknown to it.
+pub(super) fn visible_labels(
+    reader: &dyn Reader,
+    caller: &Caller,
+) -> Result<Vec<Label>, StoreError> {
+    let mut labels = reader.labels()?;
+
+    labels.retain(|label| label.is_visible(&caller.access));
+
+    Ok(labels)
+}
+
+pub(super) fn label_error(error: LabelError) -> OperationError {
+    const OBJECT: &str = "label";
+
+    match error {
+        LabelError::Unknown(choice) => OperationError::NotFound {
+            object: OBJECT,
+            name: match choice {
+                LabelChoice::Id(id) => id.to_string(),
+                LabelChoice::Name(name) => name.to_string(),
+            },
+        },
+        LabelError::Archived(name) => OperationError::Archived {
+            object: OBJECT,
+            name: name.to_string(),
+        },
+    }
+}
+
+/// The labels of a task in a reply, by name.
+pub(super) fn linked_labels(mut labels: Vec<(LabelId, Name)>) -> Vec<LinkedLabel> {
+    labels.sort_by_cached_key(|(id, name)| (name.without_case(), *id));
+
+    labels
+        .into_iter()
+        .map(|(id, name)| LinkedLabel {
+            id: id.as_uuid(),
+            name: name.to_string(),
+        })
+        .collect()
+}
+
 /// Reads the label in the path of a request. A path cannot contain each name.
 fn label_id(fields: &mut Fields) -> Option<LabelId> {
     fields.required("label", |text| {
@@ -267,7 +328,7 @@ pub fn list_labels(
         let after: Option<(String, Uuid)> = page.after(&list)?;
 
         // Access needs all labels, and a workspace has few of them.
-        let mut labels = reader.labels()?;
+        let mut labels = visible_labels(reader, caller)?;
 
         labels.retain(|label| {
             let is_in_lanes = named.as_ref().is_none_or(|lanes| {
@@ -276,8 +337,7 @@ pub fn list_labels(
                     .any(|lane| label.scope().covers(Scope::Lane(*lane)))
             });
 
-            label.is_visible(&caller.access)
-                && is_in_lanes
+            is_in_lanes
                 && (archived || !label.is_archived())
                 && name
                     .as_ref()

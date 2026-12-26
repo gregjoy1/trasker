@@ -17,3 +17,4 @@ mod store_sqlite;
 mod work_label;
 mod work_task;
 mod work_task_change;
+mod work_task_label;

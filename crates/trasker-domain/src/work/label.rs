@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
+
 use thiserror::Error;
 
 use super::{Edit, replace};
 use crate::{
-    Changed, Color, LabelId, Name, Summary,
+    Changed, Color, LabelId, LaneId, Name, Summary,
     access::Scope,
     events::{EventData, LabelArchiving, LabelUpdated},
 };
@@ -61,6 +63,26 @@ pub struct LabelUpdate {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("the label name {0} belongs to a different label, so select another one")]
 pub struct LabelNameTaken(pub Name);
+
+/// How a caller selects a label for a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LabelChoice {
+    /// The label with this identifier.
+    Id(LabelId),
+    /// The label with this name, in any case.
+    Name(Name),
+}
+
+/// The reason that a task does not get a label.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum LabelError {
+    /// No label for tasks of the lane matches.
+    #[error("no label for tasks of this lane matches the choice")]
+    Unknown(LabelChoice),
+    /// New data cannot use an archived label.
+    #[error("the label {0} is archived")]
+    Archived(Name),
+}
 
 impl Label {
     /// The names and descriptions of the labels that a new workspace has.
@@ -223,6 +245,52 @@ impl Label {
     }
 }
 
+impl LabelChoice {
+    /// Gives a label to a task of the lane. `labels` has all labels that the
+    /// caller can use. An archived label stays on a task that has it.
+    pub(super) fn add_to(
+        &self,
+        task_labels: &mut BTreeSet<LabelId>,
+        lane: LaneId,
+        labels: &[Label],
+    ) -> Result<(), LabelError> {
+        let label = self.find(lane, labels)?;
+
+        if label.is_archived() && !task_labels.contains(&label.id()) {
+            return Err(LabelError::Archived(label.name().clone()));
+        }
+
+        task_labels.insert(label.id());
+
+        Ok(())
+    }
+
+    /// Takes a label from a task of the lane. The task can be without it.
+    pub(super) fn remove_from(
+        &self,
+        task_labels: &mut BTreeSet<LabelId>,
+        lane: LaneId,
+        labels: &[Label],
+    ) -> Result<(), LabelError> {
+        task_labels.remove(&self.find(lane, labels)?.id());
+
+        Ok(())
+    }
+
+    /// Finds the label among those that a task of the lane can have. A label of
+    /// a different lane is unknown there.
+    fn find<'a>(&self, lane: LaneId, labels: &'a [Label]) -> Result<&'a Label, LabelError> {
+        labels
+            .iter()
+            .filter(|label| label.scope().covers(Scope::Lane(lane)))
+            .find(|label| match self {
+                Self::Id(id) => label.id() == *id,
+                Self::Name(name) => label.name().is_same_name(name),
+            })
+            .ok_or_else(|| LabelError::Unknown(self.clone()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::slice::from_ref;
@@ -230,7 +298,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{LaneId, events::Replaced};
+    use crate::events::Replaced;
 
     const ENG: Scope = Scope::Lane(LaneId::new(Uuid::from_u128(1)));
     const OPS: Scope = Scope::Lane(LaneId::new(Uuid::from_u128(2)));

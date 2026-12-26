@@ -94,12 +94,13 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             description: None,
             status: None,
             priority: Priority::Medium,
+            labels: Vec::new(),
             due_at: None,
             created_by: creator,
             created_at: NOW,
         };
 
-        Task::create(lane.lane.object(), &statuses, new).unwrap()
+        Task::create(lane.lane.object(), &statuses, &[], new).unwrap()
     });
     let task_ids = tasks.each_ref().map(|task| task.object().id());
 
@@ -135,7 +136,7 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() 
             priority: Some(Priority::High),
             ..TaskUpdate::default()
         };
-        let updated = before.update(before.version, update, later).unwrap();
+        let updated = before.update(before.version, update, &[], later).unwrap();
         let updated_task = SavedTask {
             task: updated.object().clone(),
             version: before.version,

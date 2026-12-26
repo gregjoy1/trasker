@@ -129,3 +129,10 @@ CREATE TABLE requests (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX requests_by_time ON requests (saved_at);
+
+-- An archived label stays on its tasks.
+CREATE TABLE task_labels (
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    label_id TEXT NOT NULL REFERENCES labels (id),
+    PRIMARY KEY (task_id, label_id)
+) STRICT, WITHOUT ROWID;

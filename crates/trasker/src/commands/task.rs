@@ -3,8 +3,8 @@ use clap::{
     builder::{PossibleValuesParser, TypedValueParser},
 };
 use trasker_protocol::{
-    Choice, CreateTask, Edit, ListTasks, Page, Priority, SetTaskStatus, ShowTask, StatusType, Task,
-    TaskOrKey, TaskRow, UpdateTask,
+    Choice, CreateTask, Edit, LinkedLabel, ListTasks, Page, Priority, SetTaskStatus, ShowTask,
+    StatusType, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
 use super::{PageArguments, call, call_with, exchange, list};
@@ -27,7 +27,8 @@ pub(crate) enum TaskCommand {
     SetStatus(SetStatusArguments),
     /// Print a task with its description and its version
     Show(ShowArguments),
-    /// Change the title, the description, the priority or the due date of a task
+    /// Change the title, the description, the priority, the due date or the labels
+    /// of a task
     Update(UpdateArguments),
 }
 
@@ -60,6 +61,10 @@ pub(crate) struct CreateArguments {
     /// Use the first status of this type
     #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
     status_type: Option<StatusType>,
+
+    /// Give the task this label. It can repeat
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -137,6 +142,14 @@ pub(crate) struct UpdateArguments {
     #[arg(long, value_name = "TIME", value_parser = time_argument)]
     due_at: Option<String>,
 
+    /// Give the task this label. It can repeat
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
+
+    /// Take this label from the task. It can repeat
+    #[arg(long, value_name = "NAME")]
+    remove_label: Vec<String>,
+
     /// Remove this value. It can repeat
     #[arg(long, value_name = "FIELD")]
     clear: Vec<ClearField>,
@@ -212,6 +225,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        label,
     } = arguments;
     let lane = lane
         .or_else(|| selection.lane.clone())
@@ -226,6 +240,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        labels: label,
     })
 }
 
@@ -279,6 +294,8 @@ fn update(
         description,
         priority,
         due_at,
+        label,
+        remove_label,
         clear,
     } = arguments;
     let task = key(&task);
@@ -304,6 +321,8 @@ fn update(
         description,
         priority,
         due_at,
+        add_labels: label,
+        remove_labels: remove_label,
     })
 }
 
@@ -401,13 +420,25 @@ fn row(task: &TaskRow) -> String {
         facts.push("has a description".to_owned());
     }
 
+    let labels = if task.labels.is_empty() {
+        String::new()
+    } else {
+        format!("  [{}]", label_names(&task.labels))
+    };
+
     format!(
-        "{:<10}  {:<6}  {}  ({})",
+        "{:<10}  {:<6}  {}{labels}  ({})",
         task.key,
         task.priority.name(),
         task.title,
         facts.join(", ")
     )
+}
+
+fn label_names(labels: &[LinkedLabel]) -> String {
+    let names: Vec<_> = labels.iter().map(|label| label.name.as_str()).collect();
+
+    names.join(", ")
 }
 
 fn full(task: &Task) -> String {
@@ -428,6 +459,10 @@ fn summary(task: &Task) -> String {
         ),
         format!("  Priority: {}", task.priority.name()),
     ];
+
+    if !task.labels.is_empty() {
+        lines.push(format!("  Labels: {}", label_names(&task.labels)));
+    }
 
     if let Some(due_at) = &task.due_at {
         lines.push(format!("  Due: {}", local_time(due_at)));

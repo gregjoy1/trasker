@@ -307,6 +307,7 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
                 "status_type": created(json!("todo")),
                 "priority": created(json!("medium")),
                 "due_at": created(Value::Null),
+                "labels": created(json!([])),
                 "created_by": created(linked(&stored.cause.actor)),
                 "created_at": created(json!("2027-01-15T08:00:00.000Z")),
             },

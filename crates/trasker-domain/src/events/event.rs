@@ -1,5 +1,7 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
+use std::collections::BTreeSet;
+
 use super::EventType;
 use crate::{
     ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, Summary, TaskId,
@@ -95,6 +97,7 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskLabelsChanged(TaskLabelsChanged),
 }
 
 /// A value before and after a change.
@@ -150,6 +153,17 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// New labels of a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskLabelsChanged {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    /// All labels before and after the change.
+    pub labels: Replaced<BTreeSet<LabelId>>,
+}
+
 /// The object that an event changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "each name is the type of the object")]
@@ -182,6 +196,7 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
         }
     }
 
@@ -203,6 +218,7 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskLabelsChanged(change) => Subject::Task(change.task),
         }
     }
 
@@ -216,6 +232,7 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskLabelsChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
             Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
@@ -236,6 +253,7 @@ impl EventData {
             Self::TaskCreated(task) => Some(task.id()),
             Self::TaskUpdated(change) => Some(change.task),
             Self::TaskStatusChanged(change) => Some(change.task),
+            Self::TaskLabelsChanged(change) => Some(change.task),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
             | Self::GrantGiven(_)

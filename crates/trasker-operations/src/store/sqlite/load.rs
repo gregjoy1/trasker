@@ -23,7 +23,8 @@ use crate::{
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
-        due_at, created_by, created_at, updated_at, version
+        due_at, created_by, created_at, updated_at, version,
+        (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
@@ -42,7 +43,10 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
         statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
-        created_by, actors.handle AS creator, created_at, updated_at, version
+        created_by, actors.handle AS creator, created_at, updated_at, version,
+        (SELECT json_group_array(json_array(labels.id, labels.name))
+         FROM task_labels JOIN labels ON labels.id = label_id
+         WHERE task_id = tasks.id) AS labels
      FROM page
      JOIN tasks ON tasks.id = page.id
      JOIN lanes ON lanes.id = tasks.lane_id
@@ -377,6 +381,11 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
             priority: priority(row)?,
+            labels: checked(row, "labels", |ids| {
+                let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
+
+                Some(ids.into_iter().map(LabelId::new).collect())
+            })?,
             due_at: due_at.map(Timestamp::from_unix_millis),
             created_by: ActorId::new(uuid(row, "created_by")?),
             created_at: Timestamp::from_unix_millis(row.get("created_at")?),
@@ -400,6 +409,14 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
         status_type: named(row, "status_type")?,
         priority: priority(row)?,
+        labels: checked(row, "labels", |labels| {
+            let labels: Vec<(Uuid, String)> = serde_json::from_str(&labels).ok()?;
+
+            labels
+                .into_iter()
+                .map(|(id, name)| Some((LabelId::new(id), Name::new(name).ok()?)))
+                .collect()
+        })?,
         due_at: due_at.map(Timestamp::from_unix_millis),
         created_by: ActorId::new(uuid(row, "created_by")?),
         creator: checked(row, "creator", |handle| Handle::new(handle).ok())?,

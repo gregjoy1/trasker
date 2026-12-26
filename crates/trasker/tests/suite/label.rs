@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     client_home::{ClientHome, Finished},
-    task::{as_human, with_lane},
+    task::{as_human, create, with_lane},
 };
 
 fn label(client: &ClientHome, arguments: &[&str]) -> Finished {
@@ -122,4 +122,59 @@ fn an_update_changes_and_clears_the_values_of_a_label() {
         &["update", id, "--color", "#000000", "--clear", "color"],
     )
     .assert_error(2, "invalid_value");
+}
+
+#[test]
+fn a_task_gets_and_loses_labels() {
+    let (client, _server) = with_lane();
+
+    for name in ["bug", "ui"] {
+        label(&client, &["create", name, "--lane", "ENG"]).success();
+    }
+
+    let labels = ["--label", "UI", "--label", "ready-for-agent"];
+    let task = create(&client, &labels);
+    let names = |task: &Value| -> Vec<String> {
+        let labels = task["labels"].as_array().unwrap();
+
+        labels
+            .iter()
+            .map(|label| label["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(names(&task), ["ready-for-agent", "ui"]);
+
+    let shown = as_human(&client, &["task", "show", "ENG-1"]).success();
+    let listed = as_human(&client, &["task", "list"]).success();
+
+    assert!(
+        shown.contains("\n  Labels: ready-for-agent, ui\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        listed,
+        "ENG-1       medium  Fix login  [ready-for-agent, ui]  (Todo)\n"
+    );
+
+    let update =
+        |flags: &[&str]| as_human(&client, &[&["task", "update", "ENG-1"], flags].concat());
+    let updated = update(&[
+        "--label",
+        "bug",
+        "--remove-label",
+        "ui",
+        "--remove-label",
+        "ready-for-agent",
+        "--json",
+    ])
+    .json();
+
+    assert_eq!(names(&updated), ["bug"]);
+    assert_ne!(updated["version"], task["version"]);
+    assert_eq!(update(&["--label", "bug", "--json"]).json(), updated);
+
+    update(&["--label", "bugs"]).assert_error(1, "not_found");
+    label(&client, &["archive", "ui", "--lane", "ENG"]).success();
+    update(&["--label", "ui"]).assert_error(1, "archived");
 }

@@ -3,8 +3,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Call, LinkedActor, LinkedLane, LinkedStatus, Operation, Page, PageRequest, StatusType,
-    choice::choices,
+    Call, LinkedActor, LinkedLabel, LinkedLane, LinkedStatus, Operation, Page, PageRequest,
+    StatusType, choice::choices,
 };
 
 /// Makes a task.
@@ -25,6 +25,9 @@ pub struct CreateTask {
     pub status: Option<String>,
     /// Selects the first status of this type. It cannot come with `status`.
     pub status_type: Option<StatusType>,
+    /// The names or the identifiers of labels.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 impl Call for CreateTask {
@@ -69,6 +72,8 @@ pub struct TaskRow {
     pub version: i64,
     /// How important the task is.
     pub priority: Priority,
+    /// The labels, by name.
+    pub labels: Vec<LinkedLabel>,
     /// When the task must be complete.
     pub due_at: Option<String>,
     /// Says that the task has a description. Only the full task contains it.
@@ -113,6 +118,12 @@ pub struct UpdateTask {
     /// When the task must be complete: a time with an offset.
     #[serde(skip_serializing_if = "Edit::is_keep")]
     pub due_at: Edit<String>,
+    /// The names or the identifiers of labels that the task gets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    /// The names or the identifiers of labels that the task loses.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
 }
 
 impl Call for UpdateTask {
@@ -214,6 +225,8 @@ pub struct Task {
     pub version: i64,
     /// How important the task is.
     pub priority: Priority,
+    /// The labels, by name.
+    pub labels: Vec<LinkedLabel>,
     /// When the task must be complete.
     pub due_at: Option<String>,
     /// The details, in Markdown.

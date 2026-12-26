@@ -146,6 +146,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             priority: None,
             due_at: Some(NOW),
             status: None,
+            labels: Vec::new(),
         },
     );
 
@@ -161,6 +162,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             r#""status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"},"#,
             r#""status_type":{"old":null,"new":"todo"},"#,
             r#""priority":{"old":null,"new":"medium"},"#,
+            r#""labels":{"old":null,"new":[]},"#,
             r#""due_at":{"old":null,"new":1800000000000},"#,
             r#""created_by":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
             r#""created_at":{"old":null,"new":1800000000000}}"#
@@ -219,6 +221,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
                 priority: None,
                 due_at: None,
                 status: None,
+                labels: Vec::new(),
             },
         )
         .result

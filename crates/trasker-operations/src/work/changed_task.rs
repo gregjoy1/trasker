@@ -122,6 +122,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .filter_map(|(field, is_changed)| is_changed.then_some(field))
         .collect(),
         EventData::TaskStatusChanged(_) => vec!["status"],
+        EventData::TaskLabelsChanged(_) => vec!["labels"],
         EventData::WorkspaceInitialized(_)
         | EventData::ActorCreated(_)
         | EventData::GrantGiven(_)

@@ -11,6 +11,7 @@ use trasker_domain::{
     work::{Label, Task},
 };
 
+use super::load::json_list;
 use crate::{
     access::SecretHash,
     events::format,
@@ -248,12 +249,38 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
     ])?;
 
     check_saved(saved, "task", task.id())?;
+    task_labels(connection, changed)?;
 
     connection
         .prepare_cached(
             "UPDATE lanes SET next_task_number = max(next_task_number, ?2 + 1) WHERE id = ?1",
         )?
         .execute(params![task.lane().to_string(), number])?;
+
+    Ok(())
+}
+
+fn task_labels(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
+    let task = changed.object();
+    let id = task.id().to_string();
+    let labels = json_list(task.labels());
+
+    if !changed.is_new() {
+        connection
+            .prepare_cached(
+                "DELETE FROM task_labels
+                 WHERE task_id = ?1 AND label_id NOT IN (SELECT value FROM json_each(?2))",
+            )?
+            .execute(params![id, labels])?;
+    }
+
+    connection
+        .prepare_cached(
+            "INSERT INTO task_labels (task_id, label_id)
+             SELECT ?1, value FROM json_each(?2) WHERE true
+             ON CONFLICT DO NOTHING",
+        )?
+        .execute(params![id, labels])?;
 
     Ok(())
 }

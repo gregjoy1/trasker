@@ -172,6 +172,8 @@ pub struct ListedTask {
     pub status_name: Name,
     pub status_type: StatusType,
     pub priority: Priority,
+    /// The labels of the task with their names, in no order.
+    pub labels: Vec<(LabelId, Name)>,
     pub due_at: Option<Timestamp>,
     pub created_by: ActorId,
     /// The handle of the actor that created the task.

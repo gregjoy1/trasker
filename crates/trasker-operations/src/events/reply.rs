@@ -1,11 +1,11 @@
 //! The form of the events in the API. It is separate from the stored form.
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LaneId, StatusId, Timestamp,
+    ActorId, LabelId, LaneId, StatusId, Timestamp,
     access::Scope,
     events::{Event, EventData, LabelUpdated, Replaced, TaskUpdated},
 };
@@ -106,6 +106,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("status", status(task.status())),
             ("status_type", name(task.status_type())),
             ("priority", name(task.priority())),
+            ("labels", labels(task.labels())),
             ("due_at", optional_time(task.due_at())?),
             ("created_by", actor(task.created_by())),
             ("created_at", time(task.created_at())?),
@@ -118,6 +119,9 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
                 both(&change.status_type, |value| name(*value)),
             ),
         ]),
+        EventData::TaskLabelsChanged(change) => {
+            replaced([("labels", both(&change.labels, labels))])
+        }
     };
 
     Ok(changes)
@@ -255,6 +259,10 @@ fn lane(id: LaneId) -> Value {
 
 fn status(id: StatusId) -> Value {
     linked(id.as_uuid())
+}
+
+fn labels(ids: &BTreeSet<LabelId>) -> Value {
+    ids.iter().map(|id| linked(id.as_uuid())).collect()
 }
 
 fn scope(scope: Scope) -> Value {

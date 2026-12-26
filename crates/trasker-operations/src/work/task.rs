@@ -4,7 +4,10 @@ use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     access::LaneSight,
     flow::{LaneKey, StatusChoice, StatusType},
-    work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
+    work::{
+        CreateTaskError, LabelChoice, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey,
+        TaskPlace, Title,
+    },
 };
 use trasker_protocol::{
     self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Page, TaskOrKey,
@@ -12,6 +15,7 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
+use super::label::{label_choices, label_error, linked_labels, visible_labels};
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     TaskReference,
@@ -34,6 +38,7 @@ pub struct CreateTask {
     pub due_at: Option<Timestamp>,
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
+    pub labels: Vec<LabelChoice>,
 }
 
 impl FromFields for CreateTask {
@@ -48,6 +53,7 @@ impl FromFields for CreateTask {
         let priority = fields.one_of("priority");
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
+        let labels = label_choices(fields, "labels");
 
         Some(Self {
             lane: lane?,
@@ -56,6 +62,7 @@ impl FromFields for CreateTask {
             priority: priority?.map(requested_priority),
             due_at: due_at?,
             status: status?,
+            labels: labels?,
         })
     }
 }
@@ -103,12 +110,17 @@ pub fn create_task(
             description: request.description,
             status: request.status,
             priority: request.priority.unwrap_or_default(),
+            labels: request.labels,
             due_at: request.due_at,
             created_by: caller.actor(),
             created_at: caller.now,
         };
         let statuses = reader.lane_statuses(lane.id())?;
-        let task = Task::create(&lane, &statuses, new).map_err(status_unknown)?;
+        let labels = visible_labels(reader, caller)?;
+        let task = Task::create(&lane, &statuses, &labels, new).map_err(|error| match error {
+            CreateTaskError::StatusUnknown(unknown) => status_unknown(unknown),
+            CreateTaskError::Label(error) => label_error(error),
+        })?;
 
         let mut changes = permit.changes();
 
@@ -267,6 +279,7 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         },
         version: task.version.get(),
         priority: priority(task.priority),
+        labels: linked_labels(task.labels.clone()),
         due_at: task.due_at.map(time_text).transpose()?,
         has_description: task.has_description,
         created_by: LinkedActor {
@@ -323,6 +336,15 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
     let statuses = reader.lane_statuses(task.lane())?;
     let status = statuses.iter().find(|status| status.id() == task.status());
     let creator = reader.actor(task.created_by())?;
+    let labels: Result<_, StoreError> = task
+        .labels()
+        .iter()
+        .map(|id| {
+            let label = reader.label(*id)?.ok_or_else(|| missing("label"))?;
+
+            Ok((*id, label.name().clone()))
+        })
+        .collect();
 
     Ok(protocol::Task {
         id: task.id().as_uuid(),
@@ -335,6 +357,7 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         status: status.map(linked_status).ok_or_else(|| missing("status"))?,
         version: version.get(),
         priority: priority(task.priority()),
+        labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
         description: task.description().map(ToString::to_string),
         created_by: creator
