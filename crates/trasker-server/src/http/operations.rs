@@ -144,3 +144,228 @@ fn reply<T: serde::Serialize>(answer: Answer<T>) -> Response {
 
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        pin::Pin,
+        sync::{OnceLock, mpsc},
+        task::{Context as TaskContext, Poll, Waker},
+    };
+
+    use axum::{body::to_bytes, http::Request};
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use tokio::runtime::{Builder, Runtime};
+    use tower::ServiceExt;
+    use trasker_domain::{
+        HistoryId, LabelId,
+        access::{Handle, WorkspaceName},
+        events::Cause,
+        work::Label,
+    };
+    use trasker_operations::{
+        Identifiers,
+        access::{Secret, initialize},
+        flow,
+        store::{
+            Change, Changes, Position,
+            sqlite::{SqliteStore, StoreLock},
+        },
+    };
+    use trasker_protocol::Lane;
+
+    use super::*;
+    use crate::open_store::OpenStore;
+
+    /// A route that only the test has.
+    const PANIC: &str = "/v1/test/panic";
+
+    type Reply = Pin<Box<dyn Future<Output = Response>>>;
+
+    /// The routes and a store, without a process and a socket. Thus the test
+    /// decides when the write thread continues.
+    struct Service {
+        shared: Arc<Shared>,
+        human: Secret,
+        runtime: Runtime,
+        directory: TempDir,
+    }
+
+    impl Service {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+            let history = HistoryId::new(RandomIdentifiers.next());
+            let store = SqliteStore::create(lock, history).unwrap();
+            let secrets = initialize(
+                &store,
+                &SystemClock,
+                &RandomIdentifiers,
+                WorkspaceName::new("personal").unwrap(),
+                Handle::new("greg").unwrap(),
+            )
+            .unwrap();
+
+            Self {
+                shared: Arc::new(Shared {
+                    store: OnceLock::from(OpenStore::new(store).unwrap()),
+                }),
+                human: secrets.human,
+                runtime: Builder::new_multi_thread().build().unwrap(),
+                directory,
+            }
+        }
+
+        fn store(&self) -> &OpenStore {
+            self.shared.store.get().unwrap()
+        }
+
+        /// Prepares a command to create a lane. It starts at its first poll.
+        fn create_lane(&self, path: &str, key: &str) -> Reply {
+            let routes = routes()
+                .route(PANIC, command::<CreateLane, _>(prepare_and_panic))
+                .with_state(Arc::clone(&self.shared));
+            let request = Request::post(path)
+                .header("Authorization", format!("Bearer {}", self.human.expose()))
+                .body(Body::from(
+                    json!({"key": key, "name": "A lane"}).to_string(),
+                ))
+                .unwrap();
+
+            Box::pin(async { routes.oneshot(request).await.unwrap() })
+        }
+
+        /// Waits for the status and the body of a reply.
+        fn finish(&self, reply: Reply) -> (u16, Value) {
+            self.runtime.block_on(async {
+                let reply = reply.await;
+                let status = reply.status().as_u16();
+                let body = to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+
+                (status, serde_json::from_slice(&body).unwrap())
+            })
+        }
+
+        /// Holds the write thread until the test drops the sender.
+        fn hold_write_thread(&self) -> mpsc::Sender<()> {
+            let (started, has_started) = mpsc::channel();
+            let (release, released) = mpsc::channel::<()>();
+            let shared = Arc::clone(&self.shared);
+
+            self.runtime.spawn(async move {
+                let store = shared.store.get().unwrap();
+
+                store
+                    .write(move |_| {
+                        started.send(()).unwrap();
+                        released.recv().ok();
+                    })
+                    .await
+            });
+            has_started.recv().unwrap();
+
+            release
+        }
+
+        fn position(&self) -> Position {
+            self.runtime
+                .block_on(
+                    self.store()
+                        .read(|store| store.reader().unwrap().position().unwrap()),
+                )
+                .unwrap()
+        }
+    }
+
+    /// Polls one time. The request is complete, so the command is then in the
+    /// queue.
+    fn put_in_queue(reply: &mut Reply) {
+        let mut context = TaskContext::from_waker(Waker::noop());
+
+        assert!(matches!(reply.as_mut().poll(&mut context), Poll::Pending));
+    }
+
+    /// The steps of a command with a fault, after the last moment before the
+    /// commit.
+    fn prepare_and_panic(
+        context: Context<'_>,
+        _: &Credentials,
+        _: flow::CreateLane,
+    ) -> Answer<Lane> {
+        let writer = context.store.writer().unwrap();
+        let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
+        let mut changes = Changes::new(Cause::system(system.id()), context.clock.now());
+        let label = Label::create(
+            LabelId::new(context.ids.next()),
+            Name::new("urgent").unwrap(),
+            None,
+        );
+
+        changes.add(context.ids, Change::Label(label));
+
+        let _prepared = writer.prepare(changes).unwrap();
+
+        panic!("this panic is a part of the test");
+    }
+
+    #[test]
+    fn a_command_that_panics_changes_nothing_and_the_next_one_operates() {
+        let service = Service::new();
+        let before = service.position();
+        let (status, body) = service.finish(service.create_lane(PANIC, "SHOP"));
+
+        assert_eq!(status, 500);
+        assert_eq!(body["error"]["code"], "internal_error");
+        assert!(!body.to_string().contains("this panic"));
+        assert_eq!(service.position(), before);
+
+        let (status, _) = service.finish(service.create_lane("/v1/lanes/create", "SHOP"));
+
+        assert_eq!(status, 200);
+        // One lane with its seven statuses, and no label.
+        assert_eq!(service.position().event.get(), before.event.get() + 8);
+    }
+
+    #[test]
+    fn a_token_that_is_revoked_while_its_command_waits_does_not_operate() {
+        let service = Service::new();
+        let before = service.position();
+        let release = service.hold_write_thread();
+        let mut waiting = service.create_lane("/v1/lanes/create", "SHOP");
+
+        put_in_queue(&mut waiting);
+
+        // No operation can revoke a token yet.
+        rusqlite::Connection::open(service.directory.path().join("store.sqlite3"))
+            .unwrap()
+            .execute("UPDATE tokens SET revoked_at = created_at", [])
+            .unwrap();
+        drop(release);
+
+        let (status, body) = service.finish(waiting);
+
+        assert_eq!(status, 401);
+        assert_eq!(body["error"]["code"], "token_invalid");
+        assert_eq!(service.position(), before);
+    }
+
+    #[test]
+    fn a_command_whose_client_is_gone_before_its_turn_does_not_run() {
+        let service = Service::new();
+        let release = service.hold_write_thread();
+        let [mut abandoned, mut waiting] =
+            ["GONE", "SHOP"].map(|key| service.create_lane("/v1/lanes/create", key));
+
+        put_in_queue(&mut abandoned);
+        put_in_queue(&mut waiting);
+
+        let before = service.position();
+
+        drop(abandoned);
+        drop(release);
+
+        assert_eq!(service.finish(waiting).0, 200);
+        assert_eq!(service.position().event.get(), before.event.get() + 8);
+    }
+}

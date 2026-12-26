@@ -16,6 +16,7 @@ mod home;
 mod client;
 mod client_home;
 mod init;
+mod kill;
 mod lane;
 mod task;
 

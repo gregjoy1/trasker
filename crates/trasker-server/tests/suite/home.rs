@@ -230,6 +230,17 @@ pub(crate) fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Option<Reply> {
+    read_reply(send(socket, method, path, headers, body)?)
+}
+
+/// Sends one request, and does not wait for its reply.
+pub(crate) fn send(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Option<UnixStream> {
     let mut stream = UnixStream::connect(socket).ok()?;
     let mut message = format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n");
 
@@ -243,6 +254,10 @@ pub(crate) fn request(
     stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream.write_all(message.as_bytes()).ok()?;
 
+    Some(stream)
+}
+
+fn read_reply(mut stream: UnixStream) -> Option<Reply> {
     let mut reply = String::new();
 
     stream.read_to_string(&mut reply).ok()?;

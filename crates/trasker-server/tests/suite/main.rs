@@ -9,6 +9,7 @@ use std::path::PathBuf;
 mod api;
 mod home;
 mod init;
+mod lost_client;
 mod process;
 
 /// `home` finds the program with this function.
