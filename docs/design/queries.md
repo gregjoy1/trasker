@@ -19,8 +19,31 @@ A caller can list tasks with these filters, and can combine them:
 
 - **Access.** The result contains only tasks that the caller can read.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
-- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions for an actor.
-- **Summary.** One query returns the open questions for the caller, the held tasks with their age, and the recent changes. Each part has a maximum of 20 rows. If there are more, it names the command that lists them.
+- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
+- **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit.
+
+## Attention list [first]
+
+The attention list shows what waits for the caller. It is the same for humans and agents. Each row gives the reason, and the command that resolves it. The groups have this order:
+
+| Group | A row leaves when | Order |
+| --- | --- | --- |
+| Open questions where it is the turn of the caller | The caller replies, or the question or its task closes | Longest wait first |
+| Ready tasks that are reserved for the caller | The caller takes the task, or it is no longer ready or reserved | Longest wait first |
+| Tasks in `review` that are assigned to the caller and not held | The caller takes the task, or its status or assignee changes | Longest wait first |
+| Mentions of the caller | The caller does something on the task, or newer mentions replace the row | Newest first |
+
+The tracker calculates the list for each request. It stores no list and no "seen" mark.
+
+**Mentions**
+
+1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label.
+2. Reading does not remove the row, because the tracker does not record reads.
+3. A task has only one row, for its newest mention. Thus one event removes all earlier mentions on that task.
+4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
+5. An actor that mentions itself gets no row.
+
+**Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions asked, and the tasks that they hold. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 
 ## Order [first]
 
@@ -47,7 +70,7 @@ The other lists have a fixed order. Equal rows also use the `id`.
 | Statuses | By position |
 | Search results | Best match first |
 
-In the summary, the questions and the held tasks with the longest wait are first, and the newest changes are first.
+In the summary, the held tasks with the longest wait are first, and the newest changes are first. The [attention list](#attention-list-first) has its own order.
 
 ## Pages [first]
 
@@ -65,7 +88,7 @@ Each list and each search returns one page. The rules are the same for all of th
 
 A row of a task list contains the short fields of the task, its labels, its holder and its calculated values. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
 
-The full task contains the number of its comments and artifacts, but not their contents. A caller lists them separately. No count includes an object that the caller cannot read.
+The full task contains its open questions, and the number of its comments and artifacts, but not their contents. A caller lists them separately. No count includes an object that the caller cannot read.
 
 ## Search [first]
 
@@ -75,4 +98,5 @@ Text search includes tasks, comments, projects and artifact titles. It does not 
 
 - **A cursor, not a page number.** If a task closes between two pages, a page number skips a different task, and the caller does not see the loss.
 - **No total.** The server must find all matching rows to count them. It can add a total later, but it cannot easily remove one.
+- **Only mentions leave the list without an action.** Someone waits for a reply or a review, so those rows stay. A mention does not always need a reaction.
 - **Short rows.** A description can have 64 KB. One page of full tasks could fill the context of an agent.

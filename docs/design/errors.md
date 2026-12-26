@@ -56,7 +56,9 @@ What a caller gets when a command fails, and what it must do next.
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
 | | `last_one` | Removal of the last workspace admin, a necessary status or the default status | Add or select another one first |
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
-| | `question_closed` | The question is answered or withdrawn | Ask a new one |
+| | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
+| | `question_to_self` | An actor asks itself | Ask a different actor |
+| | `answer_accepted` | An edit of an accepted answer | Reply again, and replace the answer |
 | | `metadata_full` | More than 100 metadata keys | Remove a key |
 | | `subscription_stopped` | A read of a stopped subscription | Use `start` first |
 | | `protocol_mismatch` | The client uses a different version of the API | Use the same version of both programs, and restart the server. The error gives the version of the server. |
@@ -75,6 +77,7 @@ The command line finds these itself. They have the same form.
 | | `saved_token_unknown` | `--as` names no saved token |
 | | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
 | | `version_required` | A change to a title or a description without `--version` |
+| | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `confirmation_required` | No terminal, and no `--yes` |
 | `unavailable` | `server_unreachable` | No server answers |
@@ -90,7 +93,7 @@ The command line finds these itself. They have the same form.
 
 **A command that changes nothing succeeds.** For example, the caller adds a label that the task has, or removes a relation that does not exist. The reply shows the current state. There is no event and no new version. All checks still apply, so an old version is still a conflict.
 
-`task next` with nothing to take is a usual result, not an error. It has its own exit code, `3`.
+`task next` with nothing to take is a usual result, not an error. It has the exit code `3`.
 
 ## Hidden objects [first]
 

@@ -133,8 +133,16 @@ A top-level **Comment** that asks one **Actor** for an **Answer**. It is open, a
 _Avoid_: Request, prompt, approval
 
 **Answer**:
-The one reply that the asker or the asked **Actor** accepts, which closes the **Question**.
+The one reply that the asker or the asked **Actor** accepts, which closes the **Question**. A different reply can replace it.
 _Avoid_: Reply (when acceptance matters), resolution
+
+**Turn**:
+Said of the asker or the asked **Actor** of an open **Question** when a different Actor wrote last.
+_Avoid_: Pending, unread
+
+**Attention List**:
+What waits for one **Actor**: **Questions** on its **Turn**, **Tasks** that it must take or review, and new **Actor Mentions**. It is calculated, never stored.
+_Avoid_: Inbox, notifications, feed
 
 **Artifact**:
 A stored file or a link that work uses or produces, on a **Task**, **Comment** or **Project**. Its content never changes.
