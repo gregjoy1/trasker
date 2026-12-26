@@ -10,7 +10,7 @@ use std::{
 
 use rusqlite::Connection;
 
-use crate::home::{Home, StopAtEnd, is_ready, stderr, wait_until};
+use crate::home::{Home, Server, StopAtEnd, is_ready, stderr, wait_until};
 
 const CONFIGURATION: &str = "config/trasker/server/personal.toml";
 const STORE: &str = "data/trasker/personal/data/store.sqlite3";
@@ -253,6 +253,35 @@ fn a_foreign_listener_keeps_its_socket() {
 
     refuses_the_socket(&home, "personal");
     assert!(UnixStream::connect(home.socket("personal")).is_ok());
+}
+
+/// Two servers with the same socket path have different store locks. Only the
+/// lock on the directory keeps the second one away from the new socket.
+#[test]
+fn a_server_waits_for_the_directory_of_its_socket_and_a_signal_ends_the_wait() {
+    let home = initialized();
+    let directory = File::open(home.socket("personal").parent().unwrap()).unwrap();
+    let waits = |server: &Server| {
+        wait_until("the server waits", || {
+            assert!(server.is_running(), "{}", server.log());
+            server.log().contains("keeps a lock on")
+        });
+        assert!(!home.socket("personal").exists());
+    };
+
+    directory.lock().unwrap();
+
+    let stopped = home.spawn_server("personal");
+
+    waits(&stopped);
+    signal("-TERM", stopped.id());
+    assert_eq!(stopped.wait(), Some(0), "{}", stopped.log());
+
+    let server = home.spawn_server("personal");
+
+    waits(&server);
+    directory.unlock().unwrap();
+    wait_until("the server is ready", || server.is_ready());
 }
 
 #[test]

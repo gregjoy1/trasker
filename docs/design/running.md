@@ -345,7 +345,8 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
   The server first removes its socket file. It then gives open connections 10 seconds to end.
 - **How `start` finds the server.** It makes the same comparison, and accepts only an answer from the server of this workspace.
 - **Containers.** A container has its own process numbers. If the server runs in a container, use `start` and `stop` in the same container.
-- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other.
+- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other. It waits a maximum of 10 seconds for this lock, and then refuses. The lock needs read permission on the directory.
+- **A full socket.** On macOS, a process that listens refuses a connection while its queue is full. `run` then sees an old socket file, and replaces it. This needs a different process with the same socket path and very many new connections at the same moment, so the design accepts it.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.
