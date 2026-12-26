@@ -1,4 +1,4 @@
-.PHONY: setup fmt check
+.PHONY: setup fmt check sample
 
 setup:
 	git config core.hooksPath .githooks
@@ -13,3 +13,7 @@ check:
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked
 	cargo machete
 	scripts/check-crate-layers.sh
+
+sample:
+	cargo build --locked --package trasker --package trasker-server --bins --example sample
+	@cargo run --quiet --locked --package trasker-server --example sample -- "$(CURDIR)/target/samples" "$(NAME)"

@@ -30,6 +30,7 @@ rusqlite.workspace = true
 rustix = { workspace = true, features = ["fs", "pty"] }
 tempfile.workspace = true
 tower.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

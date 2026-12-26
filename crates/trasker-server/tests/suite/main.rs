@@ -11,6 +11,7 @@ mod home;
 mod init;
 mod lost_client;
 mod process;
+mod sample;
 
 /// `home` finds the program with this function.
 fn server_program() -> PathBuf {
