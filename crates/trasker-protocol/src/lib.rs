@@ -2,9 +2,15 @@
 //! and the clients share.
 
 mod error;
+mod flow;
+mod operation;
+mod page;
 mod server;
 
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
+pub use flow::{CreateLane, Lane, LinkedStatus, ListLanes, Status, StatusType};
+pub use operation::{Call, Entry, Method, Operation};
+pub use page::Page;
 pub use server::ServerState;
 
 /// The version of the HTTP API. It is also the first part of each path, such as
@@ -13,3 +19,17 @@ pub const API_VERSION: u32 = 1;
 
 /// The header of each reply that gives the version of the server program.
 pub const SERVER_VERSION_HEADER: &str = "trasker-server-version";
+
+/// The header of a reply to an actor that has no grants. An empty list or a
+/// refusal otherwise looks like a fault.
+pub const GRANTS_HEADER: &str = "trasker-grants";
+
+/// The only value of `GRANTS_HEADER`.
+pub const NO_GRANTS: &str = "none";
+
+/// The header of the reply to a query. It gives the position in the event log
+/// at which the server read the data.
+pub const POSITION_HEADER: &str = "trasker-position";
+
+/// The maximum size of a JSON body, in bytes.
+pub const MAX_BODY_BYTES: usize = 4 * 1_024 * 1_024;

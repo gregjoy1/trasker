@@ -120,6 +120,7 @@ fn each_object_has_an_event_with_all_its_values() {
                 tokens += 1;
             }
             EventData::LabelCreated(label) => labels.push(label.clone()),
+            other => panic!("a new workspace does not have {other:?}"),
         }
     }
 

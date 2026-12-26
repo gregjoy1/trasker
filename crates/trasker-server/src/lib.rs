@@ -6,10 +6,11 @@ mod files;
 mod http;
 mod init;
 mod list;
+mod log;
+mod open_store;
 mod process;
 
 use std::{
-    error::Error,
     io::{self, Write},
     process::ExitCode,
 };
@@ -21,6 +22,7 @@ use arguments::{Arguments, Command};
 use configuration::ConfigurationError;
 use init::InitError;
 use list::ListError;
+use log::with_causes;
 use process::{RunError, StartError, StopError};
 
 const FAILED: u8 = 1;
@@ -77,17 +79,4 @@ impl CommandError {
             _ => FAILED.into(),
         }
     }
-}
-
-fn with_causes(error: &dyn Error) -> String {
-    let mut message = error.to_string();
-    let mut cause = error.source();
-
-    while let Some(error) = cause {
-        message.push_str(": ");
-        message.push_str(&error.to_string());
-        cause = error.source();
-    }
-
-    message
 }

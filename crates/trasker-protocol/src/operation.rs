@@ -1,0 +1,86 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use serde::{Serialize, de::DeserializeOwned};
+use trasker_domain::access::Level;
+
+/// A command or a query of the model. Each one has a route and a command in
+/// the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the entry gives the name of each operation")]
+pub enum Operation {
+    LaneCreate,
+    LaneList,
+}
+
+/// The facts about one operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The kind of object, as in the command line.
+    pub object: &'static str,
+    /// The name, as in the command line.
+    pub name: &'static str,
+    /// Whether the operation changes something. It selects the HTTP method.
+    pub method: Method,
+    /// The path of the route.
+    pub path: &'static str,
+    /// The level that the caller needs. The steps of the operation give the
+    /// scope. `None` is for a query that each valid token can use: it returns
+    /// only what the caller can read.
+    pub level: Option<Level>,
+}
+
+/// The HTTP method of an operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// A query. Its request is in the query of the path.
+    Get,
+    /// A command. Its request is a JSON object in the body.
+    Post,
+}
+
+/// Connects a request to its operation and its reply. The request type
+/// implements it.
+pub trait Call: Serialize {
+    /// The operation that the request asks for.
+    const OPERATION: Operation;
+
+    /// The body of the reply.
+    type Response: Serialize + DeserializeOwned;
+}
+
+impl Operation {
+    /// Every operation. A test of the command line fails if one is missing.
+    pub const ALL: [Self; 2] = [Self::LaneCreate, Self::LaneList];
+
+    /// The facts about this operation.
+    #[must_use]
+    pub const fn entry(self) -> Entry {
+        match self {
+            Self::LaneCreate => Entry {
+                object: "lane",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/lanes/create",
+                level: Some(Level::Admin),
+            },
+            Self::LaneList => Entry {
+                object: "lane",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/lanes",
+                level: None,
+            },
+        }
+    }
+}
+
+impl Method {
+    /// The name in an HTTP request.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
+    }
+}

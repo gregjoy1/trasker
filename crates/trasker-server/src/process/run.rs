@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io,
     os::unix::fs::FileTypeExt,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -27,6 +27,8 @@ use crate::{
     arguments::ServerArguments,
     configuration::{ConfigurationError, ConfiguredWorkspace},
     http::{Shared, VERSION, router},
+    log::log,
+    open_store::OpenStore,
 };
 
 /// How long a stop waits for the open connections.
@@ -96,7 +98,9 @@ async fn operate(
         () = stop_signals.next() => return Ok(()),
     };
 
-    shared.store.get_or_init(|| Box::new(store));
+    let store = OpenStore::new(store).map_err(RunError::Runtime)?;
+
+    shared.store.get_or_init(|| store);
     log(&format!(
         "trasker-server {VERSION} is ready on {}",
         socket.display()
@@ -154,12 +158,6 @@ impl StopSignals {
             _ = self.interrupt.recv() => {}
         }
     }
-}
-
-/// The server log is standard error. `start` sends it to a file.
-fn log(message: &str) {
-    // The server continues if no one can read its log.
-    writeln!(io::stderr(), "{message}").ok();
 }
 
 fn socket_error(socket: &Path) -> impl FnOnce(io::Error) -> RunError {

@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 #[path = "../../../trasker-server/tests/suite/home.rs"]
 mod home;
 
-use home::Home;
+mod client;
+mod client_home;
+mod lane;
 
 /// `home` finds the server with this function. Cargo gives a test only the path
 /// of the programs of its own crate.
@@ -27,13 +29,4 @@ fn server_program() -> PathBuf {
     );
 
     program
-}
-
-#[test]
-fn these_tests_can_start_a_server() {
-    let home = Home::new();
-
-    home.init("personal");
-
-    assert!(home.serve("personal").is_ready());
 }

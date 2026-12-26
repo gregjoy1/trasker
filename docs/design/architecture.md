@@ -65,6 +65,10 @@ trasker-domain/src/
 4. Call the domain method. It returns the changed objects and their events.
 5. Give them to `commit`, which saves everything or nothing.
 
+Steps 1 and 2 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation then checks the level in its own scope. A new operation thus cannot forget the token.
+
+All operations share the type `OperationError`. It gives each error its class, code and message in one place.
+
 [The data store trait](#the-data-store-trait-first) describes the `Writer`.
 
 **Stored formats.** The database, the events and the HTTP API each have their own types. Do not store or send a domain type directly. Otherwise a new name in the code makes old data unreadable.
@@ -74,16 +78,17 @@ trasker-domain/src/
 `trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route and the use in MCP. The [command line](#commands-of-the-command-line-first) has its own code for flags and help text.
 
 Two Rust types hold the list:
-- The enum `Operation` has one case for each operation. A `match` gives the data of each case, such as its name, route and access.
-- The trait `Call` connects an operation to its types:
+- The enum `Operation` has one case for each operation. A `match` gives the data of each case: its name, route and level. The steps of the operation give the scope for that level.
+- The trait `Call` connects an operation to its types. The request type implements it:
 
   ```rust
-  trait Call {
+  trait Call: Serialize {
       const OPERATION: Operation;
-      type Request;
       type Response;
   }
   ```
+
+The server does not read JSON into the request type, because that stops at the first mistake. `trasker-operations` has a checked form of each request, with domain types. It reads one field at a time with `Fields`, which collects all mistakes before the operation starts.
 
 The server has a `match` on `Operation`. Thus a new case does not compile until the server handles it. For the command line, a test does this check.
 

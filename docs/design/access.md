@@ -76,7 +76,7 @@ A lane can represent a department. Roles then show who can see it:
 - `trasker-server init` creates one human with `admin` on the workspace, and one agent. Each has its own token. `trasker init` gives this agent `work` on each lane that it makes. The agent has no project grant. An admin adds one for each project that the agent needs.
 - Each other new human gets `work` on the workspace. An admin can replace this with smaller grants.
 - Each other new agent gets no grants. An admin must add them.
-- If an actor has no grants, each reply tells it so. Otherwise an empty list looks like a fault.
+- If an actor has no grants, each reply [tells it so](api.md#replies-first). Otherwise an empty list looks like a fault.
 - Later, the workspace can have settings, such as a default role for each kind.
 
 **Access rules**

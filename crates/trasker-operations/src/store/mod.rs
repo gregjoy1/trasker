@@ -9,9 +9,10 @@ use std::error::Error as StdError;
 
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId,
+    ActorId, HistoryId, LaneId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber},
+    flow::{Lane, LaneKey, Status},
     work::Label,
 };
 
@@ -47,6 +48,9 @@ pub trait Reader {
     /// The workspace, if the store has one.
     fn workspace(&self) -> Result<Option<Workspace>, StoreError>;
 
+    /// The actor with this identifier.
+    fn actor(&self, id: ActorId) -> Result<Option<Actor>, StoreError>;
+
     /// The actor with this handle.
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError>;
 
@@ -58,6 +62,15 @@ pub trait Reader {
 
     /// The labels of the workspace, from the oldest to the newest.
     fn workspace_labels(&self) -> Result<Vec<Label>, StoreError>;
+
+    /// The lane with this key.
+    fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError>;
+
+    /// All lanes, by key.
+    fn lanes(&self) -> Result<Vec<Lane>, StoreError>;
+
+    /// The statuses of a lane, by position.
+    fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError>;
 
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;

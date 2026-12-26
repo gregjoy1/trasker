@@ -1,3 +1,6 @@
+use thiserror::Error;
+
+use super::{Actor, ActorState};
 use crate::{ActorId, Changed, Name, Timestamp, TokenId, events::EventData};
 
 /// The label that shows who uses the actor. It gives no access.
@@ -68,6 +71,23 @@ impl Token {
         Self(stored)
     }
 
+    /// Checks that the token operates at this time. `actor` is its actor.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an expired or revoked token, and a deactivated actor. The error
+    /// does not say which one, because the caller does the same for each.
+    pub fn check(&self, actor: &Actor, now: Timestamp) -> Result<(), TokenInvalid> {
+        let expired = self.0.expires_at.is_some_and(|end| end <= now);
+        let usable = !expired && self.0.revoked_at.is_none();
+
+        if usable && actor.id() == self.0.actor && actor.state() == ActorState::Active {
+            Ok(())
+        } else {
+            Err(TokenInvalid)
+        }
+    }
+
     /// The permanent identifier, which is not secret.
     #[must_use]
     pub fn id(&self) -> TokenId {
@@ -108,5 +128,74 @@ impl Token {
     #[must_use]
     pub fn revoked_at(&self) -> Option<Timestamp> {
         self.0.revoked_at
+    }
+}
+
+/// The token does not prove an actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("the token is unknown, expired or revoked, or its actor is deactivated")]
+pub struct TokenInvalid;
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::access::{ActorKind, Handle, Origin, StoredActor};
+
+    const START: Timestamp = Timestamp::from_unix_millis(1_000);
+    const NOW: Timestamp = Timestamp::from_unix_millis(2_000);
+    const LATER: Timestamp = Timestamp::from_unix_millis(2_001);
+
+    fn actor(id: u128, state: ActorState) -> Actor {
+        let handle = Handle::first_agent();
+
+        Actor::from_stored(StoredActor {
+            id: ActorId::new(Uuid::from_u128(id)),
+            display_name: handle.to_name(),
+            handle,
+            kind: ActorKind::Agent,
+            origin: Origin::Internal,
+            state,
+        })
+    }
+
+    fn token(expires_at: Option<Timestamp>, revoked_at: Option<Timestamp>) -> Token {
+        Token::from_stored(StoredToken {
+            id: TokenId::new(Uuid::from_u128(1)),
+            name: TokenKind::Agent.first_name(),
+            actor: ActorId::new(Uuid::from_u128(7)),
+            kind: TokenKind::Agent,
+            created_at: START,
+            expires_at,
+            revoked_at,
+        })
+    }
+
+    #[test]
+    fn a_token_operates_until_it_expires_or_someone_stops_it() {
+        for (expires_at, revoked_at, operates) in [
+            (None, None, true),
+            (Some(LATER), None, true),
+            (Some(NOW), None, false),
+            (None, Some(START), false),
+        ] {
+            let checked = token(expires_at, revoked_at).check(&actor(7, ActorState::Active), NOW);
+
+            assert_eq!(checked.is_ok(), operates, "{expires_at:?} {revoked_at:?}");
+        }
+    }
+
+    #[test]
+    fn a_token_operates_only_for_its_own_active_actor() {
+        let token = token(None, None);
+
+        assert!(token.check(&actor(7, ActorState::Active), NOW).is_ok());
+        assert!(token.check(&actor(8, ActorState::Active), NOW).is_err());
+        assert!(
+            token
+                .check(&actor(7, ActorState::Deactivated), NOW)
+                .is_err()
+        );
     }
 }

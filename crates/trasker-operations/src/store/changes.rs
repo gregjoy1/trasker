@@ -4,6 +4,7 @@ use trasker_domain::{
     Changed, EventId, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     events::{Cause, EventData},
+    flow::{Lane, NewLane, Status},
     work::Label,
 };
 
@@ -29,6 +30,8 @@ pub enum Change {
     /// The hash is not a part of the token, so no event can contain it.
     Token(Changed<Token>, SecretHash),
     Label(Changed<Label>),
+    Lane(Changed<Lane>),
+    Status(Changed<Status>),
 }
 
 /// An event that has no number yet.
@@ -60,6 +63,15 @@ impl Changes {
             }));
         self.objects.push(change);
     }
+
+    /// Adds a new lane together with its statuses.
+    pub fn add_new_lane(&mut self, ids: &dyn Identifiers, new: NewLane) {
+        self.add(ids, Change::Lane(new.lane));
+
+        for status in new.statuses {
+            self.add(ids, Change::Status(status));
+        }
+    }
 }
 
 impl Change {
@@ -70,6 +82,8 @@ impl Change {
             Self::Grant(changed) => changed.events(),
             Self::Token(changed, _) => changed.events(),
             Self::Label(changed) => changed.events(),
+            Self::Lane(changed) => changed.events(),
+            Self::Status(changed) => changed.events(),
         }
     }
 }

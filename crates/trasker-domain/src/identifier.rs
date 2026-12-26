@@ -41,6 +41,8 @@ identifiers! {
     LabelId;
     /// Identifies a lane.
     LaneId;
+    /// Identifies a status.
+    StatusId;
     /// Identifies an event. Consumers use it to find repeats.
     EventId;
     /// Names one unbroken event log. A restore gives a new one.

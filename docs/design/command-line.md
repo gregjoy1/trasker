@@ -161,6 +161,7 @@ Warning: the text is not in the store, but 7 old snapshots still contain it.
 - **JSON.** Only `--json` gives JSON, except for `event follow`, which always prints it. A script must use it, because the text format can change in each version.
 - **Full task.** `task next` and `task take` print the full task, with its description, parent, labels, version and open questions, and the number of its comments and artifacts. Thus an agent does not need a second command.
 - **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
+- **Notices.** A notice is a fact beside the result, such as an actor without grants. It goes to standard error and does not change the exit code. With `--json`, it is one line of JSON, `{"notice": {"code": "no_grants", "message": "..."}}`. It comes before an error, which is on its own line.
 
 **Exit codes**
 

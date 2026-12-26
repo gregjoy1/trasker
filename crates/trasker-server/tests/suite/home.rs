@@ -75,6 +75,14 @@ impl Home {
         assert!(output.status.success(), "{}", stderr(&output));
     }
 
+    /// The secret of a token that `init` saved: `human` or `agent`.
+    pub(crate) fn secret(&self, workspace: &str, token: &str) -> String {
+        fs::read_to_string(self.path(&format!("data/trasker/{workspace}/tokens/{token}")))
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+
     pub(crate) fn socket(&self, workspace: &str) -> PathBuf {
         self.path(&format!("data/trasker/{workspace}/run/socket"))
     }
@@ -153,7 +161,15 @@ impl Server {
     }
 
     pub(crate) fn request(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> Reply {
-        request(&self.socket, method, path, headers).unwrap()
+        request(&self.socket, method, path, headers, "").unwrap()
+    }
+
+    /// Sends a command with a body, and with the secret of a token.
+    pub(crate) fn post(&self, path: &str, secret: &str, body: &str) -> Reply {
+        let authorization = format!("Bearer {secret}");
+        let headers = [("Authorization", authorization.as_str())];
+
+        request(&self.socket, "POST", path, &headers, body).unwrap()
     }
 }
 
@@ -197,7 +213,7 @@ impl Reply {
 }
 
 pub(crate) fn is_ready(socket: &Path) -> bool {
-    request(socket, "GET", "/v1/server", &[]).is_some_and(|reply| reply.body["ready"] == true)
+    request(socket, "GET", "/v1/server", &[], "").is_some_and(|reply| reply.body["ready"] == true)
 }
 
 /// Sends one request and reads a reply with a JSON body. Gives nothing if no
@@ -207,6 +223,7 @@ pub(crate) fn request(
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
+    body: &str,
 ) -> Option<Reply> {
     let mut stream = UnixStream::connect(socket).ok()?;
     let mut message = format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n");
@@ -215,7 +232,9 @@ pub(crate) fn request(
         message.extend([*name, ": ", *value, "\r\n"]);
     }
 
-    message.push_str("\r\n");
+    let size = body.len().to_string();
+
+    message.extend(["Content-Length: ", &size, "\r\n\r\n", body]);
     stream.set_read_timeout(Some(LIMIT)).unwrap();
     stream.write_all(message.as_bytes()).ok()?;
 

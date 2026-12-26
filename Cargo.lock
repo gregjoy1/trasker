@@ -277,6 +277,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "form_urlencoded"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+dependencies = [
+ "percent-encoding",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -861,8 +870,18 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 name = "trasker"
 version = "0.0.0"
 dependencies = [
+ "clap",
+ "form_urlencoded",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "trasker-protocol",
 ]
 
 [[package]]
@@ -885,6 +904,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "trasker-domain",
+ "trasker-protocol",
  "uuid",
 ]
 
@@ -894,6 +914,8 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "trasker-domain",
+ "uuid",
 ]
 
 [[package]]
@@ -902,6 +924,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "clap",
+ "form_urlencoded",
  "http-body-util",
  "hyper",
  "hyper-util",

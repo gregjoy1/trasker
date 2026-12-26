@@ -4,6 +4,7 @@ use rusqlite::{Connection, params};
 use trasker_domain::{
     ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
+    flow::{Lane, Status},
     work::Label,
 };
 
@@ -11,7 +12,7 @@ use crate::{
     access::SecretHash,
     events::format,
     store::{Change, Changes, NewEvent, StoreError},
-    stored_name::StoredName,
+    stored_name::{StoredName, scope_name},
 };
 
 /// Writes the objects first and the events last, into the open transaction.
@@ -23,6 +24,8 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Grant(changed) => grant(connection, changed.object())?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
             Change::Label(changed) => label(connection, changed.object())?,
+            Change::Lane(changed) => lane(connection, changed.object())?,
+            Change::Status(changed) => status(connection, changed.object())?,
         }
     }
 
@@ -64,12 +67,16 @@ fn actor(connection: &Connection, actor: &Actor) -> Result<(), StoreError> {
 
 fn grant(connection: &Connection, grant: &Grant) -> Result<(), StoreError> {
     connection
-        .prepare_cached("INSERT INTO grants (id, actor_id, level, scope) VALUES (?1, ?2, ?3, ?4)")?
+        .prepare_cached(
+            "INSERT INTO grants (id, actor_id, level, scope, lane_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
         .execute(params![
             grant.id().to_string(),
             grant.actor().to_string(),
             grant.level().stored_name(),
-            grant.scope().stored_name(),
+            scope_name(grant.scope()),
+            grant.scope().lane().map(|lane| lane.to_string()),
         ])?;
 
     Ok(())
@@ -103,6 +110,40 @@ fn label(connection: &Connection, label: &Label) -> Result<(), StoreError> {
             label.id().to_string(),
             label.name().as_str(),
             label.description().map(ShortText::as_str),
+        ])?;
+
+    Ok(())
+}
+
+fn lane(connection: &Connection, lane: &Lane) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO lanes (id, key, name, description, default_status_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            lane.id().to_string(),
+            lane.key().as_str(),
+            lane.name().as_str(),
+            lane.description().map(ShortText::as_str),
+            lane.default_status().to_string(),
+        ])?;
+
+    Ok(())
+}
+
+fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO statuses (id, lane_id, name, type, position)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            status.id().to_string(),
+            status.lane().to_string(),
+            status.name().as_str(),
+            status.status_type().stored_name(),
+            status.position(),
         ])?;
 
     Ok(())

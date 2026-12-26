@@ -7,13 +7,17 @@ use std::{
 
 use tempfile::TempDir;
 use trasker_domain::{
-    HistoryId, Timestamp,
-    access::{Handle, WorkspaceName},
+    GrantId, HistoryId, Name, Timestamp,
+    access::{Grant, Handle, Level, Scope, WorkspaceName},
+    events::Cause,
 };
 use trasker_operations::{
-    Clock, Identifiers,
-    access::{Initialized, initialize},
-    store::sqlite::{SqliteStore, StoreLock},
+    Clock, Context, Credentials, Identifiers,
+    access::{Initialized, Secret, initialize},
+    store::{
+        Change, Changes, Store,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 use uuid::Uuid;
 
@@ -90,4 +94,66 @@ pub(crate) fn initialized() -> TestStore {
     initialize_store(&test.store);
 
     test
+}
+
+/// An initialized store with everything that an operation needs.
+pub(crate) struct TestWorkspace {
+    pub(crate) test: TestStore,
+    secrets: Initialized,
+    clock: FixedClock,
+    ids: FixedIdentifiers,
+}
+
+impl TestWorkspace {
+    pub(crate) fn new() -> Self {
+        let test = empty();
+        let secrets = initialize_store(&test.store);
+
+        Self {
+            test,
+            secrets,
+            clock: FixedClock(NOW),
+            ids: FixedIdentifiers::starting_at(1_000),
+        }
+    }
+
+    pub(crate) fn context(&self) -> Context<'_> {
+        Context {
+            store: &self.test.store,
+            clock: &self.clock,
+            ids: &self.ids,
+        }
+    }
+
+    /// The workspace admin `greg`.
+    pub(crate) fn human(&self) -> Credentials {
+        credentials(&self.secrets.human)
+    }
+
+    /// The actor `agent`, which has no grants yet.
+    pub(crate) fn agent(&self) -> Credentials {
+        credentials(&self.secrets.agent)
+    }
+
+    pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
+        let writer = self.test.store.writer().unwrap();
+        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
+        let grant = Grant::give(
+            GrantId::new(self.ids.next()),
+            actor(Handle::first_agent()),
+            level,
+            scope,
+        );
+        let mut changes = Changes::new(Cause::system(actor(Handle::system())), NOW);
+
+        changes.add(&self.ids, Change::Grant(grant));
+        writer.commit(changes).unwrap();
+    }
+}
+
+fn credentials(secret: &Secret) -> Credentials {
+    Credentials {
+        token: secret.hash(),
+        session: Some(Name::new("worker 1").unwrap()),
+    }
 }

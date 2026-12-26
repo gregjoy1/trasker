@@ -15,7 +15,7 @@ Each operation has one route. The code makes the routes from the [list of operat
 
 - An operation has the same name as in the [command line](command-line.md#form-of-a-command-first), with hyphens.
 - Paths are never deeper. To add a comment, use `POST /v1/comments/add` with `"task": "ENG-40"`. To list the comments, use `GET /v1/comments?task=ENG-40`.
-- The server refuses an unknown path or a wrong method with `route_unknown`. The message names the correct routes of that object.
+- The server refuses an unknown path or a wrong method with `route_unknown`. The message names the correct routes of that object. For an unknown object, it names the objects that exist.
 
 These routes have a different form:
 
@@ -72,6 +72,8 @@ The number in the path is the version of the API.
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true` |
 
 `next` with nothing to take is a success with `"task": null`.
+
+**An actor without grants.** Each reply to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
 
 ## Lists [first]
 

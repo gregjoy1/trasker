@@ -1,9 +1,10 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use trasker_domain::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, Name, ShortText, Timestamp, TokenId,
-    WorkspaceId,
+    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp,
+    TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{Cause, Event, EventNumber},
+    flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
     work::Label,
 };
 use uuid::Uuid;
@@ -13,7 +14,7 @@ use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
     store::{Position, Reader, StoreError},
-    stored_name::StoredName,
+    stored_name::{StoredName, stored_scope},
 };
 
 impl<T: HasConnection> Reader for T {
@@ -49,35 +50,37 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn actor(&self, id: ActorId) -> Result<Option<Actor>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE id = ?1",
+            params![id.to_string()],
+            actor,
+        )
+    }
+
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError> {
         one(
             self.connection(),
             "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE handle = ?1",
             params![handle.as_str()],
-            |row| {
-                Ok(Actor::from_stored(StoredActor {
-                    id: ActorId::new(uuid(row, "id")?),
-                    handle: checked(row, "handle", |handle| Handle::new(handle).ok())?,
-                    display_name: checked(row, "display_name", |name| Name::new(name).ok())?,
-                    kind: named(row, "kind")?,
-                    origin: named(row, "origin")?,
-                    state: named(row, "state")?,
-                }))
-            },
+            actor,
         )
     }
 
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, actor_id, level, scope FROM grants WHERE actor_id = ?1 ORDER BY id",
+            "SELECT id, actor_id, level, scope, lane_id FROM grants WHERE actor_id = ?1 ORDER BY id",
             params![actor.to_string()],
             |row| {
+                let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+
                 Ok(Grant::from_stored(
                     GrantId::new(uuid(row, "id")?),
                     ActorId::new(uuid(row, "actor_id")?),
                     named(row, "level")?,
-                    named(row, "scope")?,
+                    checked(row, "scope", |name| stored_scope(&name, lane))?,
                 ))
             },
         )
@@ -124,6 +127,42 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, key, name, description, default_status_id FROM lanes WHERE key = ?1",
+            params![key.as_str()],
+            lane,
+        )
+    }
+
+    fn lanes(&self) -> Result<Vec<Lane>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT id, key, name, description, default_status_id FROM lanes ORDER BY key",
+            [],
+            lane,
+        )
+    }
+
+    fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT id, lane_id, name, type, position FROM statuses
+             WHERE lane_id = ?1 ORDER BY position, id",
+            params![lane.to_string()],
+            |row| {
+                Ok(Status::from_stored(StoredStatus {
+                    id: StatusId::new(uuid(row, "id")?),
+                    lane: LaneId::new(uuid(row, "lane_id")?),
+                    name: checked(row, "name", |name| Name::new(name).ok())?,
+                    status_type: named(row, "type")?,
+                    position: row.get("position")?,
+                }))
+            },
+        )
+    }
+
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError> {
         many(
             self.connection(),
@@ -134,6 +173,27 @@ impl<T: HasConnection> Reader for T {
             event,
         )
     }
+}
+
+fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
+    Ok(Actor::from_stored(StoredActor {
+        id: ActorId::new(uuid(row, "id")?),
+        handle: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        display_name: checked(row, "display_name", |name| Name::new(name).ok())?,
+        kind: named(row, "kind")?,
+        origin: named(row, "origin")?,
+        state: named(row, "state")?,
+    }))
+}
+
+fn lane(row: &Row<'_>) -> Result<Lane, StoreError> {
+    Ok(Lane::from_stored(StoredLane {
+        id: LaneId::new(uuid(row, "id")?),
+        key: checked(row, "key", |key| LaneKey::new(key).ok())?,
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        description: optional_text(row, "description")?,
+        default_status: StatusId::new(uuid(row, "default_status_id")?),
+    }))
 }
 
 fn event(row: &Row<'_>) -> Result<Event, StoreError> {
