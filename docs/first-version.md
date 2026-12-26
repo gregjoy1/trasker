@@ -14,6 +14,19 @@ The first version is complete when this sequence operates:
 6. The history shows who changed what.
 7. A restored snapshot contains the same tasks.
 
+## Size to support
+
+The first version must operate well with one workspace of this size. The numbers are a target for the tests, and the server does not enforce them.
+
+| Subject | Target |
+| --- | --- |
+| Tasks | 100,000, of which 10,000 are open |
+| Events | 1 million |
+| Parallel agents | 50 |
+| Time in the server for `task next`, or for one page of `task list` | Less than 100 ms, without the wait for the write thread |
+
+Search has no time target.
+
 ## Rules that are expensive to change later
 
 Get these correct in steps 1 to 3.
@@ -85,6 +98,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - An agent can take a task that a human assigned to it.
   - An old `version` is refused. A metadata change does not increase the version.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
+  - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
   - A repeated command with the same `request_id` changes nothing.
   - Two mentions of one task make one relation. It goes when the last mention goes.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
