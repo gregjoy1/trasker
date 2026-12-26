@@ -49,7 +49,10 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Checks:**
   - Two clients that start at the same time cause only one server to run.
   - After the stop command, a client does not start the server.
-  - The command line acts as the human, unless the command or the environment selects a different token.
+  - The command line acts as the agent, unless the command, the environment or the configuration selects a different token.
+  - An unknown `--as` name is refused, and the default token is not used.
+  - A replaced connection never receives a saved token.
+  - If a sandbox blocks the socket, the client does not start a server.
   - Each event records the kind of the token: `human` or `agent`.
   - If a save fails, the store contains neither the change nor its event.
 
@@ -137,7 +140,7 @@ Two independent reviews of the design found these faults on 2026-12-26. Except w
 - A restore could make revoked tokens operate again, and repeat listener commands.
 - Redaction missed fields, old snapshots and deleted text in the database file.
 - Events had no format version.
-- The first start gave agents an easy path to the admin token. The command line now uses the human token by default, so the settings of the agent tool must select the agent token.
+- The first start gave agents an easy path to the admin token. The command line now uses the agent token by default, and a human selects the human token.
 - A move between lanes had no access rule.
 - The journal description contradicted itself.
 - A listener command used the default agent identity, so it could start itself again without end.

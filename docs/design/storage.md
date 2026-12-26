@@ -61,7 +61,7 @@ A snapshot is a complete copy of the database and the artifact files at one even
 5. It increases the next task number of each lane by a large step. Thus a new task does not get a key that the lost data already used.
 6. It gives the store a new history identifier. A consumer can then see that its old position is not valid.
 7. It restores the old grants. An admin must check them, because later changes are lost.
-8. It changes the server entry in the user configuration to the new directory and tokens. The repository files do not change.
+8. It changes the workspace entry in the client configuration to the new directory and tokens. The repository files do not change.
 
 The new store has a mark until step 7 is complete. A server refuses to open a store with this mark. After a failure, delete the new directory and start again.
 

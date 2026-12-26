@@ -34,6 +34,8 @@ trasker server stop
 
 `task list` shows only open tasks. `--closed` adds the closed ones.
 
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as` and `--session`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
