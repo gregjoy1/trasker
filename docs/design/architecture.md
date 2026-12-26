@@ -54,7 +54,7 @@ trasker-domain/src/
 **Domain layer**
 - The attributes are private. Code can change an object only through its methods, such as `task.take(...)`.
 - Each identifier has its own type. Thus the compiler refuses a lane identifier in the place of a task identifier.
-- A method returns one or more events, or a specific error.
+- A method returns the changed object with its events, or a specific error. Without an event, the command changed nothing, and the store saves nothing.
 - Some rules need facts about many tasks, such as loops, unique names and open sub-tasks. The operations layer loads the facts, and the domain layer decides.
 - The caller supplies the current time and new identifiers. Thus tests need no database and no clock.
 
