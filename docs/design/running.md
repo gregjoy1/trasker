@@ -95,6 +95,12 @@ If the configuration already has an entry for exactly this directory, `init` cha
 
 **The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane and prints the text to add.
 
+- **Two commands at the same time.** A command that writes the file locks its directory, and reads the file again under the lock. Thus no command loses the entry of another one. A command waits a maximum of 10 seconds for the lock, and then refuses.
+- **An edit at the same time.** A text editor does not use the lock. If the file changes while `init` prepares the new text, `init` does not write it, and tells the user to run it again. A very short time stays between this last check and the write. `init` can lose an edit that a user saves in that time.
+- **A link.** If the file is a symbolic link, `init` writes the file behind it. If that file does not exist, `init` refuses, and makes no lane.
+- **A read-only file.** `init` refuses to write it, and makes no lane.
+- **A hard link.** `init` replaces the file, so another hard link to it keeps the old text.
+
 ### Remove a workspace
 
 1. Stop its server.
