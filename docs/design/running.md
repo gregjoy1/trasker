@@ -116,6 +116,7 @@ The client reads one TOML file for all workspaces. It gives each workspace a con
 [workspaces.personal]
 connection = "unix:///path/to/personal/run/socket"
 default_as = "agent"
+timeout = 30                          # seconds, and the default
 
 [workspaces.personal.tokens]          # a name for each token, and the file with its secret
 human = "/path/to/personal/tokens/human"
@@ -143,6 +144,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 | Saved token, by name | `--as` | `TRASKER_AS` | `default_as` |
 | Secret of a token | None, because other processes can read arguments | `TRASKER_TOKEN` | |
 | Session | `--session` | `TRASKER_SESSION` | |
+| [Time limit](command-line.md#lost-replies-first) in seconds | `--timeout` | `TRASKER_TIMEOUT` | `timeout` |
 
 - **Workspace names.** The name in this file is local. `--workspace` and the directories use only this name. It can differ from the name in the store, which is only for display. A change of the name in the store changes no file.
 - **Different setups.** A different file can hold a different setup, for example for a sandbox or to test one agent.
@@ -150,7 +152,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 - **Network.** A connection can later be `https://host:port`. The first version refuses it with a clear message.
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.
-- **Expected values.** The command line reads the task version and the expected holder itself, and sends them. If a command replaces a title or a description, the caller must give the version that it read.
+- **Expected values.** `--version` gives the task version that the caller read. See [Expected version](command-line.md#expected-version-first). The command line reads the expected holder itself, and sends it.
 
 ### Directories
 

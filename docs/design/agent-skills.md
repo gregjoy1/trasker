@@ -25,6 +25,7 @@ Feature task (description = the spec)
 | --- | --- |
 | Sessions | Each session and subagent uses its own session name. A new session can release a task of a session that stopped. |
 | Server | If a command stops with the exit code `4` because no server answers, run `trasker-server start <workspace>` outside any sandbox, and try again. If a sandbox blocks the socket, do not start a server. Ask the human. |
+| Changes to a task | Always give `--version`, with the version that you read. After a version conflict, read the task again and decide if the change is still correct. |
 | Work for agents | Build agents take only ready tasks with the label `ready-for-agent`. Wayfinder tasks never have this label, because some need a human. |
 | New tasks | Create the task with its labels and blockers in one command. If the blockers do not exist yet, create the task in Backlog, and move it to Todo when it is complete. |
 | Status | New tasks start in Todo. Give a different status if an agent must not take the task yet. |

@@ -1,0 +1,125 @@
+# Errors
+
+What a caller gets when a command fails, and what it must do next.
+
+## Contents of an error [first]
+
+| Part | Contents |
+| --- | --- |
+| `class` | One of the fixed groups below. It tells the caller if a repeat can help. |
+| `code` | The exact reason, such as `task_held` |
+| `message` | Plain text that says what happened and what to do next |
+| `details` | Facts for programs, such as the current version or the holder |
+
+- A code never changes its meaning, but new codes can come. A client that does not know a code uses the class.
+- A rule gets its own code only if the caller must act differently. Thus all size limits share one code, and `details` gives the field and the limit.
+
+## Classes [first]
+
+| Class | Meaning | What the caller does | [Exit code](command-line.md#output-first) |
+| --- | --- | --- | --- |
+| `invalid` | The command is wrong | Correct it. Never repeat it unchanged. | `2` |
+| `unauthenticated` | The token is not accepted | Stop, and tell a human | `1` |
+| `denied` | The caller can see the object, but its level is too low | Stop, and ask an admin | `1` |
+| `not_found` | The object does not exist, or the caller cannot read it | Check the name | `1` |
+| `conflict` | Another caller changed something first | Read the current state, then decide again | `1` |
+| `refused` | A rule stops the command | Do what the message says first | `1` |
+| `unavailable` | No usable answer from the server | See the message. Most causes permit the same command later. | `4` |
+| `internal` | A fault in trasker | Report it. Do not repeat the command in a loop. | `1` |
+
+## Codes from the server [first]
+
+| Class | Code | Cause | Next step in the message |
+| --- | --- | --- | --- |
+| `invalid` | `invalid_value` | A bad format, a missing or unknown field, or a page size outside the limits | Correct the field. The error gives the permitted values. |
+| | `too_large` | A text or a file above its limit | Shorten it, or use an artifact. The error gives the limit and the actual size. |
+| | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
+| | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
+| `unauthenticated` | `token_invalid` | A missing, unknown, expired or revoked token, or a deactivated actor | Tell a human |
+| `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope. |
+| `not_found` | `not_found` | Any object or name, such as an unknown label | Check the name. The error gives the type of the object. |
+| `conflict` | `version_conflict` | The task has a newer version | Read the task again |
+| | `task_held` | An actor holds the task | Use `task next` |
+| | `task_reserved` | The task is assigned to a different actor | Use `task next` |
+| | `holder_changed` | `release` or `assign` expected a different holder | Read the task again |
+| | `metadata_changed` | The condition of a metadata write is false | Read the key again |
+| | `subscription_in_use` | The subscription has a consumer | Stop the other consumer first |
+| | `history_changed` | The store was restored | Read the state again, and select a new position |
+| `refused` | `task_closed` | `take` on a closed task | Use `task next` |
+| | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first |
+| | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
+| | `loop` | A loop of parents or of `blocks` relations | Remove a link |
+| | `name_taken` | A name, key or handle that is not available | Select a different one |
+| | `archived` | New data on an archived object | Restore the object, or use a different one |
+| | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
+| | `last_one` | Removal of the last workspace admin, a necessary status or the default status | Add or select another one first |
+| | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
+| | `question_closed` | The question is answered or withdrawn | Ask a new one |
+| | `metadata_full` | More than 100 metadata keys | Remove a key |
+| `unavailable` | `server_not_ready` | The server starts or stops | Repeat later |
+| | `storage_failed` | The disk is full, or a write failed | Tell a human. Repeat after the correction. |
+| `internal` | `internal_error` | A fault in trasker | Report it, with the identifier from the server log |
+
+## Codes from the command line [first]
+
+The command line finds these itself. They have the same form.
+
+| Class | Code | Cause |
+| --- | --- | --- |
+| `invalid` | `config_invalid` | The client configuration is missing or wrong |
+| | `workspace_not_selected` | Nothing selects a workspace |
+| | `saved_token_unknown` | `--as` names no saved token |
+| | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
+| | `version_required` | A change to a title or a description without `--version` |
+| | `question_ambiguous` | The task has no open question for the caller, or more than one |
+| `refused` | `confirmation_required` | No terminal, and no `--yes` |
+| | `protocol_mismatch` | The client and the server have different protocol versions |
+| `unavailable` | `server_unreachable` | No server answers |
+| | `connection_blocked` | A sandbox or a file permission blocks the socket |
+| | `outcome_unknown` | The reply was lost two times. See [Lost replies](command-line.md#lost-replies-first). |
+
+## Order of the checks [first]
+
+1. **Format.** The server checks the sizes, characters and fields first, and reports all these mistakes together. These checks do not read the store, so they show nothing hidden.
+2. **Access.** The server checks it before all rules.
+3. **Expected values.** The server checks the version or the holder.
+4. **Rules.** The server reports only the first failure of access, expected values and rules.
+
+**A command that changes nothing succeeds.** For example, the caller adds a label that the task has, or removes a relation that does not exist. The reply shows the current state. There is no event and no new version. All checks still apply, so an old version is still a conflict.
+
+`task next` with nothing to take is a usual result, not an error. It has its own exit code, `3`.
+
+## Hidden objects [first]
+
+If the caller cannot read an object, the error is identical to the error for a missing object: the same code, message and details. The message says "does not exist, or you cannot read it". `access_denied` appears only for an object that the caller can already see.
+
+Some rules use objects that the caller cannot read. The rule must still operate, so the error shows as little as possible:
+
+| Rule | What the error shows |
+| --- | --- |
+| A project name in use | The name is not available. It does not say who uses it. |
+| A loop | A loop would exist. It names only the tasks that the caller can read. |
+| Open sub-tasks | The keys of the direct sub-tasks, which [access rule 3](access.md#grant-first) permits. For hidden tasks at deeper levels, only their number. |
+
+## Text of a message [first]
+
+An agent follows a message exactly, so a message never suggests a way around a limit.
+
+- `access_denied` never suggests a different token.
+- `task_held` never suggests `release`. It gives the holder and the age of the hold.
+- `version_conflict` never says "repeat with the new version". It says to read the task again.
+- A message never contains text from a task, a comment or an artifact, because the text can come from [outside](external-content.md). It uses keys and identifiers.
+
+`version_conflict` lists the changes after the expected version: the fields, the actor and the time, but not the new text.
+
+```text
+version_conflict: ENG-2 changed after version 4183. The current version is 4207.
+  description, by greg, 2 minutes ago
+Read the task again before you change it: trasker task show ENG-2
+```
+
+## Why errors have this form
+
+- **A class, not a "can retry" mark.** Yes or no is not sufficient. After a conflict, a repeat is possible, but only after the caller reads the new state.
+- **`not_found` for hidden objects.** An answer such as "denied" shows that the object exists.
+- **Success without a change.** The caller wanted that state, and it exists. With an error, an agent would try to correct something that is not wrong.

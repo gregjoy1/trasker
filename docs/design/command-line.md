@@ -49,7 +49,20 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as` and `--session`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+
+## Expected version [first]
+
+Each command that changes a [versioned field](events.md#rules-for-all-changes) of a task accepts `--version`, with the version that the caller read. If the task changed after that, the server refuses.
+
+```sh
+trasker task set-status ENG-2 Done --version 4183
+```
+
+- A command that replaces a title or a description needs `--version`.
+- For other changes, it is optional. Without it, the command line reads the current version itself and sends that. This does not protect the caller from a change that it did not see. Thus an agent must always give `--version`.
+- The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
+- `task show`, `task next`, `task take` and each command that changes a task print the version.
 
 ## Output [first]
 
@@ -63,14 +76,36 @@ A list command prints one [page](queries.md#pages-first). If there are more rows
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | The command was refused, or it failed |
-| `2` | The arguments are wrong |
+| `1` | The command was refused, or it failed. This is each [error class](errors.md#classes-first) without its own code. |
+| `2` | The command is wrong. The client or the server can find this. |
 | `3` | `task next` found nothing to take |
-| `4` | The client cannot reach the server. It never starts one. See [Local server](running.md#local-server). |
+| `4` | No usable answer from the server. The client never starts one. See [Local server](running.md#local-server). |
 
-The exit code gives only the class. The error code in the output gives the exact reason.
+The exit code gives only a coarse result. The [error](errors.md) in the output gives the class and the exact code.
 
-**Confirmation.** Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
+## Lost replies [first]
+
+If the connection stops after the client sent a write, the command could have succeeded. The command line handles this:
+
+1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
+2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`.
+
+`token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
+
+**Time limit.** The command line waits 30 seconds for a reply. The caller can [change this](running.md#client-configuration).
+
+| Command | Default limit |
+| --- | --- |
+| Usual commands | 30 seconds for the full reply |
+| File transfers and event streams | 30 seconds without data |
+| `redact` | None, because the cleaning of a large database can be slow |
+
+Only the flag `--timeout` changes the limit of `redact`. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
+
+## Confirmation [first]
+
+Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
 
 ## Why the command line has this form
 

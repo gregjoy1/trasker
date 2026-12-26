@@ -14,7 +14,7 @@ The rules for tasks, relations and labels.
 | `key` | yes | Visible name, such as `EMAIL-12`. It changes if the task moves to a different lane. |
 | `title` | yes | |
 | `lane`, `status` | yes | The status must belong to the lane. |
-| `version` | yes | A number that prevents lost changes. See R3 for the changes that increase it. |
+| `version` | yes | A value that prevents lost changes: the number of the last event that changed the task. See [R3](events.md#rules-for-all-changes) for the changes that count. |
 | `origin` | yes | `internal` or `external`. See [External content](external-content.md). |
 | `created_by`, `created_at`, `updated_at` | yes | The server sets them. |
 | `description` | no | Markdown. |

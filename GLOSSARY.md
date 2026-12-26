@@ -204,6 +204,10 @@ _Avoid_: Journal, activity feed, outbox
 A later copy of the **Event Log** outside the store, for recovery and replication.
 _Avoid_: Event log, write-ahead log
 
+**Version**:
+The number of the last **Event** that changed the content or **Status** of a **Task**. A caller sends it to prove which Task it read.
+_Avoid_: Revision, timestamp, lease
+
 **Subscription**:
 A named consumer of **Events** with a saved position.
 _Avoid_: Webhook, watcher, listener
@@ -233,3 +237,13 @@ _Avoid_: Backup, dump, export
 **Restore**:
 To make a new store from a **Snapshot**. It never overwrites a store.
 _Avoid_: Rollback, import
+
+## Errors
+
+**Error Class**:
+One of the fixed groups of errors, such as `conflict`. It tells the caller what kind of action can help.
+_Avoid_: Category, severity, error type
+
+**Error Code**:
+The exact reason of an error, such as `task_held`. It belongs to one **Error Class** and never changes its meaning.
+_Avoid_: Exit code (that is the result of a program), status code
