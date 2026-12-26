@@ -159,7 +159,7 @@ pub(super) fn run(
             let selection = Selection::find(common)?;
             let request = create(arguments, &selection)?;
 
-            call_with(&selection, output, &request, created)
+            call_with(&selection, output, &request, changed)
         }
         TaskCommand::List(arguments) => {
             let selection = Selection::find(common)?;
@@ -187,15 +187,14 @@ pub(super) fn run(
             let selection = Selection::find(common)?;
             let request = set_status(arguments, &selection, output)?;
 
-            call_with(&selection, output, &request, summary)
+            call_with(&selection, output, &request, changed)
         }
         TaskCommand::Show(arguments) => call(common, output, &show(&arguments), full),
         TaskCommand::Update(arguments) => {
             let selection = Selection::find(common)?;
             let request = update(arguments, &selection, output)?;
 
-            // The caller just wrote the description, so do not repeat it.
-            call_with(&selection, output, &request, summary)
+            call_with(&selection, output, &request, changed)
         }
     }
 }
@@ -349,7 +348,7 @@ fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
 }
 
 /// Does not repeat the description, because the caller just wrote it.
-fn created(reply: &TaskOrKey) -> String {
+fn changed(reply: &TaskOrKey) -> String {
     match reply {
         TaskOrKey::Task(task) => summary(task),
         TaskOrKey::Key { key } => key.clone(),

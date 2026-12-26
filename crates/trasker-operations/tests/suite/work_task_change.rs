@@ -30,12 +30,21 @@ fn with_task() -> (TestWorkspace, Task) {
 
     let request = json!({"lane": "ENG", "title": "Fix login", "description": "It fails."});
     let request: CreateTask = read(&request).unwrap();
-    let created = create_task(workspace.context(), &workspace.human(), request).result;
-    let TaskOrKey::Task(task) = created.unwrap() else {
-        unreachable!("the human can read each task");
+    let task = full(create_task(
+        workspace.context(),
+        &workspace.human(),
+        request,
+    ));
+
+    (workspace, task)
+}
+
+fn full(answer: Answer<TaskOrKey>) -> Task {
+    let TaskOrKey::Task(task) = answer.result.unwrap() else {
+        unreachable!("the caller can read the task");
     };
 
-    (workspace, *task)
+    *task
 }
 
 /// Adds the task and the version to the values, and reads the request.
@@ -54,7 +63,7 @@ fn update(
     credentials: &Credentials,
     version: i64,
     values: &Value,
-) -> Answer<Task> {
+) -> Answer<TaskOrKey> {
     let request: UpdateTask = request(version, values);
 
     update_task(workspace.context(), credentials, request)
@@ -65,7 +74,7 @@ fn set_status(
     credentials: &Credentials,
     version: i64,
     values: &Value,
-) -> Answer<Task> {
+) -> Answer<TaskOrKey> {
     let request: SetTaskStatus = request(version, values);
 
     set_task_status(workspace.context(), credentials, request)
@@ -79,7 +88,7 @@ fn show(workspace: &TestWorkspace) -> Task {
         .unwrap()
 }
 
-fn error(answer: Answer<Task>) -> ErrorBody {
+fn error(answer: Answer<TaskOrKey>) -> ErrorBody {
     answer.result.unwrap_err().body()
 }
 
@@ -94,9 +103,12 @@ fn an_update_changes_only_the_fields_of_the_request() {
     workspace.set_time(minutes_after(1));
 
     let values = json!({"title": "Fix the login", "due_at": "2026-12-31T17:00:00+01:00"});
-    let after = update(&workspace, &workspace.human(), before.version, &values)
-        .result
-        .unwrap();
+    let after = full(update(
+        &workspace,
+        &workspace.human(),
+        before.version,
+        &values,
+    ));
     let last = all_events(&workspace).pop().unwrap();
 
     assert_eq!(
@@ -132,13 +144,14 @@ fn an_update_changes_only_the_fields_of_the_request() {
 fn null_removes_a_value_and_the_event_keeps_the_old_one() {
     let (workspace, task) = with_task();
     let set = json!({"priority": "high", "due_at": "2026-12-31T16:00:00Z"});
-    let task = update(&workspace, &workspace.human(), task.version, &set)
-        .result
-        .unwrap();
+    let task = full(update(&workspace, &workspace.human(), task.version, &set));
     let removed = json!({"description": null, "due_at": null});
-    let task = update(&workspace, &workspace.human(), task.version, &removed)
-        .result
-        .unwrap();
+    let task = full(update(
+        &workspace,
+        &workspace.human(),
+        task.version,
+        &removed,
+    ));
 
     assert_eq!((&task.description, &task.due_at), (&None, &None));
     assert_eq!(show(&workspace), task);
@@ -182,9 +195,12 @@ fn a_status_comes_from_its_name_in_any_case_its_id_or_its_type() {
         (json!({"status": task.status.id}), "Todo"),
         (done.clone(), "Done"),
     ] {
-        let after = set_status(&workspace, &workspace.human(), task.version, &values)
-            .result
-            .unwrap();
+        let after = full(set_status(
+            &workspace,
+            &workspace.human(),
+            task.version,
+            &values,
+        ));
 
         assert_eq!(after.status.name, name);
         assert!(after.version > task.version);
@@ -243,13 +259,13 @@ fn a_command_that_changes_nothing_succeeds_without_an_event_or_a_new_version() {
     ] {
         let after = update(&workspace, &workspace.human(), task.version, &values);
 
-        assert_eq!(after.result.unwrap(), task, "{values}");
+        assert_eq!(full(after), task, "{values}");
     }
 
     for values in [json!({"status": "todo"}), json!({"status_type": "todo"})] {
         let after = set_status(&workspace, &workspace.human(), task.version, &values);
 
-        assert_eq!(after.result.unwrap(), task, "{values}");
+        assert_eq!(full(after), task, "{values}");
     }
 
     assert_eq!(all_events(&workspace), events);
@@ -263,16 +279,22 @@ fn an_old_version_is_refused_with_the_later_changes_but_not_their_text() {
     workspace.give_agent(Level::Work, lane);
 
     let values = json!({"title": "A secret title", "description": "A secret text"});
-    let second = update(&workspace, &workspace.agent(), first.version, &values)
-        .result
-        .unwrap();
+    let second = full(update(
+        &workspace,
+        &workspace.agent(),
+        first.version,
+        &values,
+    ));
 
     workspace.set_time(minutes_after(58));
 
     let done = json!({"status": "Done"});
-    let third = set_status(&workspace, &workspace.human(), second.version, &done)
-        .result
-        .unwrap();
+    let third = full(set_status(
+        &workspace,
+        &workspace.human(),
+        second.version,
+        &done,
+    ));
     let events = all_events(&workspace);
 
     workspace.set_time(minutes_after(60));
@@ -405,7 +427,7 @@ fn a_change_needs_work_and_a_hidden_task_looks_missing() {
         task.version,
         &json!({"priority": "low"}),
     );
-    let changed = changed.result.unwrap();
+    let changed = full(changed);
     let done = json!({"status_type": "done"});
 
     assert!(

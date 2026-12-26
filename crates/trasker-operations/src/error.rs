@@ -5,6 +5,7 @@ use thiserror::Error;
 use trasker_domain::{
     LaneId,
     access::{Level, Scope, TokenInvalid},
+    events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
@@ -53,6 +54,9 @@ pub enum OperationError {
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
+    /// The actor used the `request_id` for a different command.
+    #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
+    RequestIdReused(#[from] RequestIdReused),
     /// The cursor comes from a list with other filters or another order.
     #[error(
         "The cursor belongs to a list with other filters or another order. Start this list again \
@@ -159,6 +163,10 @@ impl OperationError {
                     .details()
                     .into_iter()
                     .fold(body, |body, (name, value)| body.with(name, value))
+            }
+            Self::RequestIdReused(RequestIdReused(id)) => {
+                ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
+                    .with("request_id", id.as_str())
             }
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::Store(StoreError::Failed(_)) => ErrorBody::new(

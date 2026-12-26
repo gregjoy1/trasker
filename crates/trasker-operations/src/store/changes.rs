@@ -3,7 +3,7 @@
 use trasker_domain::{
     Changed, EventId, Timestamp,
     access::{Actor, Grant, Token, Workspace},
-    events::{Cause, EventData},
+    events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
     work::{Label, Task},
 };
@@ -18,6 +18,7 @@ pub struct Changes {
     pub(super) occurred_at: Timestamp,
     pub(super) objects: Vec<Change>,
     pub(super) events: Vec<NewEvent>,
+    pub(super) request: Option<SavedRequest>,
 }
 
 /// A changed object, together with its events.
@@ -51,6 +52,7 @@ impl Changes {
             occurred_at,
             objects: Vec::new(),
             events: Vec::new(),
+            request: None,
         }
     }
 
@@ -68,6 +70,12 @@ impl Changes {
                 data: data.clone(),
             }));
         self.objects.push(change);
+    }
+
+    /// Saves the `request_id` of the command, and names it in all its events.
+    pub fn remember(&mut self, request: SavedRequest) {
+        self.cause.request_id = Some(request.sent.id.clone());
+        self.request = Some(request);
     }
 
     /// Adds a new lane together with its statuses.

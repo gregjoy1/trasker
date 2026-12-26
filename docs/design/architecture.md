@@ -67,7 +67,9 @@ trasker-domain/src/
 6. Read the reply from the same transaction. It contains the state after the changes.
 7. Call `commit`, which saves everything or nothing.
 
-Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and a function that reads the reply, and the shared code saves them. A new operation thus cannot forget the token.
+Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and the identifier of the object in the reply, and the shared code saves them. Only this code can make an `Answer`, so a new operation cannot forget the token.
+
+`Context::command` also handles the [`request_id`](events.md#rules-for-all-changes). It looks for the `request_id` before step 3, and saves it in step 5. For a repeat, it does only step 6. Each response type of a command implements the trait `Reply`, which reads the object by its identifier and checks what the caller can see. Without it, the command does not compile. Thus each command can be repeated, and the first reply and the reply to a repeat come from the same code.
 
 The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. But the compiler does not know if the scope is correct, so a test of each operation must show it. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
 

@@ -110,6 +110,7 @@ impl SampleWorkspace {
         Ok(Credentials {
             token: secret.hash(),
             session,
+            request: None,
         })
     }
 }

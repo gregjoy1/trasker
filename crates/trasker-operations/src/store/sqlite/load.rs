@@ -4,7 +4,7 @@ use trasker_domain::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
     TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
-    events::{Cause, Event, EventNumber},
+    events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
     work::{Label, Priority, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
 };
@@ -265,6 +265,26 @@ impl<T: HasConnection> Reader for T {
                 limit,
             ],
             listed_task,
+        )
+    }
+
+    fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT content_hash, result_id, saved_at FROM requests
+             WHERE actor_id = ?1 AND request_id = ?2",
+            params![actor.to_string(), id.as_str()],
+            |row| {
+                Ok(SavedRequest {
+                    actor,
+                    sent: SentRequest {
+                        id: id.clone(),
+                        content: ContentHash::new(row.get("content_hash")?),
+                    },
+                    result: uuid(row, "result_id")?,
+                    saved_at: Timestamp::from_unix_millis(row.get("saved_at")?),
+                })
+            },
         )
     }
 

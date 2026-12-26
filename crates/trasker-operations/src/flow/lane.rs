@@ -13,6 +13,7 @@ use crate::{
     caller::Caller,
     fields::{Fields, FromFields},
     page::ListIdentity,
+    reply::Reply,
     store::{Change, Reader, StoreError},
 };
 
@@ -75,7 +76,7 @@ pub fn create_lane(
         let id = LaneId::new(context.ids.next());
         let new = Lane::create(
             id,
-            key.clone(),
+            key,
             name,
             description,
             array::from_fn(|_| StatusId::new(context.ids.next())),
@@ -97,18 +98,21 @@ pub fn create_lane(
             changes.add(context.ids, Change::Grant(grant));
         }
 
-        // From the store, and not from memory: each command replies with the
-        // saved state, in the same form as the query.
-        let read_reply = move |saved: &dyn Reader, _: &Caller| {
-            let lane = saved
-                .lane_by_key(&key)?
-                .ok_or_else(|| StoreError::Damaged(format!("the new lane {key} is missing")))?;
-
-            reply(saved, &lane, LaneSight::Full)
-        };
-
-        Ok((changes, read_reply))
+        Ok((changes, id))
     })
+}
+
+impl Reply for protocol::Lane {
+    type Id = LaneId;
+
+    const OBJECT: &'static str = "lane";
+
+    fn read(reader: &dyn Reader, caller: &Caller, id: LaneId) -> Result<Option<Self>, StoreError> {
+        match (reader.lane(id)?, caller.access.sight_of(id)) {
+            (Some(lane), Some(sight)) => reply(reader, &lane, sight).map(Some),
+            _ => Ok(None),
+        }
+    }
 }
 
 /// The checked form of [`protocol::ListLanes`].

@@ -4,17 +4,17 @@ use trasker_domain::{
     flow::StatusChoice,
     work::{SavedTask, SetStatusError, TaskUpdate, Title, VersionConflict},
 };
-use trasker_protocol::{self as protocol, time_from_text};
+use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
 
 use super::{
     ChangedTask,
-    task::{reply, requested_priority, status_choice, status_unknown, task_reference},
+    task::{requested_priority, status_choice, status_unknown, task_reference},
 };
 use crate::{
     Answer, Context, Credentials, OperationError, TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
-    store::{Change, Reader, StoreError},
+    store::{Change, Reader},
 };
 
 /// The checked form of [`protocol::UpdateTask`].
@@ -58,7 +58,7 @@ pub fn update_task(
     context: Context<'_>,
     credentials: &Credentials,
     request: UpdateTask,
-) -> Answer<protocol::Task> {
+) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let new_state = task
@@ -69,7 +69,7 @@ pub fn update_task(
 
         changes.add(context.ids, Change::Task(new_state));
 
-        Ok((changes, read_task(&task)))
+        Ok((changes, task.task.id()))
     })
 }
 
@@ -107,7 +107,7 @@ pub fn set_task_status(
     context: Context<'_>,
     credentials: &Credentials,
     request: SetTaskStatus,
-) -> Answer<protocol::Task> {
+) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let statuses = reader.lane_statuses(task.task.lane())?;
@@ -124,24 +124,8 @@ pub fn set_task_status(
 
         changes.add(context.ids, Change::Task(new_state));
 
-        Ok((changes, read_task(&task)))
+        Ok((changes, task.task.id()))
     })
-}
-
-/// Reads the reply of a command that cannot hide the task from its caller. It
-/// contains the version after the command.
-fn read_task(
-    before: &SavedTask,
-) -> impl FnOnce(&dyn Reader, &Caller) -> Result<protocol::Task, StoreError> + use<> {
-    let id = before.task.id();
-
-    move |saved, _| {
-        let task = saved
-            .task(id)?
-            .ok_or_else(|| StoreError::Damaged(format!("the changed task {id} is missing")))?;
-
-        reply(saved, &task)
-    }
 }
 
 /// The error for a caller that read a different version.

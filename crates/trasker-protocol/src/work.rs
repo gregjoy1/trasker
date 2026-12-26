@@ -118,7 +118,7 @@ pub struct UpdateTask {
 impl Call for UpdateTask {
     const OPERATION: Operation = Operation::TaskUpdate;
 
-    type Response = Task;
+    type Response = TaskOrKey;
 }
 
 /// What a change does with a value that an object does not need.
@@ -160,7 +160,7 @@ pub struct SetTaskStatus {
 impl Call for SetTaskStatus {
     const OPERATION: Operation = Operation::TaskSetStatus;
 
-    type Response = Task;
+    type Response = TaskOrKey;
 }
 
 /// The reply of a command that can leave the caller without the right to read

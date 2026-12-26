@@ -18,6 +18,7 @@ mod client_home;
 mod init;
 mod kill;
 mod lane;
+mod lost_reply;
 mod sample;
 mod shared_repository;
 mod story;
