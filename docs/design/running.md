@@ -63,6 +63,8 @@ If the workspace has a directory or a server configuration, `init` refuses and n
 | Exists | Adds the directory |
 | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
+The **local agent** is the actor with the handle `agent`, which `trasker-server init` creates. In the API, `lane create` has the optional field `local_agent_works` for this grant. Its default is `false`, and only `trasker init` sends `true`.
+
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
 **The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory. A worktree of a bare repository has no main checkout, so `init` adds the worktree itself.
