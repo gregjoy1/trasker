@@ -1026,6 +1026,7 @@ dependencies = [
  "trasker-domain",
  "trasker-operations",
  "trasker-protocol",
+ "uuid",
 ]
 
 [[package]]
