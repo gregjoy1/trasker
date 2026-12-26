@@ -12,7 +12,10 @@ use trasker_domain::{
 use trasker_operations::{
     Identifiers, RandomIdentifiers, SystemClock,
     access::{InitializeError, Initialized, initialize},
-    store::{StoreError, sqlite::SqliteStore},
+    store::{
+        StoreError,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 
 use crate::{
@@ -99,7 +102,8 @@ fn fill(
     }
 
     let ids = RandomIdentifiers;
-    let store = SqliteStore::create(&files.store, HistoryId::new(ids.next()))?;
+    let lock = StoreLock::acquire(&files.store)?;
+    let store = SqliteStore::create(lock, HistoryId::new(ids.next()))?;
     let Initialized { human, agent } = initialize(&store, &SystemClock, &ids, name, handle)?;
 
     for (token, secret) in [("human", human), ("agent", agent)] {

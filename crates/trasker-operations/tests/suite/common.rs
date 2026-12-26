@@ -1,6 +1,9 @@
 //! A small workspace for the tests, with a fixed clock and fixed identifiers.
 
-use std::{cell::Cell, path::PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
 
 use tempfile::TempDir;
 use trasker_domain::{
@@ -10,7 +13,7 @@ use trasker_domain::{
 use trasker_operations::{
     Clock, Identifiers,
     access::{Initialized, initialize},
-    store::sqlite::SqliteStore,
+    store::sqlite::{SqliteStore, StoreLock},
 };
 use uuid::Uuid;
 
@@ -53,16 +56,20 @@ pub(crate) fn path(directory: &TempDir) -> PathBuf {
     directory.path().join("store.sqlite3")
 }
 
+pub(crate) fn lock(store: &Path) -> StoreLock {
+    StoreLock::acquire(store).unwrap()
+}
+
 pub(crate) fn empty() -> TestStore {
     let directory = tempfile::tempdir().unwrap();
     let history = HistoryId::new(Uuid::from_u128(1));
-    let store = SqliteStore::create(&path(&directory), history).unwrap();
+    let store = SqliteStore::create(lock(&path(&directory)), history).unwrap();
 
     TestStore { store, directory }
 }
 
 pub(crate) fn open(directory: &TempDir) -> SqliteStore {
-    SqliteStore::open(&path(directory)).unwrap()
+    SqliteStore::open(lock(&path(directory))).unwrap()
 }
 
 /// Makes the workspace `personal` with the human `greg`.

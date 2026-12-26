@@ -22,7 +22,7 @@ In the first version, one server is the only writer, so agents in many worktrees
 
 ### Offline commands
 
-Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store. The lock is on the file `store.lock`, next to the database. The operating system releases it when the process ends, and no program deletes the file.
 
 The `system` actor causes their events, and the events have no token. No token proves who ran the command, so the log does not name a person.
 

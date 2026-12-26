@@ -47,18 +47,20 @@ mod tests {
     use trasker_domain::HistoryId;
     use uuid::Uuid;
 
-    use super::super::{SqliteStore, lock};
+    use super::super::{SqliteStore, StoreLock, lock};
 
     #[test]
     fn the_write_connection_has_the_necessary_settings() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("store.sqlite3");
 
-        drop(SqliteStore::create(&path, HistoryId::new(Uuid::now_v7())).unwrap());
+        let lock_store = || StoreLock::acquire(&path).unwrap();
+
+        drop(SqliteStore::create(lock_store(), HistoryId::new(Uuid::now_v7())).unwrap());
 
         // Most settings belong to the connection and not to the file, so check
         // a store that was opened again.
-        let store = SqliteStore::open(&path).unwrap();
+        let store = SqliteStore::open(lock_store()).unwrap();
         let connection = lock(&store.writer);
         let setting = |name: &str| -> String {
             connection

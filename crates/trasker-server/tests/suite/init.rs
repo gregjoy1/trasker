@@ -13,7 +13,10 @@ use rustix::{
 use trasker_domain::access::Handle;
 use trasker_operations::{
     access::SecretHash,
-    store::{Store, sqlite::SqliteStore},
+    store::{
+        Store,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 
 use crate::home::{Home, stderr};
@@ -37,8 +40,14 @@ fn run_in_terminal(home: &Home, arguments: &[&str], lines: &str) -> Output {
     home.command(arguments).stdin(terminal).output().unwrap()
 }
 
+fn open_store(home: &Home) -> SqliteStore {
+    let lock = StoreLock::acquire(&home.path(STORE)).unwrap();
+
+    SqliteStore::open(lock).unwrap()
+}
+
 fn has_actor(home: &Home, handle: &str) -> bool {
-    let store = SqliteStore::open(&home.path(STORE)).unwrap();
+    let store = open_store(home);
     let reader = store.reader().unwrap();
 
     reader
@@ -80,7 +89,7 @@ fn init_makes_a_complete_workspace() {
     assert!(stderr(&output).contains("A handle is permanent"));
     assert!(has_actor(&home, "greg-joy"));
 
-    let store = SqliteStore::open(&home.path(STORE)).unwrap();
+    let store = open_store(&home);
     let reader = store.reader().unwrap();
 
     for token in ["human", "agent"] {

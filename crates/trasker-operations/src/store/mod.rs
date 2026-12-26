@@ -93,6 +93,9 @@ pub struct Position {
 /// The reason that a store did not operate.
 #[derive(Debug, Error)]
 pub enum StoreError {
+    /// A server or an offline command has the lock of the store.
+    #[error("a server or a different command of trasker-server uses the store")]
+    InUse,
     /// The file is not a store of trasker.
     #[error("the file is not a trasker store")]
     NotAStore,

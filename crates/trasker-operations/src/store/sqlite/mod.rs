@@ -2,8 +2,11 @@
 
 mod connection;
 mod load;
+mod lock;
 mod save;
 mod schema;
+
+pub use lock::StoreLock;
 
 use std::{
     fs::OpenOptions,
@@ -26,6 +29,8 @@ pub struct SqliteStore {
     // that only reads cannot do that. Rust drops the fields in this order.
     readers: ReadConnections,
     writer: Mutex<Connection>,
+    // Last, so the files are closed when the lock goes.
+    _lock: StoreLock,
 }
 
 impl SqliteStore {
@@ -34,7 +39,9 @@ impl SqliteStore {
     /// # Errors
     ///
     /// Refuses a file that exists.
-    pub fn create(path: &Path, history: HistoryId) -> Result<Self, StoreError> {
+    pub fn create(lock: StoreLock, history: HistoryId) -> Result<Self, StoreError> {
+        let path = lock.store();
+
         // SQLite cannot refuse a file that exists, so make it here first.
         OpenOptions::new()
             .write(true)
@@ -48,7 +55,7 @@ impl SqliteStore {
         connection::configure_for_writes(&writer)?;
         schema::create(&mut writer, history)?;
 
-        Self::with_writer(path, writer)
+        Self::with_writer(lock, writer)
     }
 
     /// Opens a store that exists.
@@ -57,19 +64,20 @@ impl SqliteStore {
     ///
     /// Refuses a file that is not a store, and a store of a newer program. It
     /// then changes nothing in the file.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let writer = connection::open_for_writes(path)?;
+    pub fn open(lock: StoreLock) -> Result<Self, StoreError> {
+        let writer = connection::open_for_writes(lock.store())?;
 
         schema::check(&writer)?;
         connection::configure_for_writes(&writer)?;
 
-        Self::with_writer(path, writer)
+        Self::with_writer(lock, writer)
     }
 
-    fn with_writer(path: &Path, writer: Connection) -> Result<Self, StoreError> {
+    fn with_writer(lock: StoreLock, writer: Connection) -> Result<Self, StoreError> {
         Ok(Self {
-            readers: ReadConnections::open(path)?,
+            readers: ReadConnections::open(lock.store())?,
             writer: Mutex::new(writer),
+            _lock: lock,
         })
     }
 }
