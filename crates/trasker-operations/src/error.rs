@@ -20,6 +20,15 @@ pub enum OperationError {
     /// The token does not prove an actor.
     #[error("The token is not accepted: {0}. Stop, and tell a human.")]
     TokenInvalid(#[from] TokenInvalid),
+    /// The object does not exist, or the caller cannot read it. The two cases
+    /// give the same error, because a difference shows that the object exists.
+    #[error("The {object} {name} does not exist, or you cannot read it. Check the name.")]
+    NotFound {
+        /// The type of the object.
+        object: &'static str,
+        /// The name in the request.
+        name: String,
+    },
     /// The caller sees the object, but cannot do this to it.
     #[error(
         "This command needs the level {} on {}. Stop, and ask an admin.",
@@ -65,6 +74,11 @@ impl OperationError {
             }
             Self::TokenInvalid(_) => {
                 ErrorBody::new(ErrorClass::Unauthenticated, "token_invalid", message)
+            }
+            Self::NotFound { object, name } => {
+                ErrorBody::new(ErrorClass::NotFound, "not_found", message)
+                    .with("object", *object)
+                    .with("name", name.as_str())
             }
             Self::AccessDenied { level, scope } => {
                 let scope = match scope {

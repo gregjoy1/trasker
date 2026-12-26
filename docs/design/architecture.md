@@ -67,7 +67,9 @@ trasker-domain/src/
 6. Read the reply from the same transaction. It contains the state after the changes.
 7. Call `commit`, which saves everything or nothing.
 
-Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and a function that reads the reply, and the shared code saves them. The operation then checks the level in its own scope. A new operation thus cannot forget the token.
+Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and a function that reads the reply, and the shared code saves them. A new operation thus cannot forget the token.
+
+The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
 
 All operations share the type `OperationError`. It gives each error its class, code and message in one place.
 

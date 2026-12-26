@@ -50,7 +50,7 @@ pub fn create_lane(
             description,
         } = request;
 
-        caller.check(Operation::LaneCreate, Scope::Workspace)?;
+        let permit = caller.check(Operation::LaneCreate, Scope::Workspace)?;
 
         let key_exists = reader.lane_by_key(&key)?.is_some();
 
@@ -63,7 +63,7 @@ pub fn create_lane(
             key_exists,
         )?;
 
-        let mut changes = caller.changes();
+        let mut changes = permit.changes();
 
         changes.add_new_lane(context.ids, new);
 

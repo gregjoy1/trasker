@@ -1,5 +1,5 @@
 use super::{Grant, Level, Scope};
-use crate::LaneId;
+use crate::{LaneId, flow::Lane};
 
 /// Everything that one actor can do: the sum of its grants.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +14,25 @@ pub enum LaneSight {
     Full,
     /// Only the name, the key and the statuses, which `submit` needs.
     ForSubmit,
+}
+
+/// An object that only some actors can see.
+pub trait Guarded {
+    /// Where an actor needs a level to use the object.
+    fn scope(&self) -> Scope;
+
+    /// Says if the actor can know that the object exists.
+    fn is_visible(&self, access: &Access) -> bool;
+}
+
+impl Guarded for Lane {
+    fn scope(&self) -> Scope {
+        Scope::Lane(self.id())
+    }
+
+    fn is_visible(&self, access: &Access) -> bool {
+        access.sight_of(self.id()).is_some()
+    }
 }
 
 impl Access {
