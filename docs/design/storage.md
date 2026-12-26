@@ -47,15 +47,31 @@ A snapshot is a complete copy of the database and the artifact files at one even
 
 **Make a snapshot**
 - The server makes one each day, if there were changes. It also makes one before an upgrade and when a workspace admin asks.
+- The server checks at its start and then each minute. A daily snapshot is due if the newest snapshot of the current history is more than 24 hours old, and its event number is lower than the current one. The name of the snapshot gives both facts, so the server stores nothing. It uses the clock of the computer, so a computer that slept makes its snapshot when it wakes.
+- The server writes a snapshot under a temporary name, and renames it when it is complete. No list shows a temporary one, and the next snapshot deletes it.
+- A stop of the server cancels a snapshot in progress. If one is due, the server makes it after the next start.
 - For SQLite, it uses `VACUUM INTO`. This copy is consistent. It contains no deleted text, if the search index obeys the [SQLite rules](#sqlite-rules).
-- Artifact files never change, so the server copies each file only one time.
-- The [server configuration](running.md#server-configuration) controls how many snapshots to keep. The default is 7. It counts each snapshot of the current history, also one that an admin made. The server never deletes a snapshot of an older history. A user does that.
+- Artifact files never change, so the server copies each file only one time. It reads the list of files from the copied database, so the two agree.
+- The [server configuration](running.md#server-configuration) controls how many snapshots to keep. The default is 7. It counts each snapshot of the current history, also one that an admin made. It deletes old ones only after a new one is complete. The server never deletes a snapshot of an older history. A user does that.
 - The server configuration names the snapshot directory. `trasker-server init` puts it next to the data directory, not in it. Thus a user can delete an old data directory and keep the snapshots.
 - Use a different disk or a synchronized directory. A snapshot on the same disk does not protect against a disk failure.
 - Each store has its own subdirectory there, with the history identifier as its name.
 - The name of a snapshot is its time in UTC and its event number, such as `2026-12-25T030000Z-4183`.
 - If the database is lost, all changes after the last snapshot are lost.
 - A snapshot contains all data without access limits. Protect it as you protect the store.
+
+**If a snapshot fails**
+
+The usual causes are a full disk, and a disk that is not connected. The server never creates the configured snapshot directory. If it did, it could write to the wrong disk while the correct one is not connected. Only `trasker-server init` creates it, and `restore` when it writes a new server configuration.
+
+| Snapshot | Result of the failure |
+| --- | --- |
+| Daily | The server continues to operate. It writes the failure to its log, and tries again each hour. |
+| Asked for by an admin | The command fails with `storage_failed`. |
+| Before an upgrade | The server refuses to start, and the store does not change. See [Upgrades](#upgrades-first). |
+| After a redaction | The redaction is [incomplete](events.md#an-incomplete-redaction-first), and the server tries again. |
+
+After a failure, `trasker summary` and `trasker snapshot list` show a warning to each workspace admin until a snapshot succeeds. The warning gives the directory, the reason and the age of the newest snapshot. If the disk is full, it also gives the necessary space.
 
 **Ask for a snapshot**
 
@@ -88,6 +104,8 @@ Test the restore regularly. The test suite must include it.
 
 - The store, the events and the HTTP API each have a format version.
 - A new program changes an old store when it starts. It makes a snapshot first. The change is one transaction, and the server accepts requests only after it.
+- If the snapshot fails, the program refuses to start and names the directory. The user connects the disk, or changes the directory in the server configuration. No flag skips the snapshot.
+- If the newest snapshot has the same event number and the same store format, the program uses it. Otherwise each failed upgrade would push out an older, good snapshot.
 - A program refuses a store that is newer than itself.
 - The program must always read old event versions. It changes them to the new form when it reads them.
 - The tests keep an example store of each released version, and upgrade it.

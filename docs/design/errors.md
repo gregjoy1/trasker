@@ -63,7 +63,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `subscription_stopped` | A read of a stopped subscription | Use `start` first |
 | | `protocol_mismatch` | The client uses a different version of the API | Use the same version of both programs, and restart the server. The error gives the version of the server. |
 | `unavailable` | `server_not_ready` | The server starts or stops, or too many commands wait | Repeat later |
-| | `storage_failed` | The disk is full, or a write failed | Tell a human. Repeat after the correction. |
+| | `storage_failed` | The disk is full, a write failed, or the snapshot directory is missing | Tell a human. Repeat after the correction. |
 | `internal` | `internal_error` | A fault in trasker | Report it, with the identifier from the server log |
 
 ## Codes from the command line [first]

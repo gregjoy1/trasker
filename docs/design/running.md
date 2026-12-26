@@ -239,7 +239,7 @@ data_dir = "/path/to/personal/data"
 socket = "/path/to/personal/run/socket"
 
 [snapshots]
-directory = "/Volumes/backup/trasker"   # `init` writes the usual location
+directory = "/Volumes/backup/trasker"   # must exist; `init` creates the usual one
 keep = 7                                # the default
 ```
 

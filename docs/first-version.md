@@ -195,6 +195,9 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `reset-token` stops the old `human` tokens of the admin, and keeps the `agent` tokens.
   - The warning, the output and the event of a redaction do not contain the removed text or a metadata key.
   - The program upgrades an example store of an older version.
+  - Writes continue during a snapshot.
+  - A stop during a snapshot leaves no incomplete snapshot in a list.
+  - Without the snapshot directory, the server continues, does not create the directory, and warns a workspace admin in the summary. An upgrade refuses to start.
 
 **Do not keep important data in `trasker` before step 6 is complete.** Until then there is no backup.
 
