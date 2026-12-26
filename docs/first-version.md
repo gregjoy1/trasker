@@ -80,7 +80,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A token that is revoked while a command waits in the queue does not operate.
   - If a list has more rows, the command line says so and gives the flag to continue.
   - A page size above 200 is refused.
-  - A command with three format mistakes reports all three.
+  - A request with three format mistakes reports all three.
+  - An unknown flag with `--json` gives a JSON error and the exit code `2`.
   - An unknown field and an unknown query parameter are refused.
   - Each operation has a command, and each command has an operation, except those that the test names.
   - A time without an offset is refused.
@@ -103,6 +104,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A row of a task list does not contain the description.
   - Tasks without a due date are last when a caller sorts by `due_at`, in both directions.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
+  - `task update --clear parent` removes the parent. An empty `--parent` is refused and changes nothing.
   - An unknown label is refused.
   - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.

@@ -31,6 +31,16 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 
+11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
+12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
+
+**Wrong arguments**
+
+- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules.
+- The permitted values come from the types that the client and the server share. Thus the help and the server agree.
+- The client stops at the first wrong argument. The server reports [all format mistakes](errors.md#order-of-the-checks-first) together.
+- A wrong argument gives the code `invalid_value` and the exit code `2`. With `--json`, this error is also JSON. The client looks for `--json` in the arguments before `--`, because it could not read them in the usual way.
+
 **Lanes and defaults**
 
 | Command | In a [directory](running.md#directories) with a lane | In other places |
