@@ -96,7 +96,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - An unknown label is refused.
   - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.
-  - An old `version` is refused. A metadata change does not increase the version.
+  - An old `version` is refused. A metadata change does not change the version.
+  - A change to a title or a description without `--version` is refused.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
   - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
   - A repeated command with the same `request_id` changes nothing.
@@ -144,6 +145,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Read:** [Events](design/events.md) "Redaction", [Storage](design/storage.md), "Snapshots and restore" and "Upgrades".
 - **Checks:**
   - During a restore, `trasker-server start` cannot open the old store.
+  - A task `version` from before a restore, which the snapshot does not contain, is refused.
   - A restored store has the same tasks, refuses old tokens and runs no listener command.
   - A redacted word is not in the database file, the WAL file or the new snapshot.
   - If the server stops during a redaction, the next start completes it.

@@ -49,4 +49,4 @@ The first version needs only one rule for this: **do not keep state in the serve
 4. Compare the two stores.
 5. Point the clients to the new server.
 
-The copy keeps all identifiers, keys, event numbers, token hashes and subscription positions. Thus consumers continue at the same event. Copying while users write is not a goal.
+The copy keeps all identifiers, keys, event numbers, token hashes and subscription positions. New events get numbers above the highest one. Thus consumers continue at the same event, and each task `version` stays correct. Copying while users write is not a goal.

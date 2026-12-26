@@ -76,8 +76,10 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 - **R1. One transaction.** A change and its events are saved together, or not at all.
 - **R2. Current state is the source of truth.** In usual operation, the tracker does not calculate the state from the events. Only the later journal does this.
 - **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. `set_metadata` does not need one, because it changes each key separately.
-  - The version increases when the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane changes.
-  - It does not increase for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
+  - The version is the number of the last event that changed the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane. If one command causes many such events, the last number counts.
+  - The version does not change for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
+  - Any newer version is a conflict, also if the two changes are to different fields. The tracker cannot know if a new label is important to the caller.
+  - A caller must only copy a version and send it back. It must not calculate with it.
   - Each task command returns the current version.
   - Other objects have no version. The last change is used, and the events keep the old value.
 - **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. If the caller cannot read that task, it gets only the key.
@@ -123,4 +125,5 @@ Redaction cannot remove these copies:
 ## Why the model has this form
 
 - **State and events, not events only.** Normal tables keep queries and upgrades simple. The events still give a full history.
+- **The version is an event number.** Two changes can get the same time, and a clock can move back, so a time is not safe. A separate counter is one more value to maintain. With the event number, the tracker finds the changes after a version directly in the log.
 - **One log for three uses.** History, audit and integration read the same record, so they cannot disagree.

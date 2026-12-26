@@ -51,6 +51,19 @@ A list command prints one [page](queries.md#pages-first). If there are more rows
 
 **Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as` and `--session`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
+## Expected version [first]
+
+Each command that changes a [versioned field](events.md#rules-for-all-changes) of a task accepts `--version`, with the version that the caller read. If the task changed after that, the server refuses.
+
+```sh
+trasker task set-status ENG-2 Done --version 4183
+```
+
+- A command that replaces a title or a description needs `--version`.
+- For other changes, it is optional. Without it, the command line reads the current version itself and sends that. This does not protect the caller from a change that it did not see. Thus an agent must always give `--version`.
+- The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
+- `task show`, `task next`, `task take` and each command that changes a task print the version.
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.

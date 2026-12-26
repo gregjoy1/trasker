@@ -12,7 +12,8 @@ Each driver must obey this contract:
 4. It returns events in number order, from any position.
 5. It never shows an event after it has shown a higher number. This is important if a database saves transactions in parallel.
 6. It never removes events silently.
-7. It supplies the locks. The server does not assume that it is the only process. For SQLite, the lock is one server for each store.
+7. It never gives an event number a second time. A task `version` and the position of a subscription are event numbers.
+8. It supplies the locks. The server does not assume that it is the only process. For SQLite, the lock is one server for each store.
 
 The log has no time limit. Each driver decides how to store a large log. For example, a Postgres driver can divide the table into partitions.
 
@@ -61,7 +62,7 @@ A snapshot is a complete copy of the database and the artifact files at one even
 2. The tracker copies the database and its own set of artifact files. It checks each hash.
 3. It revokes all tokens. It makes new tokens for one workspace admin and one agent that the user names. Otherwise a token that was revoked after the snapshot operates again.
 4. It stops all subscriptions. Each owner must use `start` again, from the end of the log or from a selected position. Otherwise a listener can repeat old commands, such as an email.
-5. It increases the next task number of each lane by a large step. Thus a new task does not get a key that the lost data already used.
+5. It increases the next event number, and the next task number of each lane, by a large step. Thus a new event or task does not get a number that the lost data already used, and an old task `version` never looks current.
 6. It gives the store a new history identifier. A consumer can then see that its old position is not valid.
 7. It restores the old grants. An admin must check them, because later changes are lost.
 8. It writes the new secrets to the token files of the workspace, and changes `data_dir` in the server configuration to the new directory. The snapshot settings and the client configuration do not change.

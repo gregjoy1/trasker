@@ -150,7 +150,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 - **Network.** A connection can later be `https://host:port`. The first version refuses it with a clear message.
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.
-- **Expected values.** The command line reads the task version and the expected holder itself, and sends them. If a command replaces a title or a description, the caller must give the version that it read.
+- **Expected values.** `--version` gives the task version that the caller read. See [Expected version](command-line.md#expected-version-first). The command line reads the expected holder itself, and sends it.
 
 ### Directories
 

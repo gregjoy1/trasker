@@ -204,6 +204,10 @@ _Avoid_: Journal, activity feed, outbox
 A later copy of the **Event Log** outside the store, for recovery and replication.
 _Avoid_: Event log, write-ahead log
 
+**Version**:
+The number of the last **Event** that changed the content or **Status** of a **Task**. A caller sends it to prove which Task it read.
+_Avoid_: Revision, timestamp, lease
+
 **Subscription**:
 A named consumer of **Events** with a saved position.
 _Avoid_: Webhook, watcher, listener
