@@ -58,18 +58,34 @@ trasker-domain/src/
 - Some rules need facts about many tasks, such as loops, unique names and open sub-tasks. The operations layer loads the facts, and the domain layer decides.
 - The caller supplies the current time and new identifiers. Thus tests need no database and no clock.
 
-**Operations layer.** Each command does all these steps in one write transaction (R9):
-1. Start the transaction.
-2. Check the access of the caller.
-3. Load the objects and the necessary facts.
-4. Call the domain method.
-5. Save the change and its events, and commit.
+**Operations layer.** Each command is one ordinary function, such as `take`. It does all these steps in one write transaction (R9):
+1. Open a `Writer`, which starts the transaction. Then read the clock.
+2. Check the token and the access of the caller.
+3. Load the objects and all necessary facts.
+4. Call the domain method. It returns the changed objects and their events.
+5. Give them to `commit`, which saves everything or nothing.
+
+[The data store trait](#the-data-store-trait-first) describes the `Writer`.
 
 **Stored formats.** The database, the events and the HTTP API each have their own types. Do not store or send a domain type directly. Otherwise a new name in the code makes old data unreadable.
 
 **Add an operation or an object**
 
 `trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route, the main value of the [CLI command](command-line.md) and the use in MCP.
+
+Two Rust types hold the list:
+- The enum `Operation` has one case for each operation. A `match` gives the data of each case, such as its name, route and access.
+- The trait `Call` connects an operation to its types:
+
+  ```rust
+  trait Call {
+      const OPERATION: Operation;
+      type Request;
+      type Response;
+  }
+  ```
+
+The server and the command line each have a `match` on `Operation`. Thus a new case does not compile until both handle it.
 
 | Part | Result of a new operation or object |
 | --- | --- |
@@ -96,6 +112,24 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 
 `tiny_http` needs fewer crates and no asynchronous code. But no one maintains it, it has two open CVEs, and open streams can leave a new connection waiting.
 
+## Write thread and reads [first]
+
+**Writes.** `trasker-server` owns the write thread. `trasker-operations` has only ordinary functions, so offline commands and tests call them without this thread.
+
+1. The request handler puts a closure in a queue. The closure runs one operation and sends the reply through a `oneshot` channel. The thread itself knows no operations.
+2. The queue holds a maximum of 1,024 commands. If it is full, the caller gets `server_not_ready`.
+3. If the client is gone before its command starts, the thread skips the command. A command that started always finishes.
+4. Each command has its own commit.
+5. The thread reads the reply directly after the commit, before the next command starts. Thus the reply shows the result of this command, and not a later change.
+6. If a command panics, the thread drops the `Writer`, so nothing is saved. The caller gets `internal_error`, and the thread continues with the next command.
+
+**Reads.** A `GET` of JSON uses one `Reader` for the token, the access, all queries and the position. The `Reader` sees one fixed state, and writes do not wait for it. `Trasker-Position` contains the highest event number in that state.
+
+- The server has 8 connections for reads. More reads wait.
+- A stream opens a short `Reader` for each group of events. An open one would let the WAL file grow, and would prevent the clean-up after a redaction.
+
+**Token.** The handler gives only the hash of the token to the operation. The operation checks it with its own `Reader` or `Writer`. Thus a token that is revoked while a command waits in the queue does not operate.
+
 ## Drivers
 
 The domain does not know any storage product. Rust traits in `trasker-operations` define the contracts. The first version has two traits, with one driver for each. Thus no setting selects a driver.
@@ -107,6 +141,44 @@ The domain does not know any storage product. Rust traits in `trasker-operations
 | Journal [later] | A copy of the events | Append-only file | Postgres |
 
 Each trait has one test suite, and all its drivers must pass it.
+
+### The data store trait [first]
+
+A driver only loads and saves. The steps of a command exist one time, in `trasker-operations`.
+
+```rust
+trait Store: Send + Sync {
+    fn reader(&self) -> Result<Box<dyn Reader + '_>, StoreError>;
+    fn writer(&self) -> Result<Box<dyn Writer + '_>, StoreError>;
+}
+
+trait Reader {
+    fn task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+    // One small method for each object, fact or list.
+}
+
+trait Writer: Reader {
+    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError>;
+}
+```
+
+- **One save.** `commit` is the only method that saves a command. A `Writer` that is dropped without it saves nothing.
+- **`Changes`** contains each changed object together with its events. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
+- **All facts first.** An operation loads everything before it calls the domain. The domain calculates each further effect in memory, such as `task.unblocked` after many sub-tasks are canceled.
+- **Event numbers.** `commit` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
+- **Time and identifiers.** An operation gets a clock and a source of identifiers as arguments. It reads the clock one time, after the `Writer` opens. Thus the wait in the queue does not put the times of events in the wrong order. All events of one command have the same time.
+- **Larger loads.** Start with small methods. Add a method that loads many facts together only when a measurement shows the need.
+
+**Rules in queries.** The domain decides every rule, with one exception. The store must select the ready and readable tasks itself, because 10,000 open tasks are too many to load.
+- For `next`, the store finds the first candidate. The domain then checks it with the same rule as `take`. If the two disagree, the caller gets `internal_error`, and no task is taken.
+- For a list, only the query decides.
+- The test suite of the driver makes workspaces with random contents. It compares each of these queries with the domain function.
+
+**Tests of operations** use the SQLite driver with a temporary file. A fake store is a second driver, and it can be wrong.
+
+**Why the trait does not have one method for each command.** `store.take_task(...)` is easier to read. But each driver would repeat the steps of each command, and two drivers could then disagree. The functions in `trasker-operations` have these readable names instead.
+
+### Rules for the traits
 
 - Keep the traits small. One driver cannot prove that a trait is correct, so expect changes when the second driver comes.
 - When a second driver exists, the server configuration selects one when the program starts. Rust cannot use a trait with `async fn` directly for this. Use ordinary functions, and do all writes in one dedicated thread.
