@@ -8,7 +8,7 @@ The first version is complete when this sequence operates:
 
 1. A human runs `trasker init` in a repository.
 2. The human adds tasks, with sub-tasks and blockers.
-3. Two agents in different worktrees run `next` at the same time, and get different tasks.
+3. Two agents in different worktrees run `trasker task next` at the same time, and get different tasks.
 4. An agent asks a question. The human sees it in the summary and answers it.
 5. A listener runs a shell command when a task closes.
 6. The history shows who changed what.
@@ -45,8 +45,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** `init`, the store lock, the server, tokens, the automatic start, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change.
-- **Read:** [Work](design/work.md) `Task`, [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections".
-- **Decide first:** the command syntax.
+- **Read:** [Work](design/work.md) `Task`, [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two clients that start at the same time cause only one server to run.
   - After the stop command, a client does not start the server.

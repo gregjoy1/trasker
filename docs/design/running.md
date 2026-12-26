@@ -9,7 +9,7 @@ One Rust binary contains all modes. The arguments select the mode.
 | Mode | Function |
 | --- | --- |
 | Server | Owns the store. Enforces all rules. Runs without a user interface by default. |
-| Client | The command line for humans and agents. It sends commands and queries to a server. |
+| Client | The [command line](command-line.md) for humans and agents. It sends commands and queries to a server. |
 | Listener | Follows the event stream and runs a shell command for each event. |
 
 Each mode is as separate and simple as possible:
