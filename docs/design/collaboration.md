@@ -10,7 +10,7 @@ The rules for comments, questions and artifacts.
 
 **Relationships.** Exactly 1 `Task`, 0..1 parent comment, 0..n replies, 0..n `Artifact`.
 
-**Commands.** `add`, `reply`, `edit`, `ask`, `accept_answer`, `withdraw_question`, `redact`.
+**Commands.** `add`, `reply`, `edit`, `redact`. A question has its own commands: `ask`, `reply`, `accept`, `withdraw`.
 
 **Constraints**
 - Replies have one level. A reply always belongs to a top-level comment.
@@ -26,6 +26,7 @@ The rules for comments, questions and artifacts.
 4. The agent or the human marks one reply as the answer. This resolves the thread. The asker can also withdraw the question.
 
 - The states are `open` → `answered` or `withdrawn`.
+- A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
 - The asker or the asked actor can mark the answer. The asker or a lane admin can withdraw the question.
 - The named actor must have access to comment on the task.
 - The list of open questions shows only questions on open tasks. It also shows who replied last, so an actor can see whose turn it is.
