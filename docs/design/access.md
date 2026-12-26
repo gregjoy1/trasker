@@ -86,7 +86,7 @@ A lane can represent a department. Roles then show who can see it:
 4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient.
 5. A new sub-task needs `work` on the parent and `submit` in the lane of the sub-task. To give a task a different parent, the caller needs `work` on the task and on the new parent.
 6. A new assignee must have `work` on the task.
-7. Only a workspace admin can redact, or manage actors, grants of the workspace and tokens.
+7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
 8. An actor needs `work` on a project to add a task to it.
 9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release.
 10. If a token is revoked or an actor is deactivated, the server also closes its open event streams.

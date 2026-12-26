@@ -68,6 +68,7 @@ The other lists have a fixed order. Equal rows also use the `id`.
 | Actors | By handle |
 | Labels, projects | By name |
 | Statuses | By position |
+| Snapshots | Newest first |
 | Search results | Best match first |
 
 In the summary, the held tasks with the longest wait are first, and the newest changes are first. The [attention list](#attention-list-first) has its own order.

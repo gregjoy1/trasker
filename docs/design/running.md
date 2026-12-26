@@ -48,7 +48,7 @@ It does these steps:
 2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
 3. It creates one human admin, one agent without grants, and the starter labels for the agent skills, such as `ready-for-agent`. It creates no lane.
 4. It saves the two tokens under the names `human` and `agent`.
-5. It writes the [server configuration](#server-configuration) last.
+5. It writes the [server configuration](#server-configuration) last, with the paths of the data and the snapshots.
 
 If the workspace has a directory or a server configuration, `init` refuses and names it. It never deletes or uses it. If an earlier `init` stopped too soon, the user deletes the directory.
 
@@ -175,14 +175,14 @@ In a container, a repository often has a different path. Use `TRASKER_WORKSPACE`
 
 ### Server configuration
 
-Each server reads one TOML file. Only `data_dir` and `socket` are necessary.
+Each server reads one TOML file. `data_dir`, `socket` and the snapshot `directory` are necessary.
 
 ```toml
 data_dir = "/path/to/personal/data"
 socket = "/path/to/personal/run/socket"
 
 [snapshots]
-directory = "/Volumes/backup/trasker"   # the default is in the data directory
+directory = "/Volumes/backup/trasker"   # `init` writes the usual location
 keep = 7                                # the default
 ```
 
@@ -199,7 +199,8 @@ macOS and Linux use the same locations. Both programs obey `XDG_CONFIG_HOME` and
 | --- | --- |
 | `~/.config/trasker/cli/config.toml` | The [client configuration](#client-configuration), for all workspaces |
 | `~/.config/trasker/server/<workspace>.toml` | The [server configuration](#server-configuration) of one workspace |
-| `~/.local/share/trasker/<workspace>/data/` | The database, the artifacts and the snapshots |
+| `~/.local/share/trasker/<workspace>/data/` | The database and the artifacts. After a restore, the directory is `data-<time>/`. |
+| `~/.local/share/trasker/<workspace>/snapshots/` | The snapshots |
 | `~/.local/share/trasker/<workspace>/tokens/` | One file for each secret, such as `human` and `agent` |
 | `~/.local/share/trasker/<workspace>/run/socket` | The socket |
 

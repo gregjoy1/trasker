@@ -142,9 +142,9 @@ If the connection stops after the client sent a write, the command could have su
 | --- | --- |
 | Usual commands | 30 seconds for the full reply |
 | File transfers and event streams | 30 seconds without data |
-| `redact` | None, because the cleaning of a large database can be slow |
+| `redact`, `snapshot create` | None, because work on a large database can be slow |
 
-Only the flag `--timeout` changes the limit of `redact`. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
+Only the flag `--timeout` changes the limit of these two. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
 
 ## Confirmation [first]
 
