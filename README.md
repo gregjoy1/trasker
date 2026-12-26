@@ -14,6 +14,13 @@
 
 `trasker` records work. It never starts, schedules or stops an agent.
 
+## Download
+
+Each [release](https://github.com/gregjoy1/trasker/releases) has one archive for each platform. The archive contains two programs:
+
+- `trasker`: the command line
+- `trasker-server`: the server
+
 ## Build from source
 
 Install [Rust](https://www.rust-lang.org/tools/install). `rust-toolchain.toml` selects the version.
@@ -21,6 +28,7 @@ Install [Rust](https://www.rust-lang.org/tools/install). `rust-toolchain.toml` s
 ```bash
 cargo build --release
 ./target/release/trasker --version
+./target/release/trasker-server --version
 ```
 
 ## Contribute
@@ -33,7 +41,7 @@ make check   # run every check that CI runs
 
 `make check` needs [cargo-machete](https://github.com/bnjbvr/cargo-machete) and [jq](https://jqlang.org).
 
-To release, set `version` in `Cargo.toml`, merge it, and push a tag with the same version, such as `0.1.0`. GitHub Actions builds the binaries and publishes the release.
+To release, set `version` in `Cargo.toml`, merge it, and push a tag with the same version, such as `0.1.0`. GitHub Actions builds both programs, puts them in one archive for each platform, and publishes the release.
 
 ## Documentation
 
