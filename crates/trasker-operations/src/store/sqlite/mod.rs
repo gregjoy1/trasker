@@ -18,7 +18,7 @@ use std::{
 use rusqlite::Connection;
 use trasker_domain::HistoryId;
 
-use super::{Changes, Committed, Reader, Store, StoreError, Writer};
+use super::{Changes, Committed, Prepared, Reader, Store, StoreError, Writer};
 
 const READ_CONNECTIONS: usize = 8;
 
@@ -185,9 +185,18 @@ impl Drop for SqliteWriter<'_> {
 }
 
 impl Writer for SqliteWriter<'_> {
-    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError> {
+    fn prepare<'a>(self: Box<Self>, changes: Changes) -> Result<Box<dyn Prepared + 'a>, StoreError>
+    where
+        Self: 'a,
+    {
         save::all(&self.0, &changes)?;
 
+        Ok(self)
+    }
+}
+
+impl Prepared for SqliteWriter<'_> {
+    fn commit(self: Box<Self>) -> Result<Committed, StoreError> {
         let last_event = self.position()?.event;
 
         self.0.execute_batch("COMMIT")?;

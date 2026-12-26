@@ -44,7 +44,7 @@ fn a_commit_saves_a_change_with_its_event() {
         let before = store.reader().unwrap().position().unwrap();
         let writer = store.writer().unwrap();
         let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
-        let committed = writer.commit(changes).unwrap();
+        let committed = writer.prepare(changes).unwrap().commit().unwrap();
 
         let reader = store.reader().unwrap();
         let events = reader.events_after(before.event, 10).unwrap();
@@ -78,13 +78,31 @@ fn a_writer_that_is_dropped_saves_nothing() {
 }
 
 #[test]
+fn only_the_writer_sees_its_changes_before_the_commit() {
+    for_each_driver(|store| {
+        let before = store.reader().unwrap().position().unwrap();
+        let writer = store.writer().unwrap();
+        let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
+        let prepared = writer.prepare(changes).unwrap();
+
+        assert!(has_label(&*prepared, "urgent"));
+        assert!(!has_label(&*store.reader().unwrap(), "urgent"));
+
+        drop(prepared);
+
+        assert_eq!(store.reader().unwrap().position().unwrap(), before);
+        assert!(!has_label(&*store.writer().unwrap(), "urgent"));
+    });
+}
+
+#[test]
 fn a_reader_sees_one_fixed_state() {
     for_each_driver(|store| {
         let reader = store.reader().unwrap();
         let writer = store.writer().unwrap();
         let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
 
-        writer.commit(changes).unwrap();
+        writer.prepare(changes).unwrap().commit().unwrap();
 
         assert!(!has_label(&*reader, "urgent"));
         assert!(has_label(&*store.reader().unwrap(), "urgent"));
@@ -109,7 +127,7 @@ fn a_command_waits_for_the_one_before_it() {
 
             let changes = add_label(&ids, &*first, "urgent");
 
-            first.commit(changes).unwrap();
+            first.prepare(changes).unwrap().commit().unwrap();
 
             assert!(second.join().unwrap(), "the second command saw old data");
         });

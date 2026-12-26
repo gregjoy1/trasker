@@ -76,15 +76,29 @@ pub trait Reader {
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
 }
 
-/// An open write transaction. If the caller drops it without `commit`, it saves
-/// nothing.
+/// An open write transaction, before the changes of its command. If the caller
+/// drops it, it saves nothing.
 pub trait Writer: Reader {
+    /// Writes the changes into the transaction. No other reader sees them yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store fails. The store then contains none of the changes.
+    fn prepare<'a>(self: Box<Self>, changes: Changes) -> Result<Box<dyn Prepared + 'a>, StoreError>
+    where
+        Self: 'a;
+}
+
+/// An open write transaction that contains the changes of its command. It reads
+/// the state after them, so the reply can come from here before the commit. If
+/// the caller drops it without `commit`, it saves nothing.
+pub trait Prepared: Reader {
     /// Saves everything or nothing. It is the only method that saves a command.
     ///
     /// # Errors
     ///
     /// Fails if the store fails. The store then contains none of the changes.
-    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError>;
+    fn commit(self: Box<Self>) -> Result<Committed, StoreError>;
 }
 
 /// The result of a saved command.

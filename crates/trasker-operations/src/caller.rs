@@ -11,7 +11,7 @@ use trasker_protocol::Operation;
 use crate::{
     Clock, Identifiers, OperationError,
     access::SecretHash,
-    store::{Changes, Position, Reader, Store, StoreError, Writer},
+    store::{Changes, Position, Reader, Store, StoreError},
 };
 
 /// What an operation uses from outside.
@@ -57,13 +57,19 @@ pub(crate) struct Caller {
 }
 
 impl Context<'_> {
-    /// Runs the steps of a command in one write transaction. If the steps do
-    /// not commit the `Writer`, nothing is saved.
-    pub(crate) fn command<T>(
+    /// Runs a command in one write transaction, and saves it.
+    ///
+    /// The steps only read. They return the changes, and a function that reads
+    /// the reply from the state after these changes. That function runs before
+    /// the commit, so an error always means that nothing is saved.
+    pub(crate) fn command<T, R>(
         &self,
         credentials: &Credentials,
-        steps: impl FnOnce(Box<dyn Writer + '_>, &Caller) -> Result<T, OperationError>,
-    ) -> Answer<T> {
+        steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R), OperationError>,
+    ) -> Answer<T>
+    where
+        R: FnOnce(&dyn Reader) -> Result<T, StoreError>,
+    {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
@@ -75,7 +81,14 @@ impl Context<'_> {
 
         match started {
             Ok((writer, caller)) => Answer {
-                result: steps(writer, &caller),
+                result: steps(&*writer, &caller).and_then(|(changes, read_reply)| {
+                    let prepared = writer.prepare(changes)?;
+                    let reply = read_reply(&*prepared)?;
+
+                    prepared.commit()?;
+
+                    Ok(reply)
+                }),
                 has_no_grants: caller.access.is_empty(),
                 position: None,
             },
