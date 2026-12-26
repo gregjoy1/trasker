@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    access::{Level, Scope},
+    access::{Guarded, Level, Scope},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
 };
@@ -104,13 +104,12 @@ pub fn create_task(
 
         changes.add(context.ids, Change::Task(task));
 
-        let can_read = caller.access.permits(Level::Read, Scope::Lane(lane.id()));
-        let read_reply = move |saved: &dyn Reader| {
+        let read_reply = move |saved: &dyn Reader, caller: &Caller| {
             let task = saved
                 .task(id)?
                 .ok_or_else(|| StoreError::Damaged(format!("the new task {id} is missing")))?;
 
-            if can_read {
+            if task.is_visible(&caller.access) {
                 Ok(TaskOrKey::Task(Box::new(reply(saved, &task)?)))
             } else {
                 Ok(TaskOrKey::Key {

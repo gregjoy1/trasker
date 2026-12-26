@@ -10,6 +10,7 @@ use trasker_protocol::{self as protocol, LinkedStatus, Page};
 
 use crate::{
     Answer, Context, Credentials, PageRequest,
+    caller::Caller,
     fields::{Fields, FromFields},
     page::ListIdentity,
     store::{Change, Reader, StoreError},
@@ -98,7 +99,7 @@ pub fn create_lane(
 
         // From the store, and not from memory: each command replies with the
         // saved state, in the same form as the query.
-        let read_reply = move |saved: &dyn Reader| {
+        let read_reply = move |saved: &dyn Reader, _: &Caller| {
             let lane = saved
                 .lane_by_key(&key)?
                 .ok_or_else(|| StoreError::Damaged(format!("the new lane {key} is missing")))?;

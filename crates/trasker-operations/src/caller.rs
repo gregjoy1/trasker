@@ -82,7 +82,7 @@ impl Context<'_> {
     ) -> Answer<ResponseTo<Q>>
     where
         Q: FromFields,
-        R: FnOnce(&dyn Reader) -> Result<ResponseTo<Q>, StoreError>,
+        R: FnOnce(&dyn Reader, &Caller) -> Result<ResponseTo<Q>, StoreError>,
     {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
@@ -97,7 +97,7 @@ impl Context<'_> {
             Ok((writer, caller)) => Answer {
                 result: steps(&*writer, &caller, request).and_then(|(changes, read_reply)| {
                     let prepared = writer.prepare(changes)?;
-                    let reply = read_reply(&*prepared)?;
+                    let reply = read_reply(&*prepared, &caller)?;
 
                     prepared.commit()?;
 
