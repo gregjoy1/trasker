@@ -5,7 +5,8 @@ use std::{
 
 use crate::{
     arguments::CommonArguments,
-    configuration::{Configuration, ConfigurationError, ConfiguredWorkspace},
+    configuration::{Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry},
+    directory::Location,
     error::ClientError,
 };
 
@@ -19,6 +20,10 @@ pub(crate) struct Selection {
     pub(crate) socket: PathBuf,
     pub(crate) secret: Secret,
     pub(crate) session: Option<String>,
+    /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
+    /// command replaces it.
+    #[expect(dead_code, reason = "the commands for tasks will use it")]
+    pub(crate) lane: Option<String>,
 }
 
 /// How the caller selected the token.
@@ -33,23 +38,26 @@ enum Identity {
 
 impl Selection {
     pub(crate) fn find(common: &CommonArguments) -> Result<Self, ClientError> {
-        let file = match &common.config {
-            Some(path) => Some(path.clone()),
-            None => variable("TRASKER_CONFIG")?.map(PathBuf::from),
-        };
-        let configuration = Configuration::find(file)?;
-        let replaced = choose(common.connection.as_ref(), "TRASKER_CONNECTION")?;
+        let configuration = Configuration::find(configuration_path(common)?)?;
+        let replaced = replaced_connection(common)?;
         let identity = Identity::find(common)?;
-        let workspace = choose(common.workspace.as_ref(), "TRASKER_WORKSPACE")?
-            .map(|name| {
-                let workspace = configuration.workspaces.get(&name).cloned();
-
-                workspace.map(|found| (name.clone(), found)).ok_or_else(|| {
-                    ConfigurationError::WorkspaceUnknown {
-                        name,
-                        known: configuration.names(),
-                    }
-                })
+        let selected = choose(common.workspace.as_ref(), "TRASKER_WORKSPACE")?;
+        let selected_lane = variable("TRASKER_LANE")?;
+        // Without a current directory, the caller can still name everything.
+        let location = Location::current().ok();
+        let entry = location
+            .as_ref()
+            .and_then(|location| configuration.entry_for(location))
+            .filter(|_| replaced.is_none());
+        let lane = selected_lane.or_else(|| lane_of(entry, selected.as_deref()));
+        let name = selected.or_else(|| entry.map(|entry| entry.workspace.clone()));
+        let workspace = name
+            .map(|name| match configuration.workspaces.get(&name) {
+                Some(workspace) => Ok((name, workspace)),
+                None => Err(ConfigurationError::WorkspaceUnknown {
+                    name,
+                    known: configuration.names(),
+                }),
             })
             .transpose()?;
         let session = choose(common.session.as_ref(), "TRASKER_SESSION")?;
@@ -68,26 +76,66 @@ impl Selection {
                     known: configuration.names(),
                 });
             }
-            (None, identity, Some((name, workspace))) => {
-                let secret = identity.secret(&name, &workspace)?;
-                let socket = socket_of(&workspace.connection).map_err(|problem| {
-                    ConfigurationError::Connection {
-                        workspace: name,
-                        address: workspace.connection,
-                        problem,
-                    }
-                })?;
-
-                (socket, secret)
-            }
+            (None, identity, Some((name, workspace))) => (
+                socket_in(&name, workspace)?,
+                identity.secret(&name, workspace)?,
+            ),
         };
 
         Ok(Self {
             socket,
             secret,
             session,
+            lane,
         })
     }
+
+    /// Selects a workspace that the client configuration does not need to have
+    /// yet. No directory has an effect.
+    pub(crate) fn for_workspace(
+        common: &CommonArguments,
+        name: &str,
+        workspace: &ConfiguredWorkspace,
+    ) -> Result<Self, ClientError> {
+        if replaced_connection(common)?.is_some() {
+            return Err(ClientError::ConnectionReplaced);
+        }
+
+        Ok(Self {
+            socket: socket_in(name, workspace)?,
+            secret: Identity::find(common)?.secret(name, workspace)?,
+            session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
+            lane: None,
+        })
+    }
+}
+
+/// The client configuration that the caller names.
+pub(crate) fn configuration_path(common: &CommonArguments) -> Result<Option<PathBuf>, ClientError> {
+    match &common.config {
+        Some(path) => Ok(Some(path.clone())),
+        None => Ok(variable("TRASKER_CONFIG")?.map(PathBuf::from)),
+    }
+}
+
+fn replaced_connection(common: &CommonArguments) -> Result<Option<String>, ClientError> {
+    choose(common.connection.as_ref(), "TRASKER_CONNECTION")
+}
+
+/// The lane of the directory. The same key in a different workspace is a
+/// different lane, so a different workspace gives none.
+fn lane_of(entry: Option<&DirectoryEntry>, selected_workspace: Option<&str>) -> Option<String> {
+    entry
+        .filter(|entry| selected_workspace.is_none_or(|name| name == entry.workspace))
+        .and_then(|entry| entry.lane.clone())
+}
+
+fn socket_in(name: &str, workspace: &ConfiguredWorkspace) -> Result<PathBuf, ConfigurationError> {
+    socket_of(&workspace.connection).map_err(|problem| ConfigurationError::Connection {
+        workspace: name.to_owned(),
+        address: workspace.connection.clone(),
+        problem,
+    })
 }
 
 impl Identity {
@@ -209,5 +257,29 @@ fn variable(variable: &'static str) -> Result<Option<String>, ClientError> {
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
         Err(env::VarError::NotUnicode(_)) => wrong("is not UTF-8"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_different_workspace_ignores_the_lane_of_the_directory() {
+        let entry = DirectoryEntry {
+            path: "/shop".into(),
+            workspace: "personal".to_owned(),
+            lane: Some("SHOP".to_owned()),
+        };
+
+        for (selected, lane) in [
+            (None, Some("SHOP")),
+            (Some("personal"), Some("SHOP")),
+            (Some("work"), None),
+        ] {
+            assert_eq!(lane_of(Some(&entry), selected).as_deref(), lane);
+        }
+
+        assert_eq!(lane_of(None, Some("personal")), None);
     }
 }

@@ -1,8 +1,8 @@
 use std::array;
 
 use trasker_domain::{
-    LaneId, Name, StatusId, Summary,
-    access::{LaneSight, Scope},
+    GrantId, LaneId, Name, StatusId, Summary,
+    access::{Grant, Handle, LaneSight, Level, Scope},
     flow::{Lane, LaneKey, StatusType},
 };
 use trasker_protocol::{self as protocol, LinkedStatus, Operation, Page};
@@ -11,7 +11,7 @@ use crate::{
     Answer, Context, Credentials,
     caller::Caller,
     fields::{Fields, FromFields},
-    store::{Reader, StoreError},
+    store::{Change, Reader, StoreError},
 };
 
 /// The checked form of [`protocol::CreateLane`].
@@ -21,6 +21,7 @@ pub struct CreateLane {
     pub key: LaneKey,
     pub name: Name,
     pub description: Option<Summary>,
+    pub local_agent_works: bool,
 }
 
 impl FromFields for CreateLane {
@@ -28,11 +29,13 @@ impl FromFields for CreateLane {
         let key = fields.required("key", LaneKey::new);
         let name = fields.required("name", Name::new);
         let description = fields.optional("description", Summary::new);
+        let local_agent_works = fields.choice("local_agent_works");
 
         Some(Self {
             key: key?,
             name: name?,
             description: description?,
+            local_agent_works: local_agent_works?,
         })
     }
 }
@@ -48,14 +51,26 @@ pub fn create_lane(
             key,
             name,
             description,
+            local_agent_works,
         } = request;
 
         let permit = caller.check(Operation::LaneCreate, Scope::Workspace)?;
 
         let key_exists = reader.lane_by_key(&key)?.is_some();
+        let local_agent = if local_agent_works {
+            let agent = reader.actor_by_handle(&Handle::first_agent())?;
 
+            Some(
+                agent
+                    .ok_or_else(|| StoreError::Damaged("the first agent is missing".to_owned()))?,
+            )
+        } else {
+            None
+        };
+
+        let id = LaneId::new(context.ids.next());
         let new = Lane::create(
-            LaneId::new(context.ids.next()),
+            id,
             key.clone(),
             name,
             description,
@@ -66,6 +81,17 @@ pub fn create_lane(
         let mut changes = permit.changes();
 
         changes.add_new_lane(context.ids, new);
+
+        if let Some(agent) = local_agent {
+            let grant = Grant::give(
+                GrantId::new(context.ids.next()),
+                agent.id(),
+                Level::Work,
+                Scope::Lane(id),
+            );
+
+            changes.add(context.ids, Change::Grant(grant));
+        }
 
         // From the store, and not from memory: each command replies with the
         // saved state, in the same form as the query.

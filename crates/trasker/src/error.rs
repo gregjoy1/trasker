@@ -74,6 +74,21 @@ pub(crate) enum ClientError {
          version, then restart the server."
     )]
     ReplyNotKnown,
+    #[error(
+        "Without a terminal, this command needs {0}. The caller must agree with the values first."
+    )]
+    ConfirmationRequired(&'static str),
+    #[error("Stopped, and changed nothing.")]
+    Declined,
+    #[error(
+        "trasker init needs a workspace of the client configuration, so it does not operate with \
+         a replaced connection. Remove --connection or TRASKER_CONNECTION."
+    )]
+    ConnectionReplaced,
+    #[error("Cannot find the current directory: {0}.")]
+    CurrentDirectory(#[source] io::Error),
+    #[error("Cannot read the answer: {0}.")]
+    Input(#[source] io::Error),
     #[error("Cannot start the network code: {0}.")]
     Runtime(#[source] io::Error),
     #[error("Cannot write the output: {0}.")]
@@ -85,7 +100,7 @@ pub(crate) enum ClientError {
 impl ClientError {
     /// The error in the form that the server also uses.
     pub(crate) fn body(&self) -> ErrorBody {
-        use ErrorClass::{Internal, Invalid, Unavailable};
+        use ErrorClass::{Internal, Invalid, Refused, Unavailable};
 
         let new = |class, code| ErrorBody::new(class, code, self.to_string());
 
@@ -93,7 +108,9 @@ impl ClientError {
             Self::Argument(_)
             | Self::Variable { .. }
             | Self::Connection { .. }
-            | Self::TwoIdentities => new(Invalid, "invalid_value"),
+            | Self::TwoIdentities
+            | Self::ConnectionReplaced
+            | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
             Self::Configuration(_) => new(Invalid, "config_invalid"),
             Self::WorkspaceNotSelected { known } => {
                 new(Invalid, "workspace_not_selected").with("workspaces", known.clone())
@@ -107,7 +124,8 @@ impl ClientError {
             }
             Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
             Self::OutcomeUnknown => new(Unavailable, "outcome_unknown"),
-            Self::ReplyNotKnown | Self::Runtime(_) | Self::Output(_) => {
+            Self::ConfirmationRequired(_) | Self::Declined => new(Refused, "confirmation_required"),
+            Self::ReplyNotKnown | Self::Runtime(_) | Self::Input(_) | Self::Output(_) => {
                 new(Internal, "internal_error")
             }
             Self::Server(body) => body.clone(),

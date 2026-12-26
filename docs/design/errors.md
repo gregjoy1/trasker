@@ -82,7 +82,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `version_required` | A change to a title or a description without `--version` |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
-| `refused` | `confirmation_required` | No terminal, and no `--yes` |
+| `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
 | | `connection_blocked` | A sandbox or a file permission blocks the socket |
 | | `outcome_unknown` | The reply was lost two times. See [Lost replies](command-line.md#lost-replies-first). |

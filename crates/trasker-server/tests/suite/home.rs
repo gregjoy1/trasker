@@ -15,6 +15,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::{
+    fs::{Mode, OFlags},
+    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -255,6 +259,23 @@ pub(crate) fn request(
         headers,
         body: serde_json::from_str(body).unwrap(),
     })
+}
+
+/// Runs a program with a terminal as its input, and types the lines.
+pub(crate) fn run_in_terminal(command: &mut Command, lines: &str) -> Output {
+    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+
+    grantpt(&controller).unwrap();
+    unlockpt(&controller).unwrap();
+
+    let name = ptsname(&controller, Vec::new()).unwrap();
+    let terminal = rustix::fs::open(name, OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
+
+    File::from(controller.try_clone().unwrap())
+        .write_all(lines.as_bytes())
+        .unwrap();
+
+    command.stdin(terminal).output().unwrap()
 }
 
 /// Repeats a check until it is true. The test fails after a long time limit.

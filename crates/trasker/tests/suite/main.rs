@@ -15,6 +15,7 @@ mod home;
 
 mod client;
 mod client_home;
+mod init;
 mod lane;
 
 /// `home` finds the server with this function. Cargo gives a test only the path

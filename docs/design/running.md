@@ -65,21 +65,25 @@ If the workspace has a directory or a server configuration, `init` refuses and n
 
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
-**The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory.
+**The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory. A worktree of a bare repository has no main checkout, so `init` adds the worktree itself.
 
 **The values**
 
-| Value | Asked | Suggested value |
-| --- | --- | --- |
-| Workspace | Always | None. The prompt lists the workspaces in the client configuration and in the usual [location](#files). |
-| Lane name | Always | The name of the directory |
-| Lane key | For a new lane | Made from the lane name |
+| Value | Flag | Asked | Suggested value |
+| --- | --- | --- | --- |
+| Workspace | `--workspace` | Always | None. The prompt lists the workspaces in the client configuration and in the usual [location](#files). |
+| Lane name | `--lane` | Always | The name of the directory |
+| Lane key | `--key` | For a new lane | Made from the lane name |
 
-- Each value also has a flag.
+- `init` does not ask for a value that has a flag. With `--yes`, it uses the suggested values.
+- `init` ignores `TRASKER_WORKSPACE` and `TRASKER_LANE`. The entry stays after a variable is gone, so the caller must select the values for it.
+- `init` finds an existing lane by its name, or by its key in uppercase or lowercase. If more than one lane matches the name, it refuses, and the caller selects one with `--key`.
+- If the suggested key belongs to a lane with a different name, `init` refuses to use that lane. The caller must give `--key`.
 - Before it changes anything, `init` shows all values. It says if it creates the lane or uses it. Thus the user sees a spelling mistake.
 - Without a terminal, `init` refuses unless the caller gives `--workspace` and `--yes`.
 - If the workspace is not in the client configuration, `init` looks for its socket and its tokens in the usual location. It adds the workspace with the default token `agent`, and tells the user to act as the human with `--as human`.
 - If the workspace is not there either, `init` refuses and names `trasker-server init`.
+- `init` refuses a replaced connection, because it writes an entry for a workspace of the client configuration.
 
 **Access.** `init` sends its commands to the server with the selected token, as each other command does. The server decides:
 
@@ -87,7 +91,9 @@ If the configuration already has an entry for exactly this directory, `init` cha
 - The refusal says that the command needs a token with `admin`. It does not suggest `--as human`, because an agent could follow that suggestion without permission.
 - An agent that helps a human can use `--as human` when that human wants it. The history then shows the kind `human`. For a separate record, an admin can make a token of the kind `agent` for the human, and save it under its own name.
 
-**A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory.
+**A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory. The server makes the lane and the grant of the local agent in one command, so a lane from `init` never exists without the grant.
+
+**The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane and prints the text to add.
 
 ### Remove a workspace
 
@@ -221,8 +227,8 @@ The current directory selects the workspace and the lane. There is no default wo
 
 1. An entry matches its path and everything below it. The client resolves symbolic links first.
 2. The longest path that matches wins. The client does not merge entries.
-3. In a linked worktree, the client first looks for the same location in the main checkout. If no entry matches, it uses the path of the worktree itself. Thus all worktrees of a repository use the same lane.
-4. `lane` is optional. For example, an entry for `~/Sites` can give only a workspace.
+3. In a linked worktree, the client first looks for the same location in the main checkout. If no entry matches, it uses the path of the worktree itself. Thus all worktrees of a repository use the same lane. A worktree of a bare repository has no main checkout, so only its own path counts.
+4. A path is absolute, or starts with `~/`. `lane` is optional. For example, an entry for `~/Sites` can give only a workspace.
 5. If a flag or a variable selects a different workspace or replaces the connection, the client ignores the lane of the entry. That lane belongs to the workspace of the entry.
 6. If nothing selects a workspace, the client refuses and lists the workspaces. It does not need a workspace if the caller gives both a connection and `TRASKER_TOKEN`, because a server has only one.
 7. If the selected workspace is not in the configuration, the client refuses. It never uses a different one instead.

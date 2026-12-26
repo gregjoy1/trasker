@@ -43,6 +43,8 @@ fn create(arguments: CreateArguments) -> CreateLane {
         key: arguments.key.to_ascii_uppercase(),
         name: arguments.name,
         description: arguments.description,
+        // Only `trasker init` connects the local agent to a lane.
+        local_agent_works: false,
     }
 }
 

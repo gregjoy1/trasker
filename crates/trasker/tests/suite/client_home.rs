@@ -1,6 +1,10 @@
 //! A throwaway home with a server and a client configuration.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 use serde_json::Value;
 
@@ -73,16 +77,18 @@ pub(crate) struct Finished {
 }
 
 pub(crate) fn finish(command: &mut Command) -> Finished {
-    let output = command.output().unwrap();
-
-    Finished {
-        code: output.status.code(),
-        stdout: String::from_utf8(output.stdout.clone()).unwrap(),
-        stderr: stderr(&output),
-    }
+    Finished::new(&command.output().unwrap())
 }
 
 impl Finished {
+    pub(crate) fn new(output: &Output) -> Self {
+        Self {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout.clone()).unwrap(),
+            stderr: stderr(output),
+        }
+    }
+
     /// The output of a command that must succeed.
     pub(crate) fn success(self) -> String {
         assert_eq!(self.code, Some(0), "{}", self.stderr);

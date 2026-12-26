@@ -341,6 +341,7 @@ mod tests {
                 key: LaneKey::new(key).unwrap(),
                 name: Name::new("A lane").unwrap(),
                 description: None,
+                local_agent_works: false,
             };
             let created = create_lane(context, &credentials(&secrets.human), request);
 
