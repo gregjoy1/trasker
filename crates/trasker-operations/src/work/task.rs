@@ -1,11 +1,9 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    access::{Guarded, Level, Scope},
-    flow::{Lane, LaneKey, StatusChoice, StatusType},
+    access::Guarded,
+    flow::{LaneKey, StatusChoice, StatusType},
     work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
 };
 use trasker_protocol::{
@@ -161,13 +159,13 @@ pub fn list_tasks(
             closed,
             page,
         } = request;
-        let named = named_lanes(reader, caller, &lanes)?;
+        let named = caller.named_lanes(reader, &lanes)?;
         let list = identity(caller, named.as_deref(), closed);
         let after = page.after::<SavedPlace>(&list)?.map(TaskPlace::from);
 
         let lanes = match named {
             Some(lanes) => lanes,
-            None => readable_lanes(reader, caller)?,
+            None => caller.readable_lanes(reader)?,
         };
         let status_types: Vec<_> = StatusType::ALL
             .into_iter()
@@ -189,39 +187,6 @@ pub fn list_tasks(
             next_cursor,
         })
     })
-}
-
-/// The lanes that the request names. Each one must be readable, because an empty
-/// list would look like a lane without tasks.
-fn named_lanes(
-    reader: &dyn Reader,
-    caller: &Caller,
-    references: &[LaneReference],
-) -> Result<Option<Vec<LaneId>>, OperationError> {
-    if references.is_empty() {
-        return Ok(None);
-    }
-
-    let lanes: Result<BTreeSet<_>, _> = references
-        .iter()
-        .map(|reference| {
-            let (lane, _permit) = caller.lane(reader, reference)?;
-
-            Ok::<_, OperationError>(lane.id())
-        })
-        .collect();
-
-    Ok(Some(Vec::from_iter(lanes?)))
-}
-
-fn readable_lanes(reader: &dyn Reader, caller: &Caller) -> Result<Vec<LaneId>, StoreError> {
-    let lanes = reader.lanes()?;
-
-    Ok(lanes
-        .iter()
-        .map(Lane::id)
-        .filter(|lane| caller.access.permits(Level::Read, Scope::Lane(*lane)))
-        .collect())
 }
 
 /// Without a named lane, the filter stays the same if the access changes.
@@ -357,7 +322,7 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
     })
 }
 
-fn time_text(time: Timestamp) -> Result<String, StoreError> {
+pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     time_to_text(time).ok_or_else(|| {
         StoreError::Damaged(format!("no calendar has the time {}", time.unix_millis()))
     })
