@@ -181,8 +181,13 @@ impl Problem {
 impl From<TextError> for Problem {
     fn from(error: TextError) -> Self {
         let size = match error {
-            TextError::TooLong { limit, actual } => Some((limit, actual)),
-            TextError::Empty | TextError::ControlCharacter | TextError::OuterSpace => None,
+            TextError::TooLong { limit, actual } | TextError::TooManyBytes { limit, actual } => {
+                Some((limit, actual))
+            }
+            TextError::Empty
+            | TextError::Nul
+            | TextError::ControlCharacter
+            | TextError::OuterSpace => None,
         };
 
         Self {
