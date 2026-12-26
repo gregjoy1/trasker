@@ -6,6 +6,7 @@ use std::{
 };
 
 use rusqlite::Connection;
+use serde_json::Value;
 use tempfile::TempDir;
 use trasker_domain::{
     GrantId, HistoryId, LaneId, Name, Timestamp,
@@ -16,6 +17,7 @@ use trasker_domain::{
 use trasker_operations::{
     Clock, Context, Credentials, Identifiers,
     access::{Initialized, Secret, initialize},
+    fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
     store::{
         Change, Changes, Store,
@@ -178,6 +180,11 @@ pub(crate) fn all_events(workspace: &TestWorkspace) -> Vec<Event> {
     let reader = workspace.test.store.reader().unwrap();
 
     reader.events_after(EventNumber::START, 1_000).unwrap()
+}
+
+/// Reads the checked form of a request from its JSON.
+pub(crate) fn read<T: FromFields>(request: &Value) -> Result<T, Mistakes> {
+    Fields::new(request.as_object().unwrap().clone()).read()
 }
 
 /// Runs a change that no operation can make yet.

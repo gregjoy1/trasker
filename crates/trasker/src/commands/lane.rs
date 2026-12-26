@@ -1,15 +1,15 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{CreateLane, Lane, ListLanes, Page};
 
-use super::call;
-use crate::{arguments::CommonArguments, error::ClientError, output::Output};
+use super::{PageArguments, call, list};
+use crate::{arguments::CommonArguments, error::ClientError, output::Output, selection::Selection};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum LaneCommand {
     /// Make a lane with the default statuses. It needs `admin` on the workspace
     Create(CreateArguments),
     /// List the lanes that you can read
-    List,
+    List(PageArguments),
 }
 
 #[derive(Debug, Args)]
@@ -33,7 +33,11 @@ pub(super) fn run(
 ) -> Result<(), ClientError> {
     match command {
         LaneCommand::Create(arguments) => call(common, output, &create(arguments), full),
-        LaneCommand::List => call(common, output, &ListLanes {}, rows),
+        LaneCommand::List(page) => {
+            let selection = Selection::find(common)?;
+
+            list(&selection, output, page, |page| ListLanes { page }, rows)
+        }
     }
 }
 

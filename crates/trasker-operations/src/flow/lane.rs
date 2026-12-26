@@ -1,5 +1,6 @@
 use std::array;
 
+use serde_json::json;
 use trasker_domain::{
     GrantId, LaneId, Name, StatusId, Summary,
     access::{Grant, Handle, LaneSight, Level, Scope},
@@ -8,9 +9,9 @@ use trasker_domain::{
 use trasker_protocol::{self as protocol, LinkedStatus, Operation, Page};
 
 use crate::{
-    Answer, Context, Credentials,
-    caller::Caller,
+    Answer, Context, Credentials, PageRequest,
     fields::{Fields, FromFields},
+    page::ListIdentity,
     store::{Change, Reader, StoreError},
 };
 
@@ -108,12 +109,17 @@ pub fn create_lane(
 }
 
 /// The checked form of [`protocol::ListLanes`].
-#[derive(Clone, Copy, Debug)]
-pub struct ListLanes {}
+#[derive(Clone, Debug, Default)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ListLanes {
+    pub page: PageRequest,
+}
 
 impl FromFields for ListLanes {
-    fn from_fields(_: &mut Fields) -> Option<Self> {
-        Some(Self {})
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            page: PageRequest::from_fields(fields)?,
+        })
     }
 }
 
@@ -121,25 +127,29 @@ impl FromFields for ListLanes {
 pub fn list_lanes(
     context: Context<'_>,
     credentials: &Credentials,
-    ListLanes {}: ListLanes,
+    ListLanes { page }: ListLanes,
 ) -> Answer<Page<protocol::Lane>> {
     context.query(credentials, |reader, caller| {
-        let items = visible_lanes(reader, caller)?;
+        let list = ListIdentity::new(Operation::LaneList, &json!({}));
+        let after: Option<String> = page.after(&list)?;
+        // Access needs all lanes, and a workspace has few of them.
+        let lanes = reader.lanes()?;
+        let visible = lanes
+            .iter()
+            .filter(|lane| after.as_deref().is_none_or(|key| lane.key().as_str() > key))
+            .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)));
+        let Page { items, next_cursor } =
+            page.page(list, visible, |(lane, _)| lane.key().to_string());
+        let items: Result<_, StoreError> = items
+            .into_iter()
+            .map(|(lane, sight)| reply(reader, lane, sight))
+            .collect();
 
         Ok(Page {
-            items,
-            next_cursor: None,
+            items: items?,
+            next_cursor,
         })
     })
-}
-
-fn visible_lanes(reader: &dyn Reader, caller: &Caller) -> Result<Vec<protocol::Lane>, StoreError> {
-    reader
-        .lanes()?
-        .iter()
-        .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)))
-        .map(|(lane, sight)| reply(reader, lane, sight))
-        .collect()
 }
 
 fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol::Lane, StoreError> {

@@ -7,6 +7,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use serde_json::json;
+
 use crate::{
     client_home::{ClientHome, Finished, finish},
     home::run_in_terminal,
@@ -374,6 +376,29 @@ fn after_a_failure_that_left_only_the_lane_init_finds_the_lane() {
     next.success();
     assert_eq!(lanes(&client), "SHOP        shop\n");
     run_in(&client, &shop, &["lane", "list"]).success();
+}
+
+/// One page has a maximum of 200 lanes.
+#[test]
+fn init_finds_a_lane_that_is_not_on_the_first_page() {
+    let client = ClientHome::new();
+    let server = client.serve();
+    let human = client.home.secret("personal", "human");
+    let shop = directory(&client, "shop");
+    let keys = (0..200).map(|number| format!("A{number}"));
+
+    for key in keys.chain(["SHOP".to_owned()]) {
+        let name = if key == "SHOP" { "shop" } else { "Other" };
+        let request = json!({"key": key, "name": name}).to_string();
+        let created = server.post("/v1/lanes/create", &human, &request);
+
+        assert_eq!(created.error_code(), None);
+    }
+
+    let found = run_in(&client, &shop, &AS_HUMAN);
+
+    assert!(found.stderr.contains("a lane that exists"), "{found:?}");
+    found.success();
 }
 
 #[test]

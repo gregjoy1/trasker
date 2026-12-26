@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, Operation, Page, choice::choices};
+use crate::{Call, Operation, Page, PageRequest, choice::choices};
 
 /// Makes a lane with the default statuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -24,8 +24,12 @@ impl Call for CreateLane {
 }
 
 /// Lists the lanes that the caller can read, by key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct ListLanes {}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ListLanes {
+    /// Selects the page.
+    #[serde(flatten)]
+    pub page: PageRequest,
+}
 
 impl Call for ListLanes {
     const OPERATION: Operation = Operation::LaneList;
