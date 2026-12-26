@@ -54,7 +54,10 @@ pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply,
             match attempt(selection, request).await {
                 Ok(reply) if reply.is_from_operation() => Ok(reply),
                 // Nothing here says what became of the first command.
-                Ok(_) | Err(_) => Err(ClientError::OutcomeUnknown { request_id }),
+                Ok(_) | Err(_) => Err(ClientError::OutcomeUnknown {
+                    request_id,
+                    read_version: None,
+                }),
             }
         })
 }

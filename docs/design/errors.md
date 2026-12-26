@@ -79,7 +79,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `saved_token_exists` | `token create --save` with a name that is in use, without `--replace` |
 | | `identity_not_selected` | `listener run` without `--as`, `TRASKER_AS` or `TRASKER_TOKEN` |
 | | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
-| | `version_required` | A change to a title or a description without `--version` |
+| | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |

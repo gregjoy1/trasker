@@ -185,16 +185,20 @@ pub(super) fn run(
         }
         TaskCommand::SetStatus(arguments) => {
             let selection = Selection::find(common)?;
+            let version = arguments.version;
             let request = set_status(arguments, &selection, output)?;
 
             call_with(&selection, output, &request, changed)
+                .map_err(|error| name_read_version(error, version, request.version))
         }
         TaskCommand::Show(arguments) => call(common, output, &show(&arguments), full),
         TaskCommand::Update(arguments) => {
             let selection = Selection::find(common)?;
+            let version = arguments.version;
             let request = update(arguments, &selection, output)?;
 
             call_with(&selection, output, &request, changed)
+                .map_err(|error| name_read_version(error, version, request.version))
         }
     }
 }
@@ -328,12 +332,29 @@ fn expected_version(
         return Ok(version);
     }
 
+    if selection.request_id.is_some() {
+        return Err(ClientError::RepeatNeedsVersion {
+            task: task.to_owned(),
+        });
+    }
+
     let request = ShowTask {
         task: task.to_owned(),
     };
     let shown = exchange(selection, output, &request)?;
 
     shown["version"].as_i64().ok_or(ClientError::ReplyNotKnown)
+}
+
+/// Tells a caller that gave no version which one the lost command had.
+fn name_read_version(error: ClientError, given: Option<i64>, sent: i64) -> ClientError {
+    match error {
+        ClientError::OutcomeUnknown { request_id, .. } => ClientError::OutcomeUnknown {
+            request_id,
+            read_version: given.is_none().then_some(sent),
+        },
+        other => other,
+    }
 }
 
 /// The command line accepts a key in each case, and the API only one.

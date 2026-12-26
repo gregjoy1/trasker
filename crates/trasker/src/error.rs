@@ -44,6 +44,11 @@ pub(crate) enum ClientError {
     )]
     VersionRequired { task: String },
     #[error(
+        "With --request-id, a change to a task needs --version too, because a repeat must send the \
+         same version. Read the task first: trasker task show {task}"
+    )]
+    RepeatNeedsVersion { task: String },
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -77,9 +82,16 @@ pub(crate) enum ClientError {
     #[error(
         "The server gave no reply to the command and to its repeat, so the command could have \
          succeeded. To learn the result, run the same command again with --request-id \
-         {request_id}. The server never does it two times. It remembers this request_id for 7 days."
+         {request_id}{}. The server never does it two times. It remembers this request_id for 7 \
+         days.",
+        .read_version.map_or_default(|version| format!(" --version {version}"))
     )]
-    OutcomeUnknown { request_id: String },
+    OutcomeUnknown {
+        request_id: String,
+        /// The version that the client read itself. A repeat must send the same
+        /// one, but a caller knows only the version that it gave.
+        read_version: Option<i64>,
+    },
     #[error(
         "The reply of the server is not known. Use trasker and trasker-server of the same \
          version, then restart the server."
@@ -130,14 +142,25 @@ impl ClientError {
             Self::SavedTokenUnknown { saved, .. } => {
                 new(Invalid, "saved_token_unknown").with("saved", saved.clone())
             }
-            Self::VersionRequired { .. } => new(Invalid, "version_required"),
+            Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
+                new(Invalid, "version_required")
+            }
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
                 new(Unavailable, "server_unreachable")
             }
             Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
-            Self::OutcomeUnknown { request_id } => {
-                new(Unavailable, "outcome_unknown").with("request_id", request_id.as_str())
+            Self::OutcomeUnknown {
+                request_id,
+                read_version,
+            } => {
+                let body =
+                    new(Unavailable, "outcome_unknown").with("request_id", request_id.as_str());
+
+                match read_version {
+                    Some(version) => body.with("version", *version),
+                    None => body,
+                }
             }
             Self::ConfirmationRequired(_) | Self::Declined => new(Refused, "confirmation_required"),
             Self::ReplyNotKnown | Self::Runtime(_) | Self::Input(_) | Self::Output(_) => {
