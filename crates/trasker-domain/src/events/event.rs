@@ -1,5 +1,6 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
+use super::EventType;
 use crate::{
     ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     TokenId, WorkspaceId,
@@ -142,6 +143,23 @@ pub enum Subject {
 }
 
 impl EventData {
+    /// The type of the event.
+    #[must_use]
+    pub fn event_type(&self) -> EventType {
+        match self {
+            Self::WorkspaceInitialized(_) => EventType::WorkspaceInitialized,
+            Self::ActorCreated(_) => EventType::ActorCreated,
+            Self::GrantGiven(_) => EventType::GrantGiven,
+            Self::TokenCreated(_) => EventType::TokenCreated,
+            Self::LabelCreated(_) => EventType::LabelCreated,
+            Self::LaneCreated(_) => EventType::LaneCreated,
+            Self::StatusCreated(_) => EventType::StatusCreated,
+            Self::TaskCreated(_) => EventType::TaskCreated,
+            Self::TaskUpdated(_) => EventType::TaskUpdated,
+            Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+        }
+    }
+
     /// The object that changed.
     #[must_use]
     pub fn subject(&self) -> Subject {

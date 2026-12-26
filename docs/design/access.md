@@ -108,6 +108,8 @@ The same rules apply to an object and to its events.
 | `Token` (never the secret) | The actor that has it, and workspace admins | Workspace admin |
 | `Subscription` | Its owner and workspace admins | Its owner |
 
+`submit` shows a part of a lane, but no event of it, because `lane.created` also contains the description. An actor always knows the handles of the others, but not their events.
+
 An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
 
 **Access by status [later]**

@@ -89,6 +89,10 @@ A subscription, the plain event stream and the list of events accept the same fi
 - A caller can repeat each filter. A repeated filter means "one of these".
 - An event must match each kind of filter that the caller gives. Without a filter, all events match.
 
+- A lane in the filter needs `read`, as in the [list of tasks](api.md#lists-first).
+- A `subject` is an identifier, the key of a task or a lane, or the handle of an actor. A key has uppercase letters and a handle has lowercase ones, so the server can tell them apart. For all other objects, give the identifier.
+- If the caller cannot read the events of a `subject`, the server refuses it. For an identifier, a hidden object and a missing one get the same `not_found`.
+
 **Values of `type`**
 
 | Value | Matches |

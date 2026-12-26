@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use tempfile::TempDir;
 use trasker_domain::{
-    GrantId, HistoryId, LaneId, Name, Timestamp,
+    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp,
     access::{Grant, Handle, Level, Scope, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::LaneKey,
@@ -167,15 +167,17 @@ impl TestWorkspace {
     }
 
     pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
+        let reader = self.test.store.reader().unwrap();
+        let agent = reader.actor_by_handle(&Handle::first_agent()).unwrap();
+
+        self.give(agent.unwrap().id(), level, scope);
+    }
+
+    pub(crate) fn give(&self, actor: ActorId, level: Level, scope: Scope) {
         let writer = self.test.store.writer().unwrap();
-        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
-        let grant = Grant::give(
-            GrantId::new(self.ids.next()),
-            actor(Handle::first_agent()),
-            level,
-            scope,
-        );
-        let mut changes = Changes::new(Cause::system(actor(Handle::system())), NOW);
+        let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
+        let grant = Grant::give(GrantId::new(self.ids.next()), actor, level, scope);
+        let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
         changes.add(&self.ids, Change::Grant(grant));
         writer.prepare(changes).unwrap().commit().unwrap();

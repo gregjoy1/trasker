@@ -1,11 +1,11 @@
 //! The steps that all operations share: open the store, check the token and
 //! find the access of the caller.
 
-use std::fmt::Display;
+use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, Name, Timestamp,
-    access::{Access, Guarded, Scope, Token, TokenInvalid},
+    ActorId, LaneId, Name, Timestamp,
+    access::{Access, Guarded, Level, Scope, Token, TokenInvalid},
     events::{Cause, SavedRequest, SentRequest},
     flow::Lane,
     work::SavedTask,
@@ -344,6 +344,41 @@ impl Caller {
         };
 
         self.permit_object(reader, "task", task, loaded)
+    }
+
+    /// The lanes that the filter of a list names, or `None` without a filter.
+    /// Each one must be readable, because an empty list would look like a lane
+    /// without contents.
+    pub(crate) fn named_lanes(
+        &self,
+        reader: &dyn Reader,
+        references: &[LaneReference],
+    ) -> Result<Option<Vec<LaneId>>, OperationError> {
+        if references.is_empty() {
+            return Ok(None);
+        }
+
+        let lanes: Result<BTreeSet<_>, _> = references
+            .iter()
+            .map(|reference| {
+                let (lane, _permit) = self.lane(reader, reference)?;
+
+                Ok::<_, OperationError>(lane.id())
+            })
+            .collect();
+
+        Ok(Some(Vec::from_iter(lanes?)))
+    }
+
+    /// The lanes whose contents the caller can read.
+    pub(crate) fn readable_lanes(&self, reader: &dyn Reader) -> Result<Vec<LaneId>, StoreError> {
+        let lanes = reader.lanes()?;
+
+        Ok(lanes
+            .iter()
+            .map(Lane::id)
+            .filter(|lane| self.access.permits(Level::Read, Scope::Lane(*lane)))
+            .collect())
     }
 
     /// Gives a loaded object to the caller. `object` is its type, and `name` is

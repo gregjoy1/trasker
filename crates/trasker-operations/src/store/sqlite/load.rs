@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Params, Row, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::Value;
 use trasker_domain::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
@@ -10,11 +10,11 @@ use trasker_domain::{
 };
 use uuid::Uuid;
 
-use super::HasConnection;
+use super::{HasConnection, events};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
-    store::{ListedTask, Position, Reader, StoreError, TaskSelection},
+    store::{EventSelection, ListedTask, Position, Reader, StoreError, TaskSelection},
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
 
@@ -49,7 +49,8 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      ORDER BY priority, created_at, tasks.id";
 
 /// Selects the values of events. A `WHERE` can follow it.
-const EVENTS: &str = "SELECT number, format_version, id, occurred_at, actor_id, session, token_id,
+pub(super) const EVENTS: &str =
+    "SELECT number, format_version, id, occurred_at, actor_id, session, token_id,
         token_kind, type, subject_id, lanes, changes, caused_by, request_id
      FROM events";
 
@@ -297,6 +298,12 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError> {
+        let (sql, values) = events::query(selection);
+
+        many(self.connection(), &sql, params_from_iter(values), event)
+    }
+
     fn task_events_after(
         &self,
         task: TaskId,
@@ -386,7 +393,7 @@ fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {
 }
 
 /// A list of texts as one value of a query, for `json_each`.
-fn json_list<T: ToString>(values: impl IntoIterator<Item = T>) -> String {
+pub(super) fn json_list<T: ToString>(values: impl IntoIterator<Item = T>) -> String {
     values
         .into_iter()
         .map(|value| Value::from(value.to_string()))

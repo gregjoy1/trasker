@@ -1,6 +1,7 @@
 //! The commands. Each one has a struct for its arguments, one function that
 //! makes the request, and one that writes the reply as text.
 
+pub(crate) mod event;
 pub(crate) mod init;
 pub(crate) mod lane;
 pub(crate) mod task;
@@ -23,6 +24,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
 
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
+        Command::Event(command) => event::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Task(command) => task::run(command, &common, output),
     }

@@ -4,6 +4,7 @@
 mod access;
 mod choice;
 mod error;
+mod event;
 mod flow;
 mod operation;
 mod page;
@@ -15,6 +16,7 @@ mod work;
 pub use access::LinkedActor;
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
+pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
 pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};

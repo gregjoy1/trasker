@@ -90,6 +90,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones.
 - A lane in the filter needs `read`, and the server refuses it like a lane in a command. Otherwise a hidden lane would look like one without tasks. Without a lane, the list has the tasks of all lanes that the caller can read.
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - A row of a task list has `has_description`, and not the description.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 
@@ -115,6 +116,20 @@ Each [class](errors.md#classes-first) has one HTTP status. If the server finds m
 ## Event stream [first]
 
 The stream uses [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). The command [`event follow`](command-line.md#follow-events-first) prints it as one line of JSON for each event, so scripts do not read this format.
+
+### Form of an event
+
+An event has the same form in a list and in a stream:
+
+```json
+{"format_version": 1, "number": 4207, "id": "...", "occurred_at": "2026-12-31T16:00:00.000Z",
+ "actor": {"id": "..."}, "session": "worker 1", "token": {"id": "..."}, "token_kind": "agent",
+ "type": "task.created", "subject": {"id": "..."}, "lanes": [{"id": "..."}],
+ "changes": {"title": {"old": null, "new": "Fix login"}, "lane": {"old": null, "new": {"id": "..."}}},
+ "caused_by": null, "request_id": null}
+```
+
+`changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
 
 ### Positions
 

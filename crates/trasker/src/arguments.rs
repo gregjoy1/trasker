@@ -2,7 +2,9 @@ use std::{num::NonZeroU32, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::commands::{init::InitArguments, lane::LaneCommand, task::TaskCommand};
+use crate::commands::{
+    event::EventCommand, init::InitArguments, lane::LaneCommand, task::TaskCommand,
+};
 
 /// Tracks the work of humans and agents.
 #[derive(Debug, Parser)]
@@ -57,6 +59,9 @@ pub(crate) struct CommonArguments {
 pub(crate) enum Command {
     /// Connect this directory to a workspace and a lane
     Init(InitArguments),
+    /// The history: a permanent record of each change
+    #[command(subcommand)]
+    Event(EventCommand),
     /// Permanent areas of work
     #[command(subcommand)]
     Lane(LaneCommand),

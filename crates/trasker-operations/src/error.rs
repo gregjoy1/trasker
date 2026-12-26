@@ -63,6 +63,13 @@ pub enum OperationError {
          without it."
     )]
     CursorMismatch,
+    /// The position belongs to the event log of a different store, or of this
+    /// one before a restore.
+    #[error(
+        "The position belongs to a different history: the store was restored. Read the state \
+         again, and continue from its position."
+    )]
+    HistoryChanged,
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -169,6 +176,9 @@ impl OperationError {
                     .with("request_id", id.as_str())
             }
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
+            Self::HistoryChanged => {
+                ErrorBody::new(ErrorClass::Conflict, "history_changed", message)
+            }
             Self::Store(StoreError::Failed(_)) => ErrorBody::new(
                 ErrorClass::Unavailable,
                 "storage_failed",

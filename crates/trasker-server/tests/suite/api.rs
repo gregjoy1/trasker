@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use trasker_protocol::{Method, Operation};
 
 use crate::home::{Home, Server};
 
@@ -535,4 +536,68 @@ fn a_list_reads_its_filters_and_its_page_from_the_query() {
 
     assert_eq!(refused.error_code(), Some("invalid_value"));
     assert_eq!(fields, ["lane", "closed", "limit", "after"]);
+}
+
+/// A user interface starts a stream from the position of its last read.
+#[test]
+fn each_query_gives_its_position() {
+    let (_home, server, human, _) = serve();
+
+    add_lane(&server, &human);
+
+    let queries = Operation::ALL
+        .into_iter()
+        .map(Operation::entry)
+        .filter(|entry| entry.method == Method::Get);
+
+    for entry in queries {
+        // No object has this key, so a route of one object refuses. The server
+        // read the store for that too.
+        let path = entry.path.replace("{task}", "ENG-999");
+        let reply = get(&server, &path, &human);
+
+        assert!(reply.header("trasker-position").is_some(), "{path}");
+    }
+}
+
+#[test]
+fn the_events_after_a_position_come_with_their_filters_in_the_query() {
+    let (_home, server, human, _) = serve();
+    let start = get(&server, "/v1/lanes", &human);
+    let start = start.header("trasker-position").unwrap();
+
+    add_lane(&server, &human);
+
+    let types = |path: &str| -> Vec<String> {
+        let reply = get(&server, path, &human);
+        let items = reply.body["items"].as_array().unwrap();
+
+        items
+            .iter()
+            .map(|event| event["type"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(
+        types(&format!("/v1/events?position={start}&limit=2")),
+        ["lane.created", "status.created"]
+    );
+    assert_eq!(
+        types(&format!(
+            "/v1/events?position={start}&type=lane.*&type=status&newest_first=true&limit=1"
+        )),
+        ["status.created"]
+    );
+
+    let (_, number) = start.split_once(':').unwrap();
+    let different = format!("/v1/events?position=01900000-0000-7000-8000-000000000000:{number}");
+    let refused = get(&server, &different, &human);
+
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.error_code(), Some("history_changed"));
+
+    let unknown = get(&server, "/v1/events?type=*.created", &human);
+
+    assert_eq!(unknown.status, 400);
+    assert_eq!(unknown.error_code(), Some("invalid_value"));
 }

@@ -83,5 +83,27 @@ fn shared_repository() {
 
         assert_eq!(started["status"]["type"], "active");
         assert_ne!(started["version"], shown["version"]);
+
+        story.step("the human reads the history of the task");
+
+        let history = story
+            .trasker(
+                &shop,
+                &[
+                    "event",
+                    "list",
+                    "--subject",
+                    "SHOP-1",
+                    "--as",
+                    "human",
+                    "--json",
+                ],
+            )
+            .json();
+
+        assert_eq!(history["items"][0]["type"], "task.created");
+        assert_eq!(history["items"][0]["number"], shown["version"]);
+        assert_eq!(history["items"][1]["type"], "task.status_changed");
+        assert_eq!(history["items"][1]["number"], started["version"]);
     });
 }
