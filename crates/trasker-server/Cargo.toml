@@ -14,6 +14,7 @@ trasker-operations.workspace = true
 trasker-protocol.workspace = true
 axum.workspace = true
 clap.workspace = true
+form_urlencoded.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

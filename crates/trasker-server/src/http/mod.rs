@@ -2,6 +2,8 @@
 //! form of the requests and replies.
 
 mod error;
+mod operations;
+mod request;
 mod token;
 
 use std::sync::{Arc, OnceLock};
@@ -9,16 +11,17 @@ use std::sync::{Arc, OnceLock};
 use axum::{
     Json, Router,
     extract::{Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue},
+    http::{HeaderMap, HeaderName, HeaderValue, Uri},
     middleware::{self, Next},
     response::Response,
     routing::get,
 };
-use trasker_operations::store::Store;
 use trasker_protocol::{API_VERSION, SERVER_VERSION_HEADER, ServerState};
 
 use error::ApiError;
 use token::secret_hash;
+
+use crate::open_store::OpenStore;
 
 /// The version of this program.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -26,13 +29,22 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What all requests share.
 pub(crate) struct Shared {
     /// Empty until the store is open and upgraded.
-    pub(crate) store: OnceLock<Box<dyn Store>>,
+    pub(crate) store: OnceLock<OpenStore>,
+}
+
+impl Shared {
+    fn store(&self) -> Result<&OpenStore, ApiError> {
+        self.store
+            .get()
+            .ok_or_else(|| ApiError::server_not_ready("it opens or upgrades its store"))
+    }
 }
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
     // A layer applies only to the routes before it, so the layers come last.
     Router::new()
         .route("/v1/server", get(server_state))
+        .merge(operations::routes())
         .fallback(unknown_route)
         .method_not_allowed_fallback(unknown_route)
         .with_state(shared)
@@ -49,9 +61,9 @@ async fn server_state(State(shared): State<Arc<Shared>>) -> Json<ServerState> {
 }
 
 /// Also needs a token, so `GET /v1/server` is the only exception.
-async fn unknown_route(headers: HeaderMap) -> ApiError {
+async fn unknown_route(uri: Uri, headers: HeaderMap) -> ApiError {
     match secret_hash(&headers) {
-        Ok(_) => ApiError::route_unknown(),
+        Ok(_) => ApiError::route_unknown(uri.path()),
         Err(error) => error,
     }
 }

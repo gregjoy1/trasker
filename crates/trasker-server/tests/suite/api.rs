@@ -1,4 +1,6 @@
-use crate::home::Home;
+use serde_json::{Value, json};
+
+use crate::home::{Home, Server};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -59,11 +61,20 @@ fn an_unknown_path_or_a_wrong_method_names_the_routes() {
 
         assert_eq!(reply.status, 400, "{method} {path}");
         assert_eq!(reply.error_code(), Some("route_unknown"));
-        assert!(
-            reply.body["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("GET /v1/server")
+        assert!(message(&reply.body).contains("GET /v1/server"));
+    }
+
+    for (method, path) in [
+        ("GET", "/v1/lanes/create"),
+        ("POST", "/v1/lanes"),
+        ("GET", "/v1/lanes/SHOP/tasks"),
+    ] {
+        let reply = server.request(method, path, &[("Authorization", "Bearer any")]);
+
+        assert_eq!(reply.error_code(), Some("route_unknown"));
+        assert_eq!(
+            reply.body["error"]["details"]["routes"],
+            json!(["POST /v1/lanes/create", "GET /v1/lanes"])
         );
     }
 }
@@ -104,4 +115,225 @@ fn each_reply_has_the_version_of_the_server() {
             "{path}"
         );
     }
+}
+
+fn message(body: &Value) -> &str {
+    body["error"]["message"].as_str().unwrap()
+}
+
+/// A server with the secrets of its human and its agent.
+fn serve() -> (Home, Server, String, String) {
+    let home = Home::new();
+
+    home.init("personal");
+
+    let server = home.serve("personal");
+    let [human, agent] = ["human", "agent"].map(|name| home.secret("personal", name));
+
+    (home, server, human, agent)
+}
+
+fn get(server: &Server, path: &str, secret: &str) -> crate::home::Reply {
+    server.request(
+        "GET",
+        path,
+        &[("Authorization", &format!("Bearer {secret}"))],
+    )
+}
+
+#[test]
+fn a_command_replies_with_the_object_in_the_form_of_its_query() {
+    let (_home, server, human, _) = serve();
+    let created = server.post(
+        "/v1/lanes/create",
+        &human,
+        r#"{"key": "SHOP", "name": "Shop", "session": "worker 1"}"#,
+    );
+    let listed = get(&server, "/v1/lanes", &human);
+
+    assert_eq!((created.status, listed.status), (200, 200));
+    assert_eq!(created.body["key"], "SHOP");
+    assert_eq!(created.body["description"], Value::Null);
+    assert_eq!(created.body["default_status"]["name"], "Todo");
+    assert_eq!(created.body["statuses"][3]["type"], "active");
+    assert_eq!(
+        listed.body,
+        json!({"items": [created.body], "next_cursor": null})
+    );
+    assert_eq!(listed.header("trasker-grants"), None);
+}
+
+#[test]
+fn a_query_gives_its_position_and_a_command_does_not() {
+    let (_home, server, human, _) = serve();
+    let position = || {
+        let reply = get(&server, "/v1/lanes", &human);
+        let (history, event) = reply
+            .header("trasker-position")
+            .unwrap()
+            .split_once(':')
+            .unwrap();
+
+        (history.to_owned(), event.parse::<i64>().unwrap())
+    };
+    let before = position();
+    let created = server.post(
+        "/v1/lanes/create",
+        &human,
+        r#"{"key": "SHOP", "name": "Shop"}"#,
+    );
+    let after = position();
+
+    assert_eq!(created.header("trasker-position"), None);
+    assert_eq!(after, (before.0, before.1 + 8));
+}
+
+#[test]
+fn an_unknown_field_or_parameter_is_refused_with_all_other_mistakes() {
+    let (_home, server, human, _) = serve();
+    let fields = |reply: &crate::home::Reply| -> Vec<String> {
+        assert_eq!(reply.status, 400);
+        assert_eq!(reply.error_code(), Some("invalid_value"));
+
+        reply.body["error"]["details"]["mistakes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|mistake| mistake["field"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(
+        fields(&server.post(
+            "/v1/lanes/create",
+            &human,
+            r#"{"key": "shop", "nmae": "Shop", "session": " a"}"#,
+        )),
+        ["session", "key", "name", "nmae"]
+    );
+    assert_eq!(
+        fields(&get(
+            &server,
+            "/v1/lanes?lane=SHOP&session=a&lane=ENG",
+            &human
+        )),
+        ["lane", "session"]
+    );
+
+    for body in ["", "[]", "{", "7"] {
+        let reply = server.post("/v1/lanes/create", &human, body);
+
+        assert_eq!(reply.error_code(), Some("invalid_value"), "{body}");
+    }
+
+    assert_eq!(get(&server, "/v1/lanes", &human).body["items"], json!([]));
+}
+
+#[test]
+fn a_body_above_the_limit_is_refused() {
+    let (_home, server, human, _) = serve();
+    let limit = 4 * 1_024 * 1_024;
+    let start = r#"{"key": "SHOP", "name": ""#;
+    let body = |size: usize| format!("{start}{}\"}}", "a".repeat(size - start.len() - 2));
+    let permitted = server.post("/v1/lanes/create", &human, &body(limit));
+    let refused = server.post("/v1/lanes/create", &human, &body(limit + 1));
+
+    // The body is accepted, and the name in it is not.
+    assert_eq!(
+        permitted.body["error"]["details"]["mistakes"][0]["field"],
+        "name"
+    );
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.error_code(), Some("too_large"));
+    assert_eq!(
+        refused.body["error"]["details"],
+        json!({"limit": limit, "actual": limit + 1})
+    );
+}
+
+#[test]
+fn each_class_has_its_status() {
+    let (_home, server, human, agent) = serve();
+    let create = |secret: &str| {
+        server.post(
+            "/v1/lanes/create",
+            secret,
+            r#"{"key": "SHOP", "name": "Shop"}"#,
+        )
+    };
+
+    assert_eq!(create(&human).status, 200);
+
+    for (secret, status, class, code) in [
+        ("wrong", 401, "unauthenticated", "token_invalid"),
+        (&agent, 403, "denied", "access_denied"),
+        (&human, 422, "refused", "name_taken"),
+    ] {
+        let reply = create(secret);
+
+        assert_eq!(reply.status, status);
+        assert_eq!(reply.body["error"]["class"], class);
+        assert_eq!(reply.error_code(), Some(code));
+        assert!(reply.body["error"]["details"].is_object());
+        assert!(!message(&reply.body).contains(secret));
+    }
+}
+
+#[test]
+fn each_reply_to_an_actor_without_grants_says_so() {
+    let (_home, server, _, agent) = serve();
+    let refused = server.post(
+        "/v1/lanes/create",
+        &agent,
+        r#"{"key": "SHOP", "name": "Shop"}"#,
+    );
+
+    for reply in [refused, get(&server, "/v1/lanes", &agent)] {
+        assert_eq!(reply.header("trasker-grants"), Some("none"));
+    }
+}
+
+#[test]
+fn a_failed_store_gives_its_cause_only_to_the_log() {
+    let (home, server, human, _) = serve();
+    let store = home.path("data/trasker/personal/data/store.sqlite3");
+
+    rusqlite::Connection::open(store)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON events
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        )
+        .unwrap();
+
+    let reply = server.post(
+        "/v1/lanes/create",
+        &human,
+        r#"{"key": "SHOP", "name": "Shop"}"#,
+    );
+
+    assert_eq!(reply.status, 503);
+    assert_eq!(reply.error_code(), Some("storage_failed"));
+    assert!(!reply.body.to_string().contains("refused by the test"));
+    assert!(server.log().contains("refused by the test"));
+    assert_eq!(get(&server, "/v1/lanes", &human).body["items"], json!([]));
+}
+
+#[test]
+fn a_damaged_store_gives_an_error_that_the_log_explains() {
+    let (home, server, human, _) = serve();
+    let store = home.path("data/trasker/personal/data/store.sqlite3");
+
+    rusqlite::Connection::open(store)
+        .unwrap()
+        .execute_batch("UPDATE grants SET level = 'emperor'")
+        .unwrap();
+
+    let reply = get(&server, "/v1/lanes", &human);
+    let id = reply.body["error"]["details"]["id"].as_str().unwrap();
+
+    assert_eq!(reply.status, 500);
+    assert_eq!(reply.error_code(), Some("internal_error"));
+    assert!(message(&reply.body).contains(id));
+    assert!(server.log().contains(id));
 }

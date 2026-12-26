@@ -3,10 +3,16 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::{Map, Value, json};
-use trasker_protocol::{API_VERSION, ErrorBody, ErrorClass, ErrorReply};
+use trasker_operations::{Identifiers, OperationError, RandomIdentifiers, fields::Mistakes};
+use trasker_protocol::{
+    API_VERSION, ErrorBody, ErrorClass, ErrorReply, MAX_BODY_BYTES, Method, Operation,
+};
 
 use super::VERSION;
+use crate::{
+    log::{log, with_causes},
+    open_store::Failure,
+};
 
 /// An error that a caller of the HTTP API gets.
 #[derive(Debug)]
@@ -14,55 +20,139 @@ pub(super) struct ApiError(ErrorBody);
 
 impl ApiError {
     pub(super) fn token_missing() -> Self {
-        Self::new(
+        Self(ErrorBody::new(
             ErrorClass::Unauthenticated,
             "token_invalid",
             "The request has no token. Send the header Authorization: Bearer <secret>, \
              or tell a human.",
-            [],
-        )
+        ))
     }
 
-    pub(super) fn route_unknown() -> Self {
-        Self::new(
-            ErrorClass::Invalid,
-            "route_unknown",
-            "No route has this path and this method. Use one of these: GET /v1/server.",
-            [],
+    /// Names the routes of the object in the path. For an unknown object, it
+    /// names only the objects, because the list of all routes is long.
+    pub(super) fn route_unknown(path: &str) -> Self {
+        let entries = || Operation::ALL.iter().map(|operation| operation.entry());
+        let object = |path: &str| path.split('/').nth(2).unwrap_or_default().to_owned();
+        let route = |method: Method, path: &str| format!("{} {path}", method.as_str());
+        let requested = object(path);
+        let mut routes: Vec<String> = entries()
+            .filter(|entry| object(entry.path) == requested)
+            .map(|entry| route(entry.method, entry.path))
+            .collect();
+
+        if requested == "server" {
+            routes.push(route(Method::Get, "/v1/server"));
+        }
+
+        let correct = if routes.is_empty() {
+            let mut objects: Vec<String> = entries().map(|entry| object(entry.path)).collect();
+
+            objects.dedup();
+            format!(
+                "Use GET /v1/server, or a route below /v1 for: {}.",
+                objects.join(", ")
+            )
+        } else {
+            format!("Use one of these: {}.", routes.join(", "))
+        };
+
+        Self(
+            ErrorBody::new(
+                ErrorClass::Invalid,
+                "route_unknown",
+                format!("No route has this path and this method. {correct}"),
+            )
+            .with("routes", routes),
         )
     }
 
     pub(super) fn protocol_mismatch() -> Self {
-        Self::new(
-            ErrorClass::Refused,
-            "protocol_mismatch",
-            format!(
-                "This server has version {API_VERSION} of the API, and the request is for a \
-                 different one. Use trasker and trasker-server of the same version ({VERSION} \
-                 for this server), then restart the server."
-            ),
-            [
-                ("server_version", json!(VERSION)),
-                ("api_version", json!(API_VERSION)),
-            ],
+        Self(
+            ErrorBody::new(
+                ErrorClass::Refused,
+                "protocol_mismatch",
+                format!(
+                    "This server has version {API_VERSION} of the API, and the request is for a \
+                     different one. Use trasker and trasker-server of the same version ({VERSION} \
+                     for this server), then restart the server."
+                ),
+            )
+            .with("server_version", VERSION)
+            .with("api_version", API_VERSION),
         )
     }
 
-    fn new<const N: usize>(
-        class: ErrorClass,
-        code: &str,
-        message: impl Into<String>,
-        details: [(&str, Value); N],
-    ) -> Self {
-        Self(ErrorBody {
-            class,
-            code: code.to_owned(),
-            message: message.into(),
-            details: details
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value))
-                .collect::<Map<_, _>>(),
-        })
+    pub(super) fn server_not_ready(reason: &str) -> Self {
+        Self(ErrorBody::new(
+            ErrorClass::Unavailable,
+            "server_not_ready",
+            format!("The server is not ready, because {reason}. Repeat the command later."),
+        ))
+    }
+
+    pub(super) fn body_too_large(actual: Option<usize>) -> Self {
+        Self(
+            ErrorBody::new(
+                ErrorClass::Invalid,
+                "too_large",
+                format!(
+                    "The body of the request is above its limit of {MAX_BODY_BYTES} bytes. \
+                     Shorten the text, or use an artifact."
+                ),
+            )
+            .with("limit", MAX_BODY_BYTES)
+            .with("actual", actual),
+        )
+    }
+
+    pub(super) fn body_not_an_object() -> Self {
+        Self(ErrorBody::new(
+            ErrorClass::Invalid,
+            "invalid_value",
+            "The body of the request must be one JSON object in UTF-8. Correct it.",
+        ))
+    }
+
+    /// Writes the cause to the log only, and gives the caller its identifier.
+    fn internal(cause: &str) -> Self {
+        let id = RandomIdentifiers.next();
+        let mut body = ErrorBody::internal();
+
+        log(&format!("internal_error {id}: {cause}"));
+        body.message = format!("{} It is {id} in the server log.", body.message);
+
+        Self(body.with("id", id.to_string()))
+    }
+}
+
+impl From<OperationError> for ApiError {
+    fn from(error: OperationError) -> Self {
+        let body = error.body();
+
+        if body.class == ErrorClass::Internal {
+            return Self::internal(&with_causes(&error));
+        }
+
+        if let OperationError::Store(error) = &error {
+            log(&with_causes(error));
+        }
+
+        Self(body)
+    }
+}
+
+impl From<Mistakes> for ApiError {
+    fn from(mistakes: Mistakes) -> Self {
+        OperationError::from(mistakes).into()
+    }
+}
+
+impl From<Failure> for ApiError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::QueueFull => Self::server_not_ready("too many commands wait"),
+            Failure::Panic => Self::internal(&failure.to_string()),
+        }
     }
 }
 
