@@ -92,7 +92,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 2. Work that agents can share
 
-- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. Add the sample `large`. Add `make check-slow`, run it in CI on each push to `main`, and make a release depend on it. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
+- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, the list of direct links of a task, labels, metadata, `external_ref`, the origin of a task, `request_id`, all the task filters, and `event list` with its filters. Add `trasker guide`, its parser test and the skill. Add the sample `large`. Add `make check-slow`, run it in CI on each push to `main`, and make a release depend on it. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
 - **Read:** [Guide for agents](design/guide.md), [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
 - **Checks:**
   - Many parallel `next` calls never give one task to two sessions.
@@ -108,6 +108,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
   - `task update --clear parent` removes the parent. An empty `--parent` is refused and changes nothing.
   - An unknown label is refused.
+  - A second `create` with the same `external_ref` makes no second task and returns the first one.
   - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.
   - An old `version` is refused. A metadata change does not change the version.
@@ -126,7 +127,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors, `token create --save`, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
+- **Build:** more actors with their origin, `token create --save`, grants for each scope, all levels, lane and status administration, `workspace update`, `move_lane`, and `trasker init` for each later lane.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
@@ -161,7 +162,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 5. Events for other programs
 
-- **Build:** subscriptions, the live stream, `event follow`, `question wait` and the listener. Add `question wait` to the guide.
+- **Build:** subscriptions, the live stream, `event follow`, `question wait`, the listener and `caused_by`. Add `question wait` to the guide.
 - **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Command line](design/command-line.md) "Wait for a reply", [Running trasker](design/running.md), "Listener".
 - **Checks:**
   - A consumer that reconnects misses no event.
@@ -173,7 +174,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A client that stops reading does not delay a write or a different stream.
   - The server stops while streams are open.
   - A new listener does not run its command for old events.
-  - A listener command that adds a comment does not start itself again.
+  - A listener command that adds a comment does not start itself again. The event of the comment has the first event as `caused_by`.
   - `listener run` refuses the default token of the configuration.
   - A subscription with `--type task --type comment.added` gets both. A subscription with `--type task.status_changed:done` gets only the tasks that become `done`, also through a move to a different lane.
   - An unknown event type, and a wildcard such as `*.created`, are refused.
