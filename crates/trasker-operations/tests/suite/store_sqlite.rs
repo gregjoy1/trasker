@@ -143,6 +143,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             priority: None,
             due_at: Some(NOW),
             status: None,
+            relations: Vec::new(),
         },
     );
 
@@ -216,6 +217,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
                 priority: None,
                 due_at: None,
                 status: None,
+                relations: Vec::new(),
             },
         )
         .result

@@ -1,4 +1,4 @@
-use std::iter;
+use std::{collections::BTreeMap, iter};
 
 use clap::{Args, Subcommand};
 use trasker_protocol::{
@@ -108,6 +108,19 @@ pub(super) fn run(
 }
 
 impl RelationArguments {
+    /// Gives each type its tasks, as `task create` sends them.
+    pub(super) fn by_type(self) -> BTreeMap<&'static str, Vec<String>> {
+        self.lists()
+            .into_iter()
+            .filter(|(_, tasks)| !tasks.is_empty())
+            .map(|(relation_type, tasks)| {
+                let tasks = tasks.iter().map(|task| key(task)).collect();
+
+                (relation_type.name(), tasks)
+            })
+            .collect()
+    }
+
     fn only_one(self) -> Result<(RelationType, String), ClientError> {
         let mut relations = self
             .lists()

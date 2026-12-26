@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use trasker_domain::{
     HistoryId, Name, Timestamp,
@@ -125,6 +127,7 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
         due_at: None,
         status: None,
         status_type: Some(status_type),
+        relations: BTreeMap::new(),
     }
 }
 

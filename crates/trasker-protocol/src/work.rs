@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 use uuid::Uuid;
@@ -25,6 +27,10 @@ pub struct CreateTask {
     pub status: Option<String>,
     /// Selects the first status of this type. It cannot come with `status`.
     pub status_type: Option<StatusType>,
+    /// The keys or the identifiers of the tasks to link. Each name of a
+    /// `RelationType` is a field with a list, such as `blocked_by`.
+    #[serde(flatten)]
+    pub relations: BTreeMap<&'static str, Vec<String>>,
 }
 
 impl Call for CreateTask {

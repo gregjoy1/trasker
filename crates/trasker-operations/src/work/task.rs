@@ -4,7 +4,7 @@ use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     access::LaneSight,
     flow::{LaneKey, StatusChoice, StatusType},
-    work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
+    work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskPlace, Title},
 };
 use trasker_protocol::{
     self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Page, TaskOrKey,
@@ -12,6 +12,7 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
+use super::relation::{NewRelations, RequestedRelation, others_of_new_task};
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     TaskReference,
@@ -34,6 +35,7 @@ pub struct CreateTask {
     pub due_at: Option<Timestamp>,
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
+    pub relations: Vec<RequestedRelation>,
 }
 
 impl FromFields for CreateTask {
@@ -48,6 +50,7 @@ impl FromFields for CreateTask {
         let priority = fields.one_of("priority");
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
+        let relations = RequestedRelation::all_of_new_task(fields);
 
         Some(Self {
             lane: lane?,
@@ -56,6 +59,7 @@ impl FromFields for CreateTask {
             priority: priority?.map(requested_priority),
             due_at: due_at?,
             status: status?,
+            relations: relations?,
         })
     }
 }
@@ -94,6 +98,7 @@ pub fn create_task(
 ) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (lane, permit) = caller.lane(reader, &request.lane)?;
+        let others = others_of_new_task(reader, caller, request.relations)?;
 
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
@@ -111,8 +116,15 @@ pub fn create_task(
         let task = Task::create(&lane, &statuses, new).map_err(status_unknown)?;
 
         let mut changes = permit.changes();
+        let mut relations = NewRelations::new(context, reader, caller);
 
-        changes.add(context.ids, Change::Task(task));
+        changes.add(context.ids, Change::Task(task.clone()));
+
+        for (relation_type, other) in others {
+            let relation = relations.add(relation_type, task.object(), &other)?;
+
+            changes.add(context.ids, Change::Relation(relation));
+        }
 
         Ok((changes, id))
     })
@@ -297,9 +309,7 @@ impl FromFields for ShowTask {
 
 /// Reads the task in the path of a request.
 pub(super) fn task_reference(fields: &mut Fields) -> Option<TaskReference> {
-    fields.required("task", |text| {
-        Reference::parse(text, TaskId::new, |key| TaskKey::parse(&key))
-    })
+    fields.required("task", TaskReference::of_task)
 }
 
 /// Reads one task.

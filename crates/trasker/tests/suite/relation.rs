@@ -3,16 +3,13 @@ use serde_json::json;
 use crate::task::{as_human, create, with_lane};
 
 #[test]
-fn a_command_lists_and_changes_the_links() {
+fn a_new_task_names_its_blockers_and_a_command_lists_and_changes_the_links() {
     let (client, _server) = with_lane();
     let run = |arguments: &[&str]| as_human(&client, arguments);
 
     create(&client, &[]);
     create(&client, &[]);
-    create(&client, &[]);
-
-    run(&["relation", "add", "eng-3", "--blocked-by", "eng-1"]).success();
-    run(&["relation", "add", "ENG-3", "--blocked-by", "ENG-2"]).success();
+    create(&client, &["--blocked-by", "eng-1", "--blocked-by", "ENG-2"]);
 
     let both = "blocked by     ENG-1       Fix login  (open, Todo)\n\
                 blocked by     ENG-2       Fix login  (open, Todo)\n";

@@ -7,7 +7,9 @@ use trasker_domain::{
         SavedTask, Task,
     },
 };
-use trasker_protocol::{self as protocol, LinkedStatus, LinkedTask, Operation, Page, TaskLink};
+use trasker_protocol::{
+    self as protocol, Choice, LinkedStatus, LinkedTask, Operation, Page, TaskLink,
+};
 use uuid::Uuid;
 
 use super::task::task_reference;
@@ -44,6 +46,24 @@ impl RequestedRelation {
             relation_type: relation_type??,
             other: other?,
         })
+    }
+
+    /// Reads the relations of a new task. Each type is a list of tasks.
+    pub(super) fn all_of_new_task(fields: &mut Fields) -> Option<Vec<Self>> {
+        let lists: Vec<_> = protocol::RelationType::ALL
+            .iter()
+            .map(|relation_type| {
+                let others = fields.list(relation_type.name(), TaskReference::of_task)?;
+
+                Some(others.into_iter().map(|other| Self {
+                    relation_type: *relation_type,
+                    other,
+                }))
+            })
+            .collect();
+        let lists: Option<Vec<_>> = lists.into_iter().collect();
+
+        Some(lists?.into_iter().flatten().collect())
     }
 }
 
@@ -295,8 +315,29 @@ fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
     }
 }
 
+/// Loads and checks the other tasks of a new task. The right to make the new
+/// task is sufficient for its own side, but a blocked task needs `work`.
+pub(super) fn others_of_new_task(
+    reader: &dyn Reader,
+    caller: &Caller,
+    relations: Vec<RequestedRelation>,
+) -> Result<Vec<(protocol::RelationType, Task)>, OperationError> {
+    relations
+        .into_iter()
+        .map(|requested| {
+            let other = caller.readable_task(reader, &requested.other)?;
+
+            if requested.relation_type == protocol::RelationType::Blocks {
+                let _permit = caller.check_level(reader, Level::Work, other.scope())?;
+            }
+
+            Ok((requested.relation_type, other.task))
+        })
+        .collect()
+}
+
 /// Adds the relations of one command. Each one sees the ones before it.
-struct NewRelations<'a> {
+pub(super) struct NewRelations<'a> {
     context: Context<'a>,
     reader: &'a dyn Reader,
     caller: &'a Caller,
@@ -304,7 +345,7 @@ struct NewRelations<'a> {
 }
 
 impl<'a> NewRelations<'a> {
-    fn new(context: Context<'a>, reader: &'a dyn Reader, caller: &'a Caller) -> Self {
+    pub(super) fn new(context: Context<'a>, reader: &'a dyn Reader, caller: &'a Caller) -> Self {
         Self {
             context,
             reader,
@@ -315,7 +356,7 @@ impl<'a> NewRelations<'a> {
 
     /// `relation_type` says what the task is to the other one. The caller must
     /// be able to read the other one.
-    fn add(
+    pub(super) fn add(
         &mut self,
         relation_type: protocol::RelationType,
         task: &Task,
@@ -355,7 +396,7 @@ impl<'a> NewRelations<'a> {
 
 /// Names only the tasks of the loop that the caller can read. A new task is not
 /// in the store yet, so its error does not name it.
-fn loop_error(
+pub(super) fn loop_error(
     reader: &dyn Reader,
     caller: &Caller,
     LinkLoop { tasks }: &LinkLoop,

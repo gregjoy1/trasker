@@ -179,6 +179,49 @@ fn each_relation_has_a_name_from_both_sides() {
 }
 
 #[test]
+fn a_new_task_can_have_all_its_relations() {
+    let workspace = with_lanes();
+
+    add_tasks(&workspace, 4);
+
+    let events = events_of(&workspace, || {
+        create(
+            &workspace,
+            "OPS",
+            &json!({
+                "blocked_by": ["ENG-1", "ENG-2"],
+                "blocks": ["ENG-3"],
+                "relates_to": ["ENG-1", "ENG-1"],
+                "spawned_from": ["ENG-4"],
+            }),
+        );
+    });
+    let mut found = links(&workspace, "OPS-1");
+
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("blocked_by", "ENG-1"),
+            ("blocked_by", "ENG-2"),
+            ("blocks", "ENG-3"),
+            ("relates_to", "ENG-1"),
+            ("spawned_from", "ENG-4"),
+        ]
+        .map(|(name, key)| (name.to_owned(), key.to_owned()))
+    );
+
+    let types = types(&events);
+    let count = |name| types.iter().filter(|found| **found == name).count();
+
+    assert_eq!(types[0], "task.created");
+    assert_eq!(count("relation.added"), 5);
+    // One for the new task, although it has two blockers, and one for ENG-3.
+    assert_eq!(count("task.blocked"), 2);
+    assert_eq!(types.len(), 8);
+}
+
+#[test]
 fn a_relation_that_exists_changes_nothing() {
     let workspace = with_lanes();
     let human = workspace.human();
@@ -271,6 +314,25 @@ fn a_loop_of_blockers_is_refused_and_names_only_the_readable_tasks() {
 
     // Only `blocks` relations make a loop.
     add(&workspace, &human, ["ENG-2", "duplicates", "ENG-1"]).unwrap();
+}
+
+/// The two relations are correct alone, so each one must see the other.
+#[test]
+fn the_relations_of_a_new_task_cannot_make_a_loop_together() {
+    let workspace = with_lanes();
+    let human = workspace.human();
+
+    add_tasks(&workspace, 2);
+    add(&workspace, &human, ["ENG-1", "blocks", "ENG-2"]).unwrap();
+
+    let relations = json!({"blocked_by": ["ENG-2"], "blocks": ["ENG-1"]});
+    let events = events_of(&workspace, || {
+        let error = try_create(&workspace, &human, "ENG", &relations).unwrap_err();
+
+        assert_eq!(error.code, "loop");
+    });
+
+    assert_eq!(events, []);
 }
 
 #[test]
@@ -443,6 +505,37 @@ fn blocks_needs_work_on_the_blocked_task_and_the_others_on_one_of_both() {
 }
 
 #[test]
+fn the_relations_of_a_new_task_need_only_the_right_on_the_other_task() {
+    let workspace = with_lanes();
+    let agent = workspace.agent();
+    let try_link = |kind: &str| {
+        let values = json!({kind: ["OPS-1"]});
+
+        try_create(&workspace, &agent, "ENG", &values).map_err(|error| error.code)
+    };
+
+    create(&workspace, "OPS", &json!({}));
+    workspace.give_agent(Level::Submit, workspace.lane_scope("ENG"));
+
+    // `submit` shows no task of the lane.
+    workspace.give_agent(Level::Submit, workspace.lane_scope("OPS"));
+    assert_eq!(try_link("relates_to").unwrap_err(), "not_found");
+
+    workspace.give_agent(Level::Read, workspace.lane_scope("OPS"));
+    assert_eq!(try_link("blocks").unwrap_err(), "access_denied");
+
+    for kind in ["blocked_by", "relates_to", "duplicates", "spawned_from"] {
+        assert!(
+            matches!(try_link(kind), Ok(TaskOrKey::Key { .. })),
+            "{kind}"
+        );
+    }
+
+    workspace.give_agent(Level::Work, workspace.lane_scope("OPS"));
+    try_link("blocks").unwrap();
+}
+
+#[test]
 fn a_hidden_task_shows_only_its_key_and_if_it_is_open() {
     let workspace = with_lanes();
     let human = workspace.human();
@@ -594,7 +687,7 @@ fn the_events_of_a_relation_need_read_on_both_tasks() {
 
 #[test]
 fn a_request_reports_its_format_mistakes() {
-    use trasker_operations::work::AddRelation;
+    use trasker_operations::work::{AddRelation, CreateTask};
 
     let wrong = json!({"task": "ENG-1", "type": "mentions", "other": "ENG"});
     let mistakes = read::<AddRelation>(&wrong).unwrap_err();
@@ -604,4 +697,9 @@ fn a_request_reports_its_format_mistakes() {
     let empty = read::<AddRelation>(&json!({})).unwrap_err();
 
     assert_eq!(Vec::from_iter(empty.fields()), ["other", "task", "type"]);
+
+    let new = json!({"lane": "ENG", "title": "One", "blocks": ["ENG"], "mentions": ["ENG-1"]});
+    let mistakes = read::<CreateTask>(&new).unwrap_err();
+
+    assert_eq!(Vec::from_iter(mistakes.fields()), ["blocks", "mentions"]);
 }

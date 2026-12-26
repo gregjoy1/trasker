@@ -7,7 +7,7 @@ use trasker_protocol::{
     TaskOrKey, TaskRow, UpdateTask,
 };
 
-use super::{PageArguments, call, call_with, exchange, list};
+use super::{PageArguments, call, call_with, exchange, list, relation::RelationArguments};
 use crate::{
     arguments::CommonArguments,
     error::ClientError,
@@ -60,6 +60,9 @@ pub(crate) struct CreateArguments {
     /// Use the first status of this type
     #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
     status_type: Option<StatusType>,
+
+    #[command(flatten)]
+    relations: RelationArguments,
 }
 
 #[derive(Debug, Args)]
@@ -212,6 +215,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        relations,
     } = arguments;
     let lane = lane
         .or_else(|| selection.lane.clone())
@@ -226,6 +230,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        relations: relations.by_type(),
     })
 }
 
