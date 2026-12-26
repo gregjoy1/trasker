@@ -46,7 +46,11 @@ jobs:
 
       - name: Install musl-tools
         if: contains(matrix.target, '-musl')
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          # The server compiles SQLite. Without this, the build on ARM looks
+          # for aarch64-linux-musl-gcc, which musl-tools does not list.
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
 
       # Installs the toolchain from rust-toolchain.toml, as CI does, then adds
       # this job's target to it.
@@ -56,14 +60,14 @@ jobs:
           rustup target add "$TARGET"
 
       - name: Build
-        run: cargo build --release --locked --package trasker --target "$TARGET"
+        run: cargo build --release --locked --package trasker --package trasker-server --target "$TARGET"
 
       - name: Build archive
         shell: bash
         run: |
           dirname="trasker-$VERSION-$TARGET"
           mkdir "$dirname"
-          cp "target/$TARGET/release/trasker" README.md LICENSE "$dirname"
+          cp "target/$TARGET/release/trasker" "target/$TARGET/release/trasker-server" README.md LICENSE "$dirname"
           tar -czf "$dirname.tar.gz" "$dirname"
           echo "ASSET=$dirname.tar.gz" >> "$GITHUB_ENV"
 
