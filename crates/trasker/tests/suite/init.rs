@@ -13,10 +13,11 @@ use crate::{
 };
 
 const CONFIGURATION: &str = "config/trasker/cli/config.toml";
-const AS_HUMAN: [&str; 6] = ["init", "--workspace", "personal", "--yes", "--as", "human"];
+pub(crate) const AS_HUMAN: [&str; 6] =
+    ["init", "--workspace", "personal", "--yes", "--as", "human"];
 
 /// Runs `trasker` in a directory, without any `TRASKER_` variable.
-fn run_in(client: &ClientHome, directory: &Path, arguments: &[&str]) -> Finished {
+pub(crate) fn run_in(client: &ClientHome, directory: &Path, arguments: &[&str]) -> Finished {
     finish(client.command(arguments).current_dir(directory))
 }
 
@@ -27,7 +28,7 @@ fn type_in(client: &ClientHome, directory: &Path, arguments: &[&str], lines: &st
     ))
 }
 
-fn directory(client: &ClientHome, name: &str) -> PathBuf {
+pub(crate) fn directory(client: &ClientHome, name: &str) -> PathBuf {
     let path = client.home.path(name);
 
     fs::create_dir_all(&path).unwrap();
@@ -35,7 +36,7 @@ fn directory(client: &ClientHome, name: &str) -> PathBuf {
     path.canonicalize().unwrap()
 }
 
-fn git(client: &ClientHome, directory: &Path, arguments: &[&str]) -> String {
+pub(crate) fn git(client: &ClientHome, directory: &Path, arguments: &[&str]) -> String {
     let output = client
         .home
         .command_of(Path::new("git"), arguments)
@@ -49,7 +50,7 @@ fn git(client: &ClientHome, directory: &Path, arguments: &[&str]) -> String {
 }
 
 /// A real repository with one commit.
-fn repository(client: &ClientHome, name: &str) -> PathBuf {
+pub(crate) fn repository(client: &ClientHome, name: &str) -> PathBuf {
     let path = directory(client, name);
 
     git(client, &path, &["init", "--quiet"]);

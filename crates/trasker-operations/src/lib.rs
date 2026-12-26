@@ -8,9 +8,12 @@ mod error;
 mod events;
 pub mod fields;
 pub mod flow;
+mod reference;
 pub mod store;
 mod stored_name;
+pub mod work;
 
 pub use caller::{Answer, Context, Credentials};
 pub use environment::{Clock, Identifiers, RandomIdentifiers, SystemClock};
 pub use error::OperationError;
+pub use reference::{LaneReference, Reference, TaskReference};

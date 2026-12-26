@@ -31,7 +31,7 @@ The rules for tasks, relations and labels.
 
 | Command | Effect |
 | --- | --- |
-| `create` | Adds a task in any status of the lane, such as Backlog. Without a status, the task gets the default status. The same command can add labels, relations, a parent, metadata and artifacts, so other actors never see an incomplete task. |
+| `create` | Adds a task in any status of the lane, such as Backlog. The caller names a status, or a type, as in `set_status`. Without them, the task gets the default status. The same command can add labels, relations, a parent, metadata and artifacts, so other actors never see an incomplete task. |
 | `update` | Changes the title, description, priority, `due_at`, parent, project, milestone or labels. |
 | `take` | Assigns the task to the caller, but only if no one holds it. |
 | `next` | Finds the best task that matches a filter, and takes it, in one atomic step. See below. |

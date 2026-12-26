@@ -10,6 +10,8 @@ use trasker_domain::access::Level;
 pub enum Operation {
     LaneCreate,
     LaneList,
+    TaskCreate,
+    TaskShow,
 }
 
 /// The facts about one operation.
@@ -21,7 +23,8 @@ pub struct Entry {
     pub name: &'static str,
     /// Whether the operation changes something. It selects the HTTP method.
     pub method: Method,
-    /// The path of the route.
+    /// The path of the route. A name in braces, such as `{task}`, is a field of
+    /// the request. `docs/design/api.md` says which values it accepts.
     pub path: &'static str,
     /// The level that the caller needs. The steps of the operation give the
     /// scope. `None` is for a query that each valid token can use: it returns
@@ -32,9 +35,9 @@ pub struct Entry {
 /// The HTTP method of an operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
-    /// A query. Its request is in the query of the path.
+    /// A query. Its request is in the path and the query of the path.
     Get,
-    /// A command. Its request is a JSON object in the body.
+    /// A command. Its request is in the path and a JSON object in the body.
     Post,
 }
 
@@ -50,7 +53,12 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 2] = [Self::LaneCreate, Self::LaneList];
+    pub const ALL: [Self; 4] = [
+        Self::LaneCreate,
+        Self::LaneList,
+        Self::TaskCreate,
+        Self::TaskShow,
+    ];
 
     /// The facts about this operation.
     #[must_use]
@@ -69,6 +77,20 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/lanes",
                 level: None,
+            },
+            Self::TaskCreate => Entry {
+                object: "task",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/tasks/create",
+                level: Some(Level::Submit),
+            },
+            Self::TaskShow => Entry {
+                object: "task",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/tasks/{task}",
+                level: Some(Level::Read),
             },
         }
     }

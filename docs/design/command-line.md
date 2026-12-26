@@ -22,7 +22,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 1. The object comes first, then a maximum of one main value. All other values are flags.
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. One command can do this only one time.
-3. `task set-status` takes a status name, or a type with `--type done`. A type selects the first status of that type in the lane, by position.
+3. `task set-status` takes a status name, or a type with `--type done`. In `task create`, the name is a flag too: `--status Backlog`. A type selects the first status of that type in the lane, by position.
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
@@ -33,6 +33,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
+13. `--due-at` takes a date, which means the end of that day in the time zone of the user, or a time with an offset. If the client cannot find the time zone, it refuses a date.
 
 **Wrong arguments**
 

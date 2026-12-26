@@ -63,14 +63,15 @@ fn http_request<C: Call>(
             "The command cannot be sent.".to_owned(),
         ));
     };
+    let path = fill_path(entry.path, &mut values)?;
     let (address, body) = match entry.method {
-        Method::Get => (format!("{}{}", entry.path, query(&values)), String::new()),
+        Method::Get => (format!("{path}{}", query(&values)), String::new()),
         Method::Post => {
             if let Some(session) = &selection.session {
                 values.insert("session".to_owned(), session.as_str().into());
             }
 
-            (entry.path.to_owned(), Value::Object(values).to_string())
+            (path, Value::Object(values).to_string())
         }
     };
 
@@ -86,6 +87,40 @@ fn http_request<C: Call>(
         .body(Full::from(body))
         // The error could contain the value of a header, so do not print it.
         .map_err(|_| ClientError::Argument("The command cannot be sent.".to_owned()))
+}
+
+/// Moves each value that the path names, such as `{task}`, into the path.
+///
+/// Such a value is an identifier, a key or a handle. The server cannot find a
+/// different one, and a `/` in it could select a different route.
+fn fill_path(path: &str, values: &mut Map<String, Value>) -> Result<String, ClientError> {
+    let parts: Result<Vec<_>, _> = path
+        .split('/')
+        .map(|part| {
+            let Some(name) = part
+                .strip_prefix('{')
+                .and_then(|part| part.strip_suffix('}'))
+            else {
+                return Ok(part.to_owned());
+            };
+
+            match values.remove(name) {
+                Some(Value::String(value)) if is_name_in_path(&value) => Ok(value),
+                _ => Err(ClientError::Argument(format!(
+                    "The value for the {name} is wrong. Give its key or its identifier."
+                ))),
+            }
+        })
+        .collect();
+
+    parts.map(|parts| parts.join("/"))
+}
+
+fn is_name_in_path(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 /// The query of a path. It repeats the name of a list for each of its values,
@@ -185,6 +220,25 @@ mod tests {
             ),
         ] {
             assert_eq!(query(values.as_object().unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn a_path_gets_its_values_from_the_request() {
+        let mut values = json!({"task": "ENG-1", "status": "Done"});
+        let values = values.as_object_mut().unwrap();
+
+        assert_eq!(fill_path("/v1/tasks", values).unwrap(), "/v1/tasks");
+        assert_eq!(
+            fill_path("/v1/tasks/{task}/set-status", values).unwrap(),
+            "/v1/tasks/ENG-1/set-status"
+        );
+        assert_eq!(*values, *json!({"status": "Done"}).as_object().unwrap());
+
+        for wrong in ["", "..", "ENG-1/create", "ENG-1?a=b", "ENG 1", "ä"] {
+            let mut values = json!({"task": wrong});
+
+            assert!(fill_path("/v1/tasks/{task}", values.as_object_mut().unwrap()).is_err());
         }
     }
 }

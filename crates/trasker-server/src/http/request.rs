@@ -1,12 +1,12 @@
 use axum::{
     body::{Body, to_bytes},
-    http::{HeaderMap, header::CONTENT_LENGTH},
+    http::{HeaderMap, Uri, header::CONTENT_LENGTH},
 };
 use serde_json::{Map, Value};
 use trasker_operations::fields::Fields;
 use trasker_protocol::MAX_BODY_BYTES;
 
-use super::error::ApiError;
+use super::{error::ApiError, operations::PathValues};
 
 /// The values in the JSON object of a command.
 pub(super) async fn from_body(headers: &HeaderMap, body: Body) -> Result<Fields, ApiError> {
@@ -40,4 +40,15 @@ pub(super) fn from_query(query: Option<&str>) -> Fields {
     }
 
     Fields::new(values)
+}
+
+/// Adds the values in the path, such as the task in `/v1/tasks/{task}`.
+pub(super) fn add_path(fields: &mut Fields, uri: &Uri, path: PathValues) -> Result<(), ApiError> {
+    let values = path.map_err(|_| ApiError::route_unknown(uri.path()))?;
+
+    for (name, value) in &values {
+        fields.add_from_path(name, value.to_owned());
+    }
+
+    Ok(())
 }

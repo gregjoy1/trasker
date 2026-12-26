@@ -22,7 +22,6 @@ pub(crate) struct Selection {
     pub(crate) session: Option<String>,
     /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
     /// command replaces it.
-    #[expect(dead_code, reason = "the commands for tasks will use it")]
     pub(crate) lane: Option<String>,
 }
 

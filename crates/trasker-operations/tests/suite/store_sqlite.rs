@@ -7,19 +7,21 @@ use crate::common::{
 };
 use rusqlite::Connection;
 use trasker_domain::{
-    HistoryId, LabelId, Name,
+    HistoryId, LabelId, LongText, Name,
     access::{Handle, WorkspaceName},
     events::{Cause, EventNumber},
     flow::LaneKey,
-    work::Label,
+    work::{Label, Title},
 };
 use trasker_operations::{
+    Reference,
     access::{InitializeError, initialize},
     flow::{CreateLane, create_lane},
     store::{
         Change, Changes, Store, StoreError,
         sqlite::{SqliteStore, StoreLock},
     },
+    work::{CreateTask, create_task},
 };
 use uuid::Uuid;
 
@@ -42,6 +44,18 @@ fn the_store_and_each_event_have_a_format_version() {
     assert_eq!(event_formats, (1, 1));
 }
 
+/// The changes in the first event of a type.
+fn stored_changes(workspace: &TestWorkspace, event_type: &str) -> String {
+    Connection::open(path(&workspace.test.directory))
+        .unwrap()
+        .query_row(
+            "SELECT changes FROM events WHERE type = ?1 ORDER BY number LIMIT 1",
+            [event_type],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
 /// Programs outside this one can read the events, and old events never change.
 /// If this test fails, the event format needs a new version.
 #[test]
@@ -60,16 +74,7 @@ fn the_stored_form_of_an_event_does_not_change() {
 
     assert!(created.result.is_ok());
 
-    let database = Connection::open(path(&workspace.test.directory)).unwrap();
-    let stored = |event_type: &str| -> String {
-        database
-            .query_row(
-                "SELECT changes FROM events WHERE type = ?1 ORDER BY number LIMIT 1",
-                [event_type],
-                |row| row.get(0),
-            )
-            .unwrap()
-    };
+    let stored = |event_type| stored_changes(&workspace, event_type);
 
     assert_eq!(
         stored("workspace.initialized"),
@@ -128,6 +133,44 @@ fn the_stored_form_of_an_event_does_not_change() {
             r#""name":{"old":null,"new":"Triage"},"#,
             r#""type":{"old":null,"new":"triage"},"#,
             r#""position":{"old":null,"new":1}}"#
+        )
+    );
+}
+
+#[test]
+fn the_stored_form_of_a_new_task_does_not_change() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("SHOP");
+
+    let created = create_task(
+        workspace.context(),
+        &workspace.human(),
+        CreateTask {
+            lane: Reference::Name(LaneKey::new("SHOP").unwrap()),
+            title: Title::new("Fix login").unwrap(),
+            description: Some(LongText::new("One\nTwo\n").unwrap()),
+            priority: None,
+            due_at: Some(NOW),
+            status: None,
+        },
+    );
+
+    assert!(created.result.is_ok());
+
+    assert_eq!(
+        stored_changes(&workspace, "task.created"),
+        concat!(
+            r#"{"key":{"old":null,"new":"SHOP-1"},"#,
+            r#""title":{"old":null,"new":"Fix login"},"#,
+            r#""description":{"old":null,"new":"One\nTwo\n"},"#,
+            r#""lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
+            r#""status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"},"#,
+            r#""status_type":{"old":null,"new":"todo"},"#,
+            r#""priority":{"old":null,"new":"medium"},"#,
+            r#""due_at":{"old":null,"new":1800000000000},"#,
+            r#""created_by":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
+            r#""created_at":{"old":null,"new":1800000000000}}"#
         )
     );
 }

@@ -1,0 +1,57 @@
+//! Times in the time zone of the user.
+
+use jiff::{Timestamp as Instant, civil::Date, tz::TimeZone};
+use trasker_domain::Timestamp;
+use trasker_protocol::{time_from_text, time_to_text};
+
+const PERMITTED: &str = "it must be a date, such as 2026-12-31, or a time with an offset, such as \
+                         2026-12-31T17:00:00+01:00";
+
+/// Reads a date or a time in an argument, and gives it in the form of a request.
+/// A date becomes the end of that day.
+pub(crate) fn time_argument(text: &str) -> Result<String, String> {
+    let time = match date(text) {
+        Some(date) => end_of_day(date)?,
+        None => time_from_text(text).map_err(|_| PERMITTED)?,
+    };
+
+    time_to_text(time).ok_or_else(|| PERMITTED.to_owned())
+}
+
+/// The parser of `jiff` also accepts a date with a time, and ignores the time.
+fn date(text: &str) -> Option<Date> {
+    let date: Date = text.parse().ok()?;
+
+    (date.to_string() == text).then_some(date)
+}
+
+fn end_of_day(date: Date) -> Result<Timestamp, String> {
+    // A wrong time zone would give a wrong day, so there is no second choice.
+    let zone = TimeZone::try_system().map_err(|error| {
+        format!("the time zone of this computer is not known ({error}). Give a time with an offset")
+    })?;
+    let end = date
+        .to_zoned_datetime(zone)
+        .and_then(|start| start.end_of_day())
+        .map_err(|_| PERMITTED)?;
+
+    Ok(Timestamp::from_unix_millis(
+        end.timestamp().as_millisecond(),
+    ))
+}
+
+/// Writes a time of a reply for a person. `time_argument` can read the result.
+pub(crate) fn local_time(text: &str) -> String {
+    let instant = time_from_text(text)
+        .ok()
+        .and_then(|time| Instant::from_millisecond(time.unix_millis()).ok());
+
+    match instant {
+        Some(instant) => instant
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string(),
+        // A newer server can send a different form.
+        None => text.to_owned(),
+    }
+}

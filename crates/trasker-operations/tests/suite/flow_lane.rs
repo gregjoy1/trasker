@@ -1,11 +1,10 @@
 //! The operations for lanes, and the steps that all operations share.
 
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use trasker_domain::{
     LaneId, Name, Summary,
     access::{Level, Scope, TokenKind},
-    events::{Event, EventData},
+    events::EventData,
     flow::LaneKey,
 };
 use trasker_operations::{
@@ -17,7 +16,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorClass, Lane, Page, StatusType};
 
-use crate::common::{NOW, TestWorkspace, path};
+use crate::common::{NOW, TestWorkspace, all_events, change_store};
 
 fn create(workspace: &TestWorkspace, credentials: &Credentials, key: &str) -> Answer<Lane> {
     create_with(workspace, credentials, key, false)
@@ -49,22 +48,6 @@ fn keys(answer: Answer<Page<Lane>>) -> Vec<String> {
     assert_eq!(page.next_cursor, None);
 
     page.items.into_iter().map(|lane| lane.key).collect()
-}
-
-fn all_events(workspace: &TestWorkspace) -> Vec<Event> {
-    let reader = workspace.test.store.reader().unwrap();
-
-    reader
-        .events_after(trasker_domain::events::EventNumber::START, 1_000)
-        .unwrap()
-}
-
-/// Runs a change that no operation can make yet.
-fn change_store(workspace: &TestWorkspace, sql: &str) {
-    Connection::open(path(&workspace.test.directory))
-        .unwrap()
-        .execute_batch(sql)
-        .unwrap();
 }
 
 #[test]

@@ -5,15 +5,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rusqlite::Connection;
 use tempfile::TempDir;
 use trasker_domain::{
-    GrantId, HistoryId, Name, Timestamp,
+    GrantId, HistoryId, LaneId, Name, Timestamp,
     access::{Grant, Handle, Level, Scope, WorkspaceName},
-    events::Cause,
+    events::{Cause, Event, EventNumber},
+    flow::LaneKey,
 };
 use trasker_operations::{
     Clock, Context, Credentials, Identifiers,
     access::{Initialized, Secret, initialize},
+    flow::{CreateLane, create_lane},
     store::{
         Change, Changes, Store,
         sqlite::{SqliteStore, StoreLock},
@@ -135,6 +138,19 @@ impl TestWorkspace {
         credentials(&self.secrets.agent)
     }
 
+    /// Makes a lane, and gives the scope of its grants.
+    pub(crate) fn add_lane(&self, key: &str) -> Scope {
+        let request = CreateLane {
+            key: LaneKey::new(key).unwrap(),
+            name: Name::new("A lane").unwrap(),
+            description: None,
+            local_agent_works: false,
+        };
+        let created = create_lane(self.context(), &self.human(), request);
+
+        Scope::Lane(LaneId::new(created.result.unwrap().id))
+    }
+
     pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
         let writer = self.test.store.writer().unwrap();
         let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
@@ -156,4 +172,18 @@ fn credentials(secret: &Secret) -> Credentials {
         token: secret.hash(),
         session: Some(Name::new("worker 1").unwrap()),
     }
+}
+
+pub(crate) fn all_events(workspace: &TestWorkspace) -> Vec<Event> {
+    let reader = workspace.test.store.reader().unwrap();
+
+    reader.events_after(EventNumber::START, 1_000).unwrap()
+}
+
+/// Runs a change that no operation can make yet.
+pub(crate) fn change_store(workspace: &TestWorkspace, sql: &str) {
+    Connection::open(path(&workspace.test.directory))
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
 }

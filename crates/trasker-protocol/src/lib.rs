@@ -1,17 +1,25 @@
 //! The list of operations, with the request and response types that the server
 //! and the clients share.
 
+mod access;
+mod choice;
 mod error;
 mod flow;
 mod operation;
 mod page;
 mod server;
+mod time;
+mod work;
 
+pub use access::LinkedActor;
+pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
-pub use flow::{CreateLane, Lane, LinkedStatus, ListLanes, Status, StatusType};
+pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::Page;
 pub use server::ServerState;
+pub use time::{TimeError, time_from_text, time_to_text};
+pub use work::{CreateTask, Priority, ShowTask, Task, TaskOrKey};
 
 /// The version of the HTTP API. It is also the first part of each path, such as
 /// `/v1`.

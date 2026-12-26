@@ -34,6 +34,11 @@ pub(crate) enum ClientError {
     )]
     WorkspaceNotSelected { known: Vec<String> },
     #[error(
+        "Nothing selects a lane. Give --lane or TRASKER_LANE, or connect this directory with \
+         trasker init."
+    )]
+    LaneNotSelected,
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -87,7 +92,7 @@ pub(crate) enum ClientError {
     ConnectionReplaced,
     #[error("Cannot find the current directory: {0}.")]
     CurrentDirectory(#[source] io::Error),
-    #[error("Cannot read the answer: {0}.")]
+    #[error("Cannot read standard input: {0}.")]
     Input(#[source] io::Error),
     #[error("Cannot start the network code: {0}.")]
     Runtime(#[source] io::Error),
@@ -109,6 +114,7 @@ impl ClientError {
             | Self::Variable { .. }
             | Self::Connection { .. }
             | Self::TwoIdentities
+            | Self::LaneNotSelected
             | Self::ConnectionReplaced
             | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
             Self::Configuration(_) => new(Invalid, "config_invalid"),
