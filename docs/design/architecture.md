@@ -85,7 +85,7 @@ trasker-domain/src/
 
 ## Drivers
 
-The domain does not know any storage product. Rust traits in `trasker-operations` define the contracts. The first version has two. The configuration selects a driver for each one.
+The domain does not know any storage product. Rust traits in `trasker-operations` define the contracts. The first version has two traits, with one driver for each. Thus no setting selects a driver.
 
 | Trait | Holds | First driver | Later drivers |
 | --- | --- | --- | --- |
@@ -96,4 +96,4 @@ The domain does not know any storage product. Rust traits in `trasker-operations
 Each trait has one test suite, and all its drivers must pass it.
 
 - Keep the traits small. One driver cannot prove that a trait is correct, so expect changes when the second driver comes.
-- The configuration selects a driver when the program starts. Rust cannot use a trait with `async fn` directly for this. Use ordinary functions, and do all writes in one dedicated thread.
+- When a second driver exists, the configuration selects one when the program starts. Rust cannot use a trait with `async fn` directly for this. Use ordinary functions, and do all writes in one dedicated thread.
