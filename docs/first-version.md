@@ -71,6 +71,9 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Many parallel `next` calls never give one task to two sessions.
   - A late `release` does not remove a newer hold.
   - `next` does not return a task with open sub-tasks.
+  - `next` takes the first ready task of the default list order.
+  - A task without a priority in its `create` command is `medium`.
+  - Tasks without a due date are last when a caller sorts by `due_at`, in both directions.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
   - An unknown label is refused.
   - A lane label cannot have the name of a workspace label, in any case.

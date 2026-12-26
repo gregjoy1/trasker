@@ -19,7 +19,7 @@ The rules for tasks, relations and labels.
 | `created_by`, `created_at`, `updated_at` | yes | The server sets them. |
 | `description` | no | Markdown. |
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
-| `priority` | yes | `none` (default), `low`, `medium`, `high` or `urgent`. |
+| `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
 | `parent` | no | One parent task, in any lane. |
 | `project`, `milestone` | no | One of each. |
 | `labels` | no | Many. |
@@ -61,6 +61,7 @@ The rules for tasks, relations and labels.
 
 - `next` returns only open, unblocked tasks that no one holds and that have no open sub-tasks. Thus an agent gets a piece of the work, not its parent. The caller must have `work` on them.
 - It ignores tasks that are assigned to other actors.
+- It takes the task with the highest priority, and then the oldest. It ignores `due_at`. This is the default order of a [task list](queries.md#order-first), so a human can predict the result.
 - Without a filter for status or type, it uses the type `todo`. With a filter, it can find tasks for review, or tasks in Execute.
 - A released task keeps its status. If an agent stops in an `active` status, the default `next` does not find that task. Use a filter, or move the task to a `todo` status.
 
@@ -196,4 +197,5 @@ Sub-tasks, relations and mentions together make a graph of tasks. One query retu
 - **`release` names the holder.** Two sessions can try to replace an agent that stopped. Without the name, the second one removes the hold of the first.
 - **A mention is a relation, not a new object.** A relation already connects two tasks one time for each type. Thus one list contains all links of a task.
 - **Metadata has no fixed structure.** Other programs can extend a task, and the tracker does not need to know their concepts.
+- **Each task has a priority.** With a value `none`, a task that someone marked `low` could come before all tasks that no one marked. A new task is `medium`, so `low` always means less important than usual.
 - **Ready is calculated.** A stored value can disagree with the blockers. A calculated value cannot.
