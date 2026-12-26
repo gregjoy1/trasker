@@ -21,19 +21,16 @@ Feature task (description = the spec)
 
 ## Rules
 
+The [guide](guide.md) gives the general habits, such as taking a task before the work starts. The skills do not say them, so each agent must read the guide. The rules below are only for this workflow.
+
 | Subject | Rule |
 | --- | --- |
-| Sessions | Each session and subagent uses its own session name. A new session can release a task of a session that stopped. |
-| Server | If a command stops with the exit code `4` because no server answers, run `trasker-server start <workspace>` outside any sandbox, and try again. If a sandbox blocks the socket, do not start a server. Ask the human. |
-| Changes to a task | Always give `--version`, with the version that you read. After a version conflict, read the task again and decide if the change is still correct. |
+| Sessions | A new session can release a task of a session that stopped. |
 | Work for agents | Build agents take only ready tasks with the label `ready-for-agent`. Wayfinder tasks never have this label, because some need a human. |
-| New tasks | Create the task with its labels and blockers in one command. If the blockers do not exist yet, create the task in Backlog, and move it to Todo when it is complete. |
 | Status | New tasks start in Todo. Give a different status if an agent must not take the task yet. |
-| Start and finish | Take the task before the work starts, with `next` or `take`. Close it when the work ends. The `implement` skill does not say this. |
 | Many build tasks | Close each task when its work is merged into the integration branch. The `implement-spec` skill closes them only at the end. |
 | Wayfinder answers | Add the answer as a comment, close the task as `done`, and add a line to the map. Use `canceled` for a task that is out of scope. |
 | Grilling | Ask in the live conversation and record the result on the task. Use questions in `trasker` if the human is not present. |
-| Questions | Keep the hold and use `question wait`. If a tool stops the command, run it again. A new session reads `trasker summary` first, because a reply could wait there. |
 | Missing information | Add a "Needs Info" status with the type `triage`. |
 | Pull requests | A merge does not close a task. Close it manually or with a listener command. |
 

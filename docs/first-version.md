@@ -85,8 +85,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 2. Work that agents can share
 
-- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters.
-- **Read:** [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
+- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
+- **Read:** [Guide for agents](design/guide.md), [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
 - **Checks:**
   - Many parallel `next` calls never give one task to two sessions.
   - A late `release` does not remove a newer hold.
@@ -110,6 +110,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If the reply to `task next` is lost, the command line repeats it and does not take a second task.
   - If a server does not reply, the command line stops after its time limit and prints the `request_id`.
   - Two mentions of one task make one relation. It goes when the last mention goes.
+  - `trasker guide` operates without a server and without a configuration.
+  - The parser accepts each `trasker` command in the guide and the skill.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
 
 ### Step 3. Access
@@ -127,7 +129,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 4. Humans in the loop
 
-- **Build:** comments (with task mentions), questions, artifacts, projects, the summary and text search.
+- **Build:** comments (with task mentions), questions, artifacts, projects, the summary and text search. Add the summary, the comment before an early release, and `question ask` to the guide.
 - **Read:** [Planning](design/planning.md), [Collaboration](design/collaboration.md), [Walkthrough](design/walkthrough.md), [Storage](design/storage.md), "Artifact store", and [Queries and search](design/queries.md).
 - **Checks:**
   - The open question list shows who replied last.
@@ -146,7 +148,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 5. Events for other programs
 
-- **Build:** subscriptions, the live stream, `question wait` and the listener.
+- **Build:** subscriptions, the live stream, `question wait` and the listener. Add `question wait` to the guide.
 - **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Command line](design/command-line.md) "Wait for a reply", [Running trasker](design/running.md), "Listener".
 - **Checks:**
   - A consumer that reconnects misses no event.
@@ -161,6 +163,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A listener command that adds a comment does not start itself again.
   - A task title that contains shell code does not run.
   - A revoked token closes its stream.
+  - A person gives a new agent only the skill and a small workspace. The agent takes a task, asks a question, waits for the reply, and closes the task with `--version`.
 
 ### Step 6. Protect the data
 

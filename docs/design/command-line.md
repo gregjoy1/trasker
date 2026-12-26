@@ -13,7 +13,7 @@ trasker task set-status ENG-2 Done
 trasker question ask ENG-2 "7 or 30 days?" --to greg
 ```
 
-- **Exceptions.** Three commands stand alone: `trasker init`, `trasker summary` and `trasker search`.
+- **Exceptions.** Four commands stand alone: `trasker init`, `trasker summary`, `trasker search` and `trasker guide`. The last one prints the [guide for agents](guide.md), and needs no server or configuration.
 - **Server.** The commands that start, stop, make or restore a store belong to a different program, `trasker-server`. See [Running trasker](running.md#local-server).
 - **Names.** An operation has the name that the model gives it, with a hyphen for each underscore. Thus `set_status` becomes `set-status`. `list` and `show` read objects.
 - **Source.** The code makes the basic commands from the list of operations. See [Architecture](architecture.md#code-structure-first).
