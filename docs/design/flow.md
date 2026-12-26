@@ -13,6 +13,8 @@ The rules for lanes and statuses.
 **Commands.** `create`, `update`, `archive`, `restore`.
 
 **Constraints**
+- The key is one word of 2 to 10 characters: uppercase letters and digits. It starts with a letter. It has no hyphen, because a hyphen comes before the task number.
+- The command line accepts a key in uppercase or lowercase. Thus `web-12` finds `WEB-12`.
 - The key is unique and cannot change. The tracker never uses a key or a task number again.
 - A lane must have one or more statuses for open tasks, one or more `done` statuses, and one or more `canceled` statuses.
 - The default status must be open, and it cannot be archived.
