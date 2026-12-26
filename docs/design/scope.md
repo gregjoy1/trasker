@@ -19,7 +19,7 @@ What the design leaves out, and why.
 | Custom fields with types, rules and forms | Metadata is sufficient for other programs. |
 | Metadata on projects and lanes | Start with tasks. The same design can apply to them later. |
 | Saved views and dashboards | Filters are part of a query. A user interface can save them. |
-| Notifications and inboxes | A client can make them from events and open questions. |
+| Notifications and stored inboxes | The [attention list](queries.md#attention-list-first) shows what waits for an actor, and the tracker calculates it. A client can make notifications from events. |
 | A lead for a project | The description can name the person. |
 | A command that marks a duplicate | Add a `duplicates` relation, and cancel the task. |
 | Search in the content of files | Search finds the artifact by its title. |

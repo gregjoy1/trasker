@@ -33,6 +33,7 @@ Feature task (description = the spec)
 | Many build tasks | Close each task when its work is merged into the integration branch. The `implement-spec` skill closes them only at the end. |
 | Wayfinder answers | Add the answer as a comment, close the task as `done`, and add a line to the map. Use `canceled` for a task that is out of scope. |
 | Grilling | Ask in the live conversation and record the result on the task. Use questions in `trasker` if the human is not present. |
+| Questions | A new session reads `trasker summary` first, because a reply could wait there. |
 | Missing information | Add a "Needs Info" status with the type `triage`. |
 | Pull requests | A merge does not close a task. Close it manually or with a listener command. |
 

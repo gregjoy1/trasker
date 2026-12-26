@@ -117,6 +117,7 @@ The client reads one TOML file for all workspaces. It gives each workspace a con
 connection = "unix:///path/to/personal/run/socket"
 default_as = "agent"
 timeout = 30                          # seconds, and the default
+mentions = 20                         # rows in the attention list, and the default
 
 [workspaces.personal.tokens]          # a name for each token, and the file with its secret
 human = "/path/to/personal/tokens/human"
@@ -145,6 +146,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 | Secret of a token | None, because other processes can read arguments | `TRASKER_TOKEN` | |
 | Session | `--session` | `TRASKER_SESSION` | |
 | [Time limit](command-line.md#lost-replies-first) in seconds | `--timeout` | `TRASKER_TIMEOUT` | `timeout` |
+| Maximum number of [mentions](queries.md#attention-list-first) in the summary | `--mentions`, only for `summary` | `TRASKER_MENTIONS` | `mentions` |
 
 - **Workspace names.** The name in this file is local. `--workspace` and the directories use only this name. It can differ from the name in the store, which is only for display. A change of the name in the store changes no file.
 - **Different setups.** A different file can hold a different setup, for example for a sandbox or to test one agent.

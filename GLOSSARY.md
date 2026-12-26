@@ -140,6 +140,10 @@ _Avoid_: Reply (when acceptance matters), resolution
 Said of the asker or the asked **Actor** of an open **Question** when a different Actor wrote last.
 _Avoid_: Pending, unread
 
+**Attention List**:
+What waits for one **Actor**: **Questions** on its **Turn**, **Tasks** that it must take or review, and new **Actor Mentions**. It is calculated, never stored.
+_Avoid_: Inbox, notifications, feed
+
 **Artifact**:
 A stored file or a link that work uses or produces, on a **Task**, **Comment** or **Project**. Its content never changes.
 _Avoid_: Attachment, document, file (when a link is possible)

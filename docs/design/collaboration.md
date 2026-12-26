@@ -16,7 +16,7 @@ The rules for comments, questions and artifacts.
 - Replies have one level. A reply always belongs to a top-level comment.
 - Only the author can edit a comment. The event keeps the old text. An accepted answer cannot be edited.
 - Users cannot delete a comment.
-- A mention of an actor, such as `@greg`, publishes `comment.mentioned`. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
+- A mention of an actor, such as `@greg`, publishes `comment.mentioned`, and adds a row to the [attention list](queries.md#attention-list-first) of that actor. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
 
 **Questions.** A top-level comment can be a question to one actor. This lets an agent interview a human.
 
@@ -24,6 +24,8 @@ The rules for comments, questions and artifacts.
 2. The human finds the question in the list of open questions, and replies.
 3. The agent gets an event for the reply. It can reply again in the same thread.
 4. The agent or the human marks one reply as the answer. This resolves the thread. The asker can also withdraw the question.
+
+A later session finds the reply in the [attention list](queries.md#attention-list-first).
 
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
@@ -38,6 +40,7 @@ The rules for comments, questions and artifacts.
 
 - The caller must say that it wants to replace the answer. Otherwise the tracker refuses with `question_closed`. Thus an agent that accepts a reply does not remove an answer that a human accepted at the same moment.
 - The state stays `answered`. A new `question.answered` event contains the old and the new answer.
+- The replacement does not add a row to an attention list. If the asker must react, mention it in the new reply.
 - A withdrawn question is final. It accepts no replies and no answer.
 
 ## `Artifact` [first]

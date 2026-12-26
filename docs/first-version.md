@@ -134,11 +134,14 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A new answer without `--replace` is refused on an answered question. With it, the event contains the old and the new answer.
   - An edit of an accepted answer is refused.
   - An open question does not stop `next`.
+  - A new session of the same actor finds a reply to a question of an older session in its attention list.
+  - Any event by the mentioned actor on the task removes the mention from its attention list. An event by a different actor does not.
+  - When there are more mentions than the maximum, the oldest rows leave the list. Questions and tasks stay.
   - A download of an HTML file has the headers that prevent a browser from running it.
   - Uploads and clean-up at the same time never leave an artifact without its file.
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
-  - Each part of the summary has a maximum of 20 rows, and names the command that lists the rest.
+  - Each part of the summary, except mentions, has a maximum of 20 rows, and names the command that lists the rest.
 - **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
 
 ### Step 5. Events for other programs

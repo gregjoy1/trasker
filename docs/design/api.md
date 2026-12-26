@@ -21,7 +21,7 @@ These routes have a different form:
 
 | Route | Function |
 | --- | --- |
-| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md) |
+| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. |
 | `GET /v1/events/stream` | The [event stream](#event-stream-first) |
 | `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |
 | `POST /v1/uploads`, `GET /v1/artifacts/<id>/content` | [Files](#files-first) |
