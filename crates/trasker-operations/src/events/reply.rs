@@ -1,0 +1,168 @@
+//! The form of the events in the API. It is separate from the stored form.
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use trasker_domain::{
+    ActorId, LaneId, StatusId, Timestamp,
+    access::Scope,
+    events::{Event, EventData},
+};
+use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
+use uuid::Uuid;
+
+use super::format::subject_id;
+use crate::{store::StoreError, stored_name::StoredName, work::time_text};
+
+type Changes = BTreeMap<String, Change>;
+
+pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
+    let Event {
+        number,
+        id,
+        occurred_at,
+        cause,
+        data,
+    } = event;
+    let (token, token_kind) = cause.token.unzip();
+
+    Ok(protocol::Event {
+        format_version: EVENT_FORMAT_VERSION,
+        number: number.get(),
+        id: id.as_uuid(),
+        occurred_at: time_text(*occurred_at)?,
+        actor: object(cause.actor.as_uuid()),
+        session: cause.session.as_ref().map(ToString::to_string),
+        token: token.map(|token| object(token.as_uuid())),
+        token_kind: token_kind.map(|kind| kind.stored_name().to_owned()),
+        event_type: data.event_type().name().to_owned(),
+        subject: object(subject_id(data.subject())),
+        lanes: data
+            .lanes()
+            .into_iter()
+            .map(|lane| object(lane.as_uuid()))
+            .collect(),
+        changes: changes(data)?,
+        caused_by: cause.caused_by.map(|event| object(event.as_uuid())),
+        request_id: cause.request_id.as_ref().map(ToString::to_string),
+    })
+}
+
+/// Gives each field the name and the form that it has in the reply for its
+/// object. A linked object has only its identifier here.
+fn changes(data: &EventData) -> Result<Changes, StoreError> {
+    let changes = match data {
+        EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
+        EventData::ActorCreated(actor) => created([
+            ("handle", text(actor.handle())),
+            ("display_name", text(actor.display_name())),
+            ("kind", name(actor.kind())),
+            ("origin", name(actor.origin())),
+            ("state", name(actor.state())),
+        ]),
+        EventData::GrantGiven(grant) => created([
+            ("actor", actor(grant.actor())),
+            ("level", name(grant.level())),
+            ("scope", scope(grant.scope())),
+        ]),
+        EventData::TokenCreated(token) => created([
+            ("name", text(token.name())),
+            ("actor", actor(token.actor())),
+            ("kind", name(token.kind())),
+            ("created_at", time(token.created_at())?),
+            ("expires_at", optional_time(token.expires_at())?),
+            ("revoked_at", optional_time(token.revoked_at())?),
+        ]),
+        EventData::LabelCreated(label) => created([
+            ("name", text(label.name())),
+            ("description", optional(label.description(), text)),
+        ]),
+        EventData::LaneCreated(lane) => created([
+            ("key", text(lane.key())),
+            ("name", text(lane.name())),
+            ("description", optional(lane.description(), text)),
+            ("default_status", status(lane.default_status())),
+        ]),
+        EventData::StatusCreated(status) => created([
+            ("lane", lane(status.lane())),
+            ("name", text(status.name())),
+            ("type", name(status.status_type())),
+            ("position", status.position().into()),
+        ]),
+        EventData::TaskCreated(task) => created([
+            ("key", text(task.key())),
+            ("title", text(task.title())),
+            ("description", optional(task.description(), text)),
+            ("lane", lane(task.lane())),
+            ("status", status(task.status())),
+            ("status_type", name(task.status_type())),
+            ("priority", name(task.priority())),
+            ("due_at", optional_time(task.due_at())?),
+            ("created_by", actor(task.created_by())),
+            ("created_at", time(task.created_at())?),
+        ]),
+    };
+
+    Ok(changes)
+}
+
+/// The fields of a new object, which have no old values.
+fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
+    fields
+        .into_iter()
+        .map(|(field, new)| {
+            let old = Value::Null;
+
+            (field.to_owned(), Change { old, new })
+        })
+        .collect()
+}
+
+fn object(id: Uuid) -> ObjectId {
+    ObjectId { id }
+}
+
+fn linked(id: Uuid) -> Value {
+    json!({"id": id.to_string()})
+}
+
+fn actor(id: ActorId) -> Value {
+    linked(id.as_uuid())
+}
+
+fn lane(id: LaneId) -> Value {
+    linked(id.as_uuid())
+}
+
+fn status(id: StatusId) -> Value {
+    linked(id.as_uuid())
+}
+
+fn scope(scope: Scope) -> Value {
+    match scope {
+        Scope::Workspace => json!({"type": "workspace"}),
+        Scope::Lane(id) => json!({"type": "lane", "id": id.to_string()}),
+    }
+}
+
+fn text(value: &impl ToString) -> Value {
+    value.to_string().into()
+}
+
+/// The stored names never change, so they are also safe in the API.
+fn name(value: impl StoredName) -> Value {
+    value.stored_name().into()
+}
+
+fn time(time: Timestamp) -> Result<Value, StoreError> {
+    time_text(time).map(Value::from)
+}
+
+fn optional_time(value: Option<Timestamp>) -> Result<Value, StoreError> {
+    value.map_or(Ok(Value::Null), time)
+}
+
+fn optional<T>(value: Option<&T>, write: impl FnOnce(&T) -> Value) -> Value {
+    value.map_or(Value::Null, write)
+}

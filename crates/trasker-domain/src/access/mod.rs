@@ -4,6 +4,7 @@ mod actor;
 mod grant;
 mod grants;
 mod handle;
+mod readable;
 mod token;
 mod workspace;
 
@@ -11,6 +12,7 @@ pub use actor::{Actor, ActorKind, ActorState, Origin, StoredActor};
 pub use grant::{Grant, Level, Scope};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
+pub use readable::Readable;
 pub use token::{StoredToken, Token, TokenInvalid, TokenKind};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 

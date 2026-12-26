@@ -8,6 +8,7 @@ use trasker_domain::access::Level;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the entry gives the name of each operation")]
 pub enum Operation {
+    EventList,
     LaneCreate,
     LaneList,
     TaskCreate,
@@ -55,7 +56,8 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::EventList,
         Self::LaneCreate,
         Self::LaneList,
         Self::TaskCreate,
@@ -67,6 +69,13 @@ impl Operation {
     #[must_use]
     pub const fn entry(self) -> Entry {
         match self {
+            Self::EventList => Entry {
+                object: "event",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/events",
+                level: Some(Level::Read),
+            },
             Self::LaneCreate => Entry {
                 object: "lane",
                 name: "create",

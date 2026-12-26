@@ -7,14 +7,18 @@ pub use changes::{Change, Changes, NewEvent};
 
 use std::error::Error as StdError;
 
+use std::fmt;
+
 use thiserror::Error;
 use trasker_domain::{
     ActorId, HistoryId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::{Actor, Grant, Handle, Token, Workspace},
-    events::{Event, EventNumber},
+    access::{Actor, Grant, Handle, Readable, Token, Workspace},
+    events::{Event, EventNumber, EventType, ObjectType},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
 };
+
+use uuid::Uuid;
 
 use crate::access::SecretHash;
 
@@ -90,6 +94,40 @@ pub trait Reader {
 
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
+
+    /// The events of a selection.
+    fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError>;
+}
+
+/// Selects one page of events. An event must match each part.
+#[derive(Clone, Copy, Debug)]
+pub struct EventSelection<'a> {
+    /// The types of the events. The store gives no other type.
+    pub groups: &'a [EventGroup],
+    /// The lanes that the events concern. An event needs only one of them.
+    pub lanes: Option<&'a [LaneId]>,
+    /// The identifiers of the objects that changed.
+    pub subjects: Option<&'a [Uuid]>,
+    /// Selects only the events after this number.
+    pub after: EventNumber,
+    /// Selects only the events before this number.
+    pub before: Option<EventNumber>,
+    /// Gives the highest number first.
+    pub newest_first: bool,
+    /// The maximum number of events.
+    pub limit: u32,
+}
+
+/// Selects events of one type of object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventGroup {
+    /// The type of the object that changed.
+    pub object: ObjectType,
+    /// The objects that the caller can read now. The store does not know the
+    /// access.
+    pub readable: Readable,
+    /// The types of the events.
+    pub types: Vec<EventType>,
 }
 
 /// Selects one page of tasks. Each lane must be one that the caller can read,
@@ -178,6 +216,27 @@ pub struct Position {
     pub history: HistoryId,
     /// The last event before this place.
     pub event: EventNumber,
+}
+
+impl Position {
+    /// Reads a position in the form in which the tracker shows it.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (history, event) = text.split_once(':')?;
+        let history = Uuid::try_parse(history).ok()?;
+        let event = event.parse().ok().filter(|number| *number >= 0)?;
+
+        Some(Self {
+            history: HistoryId::new(history),
+            event: EventNumber::new(event),
+        })
+    }
+}
+
+impl fmt::Display for Position {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}:{}", self.history, self.event.get())
+    }
 }
 
 /// The reason that a store did not operate.

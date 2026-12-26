@@ -365,7 +365,7 @@ fn read_optional_text<const MAX: usize>(
         .map_err(|_| FormatError::Field(field))
 }
 
-fn subject_id(subject: Subject) -> Uuid {
+pub(crate) fn subject_id(subject: Subject) -> Uuid {
     match subject {
         Subject::Workspace(id) => id.as_uuid(),
         Subject::Actor(id) => id.as_uuid(),

@@ -108,3 +108,6 @@ CREATE TABLE events (
     caused_by TEXT,
     request_id TEXT
 ) STRICT;
+
+-- Each entry also has the number, which is the key of the row.
+CREATE INDEX events_by_subject ON events (subject_id);

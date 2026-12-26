@@ -103,6 +103,7 @@ The server has a `match` on `Operation`. Thus a new case does not compile until 
 | MCP [later] | The entry must say if MCP shows the operation. Too many tools fill the context of an agent. |
 | Steps in `trasker-operations` | The code does not compile until they exist. |
 | Drivers | The code does not compile until they have each new trait method. |
+| Events | The code does not compile until a new event has its type, its stored form and its form in the API. The type filter then accepts it. A new type of object also needs a rule that says who reads its events. |
 | Terminal UI | The code does not compile until it handles the new object. |
 | Web UI | The same, if it uses Rust or generated types. |
 

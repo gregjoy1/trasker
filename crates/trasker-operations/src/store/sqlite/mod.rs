@@ -1,6 +1,7 @@
 //! The `SQLite` driver.
 
 mod connection;
+mod events;
 mod load;
 mod lock;
 mod save;

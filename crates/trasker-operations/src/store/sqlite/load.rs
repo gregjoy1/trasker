@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Params, Row, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::Value;
 use trasker_domain::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
@@ -10,11 +10,14 @@ use trasker_domain::{
 };
 use uuid::Uuid;
 
-use super::HasConnection;
+use super::{
+    HasConnection,
+    events::{self, EVENT_COLUMNS},
+};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
-    store::{ListedTask, Position, Reader, StoreError, TaskSelection},
+    store::{EventSelection, ListedTask, Position, Reader, StoreError, TaskSelection},
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
 
@@ -266,12 +269,18 @@ impl<T: HasConnection> Reader for T {
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError> {
         many(
             self.connection(),
-            "SELECT number, format_version, id, occurred_at, actor_id, session, token_id,
-                    token_kind, type, subject_id, changes, caused_by, request_id
-             FROM events WHERE number > ?1 ORDER BY number LIMIT ?2",
+            &format!(
+                "SELECT {EVENT_COLUMNS} FROM events WHERE number > ?1 ORDER BY number LIMIT ?2"
+            ),
             params![after.get(), limit],
             event,
         )
+    }
+
+    fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError> {
+        let (sql, values) = events::query(selection);
+
+        many(self.connection(), &sql, params_from_iter(values), event)
     }
 }
 
@@ -350,7 +359,7 @@ fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {
 }
 
 /// A list of texts as one value of a query, for `json_each`.
-fn json_list<T: ToString>(values: impl IntoIterator<Item = T>) -> String {
+pub(super) fn json_list<T: ToString>(values: impl IntoIterator<Item = T>) -> String {
     values
         .into_iter()
         .map(|value| Value::from(value.to_string()))

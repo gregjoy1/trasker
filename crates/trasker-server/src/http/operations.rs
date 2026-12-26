@@ -14,6 +14,7 @@ use axum::{
 use trasker_domain::Name;
 use trasker_operations::{
     Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{create_lane, list_lanes},
     store::Store,
@@ -47,6 +48,7 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 
 fn handler(operation: Operation) -> Handler {
     match operation {
+        Operation::EventList => query(list_events),
         Operation::LaneCreate => command(create_lane),
         Operation::LaneList => query(list_lanes),
         Operation::TaskCreate => command(create_task),
@@ -143,9 +145,10 @@ fn reply<T: serde::Serialize>(answer: Answer<T>) -> Response {
     }
 
     // A UUID and a number are always correct in a header.
-    if let Some(value) = answer.position.and_then(|position| {
-        HeaderValue::try_from(format!("{}:{}", position.history, position.event.get())).ok()
-    }) {
+    if let Some(value) = answer
+        .position
+        .and_then(|position| HeaderValue::try_from(position.to_string()).ok())
+    {
         headers.insert(HeaderName::from_static(POSITION_HEADER), value);
     }
 

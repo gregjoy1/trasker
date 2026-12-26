@@ -63,5 +63,14 @@ fn shared_repository() {
         assert_eq!(shown, created);
         assert_eq!(shown["description"], "Customers ask for them.");
         assert_eq!(shown["created_by"]["handle"], "greg-joy");
+
+        story.step("the agent reads the history of the task");
+
+        let history = story
+            .trasker(&shop, &["event", "list", "--subject", "SHOP-1", "--json"])
+            .json();
+
+        assert_eq!(history["items"][0]["type"], "task.created");
+        assert_eq!(history["items"][0]["number"], shown["version"]);
     });
 }

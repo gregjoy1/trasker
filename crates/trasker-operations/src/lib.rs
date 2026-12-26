@@ -5,7 +5,7 @@ pub mod access;
 mod caller;
 mod environment;
 mod error;
-mod events;
+pub mod events;
 pub mod fields;
 pub mod flow;
 mod page;
