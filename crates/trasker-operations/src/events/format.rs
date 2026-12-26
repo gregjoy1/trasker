@@ -11,7 +11,7 @@ use trasker_domain::{
     ActorId, GrantId, LabelId, LaneId, LongText, Name, ShortText, StatusId, TaskId, Timestamp,
     TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
-    events::{EventData, Subject},
+    events::{EventData, EventType, Subject},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
     work::{Label, StoredTask, Task, TaskKey, Title},
 };
@@ -142,91 +142,63 @@ struct TaskChanges {
 
 /// Changes an event to its stored form.
 pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
-    let (event_type, changes) = match data {
-        EventData::WorkspaceInitialized(workspace) => (
-            "workspace.initialized",
-            serde_json::to_string(&WorkspaceChanges {
-                name: Values::created(workspace.name().to_string()),
-            })?,
-        ),
-        EventData::ActorCreated(actor) => (
-            "actor.created",
-            serde_json::to_string(&ActorChanges {
-                handle: Values::created(actor.handle().to_string()),
-                display_name: Values::created(actor.display_name().to_string()),
-                kind: created_name(actor.kind()),
-                origin: created_name(actor.origin()),
-                state: created_name(actor.state()),
-            })?,
-        ),
-        EventData::GrantGiven(grant) => (
-            "grant.given",
-            serde_json::to_string(&GrantChanges {
-                actor: Values::created(grant.actor().as_uuid()),
-                level: created_name(grant.level()),
-                scope: Values::created(scope_name(grant.scope()).to_owned()),
-                lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
-            })?,
-        ),
-        EventData::TokenCreated(token) => (
-            "token.created",
-            serde_json::to_string(&TokenChanges {
-                name: Values::created(token.name().to_string()),
-                actor: Values::created(token.actor().as_uuid()),
-                kind: created_name(token.kind()),
-                created_at: Values::created(token.created_at().unix_millis()),
-                expires_at: Values::created_optional(
-                    token.expires_at().map(Timestamp::unix_millis),
-                ),
-                revoked_at: Values::created_optional(
-                    token.revoked_at().map(Timestamp::unix_millis),
-                ),
-            })?,
-        ),
-        EventData::LabelCreated(label) => (
-            "label.created",
-            serde_json::to_string(&LabelChanges {
-                name: Values::created(label.name().to_string()),
-                description: Values::created_optional(label.description().map(ToString::to_string)),
-            })?,
-        ),
-        EventData::LaneCreated(lane) => (
-            "lane.created",
-            serde_json::to_string(&LaneChanges {
-                key: Values::created(lane.key().to_string()),
-                name: Values::created(lane.name().to_string()),
-                description: Values::created_optional(lane.description().map(ToString::to_string)),
-                default_status: Values::created(lane.default_status().as_uuid()),
-            })?,
-        ),
-        EventData::StatusCreated(status) => (
-            "status.created",
-            serde_json::to_string(&StatusChanges {
-                lane: Values::created(status.lane().as_uuid()),
-                name: Values::created(status.name().to_string()),
-                status_type: created_name(status.status_type()),
-                position: Values::created(status.position()),
-            })?,
-        ),
-        EventData::TaskCreated(task) => (
-            "task.created",
-            serde_json::to_string(&TaskChanges {
-                key: Values::created(task.key().to_string()),
-                title: Values::created(task.title().to_string()),
-                description: Values::created_optional(task.description().map(ToString::to_string)),
-                lane: Values::created(task.lane().as_uuid()),
-                status: Values::created(task.status().as_uuid()),
-                status_type: created_name(task.status_type()),
-                priority: created_name(task.priority()),
-                due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
-                created_by: Values::created(task.created_by().as_uuid()),
-                created_at: Values::created(task.created_at().unix_millis()),
-            })?,
-        ),
+    let changes = match data {
+        EventData::WorkspaceInitialized(workspace) => serde_json::to_string(&WorkspaceChanges {
+            name: Values::created(workspace.name().to_string()),
+        })?,
+        EventData::ActorCreated(actor) => serde_json::to_string(&ActorChanges {
+            handle: Values::created(actor.handle().to_string()),
+            display_name: Values::created(actor.display_name().to_string()),
+            kind: created_name(actor.kind()),
+            origin: created_name(actor.origin()),
+            state: created_name(actor.state()),
+        })?,
+        EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges {
+            actor: Values::created(grant.actor().as_uuid()),
+            level: created_name(grant.level()),
+            scope: Values::created(scope_name(grant.scope()).to_owned()),
+            lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
+        })?,
+        EventData::TokenCreated(token) => serde_json::to_string(&TokenChanges {
+            name: Values::created(token.name().to_string()),
+            actor: Values::created(token.actor().as_uuid()),
+            kind: created_name(token.kind()),
+            created_at: Values::created(token.created_at().unix_millis()),
+            expires_at: Values::created_optional(token.expires_at().map(Timestamp::unix_millis)),
+            revoked_at: Values::created_optional(token.revoked_at().map(Timestamp::unix_millis)),
+        })?,
+        EventData::LabelCreated(label) => serde_json::to_string(&LabelChanges {
+            name: Values::created(label.name().to_string()),
+            description: Values::created_optional(label.description().map(ToString::to_string)),
+        })?,
+        EventData::LaneCreated(lane) => serde_json::to_string(&LaneChanges {
+            key: Values::created(lane.key().to_string()),
+            name: Values::created(lane.name().to_string()),
+            description: Values::created_optional(lane.description().map(ToString::to_string)),
+            default_status: Values::created(lane.default_status().as_uuid()),
+        })?,
+        EventData::StatusCreated(status) => serde_json::to_string(&StatusChanges {
+            lane: Values::created(status.lane().as_uuid()),
+            name: Values::created(status.name().to_string()),
+            status_type: created_name(status.status_type()),
+            position: Values::created(status.position()),
+        })?,
+        EventData::TaskCreated(task) => serde_json::to_string(&TaskChanges {
+            key: Values::created(task.key().to_string()),
+            title: Values::created(task.title().to_string()),
+            description: Values::created_optional(task.description().map(ToString::to_string)),
+            lane: Values::created(task.lane().as_uuid()),
+            status: Values::created(task.status().as_uuid()),
+            status_type: created_name(task.status_type()),
+            priority: created_name(task.priority()),
+            due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
+            created_by: Values::created(task.created_by().as_uuid()),
+            created_at: Values::created(task.created_at().unix_millis()),
+        })?,
     };
 
     Ok(StoredData {
-        event_type: event_type.to_owned(),
+        event_type: data.event_type().name().to_owned(),
         subject: subject_id(data.subject()),
         changes,
     })
@@ -240,8 +212,11 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
 
     let subject = stored.subject;
 
-    match stored.event_type.as_str() {
-        "workspace.initialized" => {
+    let event_type = EventType::from_name(&stored.event_type)
+        .ok_or_else(|| FormatError::Type(stored.event_type.clone()))?;
+
+    match event_type {
+        EventType::WorkspaceInitialized => {
             let changes: WorkspaceChanges = parse(stored)?;
 
             Ok(EventData::WorkspaceInitialized(Workspace::from_stored(
@@ -251,7 +226,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .read("name", |name| WorkspaceName::new(name).ok())?,
             )))
         }
-        "actor.created" => {
+        EventType::ActorCreated => {
             let changes: ActorChanges = parse(stored)?;
 
             Ok(EventData::ActorCreated(Actor::from_stored(StoredActor {
@@ -267,7 +242,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 state: read_name(changes.state, "state")?,
             })))
         }
-        "grant.given" => {
+        EventType::GrantGiven => {
             let changes: GrantChanges = parse(stored)?;
             let lane = changes.lane.new.map(LaneId::new);
 
@@ -280,7 +255,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .read("scope", |name| stored_scope(&name, lane))?,
             )))
         }
-        "token.created" => {
+        EventType::TokenCreated => {
             let changes: TokenChanges = parse(stored)?;
 
             Ok(EventData::TokenCreated(Token::from_stored(StoredToken {
@@ -295,7 +270,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
             })))
         }
-        "label.created" => {
+        EventType::LabelCreated => {
             let changes: LabelChanges = parse(stored)?;
 
             Ok(EventData::LabelCreated(Label::from_stored(
@@ -304,7 +279,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 read_optional_text(changes.description, "description")?,
             )))
         }
-        "lane.created" => {
+        EventType::LaneCreated => {
             let changes: LaneChanges = parse(stored)?;
 
             Ok(EventData::LaneCreated(Lane::from_stored(StoredLane {
@@ -317,7 +292,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .read("default_status", |id| Some(StatusId::new(id)))?,
             })))
         }
-        "status.created" => {
+        EventType::StatusCreated => {
             let changes: StatusChanges = parse(stored)?;
 
             Ok(EventData::StatusCreated(Status::from_stored(
@@ -330,8 +305,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 },
             )))
         }
-        "task.created" => decode_task(stored),
-        unknown => Err(FormatError::Type(unknown.to_owned())),
+        EventType::TaskCreated => decode_task(stored),
     }
 }
 
