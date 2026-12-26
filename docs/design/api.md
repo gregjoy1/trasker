@@ -70,7 +70,9 @@ The number in the path is the version of the API.
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
-| A repeat with a known `request_id` | The object as it is now, with `"repeated": true` |
+| A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
+
+A repeat shows only what the caller can see now. If the caller can no longer read the task, it gets only the key. If it can no longer see a different object, it gets `not_found` with the `id` of that object. The first command still succeeded.
 
 `next` with nothing to take is a success with `"task": null`.
 

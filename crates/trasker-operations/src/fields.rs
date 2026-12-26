@@ -3,8 +3,9 @@
 use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 
 use serde_json::{Map, Value, json};
-use trasker_domain::{TextError, flow::LaneKeyError, work::TaskKeyError};
-use trasker_protocol::{Call, Choice, TimeError};
+use sha2::{Digest, Sha256};
+use trasker_domain::{TextError, events::ContentHash, flow::LaneKeyError, work::TaskKeyError};
+use trasker_protocol::{Call, Choice, Operation, TimeError};
 
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
@@ -64,6 +65,19 @@ impl Fields {
             are_texts: true,
             ..Self::default()
         }
+    }
+
+    /// The hash of an operation and of the values that no one read yet. The
+    /// order of the names in the JSON has no effect, because the map sorts them.
+    pub(crate) fn content_hash(&self, operation: Operation) -> ContentHash {
+        let mut hash = Sha256::new();
+
+        hash.update(operation.entry().path);
+        // A path cannot contain a line break, so it always ends here.
+        hash.update("\n");
+        hash.update(Value::Object(self.values.clone()).to_string());
+
+        ContentHash::new(hash.finalize().into())
     }
 
     /// Reads all values of a request, and gives all its mistakes together.

@@ -3,6 +3,7 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
@@ -29,6 +30,8 @@ pub(crate) struct Configuration {
 pub(crate) struct ConfiguredWorkspace {
     pub(crate) connection: String,
     pub(crate) default_as: Option<String>,
+    /// The time for each reply, in seconds.
+    pub(crate) timeout: Option<NonZeroU32>,
     /// The file with the secret of each token.
     #[serde(default)]
     pub(crate) tokens: BTreeMap<String, PathBuf>,
@@ -159,6 +162,7 @@ impl ConfiguredWorkspace {
         Ok(Some(Self {
             connection,
             default_as: Some("agent".to_owned()),
+            timeout: None,
             tokens,
         }))
     }

@@ -11,7 +11,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, HistoryId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::{Actor, Grant, Handle, Token, Workspace},
-    events::{Event, EventNumber},
+    events::{Event, EventNumber, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
 };
@@ -87,6 +87,10 @@ pub trait Reader {
 
     /// The tasks of a selection, in their default order.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
+
+    /// The command of an actor with this `request_id`. It can be one that the
+    /// tracker must forget.
+    fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
 
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
