@@ -1,0 +1,76 @@
+# Storage
+
+The contracts of the data store and the artifact store, and how the data survives.
+
+## Data store
+
+Each driver must obey this contract:
+
+1. It handles a full transaction, not only operations on one table.
+2. It saves a change and its events together (R1).
+3. It applies `take`, version checks and request checks atomically.
+4. It returns events in number order, from any position.
+5. It never shows an event after it has shown a higher number. This is important if a database saves transactions in parallel.
+6. It never removes events silently.
+7. It supplies the locks. The server does not assume that it is the only process. For SQLite, the lock is one server for each store.
+
+The log has no time limit. Each driver decides how to store a large log. For example, a Postgres driver can divide the table into partitions.
+
+Markdown is an export format [later], not a driver. Plain files make it difficult to save state and events together, and to apply `take` atomically.
+
+### SQLite rules
+
+- Use WAL mode with `synchronous=FULL`. With `NORMAL`, a power failure can remove the last changes. On macOS, also set `fullfsync=ON`, because it is off by default.
+- Use SQLite 3.51.3 or later, or a version with the same correction. Older versions have a rare fault that can damage a database in WAL mode.
+- Include SQLite in the binary, so the version of the operating system does not matter.
+- Switch on the `secure-delete` option of the FTS5 search index when you create the index. If you do it after a deletion, the old text stays in the index, and `VACUUM` copies it.
+- After a redaction, run `VACUUM` and empty the WAL file. Check the result, because an open reader can prevent this. Close the readers and try again.
+- The test suite must search the database file and a new snapshot for a redacted word.
+
+## Artifact store
+
+1. The content hash is the name of the file. The same content is stored one time.
+2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name, or finds that the content exists. Next, it saves the `Artifact` and its event.
+3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
+4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
+5. A failure can leave an unused file. The server removes such files later.
+6. The driver checks the hash when it writes and when it copies.
+7. Only a redaction deletes a file that an artifact uses.
+8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.
+
+One store is the primary. Copies to other stores [later] can operate at the same time, for example from a local directory to S3.
+
+## Snapshots and restore [first]
+
+A snapshot is a complete copy of the database and the artifact files at one event number.
+
+**Make a snapshot**
+- The server makes one each day, if there were changes. It also makes one before an upgrade and when a workspace admin asks.
+- For SQLite, it uses `VACUUM INTO`. This copy is consistent. It contains no deleted text, if the search index obeys the [SQLite rules](#sqlite-rules).
+- Artifact files never change, so the server copies each file only one time.
+- A setting controls how many snapshots to keep. The default is 7.
+- The default location is in the data directory. A setting can select a different one. Use a different disk or a synchronized directory. Each store has its own subdirectory there, with the history identifier as its name. A snapshot on the same disk does not protect against a disk failure.
+- If the database is lost, all changes after the last snapshot are lost.
+- A snapshot contains all data without access limits. Protect it as you protect the store.
+
+**Restore a snapshot**
+1. The user stops the old server. The user then selects a snapshot and a new, empty data directory. A restore never overwrites a store.
+2. The tracker copies the database and its own set of artifact files. It checks each hash.
+3. It revokes all tokens. It makes new tokens for one workspace admin and one agent that the user names. Otherwise a token that was revoked after the snapshot operates again.
+4. It stops all subscriptions. Each owner must use `start` again, from the end of the log or from a selected position. Otherwise a listener can repeat old commands, such as an email.
+5. It increases the next task number of each lane by a large step. Thus a new task does not get a key that the lost data already used.
+6. It gives the store a new history identifier. A consumer can then see that its old position is not valid.
+7. It restores the old grants. An admin must check them, because later changes are lost.
+8. It changes the server entry in the user configuration to the new directory and tokens. The repository files do not change.
+
+The new store has a mark until step 7 is complete. A server refuses to open a store with this mark. After a failure, delete the new directory and start again.
+
+Test the restore regularly. The test suite must include it.
+
+## Upgrades [first]
+
+- The store, the events and the HTTP API each have a format version.
+- A new program changes an old store when it starts. It makes a snapshot first. The change is one transaction, and the server accepts requests only after it.
+- A program refuses a store that is newer than itself.
+- The program must always read old event versions. It changes them to the new form when it reads them.
+- The tests keep an example store of each released version, and upgrade it.

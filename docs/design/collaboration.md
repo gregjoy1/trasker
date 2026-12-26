@@ -1,0 +1,67 @@
+# Collaboration
+
+The rules for comments, questions and artifacts.
+
+## `Comment` [first]
+
+**Definition.** A Markdown message on one task.
+
+**Attributes.** `body`, `author`, `origin`, `created_at`, `edited_at`, and the optional question values below.
+
+**Relationships.** Exactly 1 `Task`, 0..1 parent comment, 0..n replies, 0..n `Artifact`.
+
+**Commands.** `add`, `reply`, `edit`, `ask`, `accept_answer`, `withdraw_question`, `redact`.
+
+**Constraints**
+- Replies have one level. A reply always belongs to a top-level comment.
+- Only the author can edit a comment. The event keeps the old text.
+- Users cannot delete a comment.
+- A mention of an actor, such as `@greg`, publishes `comment.mentioned`. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions](work.md#relation-first).
+
+**Questions.** A top-level comment can be a question to one actor. This lets an agent interview a human.
+
+1. The agent uses `ask` and names the actor. It can attach artifacts, such as a prototype.
+2. The human finds the question in the list of open questions, and replies.
+3. The agent gets an event for the reply. It can reply again in the same thread.
+4. The agent or the human marks one reply as the answer. This resolves the thread. The asker can also withdraw the question.
+
+- The states are `open` → `answered` or `withdrawn`.
+- The asker or the asked actor can mark the answer. The asker or a lane admin can withdraw the question.
+- The named actor must have access to comment on the task.
+- The list of open questions shows only questions on open tasks. It also shows who replied last, so an actor can see whose turn it is.
+
+## `Artifact` [first]
+
+**Definition.** A stored file or a link that work uses or produces. Examples are a screenshot, a binary, a transcript, a report, an email and a pull request.
+
+**Attributes**
+
+| Attribute | Required | Note |
+| --- | --- | --- |
+| `title` | yes | |
+| `file` or `uri` | exactly one | A stored file, or a link to something in a different system. |
+| `file_name`, `media_type`, `size`, `content_hash` | for a file | The hash identifies the content. |
+| `usage` | yes | `input` or `output`. |
+| `kind` | no | Free text, such as `email`, `pull_request`, `screenshot`, `transcript` or `report`. |
+| `origin` | yes | `internal` or `external`. |
+| `replaces` | no | The older artifact that this one replaces. |
+
+**Relationships.** Exactly 1 parent: a `Task`, a `Comment` or a `Project`.
+
+**Commands.** `add`, `archive`, `restore`, `redact`.
+
+**Constraints**
+- A caller uploads a file first, and gets a temporary upload identifier. Only the same actor can use it in a command. The tracker removes unused uploads after one day.
+- A file has a size limit in the workspace settings. The default is 100 MB.
+- The content cannot change. To make a new version, add an artifact that `replaces` the old one.
+- Users read files through the server, which applies the grants of the parent object.
+- The tracker stores files. It never runs or opens them for a user.
+- A client must never use `file_name` as a path without a check. A name from outside can point to a different directory.
+
+The database holds the attributes. A separate driver holds the file content. See [Artifact store](storage.md#artifact-store).
+
+## Why the model has this form
+
+- **A question has a state.** Without it, an agent cannot find which questions still need an answer.
+- **The tracker keeps its own copy of a file.** Agents need a dependable place for their results. A file in a worktree can disappear.
+- **Content does not change.** Readers can always see which version a reviewer checked.
