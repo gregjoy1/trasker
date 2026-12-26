@@ -234,6 +234,7 @@ mod tests {
             status_type,
             priority: Priority::Medium,
             due_at: None,
+            assignment: None,
             origin: Origin::Internal,
             external_ref: None,
             metadata: Metadata::default(),

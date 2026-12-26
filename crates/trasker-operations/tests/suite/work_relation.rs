@@ -14,6 +14,7 @@ use trasker_operations::{
     store::Store,
     work::{
         add_relation, create_task, list_relations, remove_relation, set_task_status, show_task,
+        take_task,
     },
 };
 use trasker_protocol::{
@@ -424,6 +425,32 @@ fn the_system_causes_a_calculated_event_from_the_event_of_the_caller() {
         stored_changes(&workspace, "task.blocked"),
         r#"{"blocked":{"old":false,"new":true}}"#
     );
+}
+
+/// The release comes after the status, but it did not unblock the task.
+#[test]
+fn a_held_blocker_that_closes_unblocks_with_its_new_status() {
+    let workspace = with_lanes();
+    let human = workspace.human();
+
+    add_tasks(&workspace, 2);
+    add(&workspace, &human, ["ENG-1", "blocks", "ENG-2"]).unwrap();
+    take_task(
+        workspace.context(),
+        &human,
+        read(&json!({"task": "ENG-1"})).unwrap(),
+    )
+    .result
+    .unwrap();
+
+    let events = events_of(&workspace, || set_status(&workspace, "ENG-1", "done"));
+
+    assert_eq!(
+        types(&events),
+        ["task.status_changed", "task.unblocked", "task.released"]
+    );
+    assert_eq!(events[1].cause.caused_by, Some(events[0].id));
+    assert_eq!(events[2].cause.caused_by, None);
 }
 
 #[test]

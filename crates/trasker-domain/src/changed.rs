@@ -60,6 +60,33 @@ impl<T> Changed<T> {
         self
     }
 
+    /// Changes the object again in the same command. The events of the second
+    /// change come after the others.
+    pub(crate) fn and_then(self, change: impl FnOnce(&T) -> Self) -> Self {
+        let Self {
+            object,
+            is_new,
+            mut events,
+            mut calculated,
+        } = self;
+        let next = change(&object);
+
+        let earlier = events.len();
+
+        events.extend(next.events);
+        calculated.extend(next.calculated.into_iter().map(|later| Calculated {
+            started_by: earlier + later.started_by,
+            ..later
+        }));
+
+        Self {
+            object: next.object,
+            is_new,
+            events,
+            calculated,
+        }
+    }
+
     /// The object as it is after the change.
     pub fn object(&self) -> &T {
         &self.object

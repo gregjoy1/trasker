@@ -26,10 +26,11 @@ pub use relation::{
 };
 pub use reply::Reply;
 pub use server::ServerState;
-pub use time::{TimeError, time_from_text, time_to_text};
+pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use work::{
-    CreateTask, Edit, ExternalOrigin, ListTasks, Origin, Priority, SetTaskMetadata, SetTaskStatus,
-    ShowTask, Task, TaskOrKey, TaskRow, UpdateTask,
+    AssignTask, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks, Origin, Priority,
+    ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask, Task, TaskOrKey, TaskRow,
+    UpdateTask,
 };
 
 /// The version of the HTTP API. It is also the first part of each path, such as

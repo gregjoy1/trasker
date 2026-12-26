@@ -44,11 +44,11 @@ What a caller gets when a command fails, and what it must do next.
 | `conflict` | `version_conflict` | The task has a newer version | Read the task again |
 | | `task_held` | An actor holds the task | Use `task next` |
 | | `task_reserved` | The task is assigned to a different actor | Use `task next` |
-| | `holder_changed` | `release` or `assign` expected a different holder | Read the task again |
+| | `holder_changed` | `release`, `assign` or a `set_status` that also releases expected a different holder | Read the task again |
 | | `metadata_changed` | The condition of a metadata write is false | Read the task again. The error gives the keys, but not their values. |
 | | `subscription_in_use` | A stream of the subscription is open | Stop the other consumer first |
 | | `history_changed` | The store was restored | Read the state again, and select a new position |
-| `refused` | `task_closed` | `take` on a closed task | Use `task next` |
+| `refused` | `task_closed` | `take` or `assign` on a closed task | Use `task next` |
 | | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first |
 | | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
 | | `loop` | A loop of parents or of `blocks` relations | Remove a link |
@@ -82,6 +82,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `identity_not_selected` | `listener run` without `--as`, `TRASKER_AS` or `TRASKER_TOKEN` |
 | | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
 | | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
+| | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first) |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
@@ -94,8 +95,8 @@ The command line finds these itself. They have the same form. For a [wrong argum
 1. **Format.** The server checks the sizes, characters and fields first, and reports all these mistakes together. These checks do not read the store, so they show nothing hidden.
 2. **Repeat.** The server looks for the `request_id` of the actor. A [repeat](events.md#rules-for-all-changes) skips the other checks, because it changes nothing. Its reply shows only what the caller can see now.
 3. **Access.** The server checks it before all rules.
-4. **Expected values.** The server checks the version or the holder.
-5. **Rules.** The server reports only the first failure of access, expected values and rules.
+4. **Expected values.** The server checks the version, and then the holder.
+5. **Rules.** One of them needs `admin` to release or assign the task of a different actor, and gives `access_denied`. It comes after the expected holder, so that a late command learns that the holder changed. The server reports only the first failure of access, expected values and rules.
 
 **A command that changes nothing succeeds.** For example, the caller adds a label that the task has, or removes a relation that does not exist. The reply shows the current state. There is no event and no new version. All checks still apply, so an old version is still a conflict.
 

@@ -17,6 +17,7 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
+use super::holder::ReplyAssignment;
 use super::metadata::metadata_values;
 use super::relation::{NewRelations, RequestedRelation, others_of_new_task};
 use crate::{
@@ -296,6 +297,12 @@ impl From<SavedPlace> for TaskPlace {
 }
 
 fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
+    let assignment = task
+        .assignment
+        .as_ref()
+        .map(|(handle, assignment)| (handle, assignment));
+    let assignment = ReplyAssignment::new(assignment)?;
+
     Ok(protocol::TaskRow {
         id: task.id.as_uuid(),
         key: task.key.to_string(),
@@ -312,6 +319,9 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         version: task.version.get(),
         priority: priority(task.priority),
         due_at: task.due_at.map(time_text).transpose()?,
+        assignee: assignment.assignee,
+        assignee_session: assignment.session,
+        taken_at: assignment.taken_at,
         origin: origin(task.origin),
         external_ref: task.external_ref.as_ref().map(ToString::to_string),
         has_description: task.has_description,
@@ -368,6 +378,8 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
     let status = statuses.iter().find(|status| status.id() == task.status());
     let creator = reader.actor(task.created_by())?;
 
+    let assignment = ReplyAssignment::load(reader, task)?;
+
     Ok(protocol::Task {
         id: task.id().as_uuid(),
         key: task.key().to_string(),
@@ -380,6 +392,9 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         version: version.get(),
         priority: priority(task.priority()),
         due_at: task.due_at().map(time_text).transpose()?,
+        assignee: assignment.assignee,
+        assignee_session: assignment.session,
+        taken_at: assignment.taken_at,
         description: task.description().map(ToString::to_string),
         origin: origin(task.origin()),
         external_ref: task.external_ref().map(ToString::to_string),

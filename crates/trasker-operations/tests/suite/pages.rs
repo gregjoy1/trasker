@@ -330,7 +330,8 @@ fn a_page_has_50_rows_unless_the_caller_asks_for_1_to_200() {
         "WITH RECURSIVE copies (number) AS (
              SELECT 2 UNION ALL SELECT number + 1 FROM copies WHERE number < 201
          )
-         INSERT INTO tasks
+         INSERT INTO tasks (id, lane_id, number, title, description, status_id, priority,
+             due_at, origin, external_ref, created_by, created_at, updated_at, version)
          SELECT format('00000000-0000-0000-0001-%012d', copies.number), lane_id, copies.number,
              title, description, status_id, priority, due_at, origin, external_ref,
              created_by, created_at, updated_at, version

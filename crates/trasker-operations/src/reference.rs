@@ -1,7 +1,8 @@
 use std::fmt;
 
 use trasker_domain::{
-    LaneId, TaskId,
+    ActorId, LaneId, TaskId,
+    access::Handle,
     flow::LaneKey,
     work::{TaskKey, TaskKeyError},
 };
@@ -21,6 +22,9 @@ pub type LaneReference = Reference<LaneId, LaneKey>;
 
 /// Names a task.
 pub type TaskReference = Reference<TaskId, TaskKey>;
+
+/// Names an actor.
+pub type ActorReference = Reference<ActorId, Handle>;
 
 impl TaskReference {
     /// Reads the key or the identifier of a task.

@@ -382,6 +382,7 @@ mod tests {
                 status_type: StatusType::Todo,
                 priority: Priority::Medium,
                 due_at: None,
+                assignment: None,
                 origin: Origin::Internal,
                 external_ref: None,
                 metadata: Metadata::new(metadata).unwrap(),

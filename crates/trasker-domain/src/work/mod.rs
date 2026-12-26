@@ -1,5 +1,6 @@
 //! Tasks, relations and labels.
 
+mod assignment;
 mod blockers;
 mod label;
 mod link_loop;
@@ -9,6 +10,9 @@ mod task;
 mod task_change;
 mod task_key;
 
+pub use assignment::{
+    AssignError, Assignment, Hold, HolderCheck, HolderCheckError, ReleaseReason, TakeError,
+};
 pub use blockers::Blockers;
 pub use label::Label;
 pub use link_loop::LinkLoop;

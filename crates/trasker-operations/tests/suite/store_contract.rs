@@ -116,7 +116,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
 }
 
 #[test]
-fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() {
+fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change() {
     for_each_driver(|store| {
         let ids = FixedIdentifiers::starting_at(1_000);
         let later = Timestamp::from_unix_millis(NOW.unix_millis() + 1);
@@ -139,20 +139,23 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() 
             task: updated.object().clone(),
             version: before.version,
         };
-        let done = StatusChoice::Type(StatusType::Done);
+        let active = StatusChoice::Type(StatusType::Active);
         let moved = updated_task
             .set_status(
                 before.version,
-                done,
+                active,
                 &statuses,
                 &mut Blockers::default(),
                 later,
             )
             .unwrap();
-        let expected = moved.object().clone();
+        let session = Some(Name::new("worker 1").unwrap());
+        let taken = moved.object().take(system, session, later).unwrap();
+        let expected = taken.object().clone();
 
         changes.add(&ids, Change::Task(updated));
         changes.add(&ids, Change::Task(moved));
+        changes.add(&ids, Change::Task(taken));
 
         let committed = writer.prepare(changes).unwrap().commit().unwrap();
         let reader = store.reader().unwrap();
@@ -160,18 +163,26 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() 
         let events = reader.task_events_after(id, before.version).unwrap();
 
         assert_eq!(after.task, expected);
-        assert_eq!(after.version, committed.last_event);
         assert_eq!(reader.task(other).unwrap(), unchanged);
         assert!(matches!(
             events.iter().map(|event| &event.data).collect::<Vec<_>>()[..],
-            [EventData::TaskUpdated(_), EventData::TaskStatusChanged(_)]
+            [
+                EventData::TaskUpdated(_),
+                EventData::TaskStatusChanged(_),
+                EventData::TaskTaken(_)
+            ]
         ));
+        // A take gives no version.
         assert_eq!(events[1].number, after.version);
+        assert_eq!(events[2].number, committed.last_event);
         assert_eq!(
             reader.events_after(before.version, 10).unwrap()[1..],
             events
         );
-        assert_eq!(reader.task_events_after(id, after.version).unwrap(), []);
+        assert_eq!(
+            reader.task_events_after(id, after.version).unwrap(),
+            events[2..]
+        );
     });
 }
 

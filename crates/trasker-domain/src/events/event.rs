@@ -8,7 +8,10 @@ use crate::{
     Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Label, MetadataKey, MetadataValue, Priority, Relation, Task, Title},
+    work::{
+        Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
+        Title,
+    },
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -98,6 +101,9 @@ pub enum EventData {
     TaskUnblocked(TaskOfLane),
     RelationAdded(RelationChanged),
     RelationRemoved(RelationChanged),
+    TaskTaken(AssignmentChange),
+    TaskReleased(AssignmentChange, Option<ReleaseReason>),
+    TaskAssigned(AssignmentChange),
     TaskMetadataChanged(TaskMetadataChanged),
 }
 
@@ -153,6 +159,16 @@ pub struct RelationChanged {
     pub lanes: [LaneId; 2],
 }
 
+/// A new assignee or hold of a task, or the end of one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct AssignmentChange {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub assignment: Replaced<Option<Assignment>>,
+}
+
 /// New values of metadata keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -198,6 +214,9 @@ impl EventData {
             Self::TaskUnblocked(_) => EventType::TaskUnblocked,
             Self::RelationAdded(_) => EventType::RelationAdded,
             Self::RelationRemoved(_) => EventType::RelationRemoved,
+            Self::TaskTaken(_) => EventType::TaskTaken,
+            Self::TaskReleased(..) => EventType::TaskReleased,
+            Self::TaskAssigned(_) => EventType::TaskAssigned,
             Self::TaskMetadataChanged(_) => EventType::TaskMetadataChanged,
         }
     }
@@ -220,6 +239,9 @@ impl EventData {
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 Subject::Relation(change.relation.id())
             }
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => Subject::Task(change.task),
             Self::TaskMetadataChanged(change) => Subject::Task(change.task),
         }
     }
@@ -244,6 +266,9 @@ impl EventData {
                     vec![source, target]
                 }
             }
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => vec![change.lane],
             Self::TaskMetadataChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
@@ -272,6 +297,9 @@ impl EventData {
             | Self::TaskUnblocked(_)
             | Self::RelationAdded(_)
             | Self::RelationRemoved(_)
+            | Self::TaskTaken(_)
+            | Self::TaskReleased(..)
+            | Self::TaskAssigned(_)
             | Self::TaskMetadataChanged(_) => None,
         }
     }

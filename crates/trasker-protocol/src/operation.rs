@@ -14,11 +14,14 @@ pub enum Operation {
     RelationAdd,
     RelationList,
     RelationRemove,
+    TaskAssign,
     TaskCreate,
     TaskList,
+    TaskRelease,
     TaskSetMetadata,
     TaskSetStatus,
     TaskShow,
+    TaskTake,
     TaskUpdate,
 }
 
@@ -62,23 +65,30 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::EventList,
         Self::LaneCreate,
         Self::LaneList,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
+        Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
+        Self::TaskRelease,
         Self::TaskSetMetadata,
         Self::TaskSetStatus,
         Self::TaskShow,
+        Self::TaskTake,
         Self::TaskUpdate,
     ];
 
     /// The facts about this operation.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table, with one row for each operation"
+    )]
     pub const fn entry(self) -> Entry {
         match self {
             Self::EventList => Entry {
@@ -124,6 +134,13 @@ impl Operation {
                 path: "/v1/relations/remove",
                 level: Some(Level::Work),
             },
+            Self::TaskAssign => Entry {
+                object: "task",
+                name: "assign",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/assign",
+                level: Some(Level::Work),
+            },
             Self::TaskCreate => Entry {
                 object: "task",
                 name: "create",
@@ -137,6 +154,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks",
                 level: Some(Level::Read),
+            },
+            Self::TaskRelease => Entry {
+                object: "task",
+                name: "release",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/release",
+                level: Some(Level::Work),
             },
             Self::TaskSetMetadata => Entry {
                 object: "task",
@@ -158,6 +182,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks/{task}",
                 level: Some(Level::Read),
+            },
+            Self::TaskTake => Entry {
+                object: "task",
+                name: "take",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/take",
+                level: Some(Level::Work),
             },
             Self::TaskUpdate => Entry {
                 object: "task",

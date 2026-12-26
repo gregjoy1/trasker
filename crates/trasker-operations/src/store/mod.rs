@@ -16,8 +16,8 @@ use trasker_domain::{
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
-        ExternalRef, Label, Priority, Relation, RelationType, SavedTask, TaskKey, TaskNumber,
-        TaskPlace, Title,
+        Assignment, ExternalRef, Label, Priority, Relation, RelationType, SavedTask, TaskKey,
+        TaskNumber, TaskPlace, Title,
     },
 };
 
@@ -232,6 +232,8 @@ pub struct ListedTask {
     pub status_type: StatusType,
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
+    /// Who must do the task, with the handle of the assignee.
+    pub assignment: Option<(Handle, Assignment)>,
     pub origin: Origin,
     pub external_ref: Option<ExternalRef>,
     pub created_by: ActorId,

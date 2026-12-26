@@ -225,6 +225,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
         EventData::RelationAdded(change) => relation::encode_added(change)?,
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
+        EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
+            task::encode_assignment(change)?
+        }
+        EventData::TaskReleased(change, reason) => task::encode_released(change, reason.as_ref())?,
         EventData::TaskMetadataChanged(change) => task::encode_metadata_changed(change)?,
     };
 
@@ -237,6 +241,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
 }
 
 /// Reads an event of any known version.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a table, with one row for each event"
+)]
 pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, FormatError> {
     if version != FORMAT_VERSION {
         return Err(FormatError::Version(version));
@@ -346,6 +354,9 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::RelationRemoved => {
             relation::decode_removed(stored).map(EventData::RelationRemoved)
         }
+        EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
+        EventType::TaskReleased => task::decode_released(stored),
+        EventType::TaskAssigned => Ok(EventData::TaskAssigned(task::decode_assignment(stored)?)),
         EventType::TaskMetadataChanged => task::decode_metadata_changed(stored),
     }
 }

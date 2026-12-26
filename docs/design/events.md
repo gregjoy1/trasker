@@ -119,7 +119,7 @@ A subscription, the plain event stream and the list of events accept the same fi
 
 - **R1. One transaction.** A change and its events are saved together, or not at all.
 - **R2. Current state is the source of truth.** In usual operation, the tracker does not calculate the state from the events. Only the later journal does this.
-- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. `set_metadata` does not need one, because it changes each key separately. If a caller gives one, the tracker checks it.
+- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. A `set_status` that also releases checks both. `set_metadata` does not need one, because it changes each key separately. If a caller gives one, the tracker checks it.
   - The version is the number of the last event that changed the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane. If one command causes many such events, the last number counts.
   - The version does not change for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
   - Any newer version is a conflict, also if the two changes are to different fields. The tracker cannot know if a new label is important to the caller.
