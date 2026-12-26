@@ -68,7 +68,7 @@ trasker-domain/src/
 
 **Add an operation or an object**
 
-`trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route and the use in MCP.
+`trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route, the main value of the [CLI command](command-line.md) and the use in MCP.
 
 | Part | Result of a new operation or object |
 | --- | --- |

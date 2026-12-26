@@ -1,0 +1,62 @@
+# Command line
+
+The form of the commands, their output and their exit codes.
+
+## Form of a command [first]
+
+Each command names an object, then an operation: `trasker <object> <operation> [arguments]`. There are no short names.
+
+```sh
+trasker task create "Fix login" --parent ENG-1 --label ready-for-agent
+trasker task next
+trasker task set-status ENG-2 Done
+trasker question ask ENG-2 "7 or 30 days?" --to greg
+trasker server stop
+```
+
+- **Exceptions.** Four commands cover the whole workspace and stand alone: `trasker init`, `trasker restore`, `trasker summary` and `trasker search`.
+- **Names.** An operation has the name that the model gives it, with a hyphen for each underscore. Thus `set_status` becomes `set-status`. `list` and `show` read objects.
+- **Source.** The code makes the basic commands from the list of operations. See [Architecture](architecture.md#code-structure-first).
+
+**Arguments**
+
+1. The object comes first, then a maximum of one main value. The list of operations names the main value. All other values are flags.
+2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. One command can do this only one time.
+3. `task set-status` takes a status name, or a type with `--type done`. A type selects the first status of that type in the lane, by position.
+4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
+
+**Lanes and defaults**
+
+| Command | In a repository with a `trasker` file | In other places |
+| --- | --- | --- |
+| `task list`, `task next` | The lane of the repository. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
+| `task create` | The lane of the repository, unless the caller gives `--lane` | Refused without `--lane` |
+
+`task list` shows only open tasks. `--closed` adds the closed ones.
+
+## Output [first]
+
+- **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
+- **JSON.** Only `--json` gives JSON. A script must use it, because the text format can change in each version.
+- **Full task.** `task next` and `task take` print the full task, with its description, parent, labels and version. Thus an agent does not need a second command.
+- **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
+
+**Exit codes**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | The command was refused, or it failed |
+| `2` | The arguments are wrong |
+| `3` | `task next` found nothing to take |
+| `4` | The client cannot reach the server |
+
+The exit code gives only the class. The error code in the output gives the exact reason.
+
+**Confirmation.** Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
+
+## Why the command line has this form
+
+- **One spelling.** Short names, such as `trasker take`, are faster to type. But each one is a second name to learn, document and keep correct.
+- **Text for agents.** An agent reads text as easily as JSON and with fewer tokens. A human can also see exactly what the agent saw.
+- **Few exit codes.** A loop needs to know only if there is work, and if the server answers.
