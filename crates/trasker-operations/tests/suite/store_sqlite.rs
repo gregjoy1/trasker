@@ -1,18 +1,19 @@
 //! The behaviour that only the `SQLite` driver has.
 
-use std::{fs::File, process, thread, time::Duration};
+use std::{collections::BTreeMap, fs::File, process, thread, time::Duration};
 
 use crate::common::{
     FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
-    lock, open, path, stored_changes,
+    lock, open, path, read, stored_changes,
 };
 use rusqlite::Connection;
+use serde_json::json;
 use trasker_domain::{
     HistoryId, LabelId, LongText, Name,
-    access::{Handle, WorkspaceName},
+    access::{Handle, Origin, WorkspaceName},
     events::{Cause, EventNumber},
     flow::LaneKey,
-    work::{Label, Title},
+    work::{ExternalRef, Label, MetadataKey, MetadataValue, Title},
 };
 use trasker_operations::{
     OperationError, Reference,
@@ -22,7 +23,7 @@ use trasker_operations::{
         Change, Changes, Store, StoreError,
         sqlite::{SqliteStore, StoreLock},
     },
-    work::{CreateTask, create_task},
+    work::{CreateTask, SetTaskMetadata, create_task, set_task_metadata},
 };
 use trasker_protocol::TaskOrKey;
 use uuid::Uuid;
@@ -143,6 +144,13 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             priority: None,
             due_at: Some(NOW),
             status: None,
+            origin: Some(Origin::External),
+            external_ref: Some(ExternalRef::new("mail-7").unwrap()),
+            metadata: [(
+                MetadataKey::new("mail.size").unwrap(),
+                MetadataValue::integer(12),
+            )]
+            .into(),
         },
     );
 
@@ -159,8 +167,40 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             r#""status_type":{"old":null,"new":"todo"},"#,
             r#""priority":{"old":null,"new":"medium"},"#,
             r#""due_at":{"old":null,"new":1800000000000},"#,
+            r#""origin":{"old":null,"new":"external"},"#,
+            r#""external_ref":{"old":null,"new":"mail-7"},"#,
+            r#""metadata":{"old":null,"new":{"mail.size":12}},"#,
             r#""created_by":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
             r#""created_at":{"old":null,"new":1800000000000}}"#
+        )
+    );
+}
+
+#[test]
+fn the_stored_form_of_a_metadata_change_does_not_change() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("SHOP");
+
+    let human = workspace.human();
+    let request: CreateTask =
+        read(&json!({"lane": "SHOP", "title": "Fix login", "metadata": {"a": "x", "b": 1}}))
+            .unwrap();
+    let change: SetTaskMetadata =
+        read(&json!({"task": "SHOP-1", "metadata": {"a": null, "b": 2.5, "c": true}})).unwrap();
+
+    create_task(workspace.context(), &human, request)
+        .result
+        .unwrap();
+    set_task_metadata(workspace.context(), &human, change)
+        .result
+        .unwrap();
+
+    assert_eq!(
+        stored_changes(&workspace, "task.metadata_changed"),
+        concat!(
+            r#"{"metadata":{"old":{"a":"x","b":1,"c":null},"#,
+            r#""new":{"a":null,"b":2.5,"c":true}}}"#
         )
     );
 }
@@ -216,6 +256,9 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
                 priority: None,
                 due_at: None,
                 status: None,
+                origin: None,
+                external_ref: None,
+                metadata: BTreeMap::new(),
             },
         )
         .result

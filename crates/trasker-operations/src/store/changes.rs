@@ -72,6 +72,11 @@ impl Changes {
         self.objects.push(change);
     }
 
+    /// Says that the command changes no object.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
     /// Saves the `request_id` of the command, and names it in all its events.
     pub fn remember(&mut self, request: SavedRequest) {
         self.cause.request_id = Some(request.sent.id.clone());

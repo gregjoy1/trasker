@@ -332,8 +332,8 @@ fn a_page_has_50_rows_unless_the_caller_asks_for_1_to_200() {
          )
          INSERT INTO tasks
          SELECT format('00000000-0000-0000-0001-%012d', copies.number), lane_id, copies.number,
-             title, description, status_id, priority, due_at, created_by, created_at, updated_at,
-             version
+             title, description, status_id, priority, due_at, origin, external_ref,
+             created_by, created_at, updated_at, version
          FROM tasks, copies",
     );
 

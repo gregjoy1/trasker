@@ -7,13 +7,14 @@ use trasker_domain::{
     access::{Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
+    work::{Metadata, MetadataFull, MetadataKey},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
 use crate::{
     fields::Mistakes,
     store::{Reader, StoreError},
-    work::ChangedTask,
+    work::{ChangedMetadata, ChangedTask},
 };
 
 /// The reason that an operation did not succeed.
@@ -54,6 +55,19 @@ pub enum OperationError {
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
+    /// A metadata key does not have the value that the caller expected.
+    #[error(
+        "The metadata of {key} does not have the expected value of {}. Read the task again before \
+         you change it: trasker task show {key}",
+        key_names(&.0.metadata_keys), key = .0.key
+    )]
+    MetadataChanged(ChangedMetadata),
+    /// The task would have too many metadata keys.
+    #[error(
+        "The task would have {} metadata keys, and the maximum is {}. Remove a key first.",
+        .0.actual, Metadata::MAX_KEYS
+    )]
+    MetadataFull(#[from] MetadataFull),
     /// The actor used the `request_id` for a different command.
     #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
     RequestIdReused(#[from] RequestIdReused),
@@ -171,6 +185,25 @@ impl OperationError {
                     .into_iter()
                     .fold(body, |body, (name, value)| body.with(name, value))
             }
+            Self::MetadataChanged(ChangedMetadata {
+                task,
+                key,
+                metadata_keys,
+            }) => {
+                let metadata_keys: Vec<_> = metadata_keys.iter().map(MetadataKey::as_str).collect();
+
+                ErrorBody::new(ErrorClass::Conflict, "metadata_changed", message)
+                    .with(
+                        "task",
+                        json!({"id": task.to_string(), "key": key.to_string()}),
+                    )
+                    .with("metadata_keys", metadata_keys)
+            }
+            Self::MetadataFull(MetadataFull { actual }) => {
+                ErrorBody::new(ErrorClass::Refused, "metadata_full", message)
+                    .with("limit", Metadata::MAX_KEYS)
+                    .with("actual", *actual)
+            }
             Self::RequestIdReused(RequestIdReused(id)) => {
                 ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
                     .with("request_id", id.as_str())
@@ -193,6 +226,12 @@ impl OperationError {
             ) => ErrorBody::internal(),
         }
     }
+}
+
+fn key_names(keys: &[MetadataKey]) -> String {
+    let names: Vec<_> = keys.iter().map(MetadataKey::as_str).collect();
+
+    names.join(", ")
 }
 
 /// The names in the API do not change if the code changes.

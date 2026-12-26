@@ -1,7 +1,7 @@
 //! A small company with a web shop. Its steps are in the order of their times.
 //! Each build step adds its own objects.
 
-use trasker_protocol::{CreateTask, Priority, StatusType};
+use trasker_protocol::{CreateTask, ExternalOrigin, Priority, StatusType};
 
 use super::{
     SampleError,
@@ -175,6 +175,24 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             StatusType::Todo,
             "Show the delivery date in the cart",
         ),
+    )?;
+
+    workspace.go_to(Span::hours(9))?;
+    workspace.task(
+        Agent("mail-1"),
+        &CreateTask {
+            description: Some(
+                "Hello,\n\nmy order 1042 is not here yet. When does it come?\n\nKim".to_owned(),
+            ),
+            origin: Some(ExternalOrigin::External),
+            external_ref: Some("<order-1042@mail.example>".to_owned()),
+            metadata: [
+                ("mail.folder".to_owned(), "support".into()),
+                ("shop.order".to_owned(), 1042.into()),
+            ]
+            .into(),
+            ..task("SHOP", StatusType::Triage, "Where is my order 1042?")
+        },
     )?;
 
     workspace.go_to(Span::hours(4))?;
