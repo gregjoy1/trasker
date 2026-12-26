@@ -1,0 +1,187 @@
+//! Reads the values of a request, before any step needs the store.
+
+use std::{collections::BTreeSet, fmt};
+
+use serde_json::{Map, Value, json};
+use trasker_domain::{TextError, flow::LaneKeyError};
+
+/// Builds the checked form of a request.
+pub trait FromFields: Sized {
+    /// Takes each value from the request. `None` says that `fields` recorded a
+    /// mistake. Read all values before the first `?`, so that the caller gets
+    /// all mistakes together.
+    fn from_fields(fields: &mut Fields) -> Option<Self>;
+}
+
+/// The values of a request that no one checked yet, and the mistakes in them.
+#[derive(Debug, Default)]
+pub struct Fields {
+    values: Map<String, Value>,
+    mistakes: Vec<Mistake>,
+}
+
+/// A field with a wrong format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+    field: String,
+    problem: Problem,
+}
+
+/// What is wrong with a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    message: String,
+    /// The limit and the actual size, if the value is above its limit.
+    size: Option<(usize, usize)>,
+}
+
+impl Fields {
+    /// Starts to read a request.
+    #[must_use]
+    pub fn new(values: Map<String, Value>) -> Self {
+        Self {
+            values,
+            mistakes: Vec::new(),
+        }
+    }
+
+    /// Reads all values of a request, and gives all its mistakes together.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a value is missing or wrong, and if no one read a value.
+    pub fn read<T: FromFields>(mut self) -> Result<T, Mistakes> {
+        let request = T::from_fields(&mut self);
+
+        for (field, _) in std::mem::take(&mut self.values) {
+            self.refuse(&field, Problem::new("is not known"));
+        }
+
+        match request {
+            Some(request) if self.mistakes.is_empty() => Ok(request),
+            _ => Err(Mistakes(self.mistakes)),
+        }
+    }
+
+    /// A text that the request must have.
+    pub fn required<T, E: Into<Problem>>(
+        &mut self,
+        field: &str,
+        check: impl FnOnce(String) -> Result<T, E>,
+    ) -> Option<T> {
+        let value = self.optional(field, check)?;
+
+        if value.is_none() {
+            self.refuse(field, Problem::new("is missing"));
+        }
+
+        value
+    }
+
+    /// A text that the request can have. The outer `None` says that it is
+    /// wrong, and the inner one that it is absent.
+    pub fn optional<T, E: Into<Problem>>(
+        &mut self,
+        field: &str,
+        check: impl FnOnce(String) -> Result<T, E>,
+    ) -> Option<Option<T>> {
+        let checked = match self.values.remove(field) {
+            None | Some(Value::Null) => return Some(None),
+            Some(Value::String(text)) => check(text).map_err(Into::into),
+            Some(_) => Err(Problem::new("must be one text")),
+        };
+
+        match checked {
+            Ok(value) => Some(Some(value)),
+            Err(problem) => {
+                self.refuse(field, problem);
+                None
+            }
+        }
+    }
+
+    fn refuse(&mut self, field: &str, problem: Problem) {
+        self.mistakes.push(Mistake {
+            field: field.to_owned(),
+            problem,
+        });
+    }
+}
+
+/// All mistakes in the format of one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistakes(Vec<Mistake>);
+
+impl Mistakes {
+    /// The names of the wrong fields.
+    #[must_use]
+    pub fn fields(&self) -> BTreeSet<&str> {
+        self.0
+            .iter()
+            .map(|mistake| mistake.field.as_str())
+            .collect()
+    }
+
+    /// Says if each mistake is a value above its limit.
+    pub(crate) fn are_all_sizes(&self) -> bool {
+        self.0.iter().all(|mistake| mistake.problem.size.is_some())
+    }
+
+    pub(crate) fn details(&self) -> Value {
+        self.0
+            .iter()
+            .map(|Mistake { field, problem }| match problem.size {
+                Some((limit, actual)) => json!({
+                    "field": field,
+                    "problem": problem.message,
+                    "limit": limit,
+                    "actual": actual,
+                }),
+                None => json!({"field": field, "problem": problem.message}),
+            })
+            .collect()
+    }
+}
+
+impl fmt::Display for Mistakes {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, Mistake { field, problem }) in self.0.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str("; ")?;
+            }
+
+            write!(formatter, "{field} {}", problem.message)?;
+        }
+
+        Ok(())
+    }
+}
+
+impl Problem {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            size: None,
+        }
+    }
+}
+
+impl From<TextError> for Problem {
+    fn from(error: TextError) -> Self {
+        let size = match error {
+            TextError::TooLong { limit, actual } => Some((limit, actual)),
+            TextError::Empty | TextError::ControlCharacter | TextError::OuterSpace => None,
+        };
+
+        Self {
+            message: error.to_string(),
+            size,
+        }
+    }
+}
+
+impl From<LaneKeyError> for Problem {
+    fn from(error: LaneKeyError) -> Self {
+        Self::new(error.to_string())
+    }
+}

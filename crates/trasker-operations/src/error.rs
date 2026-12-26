@@ -1,0 +1,116 @@
+use serde_json::json;
+use thiserror::Error;
+use trasker_domain::{
+    access::{Level, Scope, TokenInvalid},
+    flow::LaneKeyTaken,
+};
+use trasker_protocol::{ErrorBody, ErrorClass};
+
+use crate::{fields::Mistakes, store::StoreError};
+
+/// The reason that an operation did not succeed.
+///
+/// All operations share this type, so each error has its class and code in one
+/// place. `docs/design/errors.md` gives them.
+#[derive(Debug, Error)]
+pub enum OperationError {
+    /// The request has a wrong format.
+    #[error("The request is wrong: {0}. Correct it.")]
+    Format(Mistakes),
+    /// The token does not prove an actor.
+    #[error("The token is not accepted: {0}. Stop, and tell a human.")]
+    TokenInvalid(#[from] TokenInvalid),
+    /// The caller sees the object, but cannot do this to it.
+    #[error(
+        "This command needs the level {} on {}. Stop, and ask an admin.",
+        level_name(*level), scope_text(*scope)
+    )]
+    AccessDenied {
+        /// The level that the operation needs.
+        level: Level,
+        /// The scope in which the caller needs it.
+        scope: Scope,
+    },
+    /// The key belongs to a lane.
+    #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
+    LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<Mistakes> for OperationError {
+    fn from(mistakes: Mistakes) -> Self {
+        Self::Format(mistakes)
+    }
+}
+
+impl OperationError {
+    /// The error that the caller gets. The log of the server must keep the
+    /// cause of a failed store, because this does not contain it.
+    #[must_use]
+    pub fn body(&self) -> ErrorBody {
+        let message = self.to_string();
+
+        match self {
+            Self::Format(mistakes) => {
+                let code = if mistakes.are_all_sizes() {
+                    "too_large"
+                } else {
+                    "invalid_value"
+                };
+
+                ErrorBody::new(ErrorClass::Invalid, code, message)
+                    .with("mistakes", mistakes.details())
+            }
+            Self::TokenInvalid(_) => {
+                ErrorBody::new(ErrorClass::Unauthenticated, "token_invalid", message)
+            }
+            Self::AccessDenied { level, scope } => {
+                let scope = match scope {
+                    Scope::Workspace => json!({"type": "workspace"}),
+                    Scope::Lane(lane) => json!({"type": "lane", "id": lane.to_string()}),
+                };
+
+                ErrorBody::new(ErrorClass::Denied, "access_denied", message)
+                    .with("level", level_name(*level))
+                    .with("scope", scope)
+            }
+            Self::LaneKeyTaken(LaneKeyTaken(key)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "lane")
+                    .with("key", key.as_str())
+            }
+            Self::Store(StoreError::Failed(_)) => ErrorBody::new(
+                ErrorClass::Unavailable,
+                "storage_failed",
+                "The server cannot use its store. The disk can be full. Tell a human, and \
+                 repeat the command after the correction.",
+            ),
+            Self::Store(
+                StoreError::InUse
+                | StoreError::NotAStore
+                | StoreError::NewerFormat { .. }
+                | StoreError::Damaged(_),
+            ) => ErrorBody::internal(),
+        }
+    }
+}
+
+/// The names in the API do not change if the code changes.
+fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::Submit => "submit",
+        Level::Read => "read",
+        Level::Comment => "comment",
+        Level::Work => "work",
+        Level::Admin => "admin",
+    }
+}
+
+fn scope_text(scope: Scope) -> String {
+    match scope {
+        Scope::Workspace => "the workspace".to_owned(),
+        Scope::Lane(lane) => format!("the lane {lane}"),
+    }
+}

@@ -1,0 +1,163 @@
+use std::array;
+
+use trasker_domain::{
+    LaneId, Name, StatusId, Summary,
+    access::{LaneSight, Scope},
+    flow::{Lane, LaneKey, StatusType},
+};
+use trasker_protocol::{self as protocol, LinkedStatus, Operation, Page};
+
+use crate::{
+    Answer, Context, Credentials,
+    caller::Caller,
+    fields::{Fields, FromFields},
+    store::{Reader, StoreError},
+};
+
+/// The checked form of [`protocol::CreateLane`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct CreateLane {
+    pub key: LaneKey,
+    pub name: Name,
+    pub description: Option<Summary>,
+}
+
+impl FromFields for CreateLane {
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let key = fields.required("key", LaneKey::new);
+        let name = fields.required("name", Name::new);
+        let description = fields.optional("description", Summary::new);
+
+        Some(Self {
+            key: key?,
+            name: name?,
+            description: description?,
+        })
+    }
+}
+
+/// Makes a lane with the default statuses.
+pub fn create_lane(
+    context: Context<'_>,
+    credentials: &Credentials,
+    request: CreateLane,
+) -> Answer<protocol::Lane> {
+    context.command(credentials, |writer, caller| {
+        let CreateLane {
+            key,
+            name,
+            description,
+        } = request;
+
+        caller.check(Operation::LaneCreate, Scope::Workspace)?;
+
+        let key_exists = writer.lane_by_key(&key)?.is_some();
+
+        let new = Lane::create(
+            LaneId::new(context.ids.next()),
+            key.clone(),
+            name,
+            description,
+            array::from_fn(|_| StatusId::new(context.ids.next())),
+            key_exists,
+        )?;
+
+        let mut changes = caller.changes();
+
+        changes.add_new_lane(context.ids, new);
+        writer.commit(changes)?;
+
+        // From the store, and not from memory: each command replies with the
+        // saved state, in the same form as the query.
+        let reader = context.store.reader()?;
+        let lane = reader
+            .lane_by_key(&key)?
+            .ok_or_else(|| StoreError::Damaged(format!("the new lane {key} is missing")))?;
+
+        reply(&*reader, &lane, LaneSight::Full).map_err(Into::into)
+    })
+}
+
+/// The checked form of [`protocol::ListLanes`].
+#[derive(Clone, Copy, Debug)]
+pub struct ListLanes {}
+
+impl FromFields for ListLanes {
+    fn from_fields(_: &mut Fields) -> Option<Self> {
+        Some(Self {})
+    }
+}
+
+/// Lists the lanes that the caller can read, by key.
+pub fn list_lanes(
+    context: Context<'_>,
+    credentials: &Credentials,
+    ListLanes {}: ListLanes,
+) -> Answer<Page<protocol::Lane>> {
+    context.query(credentials, |reader, caller| {
+        let items = visible_lanes(reader, caller)?;
+
+        Ok(Page {
+            items,
+            next_cursor: None,
+        })
+    })
+}
+
+fn visible_lanes(reader: &dyn Reader, caller: &Caller) -> Result<Vec<protocol::Lane>, StoreError> {
+    reader
+        .lanes()?
+        .iter()
+        .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)))
+        .map(|(lane, sight)| reply(reader, lane, sight))
+        .collect()
+}
+
+fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol::Lane, StoreError> {
+    let statuses = reader.lane_statuses(lane.id())?;
+    let default_status = statuses
+        .iter()
+        .find(|status| status.id() == lane.default_status())
+        .map(|status| LinkedStatus {
+            id: status.id().as_uuid(),
+            name: status.name().to_string(),
+        })
+        .ok_or_else(|| StoreError::Damaged(format!("{} has no default status", lane.key())))?;
+    let (description, default_status) = match sight {
+        LaneSight::Full => (
+            lane.description().map(ToString::to_string),
+            Some(default_status),
+        ),
+        LaneSight::ForSubmit => (None, None),
+    };
+
+    Ok(protocol::Lane {
+        id: lane.id().as_uuid(),
+        key: lane.key().to_string(),
+        name: lane.name().to_string(),
+        description,
+        default_status,
+        statuses: statuses
+            .iter()
+            .map(|status| protocol::Status {
+                id: status.id().as_uuid(),
+                name: status.name().to_string(),
+                status_type: status_type(status.status_type()),
+                position: status.position(),
+            })
+            .collect(),
+    })
+}
+
+fn status_type(status_type: StatusType) -> protocol::StatusType {
+    match status_type {
+        StatusType::Triage => protocol::StatusType::Triage,
+        StatusType::Backlog => protocol::StatusType::Backlog,
+        StatusType::Todo => protocol::StatusType::Todo,
+        StatusType::Active => protocol::StatusType::Active,
+        StatusType::Review => protocol::StatusType::Review,
+        StatusType::Done => protocol::StatusType::Done,
+        StatusType::Canceled => protocol::StatusType::Canceled,
+    }
+}

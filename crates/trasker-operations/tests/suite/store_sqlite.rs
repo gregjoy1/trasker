@@ -1,15 +1,19 @@
 //! The behaviour that only the `SQLite` driver has.
 
-use crate::common::{FixedClock, FixedIdentifiers, NOW, empty, initialized, lock, open, path};
+use crate::common::{
+    FixedClock, FixedIdentifiers, NOW, TestWorkspace, empty, initialized, lock, open, path,
+};
 use rusqlite::Connection;
 use trasker_domain::{
     HistoryId, LabelId, Name,
     access::{Handle, WorkspaceName},
     events::{Cause, EventNumber},
+    flow::LaneKey,
     work::Label,
 };
 use trasker_operations::{
     access::{InitializeError, initialize},
+    flow::{CreateLane, create_lane},
     store::{
         Change, Changes, Store, StoreError,
         sqlite::{SqliteStore, StoreLock},
@@ -40,8 +44,20 @@ fn the_store_and_each_event_have_a_format_version() {
 /// If this test fails, the event format needs a new version.
 #[test]
 fn the_stored_form_of_an_event_does_not_change() {
-    let test = initialized();
-    let database = Connection::open(path(&test.directory)).unwrap();
+    let workspace = TestWorkspace::new();
+    let created = create_lane(
+        workspace.context(),
+        &workspace.human(),
+        CreateLane {
+            key: LaneKey::new("SHOP").unwrap(),
+            name: Name::new("Shop").unwrap(),
+            description: None,
+        },
+    );
+
+    assert!(created.result.is_ok());
+
+    let database = Connection::open(path(&workspace.test.directory)).unwrap();
     let stored = |event_type: &str| -> String {
         database
             .query_row(
@@ -71,7 +87,8 @@ fn the_stored_form_of_an_event_does_not_change() {
         concat!(
             r#"{"actor":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
             r#""level":{"old":null,"new":"admin"},"#,
-            r#""scope":{"old":null,"new":"workspace"}}"#
+            r#""scope":{"old":null,"new":"workspace"},"#,
+            r#""lane":{"old":null,"new":null}}"#
         )
     );
     assert_eq!(
@@ -90,6 +107,24 @@ fn the_stored_form_of_an_event_does_not_change() {
         concat!(
             r#"{"name":{"old":null,"new":"ready-for-agent"},"#,
             r#""description":{"old":null,"new":"An agent can do this task without a human"}}"#
+        )
+    );
+    assert_eq!(
+        stored("lane.created"),
+        concat!(
+            r#"{"key":{"old":null,"new":"SHOP"},"#,
+            r#""name":{"old":null,"new":"Shop"},"#,
+            r#""description":{"old":null,"new":null},"#,
+            r#""default_status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"}}"#
+        )
+    );
+    assert_eq!(
+        stored("status.created"),
+        concat!(
+            r#"{"lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
+            r#""name":{"old":null,"new":"Triage"},"#,
+            r#""type":{"old":null,"new":"triage"},"#,
+            r#""position":{"old":null,"new":1}}"#
         )
     );
 }

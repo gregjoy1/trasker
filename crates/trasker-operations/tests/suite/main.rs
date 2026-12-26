@@ -8,5 +8,6 @@
 
 mod access_workspace;
 mod common;
+mod flow_lane;
 mod store_contract;
 mod store_sqlite;

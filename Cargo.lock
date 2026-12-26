@@ -885,6 +885,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "trasker-domain",
+ "trasker-protocol",
  "uuid",
 ]
 
@@ -894,6 +895,8 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "trasker-domain",
+ "uuid",
 ]
 
 [[package]]
