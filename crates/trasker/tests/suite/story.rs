@@ -3,11 +3,15 @@
 use std::{
     any::Any,
     fmt::Write,
-    fs, mem,
+    fs::{self, File},
+    io::{Read, Seek},
+    mem,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     process::Command,
     sync::Mutex,
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -17,6 +21,10 @@ use crate::{
 
 const WORKSPACE: &str = "personal";
 const LINES_OF_LOG: usize = 30;
+
+/// Longer than each limit of the programs, so that a program can print its own
+/// error first.
+const LIMIT_OF_COMMAND: Duration = Duration::from_secs(60);
 
 /// Each secret of trasker has this prefix, and then only hexadecimal digits.
 const SECRET_PREFIX: &str = "trasker_";
@@ -98,7 +106,7 @@ impl Story {
     }
 
     fn succeed(&self, command: &mut Command) -> Finished {
-        let finished = self.run(command);
+        let finished = self.run(command, LIMIT_OF_COMMAND);
 
         assert_eq!(finished.code, Some(0), "the exit code is wrong");
 
@@ -106,13 +114,34 @@ impl Story {
     }
 
     /// Runs a command and records it for the report. The result contains no
-    /// secret, so a failed check of it cannot print one.
-    fn run(&self, command: &mut Command) -> Finished {
-        let output = command.output().unwrap();
+    /// secret, so a failed check of it cannot print one. After the limit, it
+    /// kills the command, and the story fails.
+    fn run(&self, command: &mut Command, limit: Duration) -> Finished {
+        // With pipes, a process that the command started could keep them open,
+        // and the wait for their end would have no limit.
+        let mut stdout = tempfile::tempfile().unwrap();
+        let mut stderr = tempfile::tempfile().unwrap();
+        let mut process = command
+            .stdout(stdout.try_clone().unwrap())
+            .stderr(stderr.try_clone().unwrap())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+
+        while process.try_wait().unwrap().is_none() && start.elapsed() < limit {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let in_time = process.try_wait().unwrap().is_some();
+
+        if !in_time {
+            process.kill().unwrap();
+        }
+
         let finished = Finished {
-            code: output.status.code(),
-            stdout: without_secrets(&String::from_utf8_lossy(&output.stdout)),
-            stderr: without_secrets(&String::from_utf8_lossy(&output.stderr)),
+            code: process.wait().unwrap().code(),
+            stdout: printed(&mut stdout),
+            stderr: printed(&mut stderr),
         };
 
         self.step
@@ -120,6 +149,8 @@ impl Story {
             .unwrap()
             .commands
             .push(record(command, &finished));
+
+        assert!(in_time, "the command did not end in {limit:?}");
 
         finished
     }
@@ -146,6 +177,16 @@ impl Story {
             self.client.home.path("").display(),
         ))
     }
+}
+
+/// All that a command wrote to a file, without secrets.
+fn printed(file: &mut File) -> String {
+    let mut bytes = Vec::new();
+
+    file.rewind().unwrap();
+    file.read_to_end(&mut bytes).unwrap();
+
+    without_secrets(&String::from_utf8_lossy(&bytes))
 }
 
 fn record(command: &Command, finished: &Finished) -> String {
@@ -252,6 +293,32 @@ fn a_failed_command_ends_the_story_and_prints_all_that_explains_it() {
 
     // The commands of an earlier step passed.
     assert!(!report.contains("\"init\""), "{report}");
+    remove_kept_directory(&report);
+}
+
+#[test]
+fn a_command_that_does_not_end_fails_the_story() {
+    let report = failure(|story| {
+        story.step("the human makes a workspace");
+        story.trasker_server(&["init", "personal", "--yes"]);
+
+        story.step("a program hangs");
+        story.run(
+            &mut story
+                .client
+                .home
+                .command_of(Path::new("/bin/sleep"), ["600"]),
+            Duration::from_millis(50),
+        );
+    });
+
+    for part in [
+        "Failure 2: a program hangs\nthe command did not end in 50ms\n",
+        "/bin/sleep \"600\"\nExit code: none, a signal ended it\n",
+    ] {
+        assert!(report.contains(part), "{part:?} is not in: {report}");
+    }
+
     remove_kept_directory(&report);
 }
 
