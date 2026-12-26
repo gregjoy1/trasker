@@ -2,4 +2,6 @@
 
 mod event;
 
-pub use event::{Cause, Event, EventData, EventNumber, Subject};
+pub use event::{
+    Cause, Event, EventData, EventNumber, Replaced, Subject, TaskStatusChanged, TaskUpdated,
+};

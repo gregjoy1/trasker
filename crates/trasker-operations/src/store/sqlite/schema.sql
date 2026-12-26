@@ -108,3 +108,6 @@ CREATE TABLE events (
     caused_by TEXT,
     request_id TEXT
 ) STRICT;
+
+-- The history of one object.
+CREATE INDEX events_by_subject ON events (subject_id, number);
