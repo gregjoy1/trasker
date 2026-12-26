@@ -5,7 +5,7 @@
 > [!WARNING]
 > `trasker` does nothing useful yet. The design is complete enough to start, and the build has not begun.
 
-`trasker` is a small, local task tracker for humans and agents. It is one program with one data directory. To discard everything, delete the directory.
+`trasker` is a small, local task tracker for humans and agents. It is two small programs, a command line and a server, with one data directory. To discard everything, delete the directory.
 
 - **Share work safely.** Many agents can ask for the next task at the same time, and each gets a different one.
 - **Keep humans in the loop.** Agents ask questions on a task. You see the open questions in one place and answer them.

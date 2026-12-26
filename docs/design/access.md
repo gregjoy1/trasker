@@ -5,9 +5,9 @@ The rules for workspaces, actors, tokens, roles and grants.
 ## `Workspace` [first]
 
 - **Definition.** The full contents of one store. A server serves one workspace. Later, many servers can serve the same one. See [Many servers](later.md#many-servers-behind-a-load-balancer-later).
-- **Attributes.** `id`, `name`, `settings`.
+- **Attributes.** `id`, `name`.
 - **Commands.** `initialize`, `update`.
-- **Initialize.** `trasker init` starts a new workspace, if the named one does not exist. See [Start a workspace](running.md#start-a-workspace-first).
+- **Initialize.** `trasker-server init` makes a new workspace. See [Make a workspace](running.md#make-a-workspace).
 - **Constraints.** A store has exactly one workspace. To serve two workspaces, run two servers.
 
 ## `Actor` [first]
@@ -29,7 +29,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Constraints.** The tracker shows the secret one time and stores only a hash of it.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
-- **Lost token.** A local command can create a new admin token. It is an offline command, and it needs access to the data directory. See [Offline commands](running.md#offline-commands).
+- **Lost token.** A command of `trasker-server` can create a new admin token. It is an offline command, and it needs access to the data directory. See [Offline commands](running.md#offline-commands).
 
 ## `Role` [later]
 
@@ -73,11 +73,11 @@ A lane can represent a department. Roles then show who can see it:
 | `task` | One task and all its sub-tasks | [later] |
 
 **First grants**
-- `trasker init` creates one human with `admin` on the workspace, and one agent with `work` on the first lane. Each has its own token. The agent has no project grant. An admin adds one for each project that the agent needs.
+- `trasker-server init` creates one human with `admin` on the workspace, and one agent. Each has its own token. `trasker init` gives this agent `work` on each lane that it makes. The agent has no project grant. An admin adds one for each project that the agent needs.
 - Each other new human gets `work` on the workspace. An admin can replace this with smaller grants.
 - Each other new agent gets no grants. An admin must add them.
 - If an actor has no grants, each reply tells it so. Otherwise an empty list looks like a fault.
-- Later, the workspace settings can name a default role for each kind.
+- Later, the workspace can have settings, such as a default role for each kind.
 
 **Access rules**
 1. An actor gets the sum of its grants. No grant removes access.

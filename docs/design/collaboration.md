@@ -53,7 +53,7 @@ The rules for comments, questions and artifacts.
 
 **Constraints**
 - A caller uploads a file first, and gets a temporary upload identifier. Only the same actor can use it in a command. The tracker removes unused uploads after one day.
-- A file has a size limit in the workspace settings. The default is 100 MB.
+- A file has a maximum size of 100 MB. The limit is fixed.
 - The content cannot change. To make a new version, add an artifact that `replaces` the old one.
 - Users read files through the server, which applies the grants of the parent object.
 - The tracker stores files. It never runs or opens them for a user.

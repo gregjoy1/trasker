@@ -1,1 +1,1 @@
-//! The server mode: the socket, the HTTP API, tokens and event delivery.
+//! The server: the socket, the HTTP API, tokens and event delivery.

@@ -4,15 +4,15 @@ The crates, the dependency rules, the code structure and the driver traits.
 
 ## Crates
 
-The project builds one binary. The first version has five crates. Each crate has one clear responsibility.
+The project builds two binaries, `trasker` and `trasker-server`. The first version has five crates. Each crate has one clear responsibility.
 
 | Crate | Responsibility in the first version |
 | --- | --- |
 | `trasker-domain` | The domain objects, their rules and their events |
 | `trasker-protocol` | The definition of each operation, with its request and response types. The server and the clients share it. |
 | `trasker-operations` | The steps of each command and query, the driver traits, and the SQLite and local file drivers |
-| `trasker-server` | The server mode: the socket, the HTTP API, tokens and event delivery |
-| `trasker` | The binary: the command line, the listener, the configuration and the shared client code |
+| `trasker-server` | The server binary: the socket, the HTTP API, tokens, event delivery, the offline commands and the server configuration |
+| `trasker` | The client binary: the command line, the listener, the client configuration and the shared client code |
 
 Later, move a module to its own crate when there is a reason, such as a second driver or a second client. Use these names:
 
@@ -28,9 +28,9 @@ Later, move a module to its own crate when there is a reason, such as a second d
 1. `trasker-domain` depends on no other `trasker` crate. It does not use a database, a network, a clock or asynchronous code.
 2. `trasker-protocol` depends only on `trasker-domain`.
 3. `trasker-operations` depends on `trasker-domain` and `trasker-protocol`.
-4. `trasker-server` depends on `trasker-operations`. It uses the traits, and never a specific driver.
-5. `trasker` depends on all of them. It selects the drivers and starts a mode.
-6. The client and listener modules use only `trasker-protocol` and `trasker-domain`. A review must check this until they have their own crates.
+4. `trasker-server` depends on `trasker-operations`. Only its start code names a specific driver. All other code uses the traits.
+5. `trasker` depends only on `trasker-protocol` and `trasker-domain`. Thus the client cannot contain code that opens a store.
+6. `scripts/check-crate-layers.sh` checks the dependencies between the crates.
 7. A later driver crate depends on `trasker-operations`, for its trait, and on `trasker-domain`.
 8. The HTTP and MCP code only translates requests.
 
@@ -85,7 +85,7 @@ trasker-domain/src/
 
 ## Drivers
 
-The domain does not know any storage product. Rust traits in `trasker-operations` define the contracts. The first version has two. The configuration selects a driver for each one.
+The domain does not know any storage product. Rust traits in `trasker-operations` define the contracts. The first version has two traits, with one driver for each. Thus no setting selects a driver.
 
 | Trait | Holds | First driver | Later drivers |
 | --- | --- | --- | --- |
@@ -96,4 +96,4 @@ The domain does not know any storage product. Rust traits in `trasker-operations
 Each trait has one test suite, and all its drivers must pass it.
 
 - Keep the traits small. One driver cannot prove that a trait is correct, so expect changes when the second driver comes.
-- The configuration selects a driver when the program starts. Rust cannot use a trait with `async fn` directly for this. Use ordinary functions, and do all writes in one dedicated thread.
+- When a second driver exists, the server configuration selects one when the program starts. Rust cannot use a trait with `async fn` directly for this. Use ordinary functions, and do all writes in one dedicated thread.

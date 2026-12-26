@@ -1,12 +1,12 @@
 # First version: build plan
 
-The first version is one Rust program with a SQLite store, a server on a Unix socket and a command line. This plan gives the build order and the checks for each step. [The design](design/README.md) gives the exact rules. If the two disagree, the design is correct.
+The first version is two Rust programs: a server with a SQLite store on a Unix socket, and a command line. This plan gives the build order and the checks for each step. [The design](design/README.md) gives the exact rules. If the two disagree, the design is correct.
 
 ## Result
 
 The first version is complete when this sequence operates:
 
-1. A human runs `trasker init` in a repository.
+1. A human makes a workspace with `trasker-server init`, starts its server, and runs `trasker init` in a repository.
 2. The human adds tasks, with sub-tasks and blockers.
 3. Two agents in different worktrees run `trasker task next` at the same time, and get different tasks.
 4. An agent asks a question. The human sees it in the summary and answers it.
@@ -33,8 +33,8 @@ Get these correct in steps 1 to 3.
 | `trasker-domain` | Objects, rules and events |
 | `trasker-protocol` | The list of operations, with request and response types |
 | `trasker-operations` | The steps of each command, the driver traits, and the SQLite and local file drivers |
-| `trasker-server` | The socket, the HTTP API, tokens and event delivery |
-| `trasker` | The binary: command line, listener and configuration |
+| `trasker-server` | The server binary: the socket, the HTTP API, tokens, event delivery, offline commands and server configuration |
+| `trasker` | The client binary: command line, listener and client configuration |
 
 [Architecture](design/architecture.md) gives the dependency rules and the modules. Do not add more crates yet.
 
@@ -44,20 +44,21 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 1. One task from end to end
 
-- **Build:** `init`, the store lock, the server, tokens, the automatic start, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change.
+- **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
 - **Read:** [Work](design/work.md) `Task`, [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
-  - Two clients that start at the same time cause only one server to run.
-  - After the stop command, a client does not start the server.
+  - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
+  - If no server answers, the client stops with the exit code `4` and starts nothing.
+  - The server refuses an unknown key in its configuration, and ignores `TRASKER_CONFIG`.
   - The command line acts as the agent, unless the command, the environment or the configuration selects a different token.
   - An unknown `--as` name is refused, and the default token is not used.
   - A replaced connection never receives a saved token.
   - A linked worktree outside the main checkout uses the lane of the main checkout.
   - If the caller selects a different workspace, the client ignores the lane of the directory.
   - If nothing selects a workspace, the client refuses.
-  - If the named configuration file is missing, only `init` creates it.
-  - If `init` stops before it writes the configuration, the next `init` refuses and deletes nothing.
-  - If a sandbox blocks the socket, the client does not start a server.
+  - If the named client configuration file is missing, only `trasker init` creates it.
+  - If `trasker-server init` stops before it writes the configuration, the next one refuses and deletes nothing.
+  - If a sandbox blocks the socket, the client says so and does not suggest a start.
   - Each event records the kind of the token: `human` or `agent`.
   - If a save fails, the store contains neither the change nor its event.
 
@@ -79,7 +80,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for a new lane in an existing workspace.
+- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
@@ -116,6 +117,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Build:** snapshots, restore, upgrades, redaction and the reset of a lost token.
 - **Read:** [Events](design/events.md) "Redaction", [Storage](design/storage.md), "Snapshots and restore" and "Upgrades".
 - **Checks:**
+  - During a restore, `trasker-server start` cannot open the old store.
   - A restored store has the same tasks, refuses old tokens and runs no listener command.
   - A redacted word is not in the database file, the WAL file or the new snapshot.
   - If the server stops during a redaction, the next start completes it.
