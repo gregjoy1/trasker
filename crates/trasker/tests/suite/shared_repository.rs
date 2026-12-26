@@ -64,6 +64,20 @@ fn shared_repository() {
         assert_eq!(shown["description"], "Customers ask for them.");
         assert_eq!(shown["created_by"]["handle"], "greg-joy");
 
+        story.step("the agent takes the task");
+
+        let taken = story
+            .trasker(
+                &shop,
+                &["task", "take", "SHOP-1", "--session", "build-1", "--json"],
+            )
+            .json();
+
+        assert_eq!(taken["assignee"]["handle"], "agent");
+        assert_eq!(taken["assignee_session"], "build-1");
+        // Thus the agent can use the version that it read before.
+        assert_eq!(taken["version"], shown["version"]);
+
         story.step("the agent starts the task");
 
         let started = story
@@ -103,7 +117,9 @@ fn shared_repository() {
 
         assert_eq!(history["items"][0]["type"], "task.created");
         assert_eq!(history["items"][0]["number"], shown["version"]);
-        assert_eq!(history["items"][1]["type"], "task.status_changed");
-        assert_eq!(history["items"][1]["number"], started["version"]);
+        assert_eq!(history["items"][1]["type"], "task.taken");
+        assert_eq!(history["items"][1]["session"], "build-1");
+        assert_eq!(history["items"][2]["type"], "task.status_changed");
+        assert_eq!(history["items"][2]["number"], started["version"]);
     });
 }
