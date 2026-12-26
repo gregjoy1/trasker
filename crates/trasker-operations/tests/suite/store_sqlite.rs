@@ -3,7 +3,8 @@
 use std::{fs::File, process, thread, time::Duration};
 
 use crate::common::{
-    FixedClock, FixedIdentifiers, NOW, TestWorkspace, empty, initialized, lock, open, path,
+    FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
+    lock, open, path,
 };
 use rusqlite::Connection;
 use trasker_domain::{
@@ -14,7 +15,7 @@ use trasker_domain::{
     work::{Label, Title},
 };
 use trasker_operations::{
-    Reference,
+    OperationError, Reference,
     access::{InitializeError, initialize},
     flow::{CreateLane, create_lane},
     store::{
@@ -23,6 +24,7 @@ use trasker_operations::{
     },
     work::{CreateTask, create_task},
 };
+use trasker_protocol::TaskOrKey;
 use uuid::Uuid;
 
 #[test]
@@ -205,6 +207,59 @@ fn a_failed_save_leaves_nothing() {
     assert_eq!(reader.workspace().unwrap(), None);
     assert_eq!(reader.actor_by_handle(&Handle::system()).unwrap(), None);
     assert_eq!(reader.position().unwrap().event, EventNumber::START);
+}
+
+/// The first refusal is at the last row of the command, and the second one is at
+/// `COMMIT` itself, because `SQLite` checks the default status of a lane there.
+#[test]
+fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("SHOP");
+
+    let create = || {
+        create_task(
+            workspace.context(),
+            &workspace.human(),
+            CreateTask {
+                lane: Reference::Name(LaneKey::new("SHOP").unwrap()),
+                title: Title::new("Fix login").unwrap(),
+                description: None,
+                priority: None,
+                due_at: None,
+                status: None,
+            },
+        )
+        .result
+    };
+    let before = all_events(&workspace);
+
+    for refusal in [
+        "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
+         BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
+         BEGIN INSERT INTO lanes (id, key, name, default_status_id)
+         VALUES ('bad', 'BAD', 'Bad', 'missing'); END",
+    ] {
+        change_store(&workspace, refusal);
+
+        let failed = create();
+
+        change_store(&workspace, "DROP TRIGGER refuse");
+
+        assert!(
+            matches!(failed, Err(OperationError::Store(StoreError::Failed(_)))),
+            "{failed:?}"
+        );
+        assert_eq!(all_events(&workspace), before);
+    }
+
+    let TaskOrKey::Task(created) = create().unwrap() else {
+        panic!("the human can read the task");
+    };
+
+    assert_eq!(created.key, "SHOP-1");
+    assert_eq!(all_events(&workspace).len(), before.len() + 1);
 }
 
 #[test]

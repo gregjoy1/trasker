@@ -181,6 +181,29 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_started_finishes_without_its_caller() {
+        let (_directory, store, runtime) = open();
+        let (started, has_started) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let (finished, has_finished) = mpsc::channel();
+        let mut command = Box::pin(store.write(move |_| {
+            started.send(()).unwrap();
+            released.recv().unwrap();
+            finished.send(()).unwrap();
+        }));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+
+        assert!(command.as_mut().poll(&mut context).is_pending());
+
+        has_started.recv().unwrap();
+        drop(command);
+        release.send(()).unwrap();
+
+        has_finished.recv().unwrap();
+        assert_eq!(runtime.block_on(store.write(|_| ())), Ok(()));
+    }
+
+    #[test]
     fn the_thread_continues_after_a_command_that_panics() {
         let (_directory, store, runtime) = open();
         let failed: Result<(), _> = runtime.block_on(store.write(|store| {
