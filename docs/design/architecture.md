@@ -33,6 +33,7 @@ Later, move a module to its own crate when there is a reason, such as a second d
 6. `scripts/check-crate-layers.sh` checks the dependencies between the crates.
 7. A later driver crate depends on `trasker-operations`, for its trait, and on `trasker-domain`.
 8. The HTTP and MCP code only translates requests.
+9. Only `trasker-server` and `trasker` use asynchronous code.
 
 ## Code structure [first]
 
@@ -82,6 +83,18 @@ trasker-domain/src/
 - These checks need a `match` that names each case. The Clippy lint `wildcard_enum_match_arm` refuses a general `_` case. Switch it on only in the modules that handle operations, objects and events, because it applies to almost all types.
 - The compiler checks that code exists, and not that it is correct. The shared test suites must check the drivers and the database changes.
 - Write the first entries of the list by hand. Add a macro only when the pattern is stable.
+
+## HTTP crates [first]
+
+The server uses `axum`, and the client uses `hyper` directly. Both operate on a Unix socket and permit responses that stay open.
+
+- Run database reads and file work in `spawn_blocking`, because they block.
+- After a commit, the write thread publishes only the latest event number. Each stream then reads the store from its own position. Thus a slow stream never delays a write.
+- Read an upload as a stream, and count its bytes. The default limit of `axum` does not apply to a stream.
+- At a stop, end the event streams first. The server otherwise waits for them without end.
+- Use `tokio` 1.54.1 or later. Version 1.54.0 has a [memory fault](https://rustsec.org/advisories/RUSTSEC-2026-0384.html).
+
+`tiny_http` needs fewer crates and no asynchronous code. But no one maintains it, it has two open CVEs, and open streams can leave a new connection waiting.
 
 ## Drivers
 
