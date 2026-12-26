@@ -46,7 +46,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 | Command | In a [directory](running.md#directories) with a lane | In other places |
 | --- | --- | --- |
-| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
+| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and can repeat. `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
 | `task create` | The lane of the directory, unless the caller gives `--lane` | Refused without `--lane` |
 
 `TRASKER_LANE` replaces the lane of the directory. A flag replaces both.

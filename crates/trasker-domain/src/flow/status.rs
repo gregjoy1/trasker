@@ -37,6 +37,28 @@ pub enum StatusType {
     Canceled,
 }
 
+impl StatusType {
+    /// Every type, in the order of the usual workflow.
+    pub const ALL: [Self; 7] = [
+        Self::Triage,
+        Self::Backlog,
+        Self::Todo,
+        Self::Active,
+        Self::Review,
+        Self::Done,
+        Self::Canceled,
+    ];
+
+    /// Says if a task with this type is closed. Each other task is open.
+    #[must_use]
+    pub fn is_closed(self) -> bool {
+        match self {
+            Self::Done | Self::Canceled => true,
+            Self::Triage | Self::Backlog | Self::Todo | Self::Active | Self::Review => false,
+        }
+    }
+}
+
 /// How a caller selects a status of a lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusChoice {

@@ -48,7 +48,8 @@ CREATE TABLE tasks (
     title TEXT NOT NULL,
     description TEXT,
     status_id TEXT NOT NULL REFERENCES statuses (id),
-    priority TEXT NOT NULL,
+    -- From 1 (urgent) to 4 (low): stored_name.rs
+    priority INTEGER NOT NULL,
     due_at INTEGER,
     created_by TEXT NOT NULL REFERENCES actors (id),
     created_at INTEGER NOT NULL,
@@ -58,6 +59,10 @@ CREATE TABLE tasks (
     version INTEGER NOT NULL REFERENCES events (number) DEFERRABLE INITIALLY DEFERRED,
     UNIQUE (lane_id, number)
 ) STRICT;
+
+-- The default order in each status. Most tasks are closed, and a list of the
+-- open ones does not read them.
+CREATE INDEX tasks_by_status ON tasks (status_id, priority, created_at, id);
 
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,

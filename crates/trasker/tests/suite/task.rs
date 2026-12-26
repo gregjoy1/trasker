@@ -1,4 +1,7 @@
-use std::fs::{self, File};
+use std::{
+    fs::{self, File},
+    path::Path,
+};
 
 use serde_json::{Value, json};
 
@@ -392,5 +395,131 @@ fn a_caller_that_cannot_read_its_task_gets_only_the_key() {
         request.join().unwrap();
         fs::remove_file(client.home.path("other-socket")).unwrap();
         assert_eq!(created.success(), expected);
+    }
+}
+
+/// The titles in the JSON of a list.
+fn titles(list: &Value) -> Vec<&str> {
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["title"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_list_shows_the_lane_of_the_directory_unless_a_flag_selects_others() {
+    let (client, _server) = with_lane();
+    let shop = directory(&client, "shop");
+    let other = directory(&client, "other");
+
+    add_lane(&client, "OPS");
+    run_in(&client, &shop, &AS_HUMAN).success();
+
+    for (title, lane, status) in [
+        ("in shop", "SHOP", "todo"),
+        ("in shop, closed", "SHOP", "done"),
+        ("in eng", "ENG", "todo"),
+        ("in ops", "OPS", "todo"),
+    ] {
+        let arguments = ["task", "create", title, "--lane", lane, "--type", status];
+
+        as_human(&client, &arguments).success();
+    }
+
+    let list_in = |place: &Path, flags: &[&str], variables: &[(&str, &str)]| {
+        let arguments = ["task", "list", "--json", "--as", "human", "--workspace"];
+        let listed = finish(
+            client
+                .command(&[&arguments[..], &["personal"], flags].concat())
+                .envs(variables.iter().copied())
+                .current_dir(place),
+        )
+        .json();
+
+        titles(&listed).join(", ")
+    };
+
+    for (flags, expected) in [
+        (&[][..], "in shop"),
+        (&["--closed"], "in shop, in shop, closed"),
+        (&["--lane", "eng"], "in eng"),
+        (&["--lane", "eng", "--lane", "OPS"], "in eng, in ops"),
+        (&["--all-lanes"], "in shop, in eng, in ops"),
+    ] {
+        assert_eq!(list_in(&shop, flags, &[]), expected, "{flags:?}");
+    }
+
+    let variable = [("TRASKER_LANE", "ops")];
+
+    assert_eq!(list_in(&shop, &[], &variable), "in ops");
+    assert_eq!(list_in(&shop, &["--lane", "ENG"], &variable), "in eng");
+    assert_eq!(list_in(&other, &[], &[]), "in shop, in eng, in ops");
+
+    as_human(&client, &["task", "list", "--lane", "ENG", "--all-lanes"])
+        .assert_error(2, "invalid_value");
+    as_human(&client, &["task", "list", "--lane", "NONE"]).assert_error(1, "not_found");
+}
+
+#[test]
+fn a_list_says_if_there_are_more_rows_and_how_to_continue() {
+    let (client, _server) = with_lane();
+    let list = |flags: &[&str]| as_human(&client, &[&["task", "list"], flags].concat());
+
+    assert_eq!(list(&[]).success(), "No tasks.\n");
+
+    for flags in [
+        &["--description", "Look"][..],
+        &["--priority", "urgent", "--due-at", "2026-12-31T16:00:00Z"],
+        &[],
+    ] {
+        create(&client, flags);
+    }
+
+    let first = list(&["--limit", "2"]);
+    let cursor = first
+        .stderr
+        .trim_end()
+        .split_once("--after ")
+        .unwrap()
+        .1
+        .to_owned();
+
+    assert!(first.stderr.starts_with("Notice: There are more rows."));
+    assert_eq!(
+        first.success(),
+        "ENG-2       urgent  Fix login  (Todo, due 2026-12-31T16:00:00+00:00)\n\
+         ENG-1       medium  Fix login  (Todo, has a description)\n"
+    );
+
+    let second = list(&["--limit", "2", "--after", &cursor]);
+
+    assert_eq!(second.stderr, "");
+    assert_eq!(second.success(), "ENG-3       medium  Fix login  (Todo)\n");
+
+    let first = list(&["--limit", "2", "--json"]);
+    let notice: Value = serde_json::from_str(&first.stderr).unwrap();
+
+    assert_eq!(notice["notice"]["code"], "more_rows");
+    assert_eq!(first.json()["next_cursor"], cursor);
+
+    let all = list(&["--limit", "1", "--all", "--json"]);
+
+    assert_eq!(all.stderr, "");
+
+    let all = all.json();
+
+    assert_eq!(all["next_cursor"], Value::Null);
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
+    assert_eq!(all["items"][0].get("description"), None);
+
+    list(&["--closed", "--after", &cursor]).assert_error(2, "cursor_mismatch");
+
+    for limit in ["0", "201"] {
+        let refused = list(&["--limit", limit]);
+
+        refused.assert_error(2, "invalid_value");
+        assert!(refused.stderr.contains("from 1 to 200"), "{refused:?}");
     }
 }

@@ -1,11 +1,12 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
+use serde_json::Value;
 use trasker_domain::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText, StatusId,
     TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::{Label, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
+    work::{Label, Priority, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
 };
 use uuid::Uuid;
 
@@ -13,8 +14,8 @@ use super::HasConnection;
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
-    store::{Position, Reader, StoreError},
-    stored_name::{StoredName, stored_scope},
+    store::{ListedTask, Position, Reader, StoreError, TaskSelection},
+    stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
 
 /// Selects the values of tasks. A `WHERE` can follow it.
@@ -24,6 +25,28 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
+
+/// Finds the page in the index `tasks_by_status` alone, and then loads only the
+/// rows of the page.
+const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
+        SELECT id FROM tasks
+        WHERE status_id IN (
+            SELECT id FROM statuses
+            WHERE lane_id IN (SELECT value FROM json_each(?1))
+                AND type IN (SELECT value FROM json_each(?2))
+        ) AND (priority, created_at, id) > (?3, ?4, ?5)
+        ORDER BY priority, created_at, id LIMIT ?6
+     )
+     SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
+        tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
+        statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
+        created_by, actors.handle AS creator, created_at, updated_at, version
+     FROM page
+     JOIN tasks ON tasks.id = page.id
+     JOIN lanes ON lanes.id = tasks.lane_id
+     JOIN statuses ON statuses.id = tasks.status_id
+     JOIN actors ON actors.id = tasks.created_by
+     ORDER BY priority, created_at, tasks.id";
 
 impl<T: HasConnection> Reader for T {
     fn position(&self) -> Result<Position, StoreError> {
@@ -209,6 +232,37 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError> {
+        let TaskSelection {
+            lanes,
+            status_types,
+            after,
+            limit,
+        } = *selection;
+        // No task has the priority 0, so all tasks come after this place.
+        let (priority, created_at, id) = after.map_or((0, 0, String::new()), |place| {
+            (
+                priority_number(place.priority()),
+                place.created_at().unix_millis(),
+                place.id().to_string(),
+            )
+        });
+
+        many(
+            self.connection(),
+            PAGE_OF_TASKS,
+            params![
+                json_list(lanes),
+                json_list(status_types.iter().map(|status| status.stored_name())),
+                priority,
+                created_at,
+                id,
+                limit,
+            ],
+            listed_task,
+        )
+    }
+
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError> {
         many(
             self.connection(),
@@ -258,7 +312,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
-            priority: named(row, "priority")?,
+            priority: priority(row)?,
             due_at: due_at.map(Timestamp::from_unix_millis),
             created_by: ActorId::new(uuid(row, "created_by")?),
             created_at: Timestamp::from_unix_millis(row.get("created_at")?),
@@ -266,6 +320,42 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
         }),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
+    let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+    let due_at: Option<i64> = row.get("due_at")?;
+
+    Ok(ListedTask {
+        id: TaskId::new(uuid(row, "id")?),
+        key: TaskKey::new(lane_key, task_number(row, "number")?),
+        title: checked(row, "title", |title| Title::new(title).ok())?,
+        has_description: row.get("has_description")?,
+        lane: LaneId::new(uuid(row, "lane_id")?),
+        status: StatusId::new(uuid(row, "status_id")?),
+        status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
+        status_type: named(row, "status_type")?,
+        priority: priority(row)?,
+        due_at: due_at.map(Timestamp::from_unix_millis),
+        created_by: ActorId::new(uuid(row, "created_by")?),
+        creator: checked(row, "creator", |handle| Handle::new(handle).ok())?,
+        created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+        updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
+        version: EventNumber::new(row.get("version")?),
+    })
+}
+
+fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {
+    priority_from_number(row.get("priority")?).ok_or_else(|| damaged("priority"))
+}
+
+/// A list of texts as one value of a query, for `json_each`.
+fn json_list<T: ToString>(values: impl IntoIterator<Item = T>) -> String {
+    values
+        .into_iter()
+        .map(|value| Value::from(value.to_string()))
+        .collect::<Value>()
+        .to_string()
 }
 
 fn task_number(row: &Row<'_>, column: &'static str) -> Result<TaskNumber, StoreError> {

@@ -72,6 +72,12 @@ impl PageRequest {
             .map_err(|_| OperationError::CursorMismatch)
     }
 
+    /// The number of rows to load. The row after the page shows that there are
+    /// more, and the caller does not get it.
+    pub(crate) fn rows_to_load(&self) -> u32 {
+        self.rows + 1
+    }
+
     /// Makes the page from the loaded rows. `place` gives the sort values of a
     /// row, in the form that `after` reads.
     pub(crate) fn page<T, P: Serialize>(

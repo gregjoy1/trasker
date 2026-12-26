@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use thiserror::Error;
 
 use super::{TaskKey, TaskNumber};
@@ -20,6 +22,47 @@ pub enum Priority {
     Medium,
     High,
     Urgent,
+}
+
+/// The place of a task in the default order of a list. The first place has the
+/// highest priority, and then the oldest task. The identifier decides between
+/// equal tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TaskPlace {
+    // The derived order compares the fields from the first to the last.
+    priority: Reverse<Priority>,
+    created_at: Timestamp,
+    id: TaskId,
+}
+
+impl TaskPlace {
+    /// Makes the place of a task with these values.
+    #[must_use]
+    pub fn new(priority: Priority, created_at: Timestamp, id: TaskId) -> Self {
+        Self {
+            priority: Reverse(priority),
+            created_at,
+            id,
+        }
+    }
+
+    /// The priority of the task.
+    #[must_use]
+    pub fn priority(self) -> Priority {
+        self.priority.0
+    }
+
+    /// When an actor created the task.
+    #[must_use]
+    pub fn created_at(self) -> Timestamp {
+        self.created_at
+    }
+
+    /// The identifier of the task.
+    #[must_use]
+    pub fn id(self) -> TaskId {
+        self.id
+    }
 }
 
 /// A unit of work with a status and an end.
@@ -173,6 +216,12 @@ impl Task {
         self.0.priority
     }
 
+    /// The place in the default order of a list.
+    #[must_use]
+    pub fn place(&self) -> TaskPlace {
+        TaskPlace::new(self.0.priority, self.0.created_at, self.0.id)
+    }
+
     /// When the task must be complete.
     #[must_use]
     pub fn due_at(&self) -> Option<Timestamp> {
@@ -292,6 +341,29 @@ mod tests {
 
         statuses.push(earlier.clone());
         assert_eq!(of_type.find(&statuses), Some(&earlier));
+    }
+
+    #[test]
+    fn the_first_place_has_the_highest_priority_then_the_oldest_task() {
+        let place = |priority, created_at, id| {
+            TaskPlace::new(
+                priority,
+                Timestamp::from_unix_millis(created_at),
+                TaskId::new(Uuid::from_u128(id)),
+            )
+        };
+
+        assert!(
+            [
+                place(Priority::Urgent, 3, 9),
+                place(Priority::High, 2, 8),
+                place(Priority::Medium, 1, 7),
+                place(Priority::Medium, 2, 5),
+                place(Priority::Medium, 2, 6),
+                place(Priority::Low, 0, 1),
+            ]
+            .is_sorted_by(|one, next| one < next)
+        );
     }
 
     #[test]

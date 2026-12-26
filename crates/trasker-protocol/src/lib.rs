@@ -19,7 +19,7 @@ pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
 pub use server::ServerState;
 pub use time::{TimeError, time_from_text, time_to_text};
-pub use work::{CreateTask, Priority, ShowTask, Task, TaskOrKey};
+pub use work::{CreateTask, ListTasks, Priority, ShowTask, Task, TaskOrKey, TaskRow};
 
 /// The version of the HTTP API. It is also the first part of each path, such as
 /// `/v1`.
