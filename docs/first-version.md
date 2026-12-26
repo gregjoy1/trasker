@@ -119,6 +119,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 - The first version supports macOS and Linux.
 - GitHub Releases is the only distribution. There is no Windows build, Homebrew formula, crates.io package or Docker image.
+- The first agents run on the same computer as the server. Remote connections, for cloud agents, are the first work after this version.
 - This project moves its own work into `trasker` after step 6. Until then, use only data that you can lose.
 
 ## Do not build
@@ -137,7 +138,7 @@ Two independent reviews of the design found these faults on 2026-12-26. Except w
 - A restore could make revoked tokens operate again, and repeat listener commands.
 - Redaction missed fields, old snapshots and deleted text in the database file.
 - Events had no format version.
-- The first start gave agents an easy path to the admin token. The command line now uses the human token by default, so this needs a new guard.
+- The first start gave agents an easy path to the admin token. The command line now uses the human token by default, so the settings of the agent tool must select the agent token.
 - A move between lanes had no access rule.
 - The journal description contradicted itself.
 - A listener command used the default agent identity, so it could start itself again without end.

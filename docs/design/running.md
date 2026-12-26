@@ -49,7 +49,7 @@ This separation prevents mistakes. It does not stop an agent that has the same u
 - Each command and query of the model has one request. For example, `POST /tasks/ENG-40/take` takes a task.
 - The event stream uses the same API, as a response that stays open.
 - Locally, the API uses a Unix socket. By default, the server opens no network port.
-- Remote connections come later. They use a host and port, and the configuration must switch them on.
+- Remote connections come later, as the first work after the first version. Until then, an agent on a different computer, such as a cloud agent, cannot use the tracker. Remote connections use a host and port, and the configuration must switch them on.
 - A remote connection must use HTTPS, because each request contains the token. The server must refuse a remote address without it.
 
 **MCP [later].** The server can also offer MCP for agents, as an option. Until then, agents use the command line. MCP uses the same operations as the HTTP API. MCP tool names have a prefix. Many agents have their own tools for tasks, and the names could conflict.
@@ -63,7 +63,7 @@ This separation prevents mistakes. It does not stop an agent that has the same u
   3. The default token of this client in the configuration.
 - **Default token of each client.** `trasker init` sets the `human` token for the command line. Later, it also sets the `agent` token for MCP and the `human` token for the terminal UI. A user can change each default.
 - **Override.** A client can use only a token that it has. It cannot send a different actor or kind as text, because the server does not trust such a value.
-- **Agents.** An agent that uses the command line must select its own token, with `--as <token name>` or the environment variable. A skill tells it how. An agent that does not do this acts as the human admin, and the history records it as the human.
+- **Agents.** An agent that uses the command line must select its own token, with `--as <token name>` or the environment variable. The setup guide tells the user to set the environment variable in the settings of the agent tool, in a file that is not committed. A skill is the second guard. An agent that has neither acts as the human admin, and the history records it as the human.
 - **Session.** The command line takes the session name from `--session`, then from `TRASKER_SESSION`. Without one, `take` and `next` print a warning.
 - **Expected values.** The command line reads the task version and the expected holder itself, and sends them. If a command replaces a title or a description, the caller must give the version that it read.
 - By default, the local store and socket are in the user directory, not in a repository. Thus all worktrees use the same server.
