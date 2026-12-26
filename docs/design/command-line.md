@@ -148,7 +148,7 @@ Only the flag `--timeout` changes the limit of these two. The variable and the c
 
 ## Confirmation [first]
 
-Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
+Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`. The commands of `trasker-server` do the same.
 
 ## Why the command line has this form
 

@@ -190,6 +190,9 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A restored store has the same tasks, refuses old tokens and runs no listener command.
   - A redacted word is not in the database file, the WAL file or the new snapshot.
   - If the server stops between any two steps of a redaction, the next start completes it, and the log has one redaction event.
+  - `trasker-server snapshots` works when the database is missing.
+  - A restore from a path works without a server configuration.
+  - `reset-token` stops the old `human` tokens of the admin, and keeps the `agent` tokens.
   - The program upgrades an example store of an older version.
 
 **Do not keep important data in `trasker` before step 6 is complete.** Until then there is no backup.

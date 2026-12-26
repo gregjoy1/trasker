@@ -16,7 +16,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `id`, `handle`, `display_name`, `kind`, `origin`, `state`.
 - **Kinds.** `human`, `agent` or `system`. The kind is a label. It gives no access and changes no rule. It selects only the first grants of a new actor and the usual kind of its tokens.
 - **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
-- **System.** The `system` actor is the tracker itself. It has no token.
+- **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`.
 - **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
@@ -29,7 +29,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Constraints.** The tracker shows the secret one time and stores only a hash of it. The command line can [save it](running.md#identity) and not print it.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
-- **Lost token.** A command of `trasker-server` can create a new admin token. It is an offline command, and it needs access to the data directory. See [Offline commands](running.md#offline-commands).
+- **Lost token.** An admin makes a new token for any other actor. If the admin token itself is lost, `trasker-server reset-token` replaces it. This offline command needs access to the data directory. See [Reset a lost admin token](running.md#reset-a-lost-admin-token-first).
 
 ## `Role` [later]
 

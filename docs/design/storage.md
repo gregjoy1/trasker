@@ -69,16 +69,16 @@ A workspace admin uses `trasker snapshot create`. It waits until the snapshot is
 
 **Restore a snapshot**
 
-`trasker-server restore` does these steps. It is an [offline command](running.md#offline-commands).
+`trasker-server restore` does these steps. It is an [offline command](running.md#offline-commands). [Restore a workspace](running.md#restore-a-workspace-first) gives its arguments and its warning.
 
-1. The user stops the old server. If the old store still exists, the tracker holds its lock until the restore is complete. Thus no one can start the old server. The user then selects a snapshot and a new, empty data directory. A restore never overwrites a store.
+1. The user stops the old server. If the old store still exists, the tracker holds its lock until the restore is complete. Thus no one can start the old server. The user then selects a snapshot. The new data directory must be empty or missing. A restore never overwrites a store, and the old one stays until the user deletes it.
 2. The tracker copies the database and its own set of artifact files. It checks each hash.
-3. It revokes all tokens. It makes new tokens for one workspace admin and one agent that the user names. Otherwise a token that was revoked after the snapshot operates again.
+3. It revokes all tokens. It makes new tokens for one workspace admin and one agent. Otherwise a token that was revoked after the snapshot operates again.
 4. It stops all subscriptions. Each owner must use `start` again, from the end of the log or from a selected position. Otherwise a listener can repeat old commands, such as an email.
 5. It increases the next event number, and the next task number of each lane, by a large step. Thus a new event or task does not get a number that the lost data already used, and an old task `version` never looks current.
 6. It gives the store a new history identifier. A consumer can then see that its old position is not valid.
 7. It restores the old grants. An admin must check them, because later changes are lost.
-8. It writes the new secrets to the token files of the workspace, and changes `data_dir` in the server configuration to the new directory. The snapshot settings and the client configuration do not change.
+8. It writes the new secrets to the token files `human` and `agent` of the workspace, and changes `data_dir` in the server configuration to the new directory. The snapshot settings and the client configuration do not change. If there is no server configuration, it writes a new one.
 
 The new store has a mark until step 8 is complete. A server refuses to open a store with this mark. After a failure, delete the new directory and start again.
 

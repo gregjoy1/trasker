@@ -22,7 +22,9 @@ In the first version, one server is the only writer, so agents in many worktrees
 
 ### Offline commands
 
-Three commands of `trasker-server` open a store without a server: `init`, `restore`, and the reset of a lost token. They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+
+The `system` actor causes their events, and the events have no token. No token proves who ran the command, so the log does not name a person.
 
 ## Start a workspace [first]
 
@@ -95,6 +97,61 @@ If the configuration already has an entry for exactly this directory, `init` cha
 4. Delete its entries in the client configuration.
 
 The two tokens prevent mistakes. They do not stop an agent that has the same user account and looks for the admin token. In a deployed environment, the token of the human is not present, so the limit is firm.
+
+## Restore a workspace [first]
+
+A [restore](storage.md#snapshots-and-restore-first) makes a new store from a snapshot. Stop the server first.
+
+```sh
+trasker-server snapshots personal
+trasker-server restore personal --from 2026-12-25T030000Z-4183
+```
+
+**Find a snapshot.** `trasker-server snapshots <workspace>` lists the name, time, event number and size of each snapshot. It reads only the snapshot directory. Thus it also works when the database is lost or the server runs. It shows all histories in the directory, in groups, with the newest first.
+
+| Flag of `restore` | Value | Without the flag |
+| --- | --- | --- |
+| `--from` | The name or the path of a snapshot | A terminal shows the list and suggests the newest snapshot. Otherwise the command refuses. |
+| `--admin` | The handle of the workspace admin that gets a new token | The only active workspace admin |
+| `--agent` | The handle of the agent that gets a new token | The actor `agent`, if it is active |
+| `--data-dir` | The new data directory | `data-<time>`, next to the usual data directory |
+| `--yes` | Accepts the warning | A terminal asks. Otherwise the command refuses. |
+
+- If two histories have a snapshot with the same name, the command refuses the name and asks for the path.
+- If the default for `--admin` or `--agent` is not clear, a terminal asks. Otherwise the command refuses and lists the handles.
+
+**On a new computer.** Give the path of the snapshot in `--from`. If the workspace has no server configuration, `restore` writes one in the usual location. It says that the snapshot settings have their default values. Then use `trasker init` to connect each directory.
+
+**Warning**
+
+```text
+Restore personal from snapshot 2026-12-25T030000Z-4183.
+  Changes after this snapshot are not in the new store.
+  All tokens stop. New ones: greg (tokens/human), agent (tokens/agent).
+  All subscriptions stop. Each owner must start them again.
+  Access returns to its state at the snapshot. Check the grants.
+  New data directory: .../personal/data-2026-12-26T101500Z
+  The old one stays: .../personal/data
+Restore? [y/N]
+```
+
+**After the restore.** The command prints the next steps:
+
+1. Start the server.
+2. Check the grants.
+3. Make the other tokens again, with `token create <actor> --save <name> --replace`. The output lists each actor that had another valid token.
+4. Start the subscriptions. The output lists each stopped one and its owner.
+
+## Reset a lost admin token [first]
+
+`trasker-server reset-token <workspace>` gives a workspace admin a new token. Stop the server first.
+
+- `--admin <handle>` selects the admin. The default is the only active workspace admin.
+- The command makes one token of the kind `human` and writes it to the token file `human`. It does not print the secret.
+- It revokes all other tokens of the kind `human` of that actor. If one of them still operated, the user would not need this command. Tokens of the kind `agent` stay.
+- It first shows a warning: the actor, the number of tokens that stop, and the file that it replaces. It then asks, or needs `--yes`.
+
+For any other actor, an admin uses `token create` on the running server. For example, `trasker token create agent --save agent --replace --as human` replaces a lost agent token.
 
 ## Connections
 
@@ -249,6 +306,9 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 | `trasker-server run <workspace>` | Runs the server in the foreground, for `launchd`, `systemd` or a container |
 | `trasker-server stop <workspace>` | Stops the server |
 | `trasker-server list` | Lists the workspaces that have a server configuration |
+| `trasker-server snapshots <workspace>` | Lists the [snapshots](#restore-a-workspace-first) |
+| `trasker-server restore <workspace>` | Makes a new store from a [snapshot](#restore-a-workspace-first) |
+| `trasker-server reset-token <workspace>` | Replaces a [lost admin token](#reset-a-lost-admin-token-first) |
 
 - **The client never starts a server.** If it cannot reach one, it stops with the exit code `4` and explains the cause:
 

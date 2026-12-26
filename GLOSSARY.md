@@ -171,7 +171,7 @@ The label `human`, `agent` or `system` on an **Actor**. It gives no access.
 _Avoid_: Role, user type
 
 **System Actor**:
-Trasker itself, as the cause of calculated **Events**.
+Trasker itself, as the cause of calculated **Events** and of offline commands.
 _Avoid_: Admin, root
 
 **Token**:
