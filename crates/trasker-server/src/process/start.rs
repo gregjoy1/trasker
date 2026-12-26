@@ -34,7 +34,7 @@ pub(crate) fn start(arguments: ServerArguments) -> Result<(), StartError> {
     let mut last_answer = Instant::now();
 
     loop {
-        match ask(&workspace.configuration.socket)? {
+        match ask(&workspace.configuration.socket, &store)? {
             Answer::Ready => break,
             Answer::NotReady => last_answer = Instant::now(),
             Answer::Nothing if server.is_none() && !StoreLock::is_held(&store)? => {

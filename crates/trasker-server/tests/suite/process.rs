@@ -1,7 +1,10 @@
 use std::{
     fs::{self, File},
     io::Write,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
     process::{Command, Stdio},
 };
 
@@ -28,6 +31,19 @@ fn signal(name: &str, process: u32) {
         .unwrap();
 
     assert!(status.success());
+}
+
+fn refuses_the_socket(home: &Home, workspace: &str) {
+    let expected = "a different process listens on the socket";
+    let server = home.spawn_server(workspace);
+
+    assert_eq!(server.wait(), Some(1));
+    assert!(server.log().contains(expected), "{}", server.log());
+
+    let start = home.run(&["start", workspace]);
+
+    assert_eq!(start.status.code(), Some(1));
+    assert!(stderr(&start).contains(expected), "{}", stderr(&start));
 }
 
 #[test]
@@ -202,6 +218,41 @@ fn stop_stops_the_server_and_then_changes_nothing() {
 
     assert!(second.status.success(), "{}", stderr(&second));
     assert!(String::from_utf8_lossy(&second.stdout).contains("No server runs"));
+}
+
+#[test]
+fn a_server_of_a_different_workspace_on_the_same_socket_is_not_touched() {
+    let home = initialized();
+
+    home.init("work");
+
+    let path = home.path("config/trasker/server/work.toml");
+    let configuration = fs::read_to_string(&path).unwrap().replace(
+        home.socket("work").to_str().unwrap(),
+        home.socket("personal").to_str().unwrap(),
+    );
+
+    fs::write(&path, configuration).unwrap();
+
+    let personal = home.serve("personal");
+    let stop = home.run(&["stop", "work"]);
+
+    assert!(stop.status.success(), "{}", stderr(&stop));
+    assert!(String::from_utf8_lossy(&stop.stdout).contains("No server runs"));
+    assert!(personal.is_running());
+
+    refuses_the_socket(&home, "work");
+    assert!(personal.is_ready());
+}
+
+#[test]
+fn a_foreign_listener_keeps_its_socket() {
+    let home = initialized();
+    // It accepts connections, but never answers.
+    let _listener = UnixListener::bind(home.socket("personal")).unwrap();
+
+    refuses_the_socket(&home, "personal");
+    assert!(UnixStream::connect(home.socket("personal")).is_ok());
 }
 
 #[test]
