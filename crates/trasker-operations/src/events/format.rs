@@ -225,6 +225,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
         EventData::RelationAdded(change) => relation::encode_added(change)?,
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
+        EventData::TaskMetadataChanged(change) => task::encode_metadata_changed(change)?,
     };
 
     Ok(StoredData {
@@ -345,6 +346,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::RelationRemoved => {
             relation::decode_removed(stored).map(EventData::RelationRemoved)
         }
+        EventType::TaskMetadataChanged => task::decode_metadata_changed(stored),
     }
 }
 

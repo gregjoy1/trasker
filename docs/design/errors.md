@@ -45,7 +45,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `task_held` | An actor holds the task | Use `task next` |
 | | `task_reserved` | The task is assigned to a different actor | Use `task next` |
 | | `holder_changed` | `release` or `assign` expected a different holder | Read the task again |
-| | `metadata_changed` | The condition of a metadata write is false | Read the key again |
+| | `metadata_changed` | The condition of a metadata write is false | Read the task again. The error gives the keys, but not their values. |
 | | `subscription_in_use` | A stream of the subscription is open | Stop the other consumer first |
 | | `history_changed` | The store was restored | Read the state again, and select a new position |
 | `refused` | `task_closed` | `take` on a closed task | Use `task next` |
@@ -111,6 +111,7 @@ Some rules use objects that the caller cannot read. The rule must still operate,
 | --- | --- |
 | A project name in use | The name is not available. It does not say who uses it. |
 | A loop | A loop would exist. It names only the tasks that the caller can read. |
+| The `external_ref` of a new task in use | [What the caller can see](api.md#replies-first) of the existing task: the task, only its key, or `not_found` with its `id`. |
 | Open sub-tasks | The keys of the direct sub-tasks, which [access rule 3](access.md#grant-first) permits. For hidden tasks at deeper levels, only their number. |
 
 ## Text of a message [first]

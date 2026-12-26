@@ -133,7 +133,9 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::TaskBlocked(_)
         | EventData::TaskUnblocked(_)
         | EventData::RelationAdded(_)
-        | EventData::RelationRemoved(_) => Vec::new(),
+        | EventData::RelationRemoved(_)
+        // It gives no version, so it is never a later change.
+        | EventData::TaskMetadataChanged(_) => Vec::new(),
     }
 }
 

@@ -214,9 +214,10 @@ mod tests {
     use super::*;
     use crate::{
         ActorId, StatusId,
+        access::Origin,
         events::TaskOfLane,
         flow::StatusType,
-        work::{Priority, StoredTask, TaskKey, Title},
+        work::{Metadata, Priority, StoredTask, TaskKey, Title},
     };
 
     const NOW: Timestamp = Timestamp::from_unix_millis(9);
@@ -233,6 +234,9 @@ mod tests {
             status_type,
             priority: Priority::Medium,
             due_at: None,
+            origin: Origin::Internal,
+            external_ref: None,
+            metadata: Metadata::default(),
             created_by: ActorId::new(Uuid::from_u128(201)),
             created_at: NOW,
             updated_at: NOW,

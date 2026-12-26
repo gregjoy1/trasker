@@ -82,6 +82,7 @@ event_types! {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",
         TaskStatusChanged = "task.status_changed",
+        TaskMetadataChanged = "task.metadata_changed",
         TaskBlocked = "task.blocked",
         TaskUnblocked = "task.unblocked",
     }

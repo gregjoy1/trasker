@@ -4,7 +4,7 @@ How the tracker marks text that came from outside.
 
 An email or web page can contain text that tries to give instructions to an agent. The model helps in three ways:
 
-1. `origin` = `external` marks tasks, comments and artifacts that came from outside. An importer has its own actor with the origin `external`, so it cannot forget the mark.
+1. `origin` = `external` marks tasks, comments and artifacts that came from outside. An importer has its own actor with the origin `external`, so it cannot forget the mark. An actor can mark an object only when it creates it, and only as external. Thus no command makes an external object internal.
 2. Grants limit what a deceived agent can read and change.
 3. The command line removes terminal control characters from all text that it shows. Otherwise a title could change what a human sees.
 

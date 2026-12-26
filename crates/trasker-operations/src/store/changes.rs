@@ -94,6 +94,11 @@ impl Changes {
         }
     }
 
+    /// Says that the command changes no object.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
     /// The cause of one of the events. A calculated event has only the event
     /// that started it: the session, the token and the `request_id` are there.
     pub(super) fn cause_of(&self, event: &NewEvent) -> Cause {

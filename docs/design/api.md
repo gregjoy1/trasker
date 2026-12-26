@@ -55,6 +55,16 @@ The number in the path is the version of the API.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 
+**Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
+
+```json
+{"metadata": {"ci.lock": "worker 2", "ci.result": null}, "expected": {"ci.lock": null}}
+```
+
+The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
+
+**Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
+
 ## Replies [first]
 
 - **Field names** use `snake_case`.
@@ -74,6 +84,8 @@ The number in the path is the version of the API.
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
 A repeat shows only what the caller can see now. If the caller can no longer read the task but has `submit` in its lane, it gets only the key. If it can no longer see the lane of the task, or a different object, it gets `not_found` with the `id` of that object. Otherwise the current key could name a hidden lane, after another actor moved the task. The first command still succeeded.
+
+The same rules apply to a `create` with the [`external_ref`](events.md#rules-for-all-changes) of a task that exists. It is not a repeat, so its reply has no `repeated`.
 
 `next` with nothing to take is a success with `"task": null`.
 

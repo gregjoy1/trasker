@@ -51,6 +51,8 @@ CREATE TABLE tasks (
     -- From 1 (urgent) to 4 (low): stored_name.rs
     priority INTEGER NOT NULL,
     due_at INTEGER,
+    origin TEXT NOT NULL,
+    external_ref TEXT UNIQUE,
     created_by TEXT NOT NULL REFERENCES actors (id),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -79,6 +81,16 @@ CREATE UNIQUE INDEX relations_by_pair
 CREATE INDEX relations_by_source ON relations (source_id, type, target_id);
 
 CREATE INDEX relations_by_target ON relations (target_id, type, source_id);
+
+-- A table of its own, so that a change to a task does not write all its metadata
+-- again.
+CREATE TABLE task_metadata (
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    key TEXT NOT NULL,
+    -- JSON. Equal values always have the same text.
+    value TEXT NOT NULL,
+    PRIMARY KEY (task_id, key)
+) STRICT;
 
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,

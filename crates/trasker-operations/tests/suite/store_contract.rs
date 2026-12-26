@@ -6,10 +6,13 @@ use std::thread;
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::Handle,
+    access::{Handle, Origin},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
-    work::{Blockers, Label, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
+    work::{
+        Blockers, Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewTask, Priority,
+        SavedTask, Task, TaskNumber, TaskUpdate, Title,
+    },
 };
 use trasker_operations::{
     Identifiers,
@@ -88,6 +91,9 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             status: None,
             priority: Priority::Medium,
             due_at: None,
+            origin: Origin::Internal,
+            external_ref: None,
+            metadata: Metadata::default(),
             created_by: creator,
             created_at: NOW,
         };
@@ -166,6 +172,58 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() 
             events
         );
         assert_eq!(reader.task_events_after(id, after.version).unwrap(), []);
+    });
+}
+
+#[test]
+fn metadata_changes_without_a_new_version_and_only_on_its_task() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let system = store.reader().unwrap().actor_by_handle(&Handle::system());
+        let system = system.unwrap().unwrap().id();
+        let [id, other] = add_tasks(&ids, store, system);
+        let load = |id| store.reader().unwrap().task(id).unwrap().unwrap();
+        let set = |id, values: &[(&str, Option<MetadataValue>)]| {
+            let values = values
+                .iter()
+                .map(|(key, value)| (MetadataKey::new(*key).unwrap(), value.clone()))
+                .collect();
+            let update = MetadataUpdate {
+                values,
+                ..MetadataUpdate::default()
+            };
+            let new_state = load(id).set_metadata(None, update, NOW).unwrap();
+            let expected = new_state.object().clone();
+            let mut changes = Changes::new(Cause::system(system), NOW);
+
+            changes.add(&ids, Change::Task(new_state));
+
+            let writer = store.writer().unwrap();
+
+            writer.prepare(changes).unwrap().commit().unwrap();
+            assert_eq!(load(id).task, expected);
+        };
+        let text = |text: &str| Some(MetadataValue::text(text).unwrap());
+        let version = load(id).version;
+
+        set(other, &[("a", text("other"))]);
+        // The text `1` and the number 1 are different values.
+        set(
+            id,
+            &[
+                ("a", text("1")),
+                ("b", Some(MetadataValue::integer(i64::MIN))),
+                ("c", Some(MetadataValue::decimal(0.1 + 0.2).unwrap())),
+                ("d", Some(MetadataValue::truth(false))),
+            ],
+        );
+        set(id, &[("a", Some(MetadataValue::integer(1))), ("b", None)]);
+
+        assert_eq!(load(id).version, version);
+        assert_eq!(
+            load(other).task.metadata().iter().next().unwrap().1,
+            &text("other").unwrap()
+        );
     });
 }
 
