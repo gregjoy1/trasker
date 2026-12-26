@@ -350,6 +350,7 @@ fn a_second_create_with_the_same_reference_returns_the_first_task() {
             "lane": "OPS",
             "title": "Different",
             "metadata": {"ci.run": 1},
+            "blocked_by": ["ENG-9"],
             "request_id": "import 7",
         }),
     );
