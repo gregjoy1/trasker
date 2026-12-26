@@ -37,7 +37,7 @@ The rules for tasks, relations and labels.
 | `next` | Finds the best task that matches a filter, and takes it, in one atomic step. See below. |
 | `release` | Removes the assignee, and with it any hold or reservation. It can carry a reason. |
 | `assign` | Reserves the task for a named actor. The hold starts when that actor uses `take`. |
-| `set_status` | Moves the task to a different status of the same lane. It can also release the task, if the caller has the right to release it. |
+| `set_status` | Moves the task to a different status of the same lane. The caller names a status, or a type. A type selects the first status of that type, by position. The command can also release the task, if the caller has the right to release it. |
 | `move_lane` | Moves the task to a different lane. |
 | `set_metadata` | Sets or removes one or more metadata keys. |
 | `redact` | Removes the content of a field from the store. See [Redaction](events.md#redaction). |
