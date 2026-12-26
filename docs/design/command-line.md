@@ -28,7 +28,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
 7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
-9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it.
+9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it. `--replace` permits a saved name that exists.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
