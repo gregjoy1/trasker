@@ -713,6 +713,35 @@ fn the_events_of_a_relation_need_read_on_both_tasks() {
 }
 
 #[test]
+fn the_stored_form_of_the_events_of_a_relation_does_not_change() {
+    let workspace = with_lanes();
+    let human = workspace.human();
+    let relation = ["ENG-1", "spawned_from", "OPS-1"];
+    let source = create(&workspace, "ENG", &json!({})).id;
+    let target = create(&workspace, "OPS", &json!({})).id;
+
+    add(&workspace, &human, relation).unwrap();
+    remove(&workspace, &human, relation).unwrap();
+
+    assert_eq!(
+        stored_changes(&workspace, "relation.added"),
+        format!(
+            r#"{{"type":{{"old":null,"new":"spawned_from"}},"source":{{"old":null,"new":"{source}"}},"#
+        ) + &format!(
+            r#""target":{{"old":null,"new":"{target}"}},"created_at":{{"old":null,"new":1800000000000}}}}"#
+        )
+    );
+    assert_eq!(
+        stored_changes(&workspace, "relation.removed"),
+        format!(
+            r#"{{"type":{{"old":"spawned_from","new":null}},"source":{{"old":"{source}","new":null}},"#
+        ) + &format!(
+            r#""target":{{"old":"{target}","new":null}},"created_at":{{"old":1800000000000,"new":null}}}}"#
+        )
+    );
+}
+
+#[test]
 fn a_request_reports_its_format_mistakes() {
     use trasker_operations::work::{AddRelation, CreateTask};
 
