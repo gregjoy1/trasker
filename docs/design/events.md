@@ -1,0 +1,125 @@
+# Events
+
+The rules for events, subscriptions and every write. R1 to R9 are here.
+
+## `Event` [first]
+
+**Definition.** A permanent record of one change.
+
+**Attributes**
+
+| Attribute | Note |
+| --- | --- |
+| `format_version` | The version of the event format. See [Upgrades](storage.md#upgrades-first). |
+| `number` | Position in the log. It always increases. Numbers can have gaps. |
+| `id` | Permanent and unique. Consumers use it to find repeats. |
+| `occurred_at` | When the change occurred. The server sets it. |
+| `actor`, `session` | Who caused the change. |
+| `token`, `token_kind` | The identifier of the token, and `human` or `agent`. Never the secret. The server sets both. They are empty for the `system` actor and offline commands. |
+| `type` | Such as `task.lane_changed`. |
+| `subject` | The object that changed. |
+| `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. |
+| `changes` | Old and new values. They are complete, so a reader can build the current state from the events. |
+| `caused_by` | Optional. The event that made the caller act. The listener and the command line set it automatically. |
+| `request_id` | Optional. The caller supplies it to make a retry safe. See R8. |
+
+`caused_by` lets a user follow one email through many lanes. It also helps a consumer find loops, in which two agents react to each other.
+
+**Event types**
+
+| Subject | Events |
+| --- | --- |
+| Task content | `task.created`, `task.updated`, `task.labels_changed`, `task.metadata_changed`, `task.parent_changed`, `task.project_changed`, `task.milestone_changed` [later] |
+| Task flow | `task.status_changed`, `task.lane_changed` |
+| Task assignment | `task.taken`, `task.released`, `task.assigned` |
+| Task, calculated | `task.blocked`, `task.unblocked`, `task.sub_tasks_closed` |
+| `Relation` | `relation.added`, `relation.removed` |
+| `Comment` | `comment.added`, `comment.edited`, `comment.mentioned` |
+| Question | `question.asked`, `question.replied`, `question.answered`, `question.withdrawn` |
+| `Artifact` | `artifact.added`, `artifact.archived`, `artifact.restored` |
+| `Lane`, `Status`, `Label`, `Project`, `Milestone` [later] | `created`, `updated`, `archived`, `restored` for each. `Project` also has `project.status_changed`. |
+| `Workspace` | `workspace.initialized`, `workspace.updated` |
+| `Actor` | `actor.created`, `actor.updated`, `actor.deactivated`, `actor.reactivated` |
+| `Role` [later] | `role.created`, `role.updated`, `role.assigned`, `role.unassigned`, `role.archived`, `role.restored` |
+| `Token` | `token.created`, `token.revoked`. They never contain the secret or its hash. |
+| `Grant` | `grant.given`, `grant.revoked` |
+| `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
+| Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
+
+The `system` actor causes the calculated events. Their `caused_by` value is the event that started the calculation.
+
+**What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
+
+## `Subscription` [first]
+
+- **Definition.** A named consumer of events with a saved position.
+- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `delivery`, `position`, `state` (`running` or `stopped`).
+- **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`.
+
+| Delivery | Operation | Version |
+| --- | --- | --- |
+| `pull` | The consumer asks for the events after its position. | [first] |
+| `stream` | The server sends saved events first, and then new events immediately. | [first] |
+| `webhook` | The server sends events to a web address and tries again after a failure. | [later] |
+
+**Constraints**
+- A new subscription starts at the end of the log, unless the caller selects a position. Thus a new listener does not run its command for all old events.
+- Only one consumer can use a subscription at a time. Thus two copies of a listener do not both run a command.
+- Events arrive in order. An event can arrive more than one time, so consumers must ignore repeats.
+- A consumer gets only the events that its owner can read at the time of delivery.
+- If a task moves to a lane that the consumer cannot read, the consumer gets a notice with the old key only.
+- A consumer can also read from an event number without a subscription. Each reply contains the history identifier of the store. The consumer sends it with its next request, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
+
+## Rules for all changes
+
+- **R1. One transaction.** A change and its events are saved together, or not at all.
+- **R2. Current state is the source of truth.** In usual operation, the tracker does not calculate the state from the events. Only the later journal does this.
+- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. `set_metadata` does not need one, because it changes each key separately.
+  - The version increases when the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane changes.
+  - It does not increase for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
+  - Each task command returns the current version.
+  - Other objects have no version. The last change is used, and the events keep the old value.
+- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. If the caller cannot read that task, it gets only the key.
+- **R5. No loops.** Parent links and `blocks` relations cannot make loops.
+- **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
+- **R7. Events do not change.** `redact` is the only exception.
+- **R8. Safe retries.** A command can carry a `request_id`, which is unique for each actor. A repeat with the same content changes nothing, and returns the identifier of the first result. For `take` and `next`, it also returns the current holder, because the task can have a new one. The tracker stores only a hash of the content. A repeat with different content is refused. The tracker forgets a `request_id` after 7 days. `token.create` does not accept one, because the tracker does not keep the secret.
+- **R9. All checks are in the transaction.** The tracker starts the write transaction first. Then it checks access, loads the objects, applies the rules and saves. Thus two commands at the same time cannot both pass a check and together break a rule.
+
+## Remove objects and text
+
+| Operation | Applies to | Effect |
+| --- | --- | --- |
+| Cancel | `Task`, `Project` | The object closes and stays readable. |
+| Archive | `Lane`, `Status`, `Label`, `Project`, `Milestone`, `Artifact`, `Role` | The object stays on old data. New data cannot use it. |
+| Revoke or deactivate | `Token`, `Grant`, `Actor` | Access stops. The history stays. |
+| Remove | `Relation`, `Subscription` | The object goes. The events stay. |
+| Redact | Any free text in any object, metadata, and the file of an `Artifact` | The tracker removes the content from the store and its snapshots. See below. |
+| Delete the store | Everything | The workspace is gone. |
+
+#### Redaction
+
+**If a secret leaked, change the secret first.** Redaction limits the damage, but it cannot prove that no one read the text.
+
+1. A user selects one or more fields of an object. Redaction removes the full field, not a part of it. The command is the same for all objects.
+2. It applies to each free text field. Examples are titles, names, descriptions, comments, URIs, file names, `external_ref`, session names, release reasons and metadata. A session name or a release reason is also in events, so the user can select an event.
+3. It removes the field from the object, and updates the mentions. It also removes the field from all events of that object, and from the search index. It removes a session name from all tasks and events.
+4. A required field gets the text `[redacted]`. A name that must be unique also gets a number.
+5. The tracker keeps a hash of a removed `external_ref`. Thus R4 still operates, and a second import does not bring the text back.
+6. It deletes a stored file, unless a different artifact uses the same content. The reply then lists those artifacts, so the user can redact them too.
+7. It cleans the database file, because SQLite usually keeps deleted text on the disk. See [SQLite rules](storage.md#sqlite-rules).
+8. It makes a new snapshot and deletes all older snapshots, because they contain the text. It also deletes the removed file from the snapshot directory. Thus older recovery points are lost.
+9. It leaves a visible event with the actor, the time, the object and the field names.
+
+Snapshots and redactions never operate at the same time. Before step 3, the tracker saves a mark that a redaction is not complete. If the server stops too early, it completes the work at the next start, before it accepts requests.
+
+Redaction cannot remove these copies:
+- Copies of the text in other objects. The user must search for them.
+- Copies that event consumers, listener commands or agents already have.
+- Backups and snapshots that a user moved to a different place.
+- An old store that a user kept after a restore, and its snapshots.
+
+## Why the model has this form
+
+- **State and events, not events only.** Normal tables keep queries and upgrades simple. The events still give a full history.
+- **One log for three uses.** History, audit and integration read the same record, so they cannot disagree.

@@ -1,0 +1,65 @@
+# Flow
+
+The rules for lanes and statuses.
+
+## `Lane` [first]
+
+**Definition.** A permanent area of work with its own workflow, such as Email, Finance or one code repository.
+
+**Attributes.** `name`, `key`, `description`, `default_status`.
+
+**Relationships.** 1..n `Status`, 0..n `Task`, 0..n `Label`.
+
+**Commands.** `create`, `update`, `archive`, `restore`.
+
+**Constraints**
+- The key is unique and cannot change. The tracker never uses a key or a task number again.
+- A lane must have one or more statuses for open tasks, one or more `done` statuses, and one or more `canceled` statuses.
+- The default status must be open, and it cannot be archived.
+- An archived lane is read-only, except for `redact`. A lane with open tasks cannot be archived.
+
+**Default setup.** A new lane gets Triage, Backlog, Todo, In Progress, In Review, Done and Canceled. Todo is the default status, so agents find new tasks immediately. A task can go to Done without a review.
+
+A lane can have a different default status. A program that imports external work, such as email, must name the Triage status when it creates a task.
+
+**Work between lanes.** Work can go to a different lane in three ways:
+
+1. **Create a task there.** Add `spawned_from` to show the cause.
+2. **Comment on a task there,** so that a different agent can read it.
+3. **Create a sub-task there,** so that the parent waits for it.
+
+## `Status` [first]
+
+**Definition.** A step in the workflow of one lane.
+
+**Attributes.** `name`, `type`, `position`, `color`, `description`.
+
+**Types**
+
+| Type | Meaning | Open or closed |
+| --- | --- | --- |
+| `triage` | New, and not reviewed | Open |
+| `backlog` | Accepted, but not planned | Open |
+| `todo` | Planned, and waits for an actor | Open |
+| `active` | In work. A lane can have many, such as Planning and Execute. | Open |
+| `review` | The work is ready, and waits for a check by a different actor. Optional in each lane. | Open |
+| `done` | Completed | Closed |
+| `canceled` | Stopped, declined or duplicate | Closed |
+
+**Commands.** `create`, `update`, `reorder`, `archive`, `restore`.
+
+**Constraints**
+- The name is unique in the lane. The type cannot change after creation.
+- A status with open tasks cannot be archived. Move the tasks first.
+
+**Review.** The tracker does not enforce a review. Each team decides who reviews a task and what proof it needs.
+- An actor with `work` can move its own task to `done`.
+- A reviewer can add proof as an artifact, such as a test report.
+- An agent can ask a human a question and wait for the answer before it continues.
+
+## Why the model has this form
+
+- **Free names, fixed types.** Each lane uses its own words. Agents and queries use the type, so they operate in all lanes.
+- **Review is a type.** A reviewer can find waiting work in all lanes. Planning and Execute are only names, because the two mean that an actor does the work.
+- **Triage is a status.** A new email is a task immediately, and its history starts at the first moment.
+- **The tracker does not move tasks.** A program or agent that reads the event decides the next step. This keeps workflow logic out of the tracker.

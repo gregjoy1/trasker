@@ -1,0 +1,150 @@
+# First version: build plan
+
+The first version is one Rust program with a SQLite store, a server on a Unix socket and a command line. This plan gives the build order and the checks for each step. [The design](design/README.md) gives the exact rules. If the two disagree, the design is correct.
+
+## Result
+
+The first version is complete when this sequence operates:
+
+1. A human runs `trasker init` in a repository.
+2. The human adds tasks, with sub-tasks and blockers.
+3. Two agents in different worktrees run `next` at the same time, and get different tasks.
+4. An agent asks a question. The human sees it in the summary and answers it.
+5. A listener runs a shell command when a task closes.
+6. The history shows who changed what.
+7. A restored snapshot contains the same tasks.
+
+## Rules that are expensive to change later
+
+Get these correct in steps 1 to 3.
+
+1. **One write transaction for each command.** It checks access, loads the objects, applies the rules, and saves the change with its events ([Events](design/events.md), R1 and R9).
+2. **One writer.** Only the server writes to an open store, in one dedicated thread ([Storage](design/storage.md)).
+3. **No state only in the server.** The stores contain everything that must survive. Later, many servers can then use the same central stores ([Later work](design/later.md)).
+4. **The domain decides.** `trasker-domain` contains the rules. It has no database, network, clock or asynchronous code ([Architecture](design/architecture.md)).
+5. **Stored formats are separate from domain types.** The database, the events and the API each have a format version ([Storage](design/storage.md)).
+6. **Events are complete.** They contain old and new values, and name other objects only by identifier ([Access](design/access.md), [Events](design/events.md)).
+7. **Rules use the status type, never the status name** ([Flow](design/flow.md)).
+
+## Crates
+
+| Crate | Contents |
+| --- | --- |
+| `trasker-domain` | Objects, rules and events |
+| `trasker-protocol` | The list of operations, with request and response types |
+| `trasker-operations` | The steps of each command, the driver traits, and the SQLite and local file drivers |
+| `trasker-server` | The socket, the HTTP API, tokens and event delivery |
+| `trasker` | The binary: command line, listener and configuration |
+
+[Architecture](design/architecture.md) gives the dependency rules and the modules. Do not add more crates yet.
+
+## Build order
+
+Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next.
+
+### Step 1. One task from end to end
+
+- **Build:** `init`, the store lock, the server, tokens, the automatic start, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change.
+- **Read:** [Work](design/work.md) `Task`, [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections".
+- **Decide first:** the command syntax.
+- **Checks:**
+  - Two clients that start at the same time cause only one server to run.
+  - After the stop command, a client does not start the server.
+  - The command line acts as the human, unless the command or the environment selects a different token.
+  - Each event records the kind of the token: `human` or `agent`.
+  - If a save fails, the store contains neither the change nor its event.
+
+### Step 2. Work that agents can share
+
+- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters.
+- **Read:** [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
+- **Checks:**
+  - Many parallel `next` calls never give one task to two sessions.
+  - A late `release` does not remove a newer hold.
+  - `next` does not return a task with open sub-tasks.
+  - A canceled parent cancels its sub-tasks in other lanes, at all depths.
+  - An unknown label is refused.
+  - An agent can take a task that a human assigned to it.
+  - An old `version` is refused. A metadata change does not increase the version.
+  - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
+  - A repeated command with the same `request_id` changes nothing.
+  - Two mentions of one task make one relation. It goes when the last mention goes.
+
+### Step 3. Access
+
+- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and the command that adds a lane for a second repository.
+- **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
+- **Checks:**
+  - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
+  - An unreadable object gives the same reply as a missing object.
+  - A user who can read only one of two tasks finds no sign of a mention between them: not in lists, counts, replies or events.
+  - An actor cannot block a task on which it does not have `work`.
+  - The last workspace admin cannot be removed.
+
+### Step 4. Humans in the loop
+
+- **Build:** comments (with task mentions), questions, artifacts, projects, the summary and text search.
+- **Read:** [Planning](design/planning.md), [Collaboration](design/collaboration.md), [Walkthrough](design/walkthrough.md), [Storage](design/storage.md), "Artifact store", and [Queries and search](design/queries.md).
+- **Checks:**
+  - The open question list shows who replied last.
+  - Uploads and clean-up at the same time never leave an artifact without its file.
+  - The command line removes terminal control characters from text.
+  - Search returns only objects that the caller can read.
+- **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
+
+### Step 5. Events for other programs
+
+- **Build:** subscriptions, the live stream and the listener.
+- **Read:** [Events](design/events.md), [Running trasker](design/running.md), "Listener".
+- **Checks:**
+  - A consumer that reconnects misses no event.
+  - A new listener does not run its command for old events.
+  - A listener command that adds a comment does not start itself again.
+  - A task title that contains shell code does not run.
+  - A revoked token closes its stream.
+
+### Step 6. Protect the data
+
+- **Build:** snapshots, restore, upgrades, redaction and the reset of a lost token.
+- **Read:** [Events](design/events.md) "Redaction", [Storage](design/storage.md), "Snapshots and restore" and "Upgrades".
+- **Checks:**
+  - A restored store has the same tasks, refuses old tokens and runs no listener command.
+  - A redacted word is not in the database file, the WAL file or the new snapshot.
+  - If the server stops during a redaction, the next start completes it.
+  - The program upgrades an example store of an older version.
+
+**Do not keep important data in `trasker` before step 6 is complete.** Until then there is no backup.
+
+## Platforms and release
+
+- The first version supports macOS and Linux.
+- GitHub Releases is the only distribution. There is no Windows build, Homebrew formula, crates.io package or Docker image.
+- This project moves its own work into `trasker` after step 6. Until then, use only data that you can lose.
+
+## Do not build
+
+- Roles, access by status, milestones, the journal, webhooks, MCP, remote connections and many servers for one workspace. The design marks them `[later]`.
+- Approvals, agent runs, leases, schedules and automation rules. [Not included](design/scope.md) gives the reasons.
+- A terminal or web user interface, Postgres and S3.
+- Search in the content of files, a copy of the setup of a lane, a lead for a project, and a command that marks a duplicate. The owner removed these.
+
+## Faults that reviews found in earlier drafts
+
+Two independent reviews of the design found these faults on 2026-12-26. Except where a line says otherwise, the rules now prevent them. Write a test for each one when you build that part.
+
+- A late `release` could remove the hold of a different session.
+- Rule checks were outside the write transaction.
+- A restore could make revoked tokens operate again, and repeat listener commands.
+- Redaction missed fields, old snapshots and deleted text in the database file.
+- Events had no format version.
+- The first start gave agents an easy path to the admin token. The command line now uses the human token by default, so this needs a new guard.
+- A move between lanes had no access rule.
+- The journal description contradicted itself.
+- A listener command used the default agent identity, so it could start itself again without end.
+- The redaction steps left the text in the search index and in the new snapshot. A test with SQLite 3.53.4 confirmed this.
+- An agent could not take a task that a human assigned to it.
+- The access rules did not cover actors, projects, grants and other objects outside a lane.
+- An automatic start could open a store during a restore or a removal.
+- A new listener could run its command for all old events.
+- A file upload could lose its file to a clean-up at the same time.
+- The local agent had no access to the lane of a second repository.

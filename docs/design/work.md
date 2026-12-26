@@ -1,0 +1,199 @@
+# Work
+
+The rules for tasks, relations and labels.
+
+## `Task` [first]
+
+**Definition.** A unit of work with a status, an optional assignee and an end.
+
+**Attributes**
+
+| Attribute | Required | Note |
+| --- | --- | --- |
+| `id` | yes | Permanent and unique. The program creates it, not the database. |
+| `key` | yes | Visible name, such as `EMAIL-12`. It changes if the task moves to a different lane. |
+| `title` | yes | |
+| `lane`, `status` | yes | The status must belong to the lane. |
+| `version` | yes | A number that prevents lost changes. See R3 for the changes that increase it. |
+| `origin` | yes | `internal` or `external`. See [External content](external-content.md). |
+| `created_by`, `created_at`, `updated_at` | yes | The server sets them. |
+| `description` | no | Markdown. |
+| `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
+| `priority` | yes | `none` (default), `low`, `medium`, `high` or `urgent`. |
+| `parent` | no | One parent task, in any lane. |
+| `project`, `milestone` | no | One of each. |
+| `labels` | no | Many. |
+| `due_at` | no | When the task must be complete. |
+| `external_ref` | no | The identifier in the source system, such as an email message ID. |
+| `metadata` | no | Keys and values that other programs use. See below. |
+
+**Commands**
+
+| Command | Effect |
+| --- | --- |
+| `create` | Adds a task in any status of the lane, such as Backlog. Without a status, the task gets the default status. The same command can add labels, relations, a parent, metadata and artifacts, so other actors never see an incomplete task. |
+| `update` | Changes the title, description, priority, `due_at`, parent, project, milestone or labels. |
+| `take` | Assigns the task to the caller, but only if no one holds it. |
+| `next` | Finds the best task that matches a filter, and takes it, in one atomic step. See below. |
+| `release` | Removes the assignee, and with it any hold or reservation. It can carry a reason. |
+| `assign` | Reserves the task for a named actor. The hold starts when that actor uses `take`. |
+| `set_status` | Moves the task to a different status of the same lane. It can also release the task, if the caller has the right to release it. |
+| `move_lane` | Moves the task to a different lane. |
+| `set_metadata` | Sets or removes one or more metadata keys. |
+| `redact` | Removes the content of a field from the store. See [Redaction](events.md#redaction). |
+
+**Take and release**
+
+1. `take` is one atomic operation. If two callers try at the same time, one succeeds and the other gets a refusal.
+2. The holder is the actor and its session together. A task is **held** when it has a `taken_at` value.
+3. The same actor and session can repeat `take` safely. The reply shows that it already held the task.
+4. If the caller gives no session, a second `take` gets a refusal, also for the same actor. Thus two agents without a session name cannot both succeed.
+5. An orchestrator selects the session names of its subagents. If it gives two subagents the same session, it must coordinate them.
+6. `assign` sets the assignee, but no session and no `taken_at`. Only that actor can then take the task. The first of its sessions to use `take` gets it.
+7. `take` refuses a closed task.
+8. `release` and `assign` name the assignee, session and `taken_at` that the caller expects. If one of them changed, the tracker refuses. Thus a late command cannot remove a newer hold.
+9. A release also ends a reservation from `assign`. To reserve the task again, use `assign` again. Any session of the assigned actor can release the task. Thus a new session can continue after the old one stopped. A lane admin can release it too.
+10. If a task is assigned to a different actor, only that actor or a lane admin can use `assign`.
+11. A task that closes is always released.
+12. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
+
+**Find the next task**
+
+- `next` returns only open, unblocked tasks that no one holds and that have no open sub-tasks. Thus an agent gets a piece of the work, not its parent. The caller must have `work` on them.
+- It ignores tasks that are assigned to other actors.
+- Without a filter for status or type, it uses the type `todo`. With a filter, it can find tasks for review, or tasks in Execute.
+- A released task keeps its status. If an agent stops in an `active` status, the default `next` does not find that task. Use a filter, or move the task to a `todo` status.
+
+**A hold is a signal, not a lock.** Any actor with `work` can still change a task that a different actor holds. The task `version` prevents lost changes.
+
+**Sub-tasks**
+
+- A task can have any number of sub-tasks, at any depth. Loops are not permitted.
+- A sub-task can be in a different lane from its parent.
+- A parent cannot become `done` while it has open sub-tasks.
+- If a caller cancels a parent, it must also choose to cancel its open sub-tasks. Otherwise the tracker refuses. This applies at all depths, and the caller must have `work` on each of these sub-tasks. Each one gets the first `canceled` status, by position, of its own lane.
+- When the number of open sub-tasks becomes zero, the tracker publishes `task.sub_tasks_closed` for the parent. The cause can also be a sub-task that got a different parent. The tracker does not move the parent.
+- Open sub-tasks do not stop other status changes of the parent. An actor can list them before it moves the parent.
+
+**Move to a different lane**
+
+1. The task gets a new key. The old key continues to find the task.
+2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status.
+3. The tracker removes labels that belong to the old lane.
+4. The tracker releases the task if the assignee cannot work in the new lane.
+5. The full history moves with the task. Thus readers of the new lane can read the old events. The client warns the user before the move.
+6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.
+7. For private work, create a new task in the other lane, and do not move the old one.
+
+**Metadata**
+
+Metadata lets another program keep structured data on a task. For example, a software factory can store a run identifier, a branch name or a pull request number. The tracker stores the data and never acts on it.
+
+| Example key | Example value |
+| --- | --- |
+| `factory.run_id` | `run-0042` |
+| `factory.branch` | `fix-login` |
+| `github.pr_number` | `123` |
+
+- **Keys.** A key has a prefix that names the program that owns it. The prefix is a convention, and the tracker does not control who uses it.
+- **Values.** A value is text, a number, or true or false.
+- **Limits.** The workspace settings limit the size. The defaults are 100 keys for each task and 4 KB for each value.
+- **One key at a time.** A change to one key does not affect the other keys. If one command changes many keys, all changes succeed or none do.
+- **Conditional write.** A caller can set a key only if it is empty, or only if it still has an expected value. Thus a program can build its own claim or lock.
+- **Version.** A metadata change does not change the task `version`. Thus a program does not cause the edit of an agent to fail.
+- **Queries.** A caller can find tasks by the exact value of a key.
+- **Access.** Each actor that can read the task can read its metadata. A change needs `work`.
+- **Move.** Metadata stays on the task when it moves to a different lane.
+
+Metadata holds the current facts about a task. Do not use it for this data:
+
+| Data | Use instead |
+| --- | --- |
+| Logs and transcripts | An `Artifact` |
+| Frequent signals, such as progress or metrics | A separate store. Each metadata change adds a permanent event. |
+| Many records for one task, such as five runs | One sub-task for each run, or the old values in the events |
+| Secrets | A secret store. All readers of the task can see metadata. |
+
+A link that humans need, such as a pull request, must also be an `Artifact`.
+
+**Calculated values.** The tracker does not store these values as attributes that a user can set.
+
+| Value | Meaning |
+| --- | --- |
+| Blocked | One or more open tasks have a `blocks` relation to this task. |
+| Ready | The status type is `todo`, no one holds the task, it is not blocked, and it has no open sub-tasks. If the task is assigned, it is ready only for that actor. |
+| Waits for review | The status type is `review`, and no one holds the task. |
+
+An agent usually uses `next`, or it lists the ready tasks and then uses `take`. A reviewer does the same, with a filter for the type `review`.
+
+**Lifecycle.** The diagram shows the usual path. Users can make other moves, unless a rule stops them.
+
+```mermaid
+stateDiagram-v2
+    [*] --> todo : usual start
+    [*] --> triage : from an importer
+    [*] --> backlog
+    triage --> backlog : accept
+    triage --> todo : accept and plan
+    triage --> canceled : decline
+    backlog --> todo
+    todo --> active : start
+    active --> active : next step in the lane
+    active --> review : ask for review
+    review --> active : changes needed
+    review --> done : accept
+    active --> done : no review needed
+    review --> canceled
+    active --> canceled
+    done --> active : reopen
+    canceled --> backlog : reopen
+```
+
+## `Relation` [first]
+
+- **Definition.** A typed link between two tasks. The tasks can be in different lanes.
+- **Types**
+
+| Type | Meaning | Inverse view |
+| --- | --- | --- |
+| `blocks` | The target cannot sensibly start before the source closes. | blocked by |
+| `duplicates` | The source is the same work as the target. | duplicated by |
+| `relates_to` | The tasks are connected. The direction has no meaning. | the same |
+| `spawned_from` | The source was created because of the target. | spawned |
+| `mentions` | The text of the source names the target. The tracker makes this relation. | mentioned by |
+
+- **Commands.** `add`, `remove`. They do not apply to `mentions`.
+- **Constraints.** A task cannot relate to itself. A pair has a maximum of one relation of each type. `blocks` relations cannot make a loop.
+- **Note.** `blocks` gives information. It does not prevent a status change. The tracker publishes `task.blocked` when a task gets its first open blocker. It publishes `task.unblocked` when no open blocker remains. The cause can be a status change or a change to the relations.
+
+**Mentions**
+
+A user writes `#EMAIL-12` in the description or a comment of a task. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
+
+1. Many mentions of the same task, in the description and in all comments, make only one relation.
+2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes.
+3. **A user sees the relation only if the user can read both tasks.** This also applies to its events. For all other users, the relation does not exist. No reply or count shows it.
+4. The text itself does not change. A reader of the source task still sees the characters `#HR-5`, but not whether that task exists.
+5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.
+6. The relation uses the permanent `id`. Thus it continues to operate when a task moves and gets a new key.
+7. The tracker ignores a key that does not exist, a task that mentions itself, and text in Markdown code.
+8. External text makes no mentions. Otherwise an email could connect itself to internal tasks.
+9. A mention gives no access, does not block a task, and does not change the `version` of either task.
+
+Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph.
+
+## `Label` [first]
+
+- **Definition.** A word that classifies tasks, such as `invoice`.
+- **Attributes.** `name`, `color`, `description`, and a scope: the workspace or one lane.
+- **Commands.** `create`, `update`, `archive`, `restore`.
+- **Constraints.** The name is unique in its scope. A lane label applies only to tasks of that lane. Labels do not control access. A command that names an unknown label is refused, so a spelling mistake does not become a label.
+
+## Why the model has this form
+
+- **Two identities.** The permanent `id` lets the visible key change when a task moves.
+- **`take` is not an update.** An assignment update lets the second agent replace the first. `take` refuses.
+- **`release` names the holder.** Two sessions can try to replace an agent that stopped. Without the name, the second one removes the hold of the first.
+- **A mention is a relation, not a new object.** A relation already connects two tasks one time for each type. Thus one list contains all links of a task.
+- **Metadata has no fixed structure.** Other programs can extend a task, and the tracker does not need to know their concepts.
+- **Ready is calculated.** A stored value can disagree with the blockers. A calculated value cannot.
