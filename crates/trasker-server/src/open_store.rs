@@ -15,7 +15,7 @@ use tokio::{sync::oneshot, task::spawn_blocking};
 use trasker_operations::store::Store;
 
 /// The commands that can wait for the write thread.
-const QUEUE_LIMIT: usize = 1_024;
+pub(crate) const QUEUE_LIMIT: usize = 1_024;
 
 /// Runs one operation and sends its reply. The thread knows no operations.
 type Command = Box<dyn FnOnce(&dyn Store) + Send>;

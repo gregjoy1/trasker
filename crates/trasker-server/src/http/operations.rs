@@ -183,7 +183,7 @@ mod tests {
     use trasker_protocol::Lane;
 
     use super::*;
-    use crate::open_store::OpenStore;
+    use crate::open_store::{OpenStore, QUEUE_LIMIT};
 
     /// A route that only the test has.
     const PANIC: &str = "/v1/test/panic";
@@ -362,6 +362,25 @@ mod tests {
         assert_eq!(status, 401);
         assert_eq!(body["error"]["code"], "token_invalid");
         assert_eq!(service.position(), before);
+    }
+
+    #[test]
+    fn a_full_queue_refuses_the_next_command() {
+        let service = Service::new();
+        let _release = service.hold_write_thread();
+        let _waiting: Vec<_> = (0..QUEUE_LIMIT)
+            .map(|_| {
+                let mut reply = service.create_lane("/v1/lanes/create", "SHOP");
+
+                put_in_queue(&mut reply);
+                reply
+            })
+            .collect();
+        let (status, body) = service.finish(service.create_lane("/v1/lanes/create", "ENG"));
+
+        assert_eq!(status, 503);
+        assert_eq!(body["error"]["class"], "unavailable");
+        assert_eq!(body["error"]["code"], "server_not_ready");
     }
 
     #[test]
