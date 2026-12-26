@@ -5,4 +5,4 @@ A human and an agent are both an `Actor`, with the same rules. Only grants contr
 ## Consequences
 
 - To limit an agent, give it its own actor with smaller grants.
-- The command line uses the human token by default. An agent must select its own token. The settings of the agent tool do this, and a skill is the second guard. An agent that has neither acts as the human admin.
+- The command line uses the agent token by default, and a human selects their own with `--as human`. Thus a missing setting gives too little access, not too much.

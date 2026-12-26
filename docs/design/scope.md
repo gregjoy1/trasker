@@ -47,6 +47,6 @@ The design tried these ideas first. Read this before you suggest one of them aga
 | Extra data on a task | No custom fields | Generic metadata keys and values | Other programs can extend a task without another data store. |
 | Sub-task gate on a status | Kept, to stop execution before planning is complete | Removed | The skills use blockers and the map, not the status of the parent. Build tasks below the same parent would also close the gate. |
 | Default status | Triage | Todo | Agents look for ready work and do not see tasks in Triage. |
-| Default token of the command line | The agent token | The human token. A skill tells agents to select their own token. | A human at the command line must act as themselves, without an extra step. |
+| Default token of the command line | The human token. The settings of the agent tool, and a skill, select the agent token. | The agent token. A human uses `--as human`. | Any program can run an agent, and one missing setting made the agent an admin. A human who forgets the flag only gets less access. |
 | First version | 13 crates, journal, roles, MCP and access by status | 5 crates, without the other items | A simple tracker does not need them at the start. |
 | Write log | An inbox that is written before the database | A journal that follows the database | Two systems could disagree, and a failure of the log would stop all writes. |
