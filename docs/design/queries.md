@@ -11,7 +11,7 @@ A caller can list tasks with these filters, and can combine them:
 | Lane, project | Tasks in one or more of them |
 | Status, status type | Tasks in one or more of them |
 | Parent | Direct sub-tasks of a task, or all levels below it |
-| Label | Tasks that have a label, or do not have it |
+| Label | Tasks that have all the given labels, or do not have a label |
 | Holder | Tasks held by or assigned to one actor or session, or tasks that no one holds |
 | Priority, `created_at`, `updated_at`, `due_at` | Tasks in a range |
 | Metadata | Tasks with the exact value of a key |

@@ -16,6 +16,7 @@ The rules that `trasker` must obey. These files are authoritative for behaviour.
 | [Queries and search](queries.md) | Filters, order, pages, the summary, text search |
 | [Architecture](architecture.md) | Crates, dependency rules, code structure, driver traits |
 | [Running trasker](running.md) | The two programs, `init`, connections, tokens, both configurations, the local server, the listener |
+| [HTTP API](api.md) | Routes, versions, requests, replies, the event stream, file transfers |
 | [Command line](command-line.md) | The form of a command, output, exit codes, confirmation |
 | [Storage](storage.md) | SQLite rules, artifact files, snapshots, restore, upgrades |
 | [Walkthrough](walkthrough.md) | One email from start to end, and how humans take part |

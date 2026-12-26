@@ -58,7 +58,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
-- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Errors](design/errors.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
+- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Errors](design/errors.md), [Access](design/access.md), [HTTP API](design/api.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
   - If no server answers, the client stops with the exit code `4` and starts nothing.
@@ -78,6 +78,10 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If a list has more rows, the command line says so and gives the flag to continue.
   - A page size above 200 is refused.
   - A command with three format mistakes reports all three.
+  - An unknown field and an unknown query parameter are refused.
+  - A time without an offset is refused.
+  - A request for a different version of the API gets `protocol_mismatch`.
+  - `GET /v1/server` answers without a token. Each other route refuses.
 
 ### Step 2. Work that agents can share
 
@@ -102,7 +106,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
   - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
   - A label that the task already has adds no event and no new version.
-  - A repeated command with the same `request_id` changes nothing.
+  - A repeated command with the same `request_id` changes nothing, and returns the current state.
   - If the reply to `task next` is lost, the command line repeats it and does not take a second task.
   - If a server does not reply, the command line stops after its time limit and prints the `request_id`.
   - Two mentions of one task make one relation. It goes when the last mention goes.
@@ -127,6 +131,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Read:** [Planning](design/planning.md), [Collaboration](design/collaboration.md), [Walkthrough](design/walkthrough.md), [Storage](design/storage.md), "Artifact store", and [Queries and search](design/queries.md).
 - **Checks:**
   - The open question list shows who replied last.
+  - A download of an HTML file has the headers that prevent a browser from running it.
   - Uploads and clean-up at the same time never leave an artifact without its file.
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
@@ -136,9 +141,14 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 5. Events for other programs
 
 - **Build:** subscriptions, the live stream and the listener.
-- **Read:** [Events](design/events.md), [Running trasker](design/running.md), "Listener".
+- **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Running trasker](design/running.md), "Listener".
 - **Checks:**
   - A consumer that reconnects misses no event.
+  - A client that loads tasks, then starts a stream from `Trasker-Position`, misses no event.
+  - A second stream of one subscription is refused. After the first consumer is killed, a new one can connect.
+  - A quiet stream stays open for longer than the time limit of the client.
+  - A client that stops reading does not delay a write or a different stream.
+  - The server stops while streams are open.
   - A new listener does not run its command for old events.
   - A listener command that adds a comment does not start itself again.
   - A task title that contains shell code does not run.
