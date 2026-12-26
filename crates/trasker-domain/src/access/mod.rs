@@ -1,0 +1,60 @@
+//! The workspace, its actors, and what they can do.
+
+mod actor;
+mod grant;
+mod handle;
+mod token;
+mod workspace;
+
+pub use actor::{Actor, ActorKind, ActorState, Origin, StoredActor};
+pub use grant::{Grant, Level, Scope};
+pub use handle::{Handle, HandleTaken};
+pub use token::{StoredToken, Token, TokenKind};
+pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
+
+use thiserror::Error;
+
+const MAX_CHARACTERS: usize = 32;
+
+/// The rule that a handle or the name of a workspace breaks.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum FormatError {
+    /// The text is empty or above its limit.
+    #[error("must have 1 to {MAX_CHARACTERS} characters, and it has {actual}")]
+    Length {
+        /// The number of characters in the text.
+        actual: usize,
+    },
+    /// The text does not start with a lowercase letter.
+    #[error("must start with a lowercase letter")]
+    Start,
+    /// The text has a character that is not permitted.
+    #[error("must contain only lowercase letters, digits and single hyphens")]
+    Characters,
+    /// A handle ends with a hyphen.
+    #[error("must not end with a hyphen")]
+    End,
+}
+
+/// Checks the rules that a handle and the name of a workspace share.
+fn check_format(text: &str) -> Result<(), FormatError> {
+    let actual = text.chars().count();
+
+    if !(1..=MAX_CHARACTERS).contains(&actual) {
+        return Err(FormatError::Length { actual });
+    }
+
+    if !text.starts_with(|first: char| first.is_ascii_lowercase()) {
+        return Err(FormatError::Start);
+    }
+
+    let permitted = |character: char| {
+        character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+    };
+
+    if !text.chars().all(permitted) || text.contains("--") {
+        return Err(FormatError::Characters);
+    }
+
+    Ok(())
+}

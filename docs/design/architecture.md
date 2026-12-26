@@ -200,7 +200,7 @@ trait Writer: Reader {
 ```
 
 - **One save.** `commit` is the only method that saves a command. A `Writer` that is dropped without it saves nothing.
-- **`Changes`** contains each changed object together with its events. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
+- **`Changes`** contains each changed object together with its events. A domain method returns the two as one value, `Changed<T>`, and only the domain can make one. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
 - **Copy.** `copy_to` writes a complete copy of the store at one event number, and returns that number. Writes continue. SQLite uses `VACUUM INTO`.
 - **Erase.** `erase_deleted` removes deleted text from the disk. It succeeds only if no deleted text remains. SQLite uses `VACUUM` and empties the WAL file.
 - **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `commit`.

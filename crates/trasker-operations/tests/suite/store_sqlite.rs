@@ -1,0 +1,204 @@
+//! The behaviour that only the `SQLite` driver has.
+
+use crate::common::{FixedClock, FixedIdentifiers, NOW, empty, initialized, open, path};
+use rusqlite::Connection;
+use trasker_domain::{
+    HistoryId, LabelId, Name,
+    access::{Handle, WorkspaceName},
+    events::{Cause, EventNumber},
+    work::Label,
+};
+use trasker_operations::{
+    access::{InitializeError, initialize},
+    store::{Change, Changes, Store, StoreError, sqlite::SqliteStore},
+};
+use uuid::Uuid;
+
+#[test]
+fn the_store_and_each_event_have_a_format_version() {
+    let test = initialized();
+    let database = Connection::open(path(&test.directory)).unwrap();
+    let store_format: i64 = database
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let event_formats: (i64, i64) = database
+        .query_row(
+            "SELECT min(format_version), max(format_version) FROM events",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+
+    assert_eq!(store_format, 1);
+    assert_eq!(event_formats, (1, 1));
+}
+
+/// Programs outside this one can read the events, and old events never change.
+/// If this test fails, the event format needs a new version.
+#[test]
+fn the_stored_form_of_an_event_does_not_change() {
+    let test = initialized();
+    let database = Connection::open(path(&test.directory)).unwrap();
+    let stored = |event_type: &str| -> String {
+        database
+            .query_row(
+                "SELECT changes FROM events WHERE type = ?1 ORDER BY number LIMIT 1",
+                [event_type],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    assert_eq!(
+        stored("workspace.initialized"),
+        r#"{"name":{"old":null,"new":"personal"}}"#
+    );
+    assert_eq!(
+        stored("actor.created"),
+        concat!(
+            r#"{"handle":{"old":null,"new":"system"},"#,
+            r#""display_name":{"old":null,"new":"system"},"#,
+            r#""kind":{"old":null,"new":"system"},"#,
+            r#""origin":{"old":null,"new":"internal"},"#,
+            r#""state":{"old":null,"new":"active"}}"#
+        )
+    );
+    assert_eq!(
+        stored("grant.given"),
+        concat!(
+            r#"{"actor":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
+            r#""level":{"old":null,"new":"admin"},"#,
+            r#""scope":{"old":null,"new":"workspace"}}"#
+        )
+    );
+    assert_eq!(
+        stored("token.created"),
+        concat!(
+            r#"{"name":{"old":null,"new":"human"},"#,
+            r#""actor":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
+            r#""kind":{"old":null,"new":"human"},"#,
+            r#""created_at":{"old":null,"new":1800000000000},"#,
+            r#""expires_at":{"old":null,"new":null},"#,
+            r#""revoked_at":{"old":null,"new":null}}"#
+        )
+    );
+    assert_eq!(
+        stored("label.created"),
+        concat!(
+            r#"{"name":{"old":null,"new":"ready-for-agent"},"#,
+            r#""description":{"old":null,"new":"An agent can do this task without a human"}}"#
+        )
+    );
+}
+
+#[test]
+fn a_failed_save_leaves_nothing() {
+    let test = empty();
+
+    // Events are the last rows of a commit, so all objects are written before.
+    Connection::open(path(&test.directory))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON events
+             WHEN NEW.type = 'label.created'
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        )
+        .unwrap();
+
+    let failed = initialize(
+        &test.store,
+        &FixedClock(NOW),
+        &FixedIdentifiers::starting_at(100),
+        WorkspaceName::new("personal").unwrap(),
+        Handle::new("greg").unwrap(),
+    );
+    let reader = test.store.reader().unwrap();
+
+    assert!(matches!(
+        failed,
+        Err(InitializeError::Store(StoreError::Failed(_)))
+    ));
+    assert_eq!(reader.workspace().unwrap(), None);
+    assert_eq!(reader.actor_by_handle(&Handle::system()).unwrap(), None);
+    assert_eq!(reader.position().unwrap().event, EventNumber::START);
+}
+
+#[test]
+fn a_new_store_never_replaces_a_file() {
+    let test = initialized();
+    let second = SqliteStore::create(&path(&test.directory), HistoryId::new(Uuid::nil()));
+
+    assert!(matches!(second, Err(StoreError::Failed(_))));
+    assert!(test.store.reader().unwrap().workspace().unwrap().is_some());
+}
+
+#[test]
+fn a_store_of_a_newer_program_is_refused_and_does_not_change() {
+    let test = initialized();
+    let path = path(&test.directory);
+
+    drop(test.store);
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 2)
+        .unwrap();
+
+    let before = std::fs::read(&path).unwrap();
+
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StoreError::NewerFormat {
+            found: 2,
+            supported: 1
+        })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn a_file_that_is_not_a_store_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = path(&directory);
+
+    assert!(SqliteStore::open(&path).is_err());
+    assert!(!path.exists(), "an open must not make a file");
+
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE other (id INTEGER)")
+        .unwrap();
+
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StoreError::NotAStore)
+    ));
+}
+
+#[test]
+fn an_event_number_is_never_given_again() {
+    let test = initialized();
+    let last = test.store.reader().unwrap().position().unwrap().event;
+
+    drop(test.store);
+
+    let database = Connection::open(path(&test.directory)).unwrap();
+
+    database.execute("DELETE FROM events", []).unwrap();
+    drop(database);
+
+    let store = open(&test.directory);
+    let writer = store.writer().unwrap();
+    let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
+    let mut changes = Changes::new(Cause::system(system.id()), NOW);
+
+    changes.add(
+        &FixedIdentifiers::starting_at(1_000),
+        Change::Label(Label::create(
+            LabelId::new(Uuid::from_u128(999)),
+            Name::new("urgent").unwrap(),
+            None,
+        )),
+    );
+
+    assert!(writer.commit(changes).unwrap().last_event > last);
+}

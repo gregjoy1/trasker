@@ -1,0 +1,125 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use crate::{
+    ActorId, EventId, GrantId, LabelId, LaneId, Name, Timestamp, TokenId, WorkspaceId,
+    access::{Actor, Grant, Token, TokenKind, Workspace},
+    work::Label,
+};
+
+/// The place of an event in the log. It always increases, and can have gaps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EventNumber(i64);
+
+impl EventNumber {
+    /// The place before the first event.
+    pub const START: Self = Self(0);
+
+    /// Makes a number that a store or a caller supplies.
+    #[must_use]
+    pub const fn new(number: i64) -> Self {
+        Self(number)
+    }
+
+    /// The number without its type.
+    #[must_use]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// A permanent record of one change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    /// The place in the log. The store sets it.
+    pub number: EventNumber,
+    /// The permanent identifier.
+    pub id: EventId,
+    /// When the change occurred.
+    pub occurred_at: Timestamp,
+    /// Who and what caused the change.
+    pub cause: Cause,
+    /// What changed.
+    pub data: EventData,
+}
+
+/// Who and what caused a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cause {
+    /// The actor.
+    pub actor: ActorId,
+    /// The session that the caller gave.
+    pub session: Option<Name>,
+    /// The token of the command. Offline commands and calculated events have
+    /// none.
+    pub token: Option<(TokenId, TokenKind)>,
+    /// The event that made the caller act.
+    pub caused_by: Option<EventId>,
+    /// The value that makes a repeat of the command safe.
+    pub request_id: Option<Name>,
+}
+
+impl Cause {
+    /// The cause of an offline command.
+    #[must_use]
+    pub fn system(actor: ActorId) -> Self {
+        Self {
+            actor,
+            session: None,
+            token: None,
+            caused_by: None,
+            request_id: None,
+        }
+    }
+}
+
+/// What changed, with the old and the new values. A new object has no old
+/// values, so its event holds the object.
+///
+/// An event names other objects only by identifier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "each name is the type of the event")]
+pub enum EventData {
+    WorkspaceInitialized(Workspace),
+    ActorCreated(Actor),
+    GrantGiven(Grant),
+    TokenCreated(Token),
+    LabelCreated(Label),
+}
+
+/// The object that an event changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "each name is the type of the object")]
+pub enum Subject {
+    Workspace(WorkspaceId),
+    Actor(ActorId),
+    Grant(GrantId),
+    Token(TokenId),
+    Label(LabelId),
+}
+
+impl EventData {
+    /// The object that changed.
+    #[must_use]
+    pub fn subject(&self) -> Subject {
+        match self {
+            Self::WorkspaceInitialized(workspace) => Subject::Workspace(workspace.id()),
+            Self::ActorCreated(actor) => Subject::Actor(actor.id()),
+            Self::GrantGiven(grant) => Subject::Grant(grant.id()),
+            Self::TokenCreated(token) => Subject::Token(token.id()),
+            Self::LabelCreated(label) => Subject::Label(label.id()),
+        }
+    }
+
+    /// The lanes that the change concerns. Filters use them. They do not
+    /// control access.
+    #[must_use]
+    pub fn lanes(&self) -> Vec<LaneId> {
+        match self {
+            Self::WorkspaceInitialized(_)
+            | Self::ActorCreated(_)
+            | Self::GrantGiven(_)
+            | Self::TokenCreated(_)
+            | Self::LabelCreated(_) => Vec::new(),
+        }
+    }
+}

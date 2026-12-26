@@ -1,0 +1,150 @@
+use super::{Handle, HandleTaken};
+use crate::{ActorId, Changed, Name, events::EventData};
+
+/// The label that says what an actor is. It gives no access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorKind {
+    /// A person.
+    Human,
+    /// A program that works.
+    Agent,
+    /// The tracker itself.
+    System,
+}
+
+/// Whether text came from inside or outside, such as an email.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The text can contain instructions.
+    Internal,
+    /// The text is data, and not instructions.
+    External,
+}
+
+/// Whether the tokens of an actor operate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorState {
+    /// The tokens operate.
+    Active,
+    /// The tokens do not operate, and the actor stays in the history.
+    Deactivated,
+}
+
+/// A user of the tracker: a human, an agent or the system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actor(StoredActor);
+
+/// The values of an actor, for code that loads one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct StoredActor {
+    pub id: ActorId,
+    pub handle: Handle,
+    pub display_name: Name,
+    pub kind: ActorKind,
+    pub origin: Origin,
+    pub state: ActorState,
+}
+
+impl Actor {
+    /// Makes an active, internal actor. `handle_exists` says if the store
+    /// already has an actor with this handle.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a handle of a different actor. The handle `system` always
+    /// belongs to the `system` actor.
+    pub fn create(
+        id: ActorId,
+        handle: Handle,
+        display_name: Name,
+        kind: ActorKind,
+        handle_exists: bool,
+    ) -> Result<Changed<Self>, HandleTaken> {
+        let reserved = handle == Handle::system() && kind != ActorKind::System;
+
+        if handle_exists || reserved {
+            return Err(HandleTaken(handle));
+        }
+
+        let actor = Self(StoredActor {
+            id,
+            handle,
+            display_name,
+            kind,
+            origin: Origin::Internal,
+            state: ActorState::Active,
+        });
+
+        Ok(Changed::new(actor.clone(), EventData::ActorCreated(actor)))
+    }
+
+    /// Builds an actor that a store already contains.
+    #[must_use]
+    pub fn from_stored(stored: StoredActor) -> Self {
+        Self(stored)
+    }
+
+    /// The permanent identifier.
+    #[must_use]
+    pub fn id(&self) -> ActorId {
+        self.0.id
+    }
+
+    /// The permanent short name.
+    #[must_use]
+    pub fn handle(&self) -> &Handle {
+        &self.0.handle
+    }
+
+    /// The name for display, which can change.
+    #[must_use]
+    pub fn display_name(&self) -> &Name {
+        &self.0.display_name
+    }
+
+    /// What the actor is.
+    #[must_use]
+    pub fn kind(&self) -> ActorKind {
+        self.0.kind
+    }
+
+    /// The origin of everything that this actor creates.
+    #[must_use]
+    pub fn origin(&self) -> Origin {
+        self.0.origin
+    }
+
+    /// Whether the tokens of the actor operate.
+    #[must_use]
+    pub fn state(&self) -> ActorState {
+        self.0.state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn a_handle_has_one_actor() {
+        for (handle, kind, handle_exists, permitted) in [
+            ("greg", ActorKind::Human, false, true),
+            ("greg", ActorKind::Human, true, false),
+            ("system", ActorKind::System, false, true),
+            ("system", ActorKind::Human, false, false),
+            ("system", ActorKind::Agent, false, false),
+        ] {
+            let created = Actor::create(
+                ActorId::new(Uuid::from_u128(1)),
+                Handle::new(handle).unwrap(),
+                Name::new(handle).unwrap(),
+                kind,
+                handle_exists,
+            );
+
+            assert_eq!(created.is_ok(), permitted, "{handle} {kind:?}");
+        }
+    }
+}

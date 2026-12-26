@@ -1,0 +1,152 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use rusqlite::{Connection, params};
+use trasker_domain::{
+    ShortText, Timestamp,
+    access::{Actor, Grant, Token, Workspace},
+    work::Label,
+};
+
+use crate::{
+    access::SecretHash,
+    events::format,
+    store::{Change, Changes, NewEvent, StoreError},
+    stored_name::StoredName,
+};
+
+/// Writes the objects first and the events last, into the open transaction.
+pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), StoreError> {
+    for change in &command.objects {
+        match change {
+            Change::Workspace(changed) => workspace(connection, changed.object())?,
+            Change::Actor(changed) => actor(connection, changed.object())?,
+            Change::Grant(changed) => grant(connection, changed.object())?,
+            Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
+            Change::Label(changed) => label(connection, changed.object())?,
+        }
+    }
+
+    for new_event in &command.events {
+        event(connection, command, new_event)?;
+    }
+
+    Ok(())
+}
+
+fn workspace(connection: &Connection, workspace: &Workspace) -> Result<(), StoreError> {
+    connection
+        .prepare_cached("INSERT INTO workspace (id, name) VALUES (?1, ?2)")?
+        .execute(params![
+            workspace.id().to_string(),
+            workspace.name().as_str()
+        ])?;
+
+    Ok(())
+}
+
+fn actor(connection: &Connection, actor: &Actor) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO actors (id, handle, display_name, kind, origin, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![
+            actor.id().to_string(),
+            actor.handle().as_str(),
+            actor.display_name().as_str(),
+            actor.kind().stored_name(),
+            actor.origin().stored_name(),
+            actor.state().stored_name(),
+        ])?;
+
+    Ok(())
+}
+
+fn grant(connection: &Connection, grant: &Grant) -> Result<(), StoreError> {
+    connection
+        .prepare_cached("INSERT INTO grants (id, actor_id, level, scope) VALUES (?1, ?2, ?3, ?4)")?
+        .execute(params![
+            grant.id().to_string(),
+            grant.actor().to_string(),
+            grant.level().stored_name(),
+            grant.scope().stored_name(),
+        ])?;
+
+    Ok(())
+}
+
+fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO tokens
+             (id, name, actor_id, kind, secret_hash, created_at, expires_at, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?
+        .execute(params![
+            token.id().to_string(),
+            token.name().as_str(),
+            token.actor().to_string(),
+            token.kind().stored_name(),
+            hash.as_bytes(),
+            token.created_at().unix_millis(),
+            token.expires_at().map(Timestamp::unix_millis),
+            token.revoked_at().map(Timestamp::unix_millis),
+        ])?;
+
+    Ok(())
+}
+
+fn label(connection: &Connection, label: &Label) -> Result<(), StoreError> {
+    connection
+        .prepare_cached("INSERT INTO labels (id, name, description) VALUES (?1, ?2, ?3)")?
+        .execute(params![
+            label.id().to_string(),
+            label.name().as_str(),
+            label.description().map(ShortText::as_str),
+        ])?;
+
+    Ok(())
+}
+
+fn event(
+    connection: &Connection,
+    command: &Changes,
+    new_event: &NewEvent,
+) -> Result<(), StoreError> {
+    let cause = &command.cause;
+    let (token, token_kind) = cause.token.unzip();
+    let lanes: Vec<String> = new_event
+        .data
+        .lanes()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let failed = |error: Box<dyn std::error::Error + Send + Sync>| StoreError::Failed(error);
+    let stored = format::encode(&new_event.data).map_err(|error| failed(error.into()))?;
+    let lanes = serde_json::to_string(&lanes).map_err(|error| failed(error.into()))?;
+
+    connection
+        .prepare_cached(
+            "INSERT INTO events
+             (format_version, id, occurred_at, actor_id, session, token_id, token_kind,
+              type, subject_id, lanes, changes, caused_by, request_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        )?
+        .execute(params![
+            format::FORMAT_VERSION,
+            new_event.id.to_string(),
+            command.occurred_at.unix_millis(),
+            cause.actor.to_string(),
+            cause.session.as_ref().map(ShortText::as_str),
+            token.map(|id| id.to_string()),
+            token_kind.map(StoredName::stored_name),
+            stored.event_type,
+            stored.subject.to_string(),
+            lanes,
+            stored.changes,
+            cause.caused_by.map(|id| id.to_string()),
+            cause.request_id.as_ref().map(ShortText::as_str),
+        ])?;
+
+    Ok(())
+}
