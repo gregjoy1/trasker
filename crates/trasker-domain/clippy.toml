@@ -1,0 +1,16 @@
+# Clippy reads the nearest clippy.toml only, so this repeats the root settings.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "the caller supplies the time" },
+    { path = "std::time::Instant::now", reason = "the caller supplies the time" },
+    { path = "std::env::var", reason = "the domain reads no environment" },
+    { path = "std::thread::spawn", reason = "the domain starts no threads" },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "the domain does no input or output" },
+    { path = "std::net::TcpStream", reason = "the domain does no input or output" },
+    { path = "std::os::unix::net::UnixStream", reason = "the domain does no input or output" },
+]
