@@ -22,7 +22,7 @@ Solve these points before you build it:
 
 Many servers can serve one workspace, if no server keeps local state. All of them must use the same central drivers, for example Postgres for the data and S3 for the files. With SQLite or a local artifact directory, use only one server.
 
-The HTTP API permits this now, because each request contains its token, and each stream can continue from an event number. A request can go to any server.
+The HTTP API permits this now, because each request contains its token, and each stream can continue from a [position](api.md#positions). A request can go to any server.
 
 These parts need work when the central drivers come:
 

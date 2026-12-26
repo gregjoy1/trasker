@@ -53,10 +53,12 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 ## `Subscription` [first]
 
 - **Definition.** A named consumer of events with a saved position.
-- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `delivery`, `position`, `state` (`running` or `stopped`).
+- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `position`, `state` (`running` or `stopped`).
 - **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`.
 
-| Delivery | Operation | Version |
+A consumer can get the events in these ways:
+
+| Way | Operation | Version |
 | --- | --- | --- |
 | `pull` | The consumer asks for the events after its position. | [first] |
 | `stream` | The server sends saved events first, and then new events immediately. | [first] |
@@ -65,11 +67,14 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 **Constraints**
 - The name is [unique for its owner](text.md#unique-names-first).
 - A new subscription starts at the end of the log, unless the caller selects a position. Thus a new listener does not run its command for all old events.
-- Only one consumer can use a subscription at a time. Thus two copies of a listener do not both run a command.
+- Only one stream of a subscription can be open at a time. Thus two copies of a listener do not both run a command. While it is open, the server also refuses a `pull`. When the consumer stops, its connection closes, and the subscription is free immediately.
+- The server cannot see that two programs both use `pull`, because no connection stays open. Use a stream to prevent this.
+- Different programs use different subscriptions. The number of subscriptions has no limit.
+- A stopped subscription gives no events, and the server closes its stream.
 - Events arrive in order. An event can arrive more than one time, so consumers must ignore repeats.
 - A consumer gets only the events that its owner can read at the time of delivery.
 - If a task moves to a lane that the consumer cannot read, the consumer gets a notice with the old key only.
-- A consumer can also read from an event number without a subscription. Each reply contains the history identifier of the store. The consumer sends it with its next request, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
+- A consumer can also read the events without a subscription, and keep its own [position](api.md#positions). Many consumers can do this at the same time, such as user interfaces. A position contains the history identifier of the store, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
 
 ## Rules for all changes
 
