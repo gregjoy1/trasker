@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use thiserror::Error;
 
-use super::{Metadata, TaskKey, TaskNumber};
+use super::{Assignment, Metadata, TaskKey, TaskNumber};
 use crate::{
     ActorId, Changed, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
@@ -87,6 +87,7 @@ pub struct StoredTask {
     pub status_type: StatusType,
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
+    pub assignment: Option<Assignment>,
     pub origin: Origin,
     pub external_ref: Option<ExternalRef>,
     pub metadata: Metadata,
@@ -165,6 +166,7 @@ impl Task {
             status_type: status.status_type(),
             priority: new.priority,
             due_at: new.due_at,
+            assignment: None,
             origin: new.origin,
             external_ref: new.external_ref,
             metadata: new.metadata,
@@ -240,6 +242,12 @@ impl Task {
     #[must_use]
     pub fn due_at(&self) -> Option<Timestamp> {
         self.0.due_at
+    }
+
+    /// Who must do the task. A closed task has none.
+    #[must_use]
+    pub fn assignment(&self) -> Option<&Assignment> {
+        self.0.assignment.as_ref()
     }
 
     /// Whether the text of the task came from outside. It never changes.

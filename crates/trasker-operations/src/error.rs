@@ -3,18 +3,18 @@ use std::fmt;
 use serde_json::json;
 use thiserror::Error;
 use trasker_domain::{
-    LaneId,
-    access::{Level, Scope, TokenInvalid},
+    ActorId, LaneId,
+    access::{Handle, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
-    work::{Metadata, MetadataFull, MetadataKey},
+    work::{Metadata, MetadataFull, MetadataKey, TaskKey},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
 use crate::{
     fields::Mistakes,
     store::{Reader, StoreError},
-    work::{ChangedMetadata, ChangedTask},
+    work::{ChangedMetadata, ChangedTask, TaskHolder},
 };
 
 /// The reason that an operation did not succeed.
@@ -55,6 +55,37 @@ pub enum OperationError {
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
+    /// A worker holds the task.
+    #[error("{0}. To get other work, use: trasker task next")]
+    TaskHeld(Box<TaskHolder>),
+    /// The task is assigned to a different actor.
+    #[error("{0}. Only this actor can take it. To get other work, use: trasker task next")]
+    TaskReserved(Box<TaskHolder>),
+    /// The caller expected a different holder.
+    #[error(
+        "The holder is not the one that you expected. Now {0}. Read the task again before you \
+         decide: trasker task show {key}",
+        key = .0.key()
+    )]
+    HolderChanged(Box<TaskHolder>),
+    /// The work on the task ended.
+    #[error(
+        "{0} is closed, so it cannot have an assignee. To get other work, use: trasker task next"
+    )]
+    TaskClosed(TaskKey),
+    /// The new assignee cannot do the task.
+    #[error(
+        "The actor {handle} does not have the level work on the lane {lane}. Select a different \
+         actor."
+    )]
+    ActorLacksAccess {
+        /// The permanent identifier of the actor.
+        actor: ActorId,
+        /// The visible name of the actor.
+        handle: Handle,
+        /// The lane of the task.
+        lane: LaneKey,
+    },
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -185,6 +216,22 @@ impl OperationError {
                     .into_iter()
                     .fold(body, |body, (name, value)| body.with(name, value))
             }
+            Self::TaskHeld(holder) => conflict_of_holder("task_held", message, holder),
+            Self::TaskReserved(holder) => conflict_of_holder("task_reserved", message, holder),
+            Self::HolderChanged(holder) => conflict_of_holder("holder_changed", message, holder),
+            Self::TaskClosed(key) => ErrorBody::new(ErrorClass::Refused, "task_closed", message)
+                .with("key", key.to_string()),
+            Self::ActorLacksAccess {
+                actor,
+                handle,
+                lane,
+            } => ErrorBody::new(ErrorClass::Refused, "actor_lacks_access", message)
+                .with(
+                    "actor",
+                    json!({"id": actor.as_uuid(), "handle": handle.as_str()}),
+                )
+                .with("lane", lane.as_str())
+                .with("level", level_name(Level::Work)),
             Self::MetadataChanged(ChangedMetadata {
                 task,
                 key,
@@ -226,6 +273,15 @@ impl OperationError {
             ) => ErrorBody::internal(),
         }
     }
+}
+
+fn conflict_of_holder(code: &str, message: String, holder: &TaskHolder) -> ErrorBody {
+    let body = ErrorBody::new(ErrorClass::Conflict, code, message);
+
+    holder
+        .details()
+        .into_iter()
+        .fold(body, |body, (name, value)| body.with(name, value))
 }
 
 fn key_names(keys: &[MetadataKey]) -> String {

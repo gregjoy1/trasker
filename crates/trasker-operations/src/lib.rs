@@ -20,4 +20,4 @@ pub use caller::{Answer, Context, Credentials};
 pub use environment::{Clock, Identifiers, RandomIdentifiers, SystemClock};
 pub use error::{DeniedScope, OperationError};
 pub use page::PageRequest;
-pub use reference::{LaneReference, Reference, TaskReference};
+pub use reference::{ActorReference, LaneReference, Reference, TaskReference};

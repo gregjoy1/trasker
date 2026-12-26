@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 #[path = "../../../trasker-server/tests/suite/home.rs"]
 mod home;
 
+mod assignment;
 mod client;
 mod client_home;
 mod event;

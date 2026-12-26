@@ -46,15 +46,15 @@ The rules for tasks, relations and labels.
 
 1. `take` is one atomic operation. If two callers try at the same time, one succeeds and the other gets a refusal.
 2. The holder is the actor and its session together. A task is **held** when it has a `taken_at` value.
-3. The same actor and session can repeat `take` safely. The reply shows that it already held the task.
+3. The same actor and session can repeat `take` safely. The reply shows that it already held the task, because `taken_at` is still the start of the first hold.
 4. If the caller gives no session, a second `take` gets a refusal, also for the same actor. Thus two agents without a session name cannot both succeed.
 5. An orchestrator selects the session names of its subagents. If it gives two subagents the same session, it must coordinate them.
-6. `assign` sets the assignee, but no session and no `taken_at`. Only that actor can then take the task. The first of its sessions to use `take` gets it.
-7. `take` refuses a closed task.
-8. `release` and `assign` name the assignee, session and `taken_at` that the caller expects. If one of them changed, the tracker refuses. Thus a late command cannot remove a newer hold.
+6. `assign` sets the assignee, but no session and no `taken_at`. Only that actor can then take the task. The first of its sessions to use `take` gets it. If the task was held, that hold ends.
+7. `take` and `assign` refuse a closed task.
+8. `release`, `assign` and a `set_status` that also releases name the assignee, session and `taken_at` that the caller expects. If one of them changed, the tracker refuses. Thus a late command cannot remove a newer hold.
 9. A release also ends a reservation from `assign`. To reserve the task again, use `assign` again. Any session of the assigned actor can release the task. Thus a new session can continue after the old one stopped. A lane admin can release it too.
 10. If a task is assigned to a different actor, only that actor or a lane admin can use `assign`.
-11. A task that closes is always released.
+11. A task that closes is always released. The caller does not need the right to release it.
 12. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
 
 **Find the next task**

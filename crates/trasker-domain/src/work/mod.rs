@@ -1,11 +1,15 @@
 //! Tasks, relations and labels.
 
+mod assignment;
 mod label;
 mod metadata;
 mod task;
 mod task_change;
 mod task_key;
 
+pub use assignment::{
+    AssignError, Assignment, Hold, HolderCheck, HolderCheckError, ReleaseReason, TakeError,
+};
 pub use label::Label;
 pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,

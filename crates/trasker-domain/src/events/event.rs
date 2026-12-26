@@ -8,7 +8,7 @@ use crate::{
     TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Label, MetadataKey, MetadataValue, Priority, Task, Title},
+    work::{Assignment, Label, MetadataKey, MetadataValue, Priority, ReleaseReason, Task, Title},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -94,6 +94,9 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskTaken(AssignmentChange),
+    TaskReleased(AssignmentChange, Option<ReleaseReason>),
+    TaskAssigned(AssignmentChange),
     TaskMetadataChanged(TaskMetadataChanged),
 }
 
@@ -129,6 +132,16 @@ pub struct TaskStatusChanged {
     /// The two types can be equal, because a lane can have many statuses of one
     /// type.
     pub status_type: Replaced<StatusType>,
+}
+
+/// A new assignee or hold of a task, or the end of one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct AssignmentChange {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub assignment: Replaced<Option<Assignment>>,
 }
 
 /// New values of metadata keys.
@@ -171,6 +184,9 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskTaken(_) => EventType::TaskTaken,
+            Self::TaskReleased(..) => EventType::TaskReleased,
+            Self::TaskAssigned(_) => EventType::TaskAssigned,
             Self::TaskMetadataChanged(_) => EventType::TaskMetadataChanged,
         }
     }
@@ -189,6 +205,9 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => Subject::Task(change.task),
             Self::TaskMetadataChanged(change) => Subject::Task(change.task),
         }
     }
@@ -203,6 +222,9 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => vec![change.lane],
             Self::TaskMetadataChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
@@ -227,6 +249,9 @@ impl EventData {
             | Self::LabelCreated(_)
             | Self::LaneCreated(_)
             | Self::StatusCreated(_)
+            | Self::TaskTaken(_)
+            | Self::TaskReleased(..)
+            | Self::TaskAssigned(_)
             | Self::TaskMetadataChanged(_) => None,
         }
     }
