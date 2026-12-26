@@ -45,6 +45,7 @@ The number in the path is the version of the API.
 - The number increases only for a change that breaks callers. A new operation, a new optional field, a new field in a reply and a new error code do not increase it. Thus a client must ignore fields that it does not know in a reply.
 - A server serves one version. It refuses a different one with `protocol_mismatch`, and the error gives the version of the server.
 - Each reply has the header `Trasker-Server-Version`, with the version of the program. If an older server refuses a field of a newer client, the client can explain why.
+- The HTTP code answers a request itself if it is not correct HTTP, or if its path is too long. This reply has no body and no header of trasker.
 
 ## Requests [first]
 
@@ -73,7 +74,7 @@ The number in the path is the version of the API.
 
 `next` with nothing to take is a success with `"task": null`.
 
-**An actor without grants.** Each reply to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
+**An actor without grants.** Each reply of an operation to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. A reply that comes before the operation starts, such as `route_unknown` or a format mistake, does not have it, because the server did not read the store. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
 
 ## Lists [first]
 
