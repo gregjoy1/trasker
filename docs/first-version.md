@@ -183,7 +183,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 6. Protect the data
 
 - **Build:** snapshots, restore, upgrades, redaction and the reset of a lost token.
-- **Read:** [Events](design/events.md) "Redaction", [Storage](design/storage.md), "Snapshots and restore" and "Upgrades".
+- **Read:** [Command line](design/command-line.md) "Redact a field", [Running trasker](design/running.md) "Restore a workspace" and "Reset a lost admin token", [Events](design/events.md) "Redaction", [Storage](design/storage.md), "Snapshots and restore" and "Upgrades".
 - **Checks:**
   - During a restore, `trasker-server start` cannot open the old store.
   - A task `version` from before a restore, which the snapshot does not contain, is refused.
@@ -193,6 +193,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `trasker-server snapshots` works when the database is missing.
   - A restore from a path works without a server configuration.
   - `reset-token` stops the old `human` tokens of the admin, and keeps the `agent` tokens.
+  - The warning, the output and the event of a redaction do not contain the removed text or a metadata key.
   - The program upgrades an example store of an older version.
 
 **Do not keep important data in `trasker` before step 6 is complete.** Until then there is no backup.

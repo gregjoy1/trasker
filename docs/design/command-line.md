@@ -107,6 +107,46 @@ It has no time limit. `--for 10m` sets one, and the command then stops with the 
 - `--output` is necessary. The `file_name` of an artifact can come from outside, and can point to a different directory.
 - The command refuses to replace a file that exists.
 
+## Redact a field [first]
+
+Each object with free text has the command `redact`. It removes a full field from the store. [Redaction](events.md#redaction) gives the rules.
+
+```sh
+trasker task redact ENG-2 --field title --field description
+trasker event redact <id> --field session
+```
+
+| Object | Values of `--field` |
+| --- | --- |
+| `task` | `title`, `description`, `external-ref`, `metadata`, `metadata.<key>` |
+| `comment`, `question` | `body` |
+| `artifact` | `title`, `kind`, `uri`, `file-name`, `media-type`, `file` |
+| `lane`, `status`, `label`, `project` | `name`, `description` |
+| `actor` | `display-name` |
+| `token`, `subscription` | `name` |
+| `event` | `session`, `reason` |
+
+- `--field` is necessary, and a caller can repeat it.
+- `metadata.<key>` removes the key and its value. `metadata` removes all keys.
+- `redact` does not accept `--version`. The text must go, even if someone changed the field a moment ago.
+
+**Warning.** The command never shows the text or a metadata key, because a terminal or an agent would then keep a new copy.
+
+```text
+Redact description of ENG-2.
+  This removes the full field from the task and from all its events.
+  This deletes all 7 older snapshots. The oldest is from 2026-12-19.
+  You cannot undo this.
+  Copies can remain in other objects, in programs that read the events,
+  and in snapshots or old stores in other places.
+If a secret leaked, change the secret first.
+Redact? [y/N]
+```
+
+For a session name, the first lines say that it goes from all tasks and events.
+
+**Result.** The command prints the object as it is now, the number of changed events, the number of deleted snapshots and the name of the new snapshot. If a different artifact uses the same file, it lists that artifact and says that the file is not deleted yet.
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.

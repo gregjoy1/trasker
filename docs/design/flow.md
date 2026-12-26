@@ -10,7 +10,7 @@ The rules for lanes and statuses.
 
 **Relationships.** 1..n `Status`, 0..n `Task`, 0..n `Label`.
 
-**Commands.** `create`, `update`, `archive`, `restore`.
+**Commands.** `create`, `update`, `archive`, `restore`, `redact`.
 
 **Constraints**
 - The key is one word of 2 to 10 characters: uppercase letters and digits. It starts with a letter. It has no hyphen, because a hyphen comes before the task number.
@@ -48,7 +48,7 @@ A lane can have a different default status. A program that imports external work
 | `done` | Completed | Closed |
 | `canceled` | Stopped, declined or duplicate | Closed |
 
-**Commands.** `create`, `update`, `reorder`, `archive`, `restore`.
+**Commands.** `create`, `update`, `reorder`, `archive`, `restore`, `redact`.
 
 **Constraints**
 - The name is unique in the lane. See [Unique names](text.md#unique-names-first). The type cannot change after creation.
