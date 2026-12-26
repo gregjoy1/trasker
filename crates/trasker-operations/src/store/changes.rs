@@ -1,20 +1,22 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use trasker_domain::{
-    Changed, EventId, Timestamp,
+    ActorId, Changed, EventId, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
-    work::{Label, Task},
+    work::{Label, Relation, Task},
 };
 
 use crate::{Identifiers, access::SecretHash};
 
-/// Everything that one command saves. All its events have the same time and the
-/// same cause.
+/// Everything that one command saves. All its events have the same time, and all
+/// except the calculated ones have the same cause.
 #[derive(Debug)]
 pub struct Changes {
-    pub(super) cause: Cause,
+    cause: Cause,
+    /// The actor that causes the calculated events.
+    system: ActorId,
     pub(super) occurred_at: Timestamp,
     pub(super) objects: Vec<Change>,
     pub(super) events: Vec<NewEvent>,
@@ -34,6 +36,7 @@ pub enum Change {
     Lane(Changed<Lane>),
     Status(Changed<Status>),
     Task(Changed<Task>),
+    Relation(Changed<Relation>),
 }
 
 /// An event that has no number yet.
@@ -41,14 +44,27 @@ pub enum Change {
 pub struct NewEvent {
     pub(super) id: EventId,
     pub(super) data: EventData,
+    /// The event that started the calculation of this one. The events of the
+    /// caller have none.
+    pub(super) calculated_from: Option<EventId>,
 }
 
 impl Changes {
-    /// Starts the changes of one command.
+    /// Starts the changes of one command of the `system` actor.
     #[must_use]
     pub fn new(cause: Cause, occurred_at: Timestamp) -> Self {
+        let system = cause.actor;
+
+        Self::of_caller(cause, system, occurred_at)
+    }
+
+    /// Starts the changes of a command that an actor sent. `system` is the
+    /// `system` actor, which causes the calculated events.
+    #[must_use]
+    pub fn of_caller(cause: Cause, system: ActorId, occurred_at: Timestamp) -> Self {
         Self {
             cause,
+            system,
             occurred_at,
             objects: Vec::new(),
             events: Vec::new(),
@@ -57,19 +73,25 @@ impl Changes {
     }
 
     /// Adds a change after the others. The events get their numbers in this
-    /// order. A change without an event changed nothing, so the store does not
-    /// get it.
+    /// order, and each calculated event comes directly after its cause. A change
+    /// without an event changed nothing, so the store does not get it.
     pub fn add(&mut self, ids: &dyn Identifiers, change: Change) {
-        if change.events().is_empty() {
-            return;
-        }
+        let events = match &change {
+            Change::Workspace(changed) => new_events(ids, changed),
+            Change::Actor(changed) => new_events(ids, changed),
+            Change::Grant(changed) => new_events(ids, changed),
+            Change::Token(changed, _) => new_events(ids, changed),
+            Change::Label(changed) => new_events(ids, changed),
+            Change::Lane(changed) => new_events(ids, changed),
+            Change::Status(changed) => new_events(ids, changed),
+            Change::Task(changed) => new_events(ids, changed),
+            Change::Relation(changed) => new_events(ids, changed),
+        };
 
-        self.events
-            .extend(change.events().iter().map(|data| NewEvent {
-                id: EventId::new(ids.next()),
-                data: data.clone(),
-            }));
-        self.objects.push(change);
+        if !events.is_empty() {
+            self.events.extend(events);
+            self.objects.push(change);
+        }
     }
 
     /// Says that the command changes no object.
@@ -77,7 +99,20 @@ impl Changes {
         self.objects.is_empty()
     }
 
-    /// Saves the `request_id` of the command, and names it in all its events.
+    /// The cause of one of the events. A calculated event has only the event
+    /// that started it: the session, the token and the `request_id` are there.
+    pub(super) fn cause_of(&self, event: &NewEvent) -> Cause {
+        match event.calculated_from {
+            Some(cause) => Cause {
+                caused_by: Some(cause),
+                ..Cause::system(self.system)
+            },
+            None => self.cause.clone(),
+        }
+    }
+
+    /// Saves the `request_id` of the command, and names it in all its events
+    /// except the calculated ones.
     pub fn remember(&mut self, request: SavedRequest) {
         self.cause.request_id = Some(request.sent.id.clone());
         self.request = Some(request);
@@ -93,17 +128,23 @@ impl Changes {
     }
 }
 
-impl Change {
-    fn events(&self) -> &[EventData] {
-        match self {
-            Self::Workspace(changed) => changed.events(),
-            Self::Actor(changed) => changed.events(),
-            Self::Grant(changed) => changed.events(),
-            Self::Token(changed, _) => changed.events(),
-            Self::Label(changed) => changed.events(),
-            Self::Lane(changed) => changed.events(),
-            Self::Status(changed) => changed.events(),
-            Self::Task(changed) => changed.events(),
-        }
-    }
+fn new_events<T>(ids: &dyn Identifiers, changed: &Changed<T>) -> Vec<NewEvent> {
+    let new = |data: &EventData, calculated_from| NewEvent {
+        id: EventId::new(ids.next()),
+        data: data.clone(),
+        calculated_from,
+    };
+
+    changed
+        .events_with_effects()
+        .flat_map(|(data, effects)| {
+            let event = new(data, None);
+            let effects: Vec<_> = effects
+                .into_iter()
+                .map(|effect| new(effect, Some(event.id)))
+                .collect();
+
+            [event].into_iter().chain(effects)
+        })
+        .collect()
 }

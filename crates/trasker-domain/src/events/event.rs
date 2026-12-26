@@ -4,11 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, Summary, TaskId,
-    Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId,
+    Summary, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Assignment, Label, MetadataKey, MetadataValue, Priority, ReleaseReason, Task, Title},
+    work::{
+        Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
+        Title,
+    },
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -97,6 +100,10 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskBlocked(TaskOfLane),
+    TaskUnblocked(TaskOfLane),
+    RelationAdded(RelationChanged),
+    RelationRemoved(RelationChanged),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -157,6 +164,24 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// The task of a calculated event, which has no old or new values of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskOfLane {
+    pub task: TaskId,
+    /// The lane of the task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A relation that came or went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationChanged {
+    /// The relation, with all its values.
+    pub relation: Relation,
+    /// The lanes of the source and of the target at the time of the change.
+    pub lanes: [LaneId; 2],
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -201,6 +226,7 @@ pub enum Subject {
     Lane(LaneId),
     Status(StatusId),
     Task(TaskId),
+    Relation(RelationId),
 }
 
 impl EventData {
@@ -221,6 +247,10 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskBlocked(_) => EventType::TaskBlocked,
+            Self::TaskUnblocked(_) => EventType::TaskUnblocked,
+            Self::RelationAdded(_) => EventType::RelationAdded,
+            Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -247,6 +277,10 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => Subject::Task(of.task),
+            Self::RelationAdded(change) | Self::RelationRemoved(change) => {
+                Subject::Relation(change.relation.id())
+            }
             Self::TaskLabelsChanged(change) => Subject::Task(change.task),
             Self::TaskTaken(change)
             | Self::TaskReleased(change, _)
@@ -265,6 +299,16 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => vec![of.lane],
+            Self::RelationAdded(change) | Self::RelationRemoved(change) => {
+                let [source, target] = change.lanes;
+
+                if source == target {
+                    vec![source]
+                } else {
+                    vec![source, target]
+                }
+            }
             Self::TaskLabelsChanged(change) => vec![change.lane],
             Self::TaskTaken(change)
             | Self::TaskReleased(change, _)
@@ -283,7 +327,7 @@ impl EventData {
     }
 
     /// The task that gets a new version from this event (R3). A change to the
-    /// holder or the metadata of a task gives none.
+    /// holder, the metadata or the relations of a task gives none.
     #[must_use]
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
@@ -301,6 +345,10 @@ impl EventData {
             | Self::LabelRestored(_)
             | Self::LaneCreated(_)
             | Self::StatusCreated(_)
+            | Self::TaskBlocked(_)
+            | Self::TaskUnblocked(_)
+            | Self::RelationAdded(_)
+            | Self::RelationRemoved(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

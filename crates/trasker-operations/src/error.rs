@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::json;
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, LaneId,
+    ActorId, LaneId, TaskId,
     access::{Handle, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
@@ -70,6 +70,28 @@ pub enum OperationError {
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
+    /// Both sides of a relation are the same task.
+    #[error("{0} cannot have a relation to itself. Select a different task.")]
+    RelationToSelf(TaskKey),
+    /// The two tasks have the relation in the other direction.
+    #[error(
+        "{task} and {other} have a relation of this type in the other direction, and a pair has \
+         only one of each type. Remove it first, if it is wrong."
+    )]
+    RelationReversed {
+        /// The task in the request.
+        task: TaskKey,
+        /// The other task.
+        other: TaskKey,
+    },
+    /// The link would make work wait for itself. It names only the tasks that
+    /// the caller can read.
+    #[error(
+        "This link would make a loop: {}. The loop can also contain tasks that you cannot read. \
+         Remove one of its links first.",
+        key_list(.0)
+    )]
+    Loop(Vec<(TaskId, TaskKey)>),
     /// A worker holds the task.
     #[error("{0}. To get other work, use: trasker task next")]
     TaskHeld(Box<TaskHolder>),
@@ -245,6 +267,23 @@ impl OperationError {
                     .into_iter()
                     .fold(body, |body, (name, value)| body.with(name, value))
             }
+            Self::RelationToSelf(key) => {
+                ErrorBody::new(ErrorClass::Refused, "relation_to_self", message)
+                    .with("task", key.to_string())
+            }
+            Self::RelationReversed { task, other } => {
+                ErrorBody::new(ErrorClass::Refused, "relation_reversed", message)
+                    .with("task", task.to_string())
+                    .with("other", other.to_string())
+            }
+            Self::Loop(tasks) => {
+                let tasks: Vec<_> = tasks
+                    .iter()
+                    .map(|(id, key)| json!({"id": id.to_string(), "key": key.to_string()}))
+                    .collect();
+
+                ErrorBody::new(ErrorClass::Refused, "loop", message).with("tasks", tasks)
+            }
             Self::TaskHeld(holder) => conflict_of_holder("task_held", message, holder),
             Self::TaskReserved(holder) => conflict_of_holder("task_reserved", message, holder),
             Self::HolderChanged(holder) => conflict_of_holder("holder_changed", message, holder),
@@ -302,6 +341,12 @@ impl OperationError {
             ) => ErrorBody::internal(),
         }
     }
+}
+
+fn key_list(tasks: &[(TaskId, TaskKey)]) -> String {
+    let keys: Vec<_> = tasks.iter().map(|(_, key)| key.to_string()).collect();
+
+    keys.join(", ")
 }
 
 fn conflict_of_holder(code: &str, message: String, holder: &TaskHolder) -> ErrorBody {

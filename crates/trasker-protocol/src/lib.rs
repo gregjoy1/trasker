@@ -9,6 +9,7 @@ mod flow;
 mod label;
 mod operation;
 mod page;
+mod relation;
 mod reply;
 mod server;
 mod time;
@@ -24,6 +25,9 @@ pub use label::{
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use relation::{
+    AddRelation, LinkedTask, ListRelations, RelationType, RemoveRelation, TaskLink,
+};
 pub use reply::Reply;
 pub use server::ServerState;
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};

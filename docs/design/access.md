@@ -83,7 +83,7 @@ A lane can represent a department. Roles then show who can see it:
 1. An actor gets the sum of its grants. No grant removes access.
 2. An object that the actor cannot read looks as if it does not exist. See [Hidden objects](errors.md#hidden-objects-first).
 3. If a linked task is not readable, the tracker shows only its key and whether it is open. It does not show a `mentions` relation at all. For a project that is not readable, it shows nothing.
-4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient.
+4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient, also if the caller cannot read the other task.
 5. A new sub-task needs `work` on the parent and `submit` in the lane of the sub-task. To give a task a different parent, the caller needs `work` on the task and on the new parent.
 6. A new assignee must have `work` on the task.
 7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
@@ -102,6 +102,7 @@ The same rules apply to an object and to its events.
 | Name of the workspace, and labels of the workspace | Each actor with a token | Workspace admin |
 | `Lane`, `Status` and the labels of a lane | `read` on the lane. `submit` shows only the lane name, key and statuses. | `admin` on the lane. A new lane needs `admin` on the workspace. |
 | `Relation` of the type `mentions` | `read` on the current lanes of both tasks | The tracker |
+| Event of a relation | `read` on the current lanes of both tasks | The tracker |
 | `Task`, `Comment`, other relations, and artifacts of a task | `read` on the current lane of the task | See the levels and rules above |
 | `Project` and its artifacts | `read` on the project or the workspace | `work` on the project. A new project needs `work` on the workspace. |
 | `Grant` | The actor that has it, and admins of its scope | Admin of its scope |
@@ -109,6 +110,8 @@ The same rules apply to an object and to its events.
 | `Subscription` | Its owner and workspace admins | Its owner |
 
 `submit` shows a part of a lane, but no event of it, because `lane.created` also contains the description. It also does not show the labels of the lane. Thus a caller with only `submit` can create a task with the labels of the workspace, and all other labels are unknown to it. An actor always knows the handles of the others, but not their events.
+
+A relation event needs `read` on both tasks, because it contains the `id` of each one. The list of links shows no `id` of a hidden task.
 
 An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
 

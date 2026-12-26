@@ -18,9 +18,9 @@ use trasker_operations::{
     flow::{create_lane, list_lanes},
     store::Store,
     work::{
-        archive_label, assign_task, create_label, create_task, list_labels, list_tasks,
-        release_task, restore_label, set_task_metadata, set_task_status, show_task, take_task,
-        update_label, update_task,
+        add_relation, archive_label, assign_task, create_label, create_task, list_labels,
+        list_relations, list_tasks, release_task, remove_relation, restore_label,
+        set_task_metadata, set_task_status, show_task, take_task, update_label, update_task,
     },
 };
 use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
@@ -59,6 +59,9 @@ fn handler(operation: Operation) -> Handler {
         Operation::LabelUpdate => command(update_label),
         Operation::LaneCreate => command(create_lane),
         Operation::LaneList => query(list_lanes),
+        Operation::RelationAdd => command(add_relation),
+        Operation::RelationList => query(list_relations),
+        Operation::RelationRemove => command(remove_relation),
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),

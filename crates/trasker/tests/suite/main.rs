@@ -22,6 +22,7 @@ mod kill;
 mod label;
 mod lane;
 mod lost_reply;
+mod relation;
 mod sample;
 mod shared_repository;
 mod story;

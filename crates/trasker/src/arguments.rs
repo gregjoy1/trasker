@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
     event::EventCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
-    task::TaskCommand,
+    relation::RelationCommand, task::TaskCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -69,6 +69,9 @@ pub(crate) enum Command {
     /// Permanent areas of work
     #[command(subcommand)]
     Lane(LaneCommand),
+    /// Links between tasks
+    #[command(subcommand)]
+    Relation(RelationCommand),
     /// Units of work
     #[command(subcommand)]
     Task(TaskCommand),

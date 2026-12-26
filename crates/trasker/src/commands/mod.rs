@@ -5,6 +5,7 @@ pub(crate) mod event;
 pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
+pub(crate) mod relation;
 pub(crate) mod task;
 
 use clap::Args;
@@ -28,6 +29,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
         Command::Event(command) => event::run(command, &common, output),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
+        Command::Relation(command) => relation::run(command, &common, output),
         Command::Task(command) => task::run(command, &common, output),
     }
 }

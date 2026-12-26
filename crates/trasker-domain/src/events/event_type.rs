@@ -90,6 +90,12 @@ event_types! {
         TaskReleased = "task.released",
         TaskAssigned = "task.assigned",
         TaskMetadataChanged = "task.metadata_changed",
+        TaskBlocked = "task.blocked",
+        TaskUnblocked = "task.unblocked",
+    }
+    Relation = "relation" {
+        RelationAdded = "relation.added",
+        RelationRemoved = "relation.removed",
     }
 }
 

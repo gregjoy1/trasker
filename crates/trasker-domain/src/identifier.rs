@@ -57,6 +57,8 @@ identifiers! {
     StatusId;
     /// Identifies a task. Its key can change, and this cannot.
     TaskId;
+    /// Identifies a relation between two tasks.
+    RelationId;
     /// Identifies an event. Consumers use it to find repeats.
     EventId;
     /// Names one unbroken event log. A restore gives a new one.

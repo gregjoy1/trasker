@@ -8,7 +8,7 @@ use trasker_domain::{
     access::{Actor, Grant, Token, Workspace},
     events::SavedRequest,
     flow::{Lane, Status},
-    work::{Label, Task},
+    work::{Label, Relation, Task},
 };
 
 use super::load::json_list;
@@ -32,6 +32,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Lane(changed) => lane(connection, changed.object())?,
             Change::Status(changed) => status(connection, changed.object())?,
             Change::Task(changed) => task(connection, changed)?,
+            Change::Relation(changed) => relation(connection, changed)?,
         }
     }
 
@@ -294,6 +295,35 @@ fn task_metadata(connection: &Connection, task: &Task) -> Result<(), StoreError>
     Ok(())
 }
 
+/// A relation never changes, so one that is not new is gone.
+fn relation(connection: &Connection, changed: &Changed<Relation>) -> Result<(), StoreError> {
+    let relation = changed.object();
+    let id = relation.id().to_string();
+
+    if !changed.is_new() {
+        connection
+            .prepare_cached("DELETE FROM relations WHERE id = ?1")?
+            .execute(params![id])?;
+
+        return Ok(());
+    }
+
+    connection
+        .prepare_cached(
+            "INSERT INTO relations (id, type, source_id, target_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            id,
+            relation.relation_type().stored_name(),
+            relation.source().to_string(),
+            relation.target().to_string(),
+            relation.created_at().unix_millis(),
+        ])?;
+
+    Ok(())
+}
+
 fn task_labels(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
     let task = changed.object();
     let id = task.id().to_string();
@@ -324,7 +354,7 @@ fn event(
     command: &Changes,
     new_event: &NewEvent,
 ) -> Result<(), StoreError> {
-    let cause = &command.cause;
+    let cause = command.cause_of(new_event);
     let (token, token_kind) = cause.token.unzip();
     let failed = |error: Box<dyn std::error::Error + Send + Sync>| StoreError::Failed(error);
     let stored = format::encode(&new_event.data).map_err(|error| failed(error.into()))?;

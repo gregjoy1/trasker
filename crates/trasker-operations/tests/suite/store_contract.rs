@@ -10,8 +10,8 @@ use trasker_domain::{
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
-        Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask, Priority,
-        SavedTask, Task, TaskNumber, TaskUpdate, Title,
+        Blockers, Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
+        Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title,
     },
 };
 use trasker_operations::{
@@ -149,7 +149,13 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
         };
         let active = StatusChoice::Type(StatusType::Active);
         let moved = updated_task
-            .set_status(before.version, active, &statuses, later)
+            .set_status(
+                before.version,
+                active,
+                &statuses,
+                &mut Blockers::default(),
+                later,
+            )
             .unwrap();
         let session = Some(Name::new("worker 1").unwrap());
         let taken = moved.object().take(system, session, later).unwrap();

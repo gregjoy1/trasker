@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use trasker_domain::{
     ActorId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     events::{
-        AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged,
+        AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged, TaskOfLane,
         TaskStatusChanged, TaskUpdated,
     },
     work::{Assignment, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title},
@@ -57,6 +57,13 @@ struct TaskContentChanges {
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
+}
+
+/// A calculated value of a task. The event type already gives it, but a reader of
+/// the changes needs no list of types.
+#[derive(Debug, Serialize)]
+struct TaskBlockedChanges {
+    blocked: Values<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -132,6 +139,15 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
     })
 }
 
+pub(super) fn encode_blocked(is_blocked: bool) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskBlockedChanges {
+        blocked: Values {
+            old: Some(!is_blocked),
+            new: Some(is_blocked),
+        },
+    })
+}
+
 pub(super) fn encode_labels_changed(change: &TaskLabelsChanged) -> serde_json::Result<String> {
     serde_json::to_string(&TaskLabelsChanges {
         labels: replaced(&change.labels, uuids),
@@ -193,6 +209,14 @@ pub(super) fn encode_metadata_changed(change: &TaskMetadataChanged) -> serde_jso
             old: Some(old),
             new: Some(new),
         },
+    })
+}
+
+/// Reads the task of a calculated event.
+pub(super) fn decode_task_of_lane(stored: &StoredData) -> Result<TaskOfLane, FormatError> {
+    Ok(TaskOfLane {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
     })
 }
 

@@ -16,6 +16,9 @@ pub enum Operation {
     LabelUpdate,
     LaneCreate,
     LaneList,
+    RelationAdd,
+    RelationList,
+    RelationRemove,
     TaskAssign,
     TaskCreate,
     TaskList,
@@ -67,7 +70,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::EventList,
         Self::LabelArchive,
         Self::LabelCreate,
@@ -76,6 +79,9 @@ impl Operation {
         Self::LabelUpdate,
         Self::LaneCreate,
         Self::LaneList,
+        Self::RelationAdd,
+        Self::RelationList,
+        Self::RelationRemove,
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
@@ -150,6 +156,28 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/lanes",
                 level: None,
+            },
+            // `work` on one of the two tasks, or on the blocked one.
+            Self::RelationAdd => Entry {
+                object: "relation",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/relations/add",
+                level: Some(Level::Work),
+            },
+            Self::RelationList => Entry {
+                object: "relation",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/relations",
+                level: Some(Level::Read),
+            },
+            Self::RelationRemove => Entry {
+                object: "relation",
+                name: "remove",
+                method: Method::Post,
+                path: "/v1/relations/remove",
+                level: Some(Level::Work),
             },
             Self::TaskAssign => Entry {
                 object: "task",

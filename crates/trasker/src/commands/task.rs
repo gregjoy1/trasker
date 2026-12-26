@@ -11,7 +11,7 @@ use trasker_protocol::{
     StatusType, TakeTask, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
-use super::{PageArguments, call, call_with, exchange, list};
+use super::{PageArguments, call, call_with, exchange, list, relation::RelationArguments};
 use crate::{
     arguments::CommonArguments,
     error::{ClientError, ReadValues},
@@ -74,6 +74,8 @@ pub(crate) struct CreateArguments {
     #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
     status_type: Option<StatusType>,
 
+    #[command(flatten)]
+    relations: RelationArguments,
     /// Give the task this label. It can repeat
     #[arg(long, value_name = "NAME")]
     label: Vec<String>,
@@ -410,6 +412,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        relations,
         label,
         origin,
         external_ref,
@@ -429,6 +432,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        relations: relations.by_type(),
         labels: label,
         origin,
         external_ref,

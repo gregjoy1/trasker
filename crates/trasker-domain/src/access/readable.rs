@@ -15,6 +15,8 @@ pub enum Readable {
         /// It belongs to one of these lanes, or is one of them.
         lanes: Vec<LaneId>,
     },
+    /// Each object between two tasks that are both in one of these lanes now.
+    BetweenTasksIn(Vec<LaneId>),
     /// Each object of the workspace itself, and each one that belongs to one of
     /// these lanes now.
     WorkspaceAnd {
@@ -50,6 +52,7 @@ impl Access {
                 actor: None,
                 lanes: lanes_with(Level::Read),
             },
+            ObjectType::Relation => Readable::BetweenTasksIn(lanes_with(Level::Read)),
             ObjectType::Actor | ObjectType::Token | ObjectType::Grant if is_admin => Readable::All,
             // Each actor knows the names of the others, but not their events.
             ObjectType::Actor | ObjectType::Token => Readable::Only {

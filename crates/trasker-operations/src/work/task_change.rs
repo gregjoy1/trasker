@@ -12,6 +12,7 @@ use super::{
     ChangedTask,
     holder::{ExpectedHolder, holder_refused},
     label::{label_choices, label_error, visible_labels},
+    relation::blockers_after,
     task::{requested_priority, status_choice, status_unknown, task_reference},
 };
 use crate::{
@@ -150,6 +151,7 @@ pub fn set_task_status(
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let statuses = reader.lane_statuses(task.task.lane())?;
+        let mut blockers = blockers_after(reader, task.task.id())?;
         let SetTaskStatus {
             version,
             status,
@@ -160,9 +162,16 @@ pub fn set_task_status(
             Some(expected) => {
                 let check = expected.check(reader, caller)?;
 
-                task.set_status_and_release(version, status, &statuses, &check, caller.now)
+                task.set_status_and_release(
+                    version,
+                    status,
+                    &statuses,
+                    &mut blockers,
+                    &check,
+                    caller.now,
+                )
             }
-            None => task.set_status(version, status, &statuses, caller.now),
+            None => task.set_status(version, status, &statuses, &mut blockers, caller.now),
         };
         let new_state = moved.map_err(|error| match error {
             SetStatusError::VersionConflict(conflict) => {

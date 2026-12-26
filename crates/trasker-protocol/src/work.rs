@@ -27,6 +27,10 @@ pub struct CreateTask {
     pub status: Option<String>,
     /// Selects the first status of this type. It cannot come with `status`.
     pub status_type: Option<StatusType>,
+    /// The keys or the identifiers of the tasks to link. Each name of a
+    /// `RelationType` is a field with a list, such as `blocked_by`.
+    #[serde(flatten)]
+    pub relations: BTreeMap<&'static str, Vec<String>>,
     /// The names or the identifiers of labels.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,

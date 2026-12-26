@@ -240,7 +240,9 @@ mod tests {
         access::{ActorKind, Grant, Handle, Origin, StoredActor},
         events::EventNumber,
         flow::{Status, StatusChoice, StatusType, StoredStatus},
-        work::{Metadata, Priority, SavedTask, SetStatusError, StoredTask, TaskKey, Title},
+        work::{
+            Blockers, Metadata, Priority, SavedTask, SetStatusError, StoredTask, TaskKey, Title,
+        },
     };
 
     const LANE: LaneId = LaneId::new(Uuid::from_u128(1));
@@ -561,7 +563,13 @@ mod tests {
                 (StatusType::Review, false),
             ] {
                 let moved = saved(before.clone())
-                    .set_status(VERSION, StatusChoice::Type(closed), &statuses(), NOW)
+                    .set_status(
+                        VERSION,
+                        StatusChoice::Type(closed),
+                        &statuses(),
+                        &mut Blockers::default(),
+                        NOW,
+                    )
                     .unwrap();
 
                 assert_eq!(moved.object().assignment().is_none(), is_released);
@@ -587,6 +595,7 @@ mod tests {
                 version,
                 StatusChoice::Type(status_type),
                 &statuses(),
+                &mut Blockers::default(),
                 &HolderCheck {
                     expected,
                     caller,

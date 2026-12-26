@@ -19,11 +19,13 @@ pub trait Choice: Copy + 'static {
 
 /// Makes an enum, its `Choice`, and its JSON form from one list of names.
 macro_rules! choices {
-    ($(#[$meta:meta])* $type:ident { $($case:ident = $name:literal,)+ }) => {
+    ($(#[$meta:meta])* $type:ident {
+        $($(#[$case_meta:meta])* $case:ident = $name:literal,)+
+    }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
         pub enum $type {
-            $(#[serde(rename = $name)] $case,)+
+            $($(#[$case_meta])* #[serde(rename = $name)] $case,)+
         }
 
         impl $crate::Choice for $type {

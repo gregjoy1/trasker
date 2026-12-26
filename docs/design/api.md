@@ -76,11 +76,12 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are three exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are four exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
+| The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
@@ -106,6 +107,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
+- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by`, and the other task. For a hidden task, all fields except `key` and `is_open` are `null`.
 - A row of a task list has `has_description`, and not the description.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 

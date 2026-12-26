@@ -38,6 +38,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 15. `task set-metadata` takes a text with `--set <key>=<text>`, and a number, true or false with `--set-json <key>=<value>`. `--remove <key>` removes a key. Thus `--set ci.version=1.10` never becomes the number `1.1`.
 16. The conditions of `task set-metadata` are `--if-empty <key>`, `--if-value <key>=<text>` and `--if-value-json <key>=<value>`. A caller can repeat each flag of the command, but it can use a key only one time for a change and one time for a condition.
 17. `task create` takes metadata with `--metadata <key>=<text>` and `--metadata-json <key>=<value>`. `--external-ref` gives the identifier in the other system. `--origin external` marks the text as external.
+18. `relation add` and `relation remove` take one task, and one flag with the other task, such as `relation add ENG-3 --blocked-by ENG-2`. The flags are the names in the [list of links](work.md#relation-first): `--blocks`, `--blocked-by`, `--duplicates`, `--duplicated-by`, `--relates-to`, `--spawned-from` and `--spawned`. `task create` accepts them too, and a caller can repeat them there.
 
 **Wrong arguments**
 

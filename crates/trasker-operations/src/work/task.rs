@@ -8,7 +8,7 @@ use trasker_domain::{
     flow::{LaneKey, StatusChoice, StatusType},
     work::{
         CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey, MetadataValue, NewTask,
-        Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title,
+        Priority, SavedTask, StatusUnknown, Task, TaskPlace, Title,
     },
 };
 use trasker_protocol::{
@@ -21,6 +21,7 @@ use super::{
     holder::ReplyAssignment,
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
+    relation::{NewRelations, RequestedRelation, others_of_new_task},
 };
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
@@ -45,6 +46,7 @@ pub struct CreateTask {
     pub due_at: Option<Timestamp>,
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
+    pub relations: Vec<RequestedRelation>,
     pub labels: Vec<LabelChoice>,
     pub origin: Option<Origin>,
     pub external_ref: Option<ExternalRef>,
@@ -63,6 +65,7 @@ impl FromFields for CreateTask {
         let priority = fields.one_of("priority");
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
+        let relations = RequestedRelation::all_of_new_task(fields);
         let labels = label_choices(fields, "labels");
         let origin = fields.one_of("origin");
         let external_ref = fields.optional("external_ref", ExternalRef::new);
@@ -75,6 +78,7 @@ impl FromFields for CreateTask {
             priority: priority?.map(requested_priority),
             due_at: due_at?,
             status: status?,
+            relations: relations?,
             labels: labels?,
             origin: origin?.map(requested_origin),
             external_ref: external_ref?,
@@ -124,6 +128,7 @@ pub fn create_task(
 ) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (lane, permit) = caller.lane(reader, &request.lane)?;
+        let others = others_of_new_task(reader, caller, request.relations)?;
 
         if let Some(external_ref) = &request.external_ref
             && let Some(first) = reader.task_by_external_ref(external_ref)?
@@ -155,8 +160,15 @@ pub fn create_task(
         })?;
 
         let mut changes = permit.changes();
+        let mut relations = NewRelations::new(context, reader, caller);
 
-        changes.add(context.ids, Change::Task(task));
+        changes.add(context.ids, Change::Task(task.clone()));
+
+        for (relation_type, other) in others {
+            let relation = relations.add(relation_type, task.object(), &other)?;
+
+            changes.add(context.ids, Change::Relation(relation));
+        }
 
         Ok((changes, id))
     })
@@ -353,9 +365,7 @@ impl FromFields for ShowTask {
 
 /// Reads the task in the path of a request.
 pub(super) fn task_reference(fields: &mut Fields) -> Option<TaskReference> {
-    fields.required("task", |text| {
-        Reference::parse(text, TaskId::new, |key| TaskKey::parse(&key))
-    })
+    fields.required("task", TaskReference::of_task)
 }
 
 /// Reads one task.

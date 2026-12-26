@@ -1,16 +1,16 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::Value;
 use trasker_domain::{
-    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, ShortText,
-    StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
+    ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
     },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
-    flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
+    flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
-        Assignment, ExternalRef, Hold, Label, Priority, SavedTask, StoredLabel, StoredTask, Task,
-        TaskKey, TaskNumber, Title,
+        Assignment, ExternalRef, Hold, Label, Priority, Relation, RelationType, SavedTask,
+        StoredLabel, StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
     },
 };
 use uuid::Uuid;
@@ -20,7 +20,10 @@ use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
     metadata,
-    store::{EventSelection, ListedTask, Position, Reader, StoreError, TaskSelection},
+    store::{
+        EventSelection, LinkSelection, ListedLink, ListedTask, OtherTask, Position, Reader,
+        StoreError, TaskSelection,
+    },
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
 
@@ -63,6 +66,25 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      JOIN actors ON actors.id = tasks.created_by
      LEFT JOIN actors AS assignees ON assignees.id = tasks.assignee_id
      ORDER BY priority, created_at, tasks.id";
+
+/// The links of a task, in both directions. `UNION ALL` can add other types of
+/// links with the same columns.
+const LINKS: &str = "WITH links AS (
+        SELECT id, type, TRUE AS is_source, target_id AS other_id, created_at
+        FROM relations WHERE source_id = ?1
+        UNION ALL
+        SELECT id, type, FALSE, source_id, created_at
+        FROM relations WHERE target_id = ?1
+     )
+     SELECT links.id AS link_id, links.type AS link_type, is_source,
+        links.created_at AS linked_at, tasks.id, lanes.key AS lane_key, tasks.number, title,
+        tasks.lane_id, status_id, statuses.name AS status_name, statuses.type AS status_type
+     FROM links
+     JOIN tasks ON tasks.id = links.other_id
+     JOIN lanes ON lanes.id = tasks.lane_id
+     JOIN statuses ON statuses.id = tasks.status_id
+     WHERE (links.created_at, links.id) > (?2, ?3)
+     ORDER BY links.created_at, links.id LIMIT ?4";
 
 /// Selects the values of events. A `WHERE` can follow it.
 pub(super) const EVENTS: &str =
@@ -300,6 +322,77 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT id, type, source_id, target_id, created_at FROM relations
+             WHERE source_id = ?1 OR target_id = ?1 ORDER BY created_at, id",
+            params![task.to_string()],
+            |row| {
+                Ok(Relation::from_stored(StoredRelation {
+                    id: RelationId::new(uuid(row, "id")?),
+                    relation_type: named(row, "type")?,
+                    source: TaskId::new(uuid(row, "source_id")?),
+                    target: TaskId::new(uuid(row, "target_id")?),
+                    created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+                }))
+            },
+        )
+    }
+
+    fn blocks_after(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError> {
+        many(
+            self.connection(),
+            // `UNION` stops at a task that it already found.
+            "WITH RECURSIVE later (id) AS (
+                SELECT ?1
+                UNION
+                SELECT target_id FROM relations JOIN later ON source_id = later.id
+                WHERE type = ?2
+             )
+             SELECT source_id, target_id FROM relations JOIN later ON source_id = later.id
+             WHERE type = ?2 ORDER BY source_id, target_id",
+            params![task.to_string(), RelationType::Blocks.stored_name()],
+            |row| {
+                Ok((
+                    TaskId::new(uuid(row, "source_id")?),
+                    TaskId::new(uuid(row, "target_id")?),
+                ))
+            },
+        )
+    }
+
+    fn blockers(&self, task: TaskId) -> Result<Vec<(TaskId, StatusType)>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT source_id, statuses.type AS status_type FROM relations
+             JOIN tasks ON tasks.id = source_id
+             JOIN statuses ON statuses.id = tasks.status_id
+             WHERE target_id = ?1 AND relations.type = ?2 ORDER BY source_id",
+            params![task.to_string(), RelationType::Blocks.stored_name()],
+            |row| {
+                Ok((
+                    TaskId::new(uuid(row, "source_id")?),
+                    named(row, "status_type")?,
+                ))
+            },
+        )
+    }
+
+    fn links(&self, selection: &LinkSelection) -> Result<Vec<ListedLink>, StoreError> {
+        let LinkSelection { task, after, limit } = *selection;
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+
+        many(
+            self.connection(),
+            LINKS,
+            params![task.to_string(), time, id, limit],
+            listed_link,
+        )
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),
@@ -461,6 +554,26 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         created_at: Timestamp::from_unix_millis(row.get("created_at")?),
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
+    })
+}
+
+fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
+    let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+
+    Ok(ListedLink {
+        id: uuid(row, "link_id")?,
+        relation_type: named(row, "link_type")?,
+        is_source: row.get("is_source")?,
+        created_at: Timestamp::from_unix_millis(row.get("linked_at")?),
+        other: OtherTask {
+            id: TaskId::new(uuid(row, "id")?),
+            key: TaskKey::new(lane_key, task_number(row, "number")?),
+            title: checked(row, "title", |title| Title::new(title).ok())?,
+            lane: LaneId::new(uuid(row, "lane_id")?),
+            status: StatusId::new(uuid(row, "status_id")?),
+            status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
+            status_type: named(row, "status_type")?,
+        },
     })
 }
 

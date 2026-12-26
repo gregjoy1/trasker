@@ -17,6 +17,7 @@ mod store_sqlite;
 mod work_assignment;
 mod work_label;
 mod work_metadata;
+mod work_relation;
 mod work_task;
 mod work_task_change;
 mod work_task_label;

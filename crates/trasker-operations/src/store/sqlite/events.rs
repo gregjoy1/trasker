@@ -9,7 +9,7 @@ use trasker_domain::{
 
 use super::load::{EVENTS, json_list};
 use crate::{
-    events::format::NEW_STATUS_TYPE,
+    events::format::{NEW_STATUS_TYPE, relation},
     store::{EventGroup, EventSelection},
     stored_name::StoredName,
 };
@@ -92,6 +92,11 @@ fn types(group: &EventGroup, values: &mut Vec<Value>) -> String {
 fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     let (actor, lanes) = match &group.readable {
         Readable::All => return "TRUE".to_owned(),
+        Readable::BetweenTasksIn(lanes) => {
+            values.push(json_list(lanes).into());
+
+            return both_tasks_are_in_a_lane();
+        }
         Readable::Only { actor, lanes } => (actor.as_ref(), lanes),
         Readable::WorkspaceAnd { lanes } => (None, lanes),
     };
@@ -115,6 +120,17 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     format!("({})", conditions.join(" OR "))
 }
 
+/// Finds the two tasks in the event, because a relation that is gone has no row.
+fn both_tasks_are_in_a_lane() -> String {
+    let [source, target] = [relation::SOURCE, relation::TARGET]
+        .map(|[new, old]| format!("coalesce(changes ->> '{new}', changes ->> '{old}')"));
+
+    format!(
+        "(SELECT count(*) = 2 FROM tasks
+          WHERE tasks.id IN ({source}, {target}) AND tasks.lane_id {IN_LIST})"
+    )
+}
+
 /// Stands for the lane of an object that belongs to the workspace. `NULL` is for
 /// an object that the store does not have.
 const NO_LANE: &str = "workspace";
@@ -134,7 +150,8 @@ struct CurrentFacts {
 impl CurrentFacts {
     fn of(object: ObjectType) -> Self {
         let (actor, lane) = match object {
-            ObjectType::Workspace => (None, None),
+            // A relation belongs to two tasks: `both_tasks_are_in_a_lane`.
+            ObjectType::Workspace | ObjectType::Relation => (None, None),
             ObjectType::Label => (None, Some(LANE_OF_LABEL)),
             ObjectType::Actor => (Some("subject_id"), None),
             ObjectType::Token => (

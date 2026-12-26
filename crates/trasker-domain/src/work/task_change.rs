@@ -3,7 +3,7 @@ use std::mem;
 use thiserror::Error;
 
 use super::{
-    HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, Priority, SavedTask,
+    Blockers, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, Priority, SavedTask,
     StatusUnknown, Task, Title,
 };
 use crate::{
@@ -139,7 +139,8 @@ impl SavedTask {
     }
 
     /// Moves the task to a status of its lane. `expected` is the version that
-    /// the caller read, and `statuses` has all statuses of the lane.
+    /// the caller read, and `statuses` has all statuses of the lane. `blockers`
+    /// has the blockers of each task that this one blocks.
     ///
     /// # Errors
     ///
@@ -150,6 +151,7 @@ impl SavedTask {
         expected: EventNumber,
         choice: StatusChoice,
         statuses: &[Status],
+        blockers: &mut Blockers,
         now: Timestamp,
     ) -> Result<Changed<Task>, SetStatusError> {
         self.check_version(expected)?;
@@ -161,7 +163,7 @@ impl SavedTask {
             return Err(StatusUnknown(Some(choice)).into());
         };
 
-        Ok(self.task.move_to(status, now))
+        Ok(self.task.move_to(status, blockers, now))
     }
 
     /// Moves the task like `set_status`, and also releases it.
@@ -174,13 +176,14 @@ impl SavedTask {
         expected: EventNumber,
         choice: StatusChoice,
         statuses: &[Status],
+        blockers: &mut Blockers,
         check: &HolderCheck<'_>,
         now: Timestamp,
     ) -> Result<Changed<Task>, SetStatusError> {
         self.check_version(expected)?;
         self.task.check_holder(check)?;
 
-        let moved = self.set_status(expected, choice, statuses, now)?;
+        let moved = self.set_status(expected, choice, statuses, blockers, now)?;
 
         Ok(moved.and_then(|task| task.without_assignment(None, now)))
     }
@@ -201,7 +204,7 @@ impl Task {
     /// Decides what a different status changes. Each command that gives a task
     /// a status of the same lane must come here. A task that closes is always
     /// released.
-    fn move_to(&self, status: &Status, now: Timestamp) -> Changed<Self> {
+    fn move_to(&self, status: &Status, blockers: &mut Blockers, now: Timestamp) -> Changed<Self> {
         let mut task = self.clone();
         let Some(status_change) = replace(&mut task.0.status, status.id()) else {
             return Changed::existing(task, []);
@@ -220,7 +223,8 @@ impl Task {
 
         task.0.updated_at = now;
 
-        let moved = Changed::existing(task, [EventData::TaskStatusChanged(event)]);
+        let moved = Changed::existing(task, [EventData::TaskStatusChanged(event)])
+            .calculate(|_| blockers.follow(&event));
 
         if status.status_type().is_closed() {
             moved.and_then(|task| task.without_assignment(None, now))
@@ -390,7 +394,13 @@ mod tests {
         let before = saved();
         let [todo, planning, ..] = statuses();
         let changed = before
-            .set_status(VERSION, named("planning"), &statuses(), NOW)
+            .set_status(
+                VERSION,
+                named("planning"),
+                &statuses(),
+                &mut Blockers::default(),
+                NOW,
+            )
             .unwrap();
         let task = changed.object();
 
@@ -420,7 +430,9 @@ mod tests {
         let mut task = saved();
         let [_, planning, execute, _] = statuses();
         let mut set = |choice| {
-            let changed = task.set_status(VERSION, choice, &statuses(), NOW).unwrap();
+            let changed = task
+                .set_status(VERSION, choice, &statuses(), &mut Blockers::default(), NOW)
+                .unwrap();
 
             task.task = changed.object().clone();
             (task.task.status(), changed.events().len())
@@ -443,7 +455,13 @@ mod tests {
         let elsewhere = status(20, other, "Todo", StatusType::Todo);
 
         for choice in [named("Doing"), StatusChoice::Id(elsewhere.id())] {
-            let refused = saved().set_status(VERSION, choice.clone(), from_ref(&elsewhere), NOW);
+            let refused = saved().set_status(
+                VERSION,
+                choice.clone(),
+                from_ref(&elsewhere),
+                &mut Blockers::default(),
+                NOW,
+            );
 
             assert_eq!(refused, Err(StatusUnknown(Some(choice)).into()));
         }
@@ -465,7 +483,13 @@ mod tests {
 
             for name in ["Todo", "Doing"] {
                 assert_eq!(
-                    saved().set_status(expected, named(name), &statuses(), NOW),
+                    saved().set_status(
+                        expected,
+                        named(name),
+                        &statuses(),
+                        &mut Blockers::default(),
+                        NOW
+                    ),
                     Err(conflict.into())
                 );
             }
