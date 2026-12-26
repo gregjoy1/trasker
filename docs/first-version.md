@@ -116,7 +116,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
+- **Build:** more actors, `token create --save`, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
@@ -126,6 +126,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - An actor cannot block a task on which it does not have `work`.
   - The last workspace admin cannot be removed.
   - `trasker init` with the agent token cannot add a lane.
+  - `token create --save` does not print the secret, and refuses a saved name that exists.
 
 ### Step 4. Humans in the loop
 
@@ -161,6 +162,12 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - The server stops while streams are open.
   - A new listener does not run its command for old events.
   - A listener command that adds a comment does not start itself again.
+  - `listener run` refuses the default token of the configuration.
+  - A subscription with `--type task --type comment.added` gets both. A subscription with `--type task.status_changed:done` gets only the tasks that become `done`, also through a move to a different lane.
+  - An unknown event type, and a wildcard such as `*.created`, are refused.
+  - A listener that starts before its server operates when the server starts.
+  - A command above its time limit stops, together with its child processes, and the next event runs.
+  - If a user stops a listener during a command, the next start runs that event again.
   - A task title that contains shell code does not run.
   - A revoked token closes its stream.
   - A person gives a new agent only the skill and a small workspace. The agent takes a task, asks a question, waits for the reply, and closes the task with `--version`.

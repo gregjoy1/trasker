@@ -19,7 +19,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `type` | Such as `task.lane_changed`. |
 | `subject` | The object that changed. |
 | `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. |
-| `changes` | Old and new values. They are complete, so a reader can build the current state from the events. |
+| `changes` | Old and new values. They are complete, so a reader can build the current state from the events. For a status, they also give the old and new status type. |
 | `caused_by` | Optional. The event that made the caller act. The listener and the command line set it automatically. |
 | `request_id` | Optional. The caller supplies it to make a retry safe. See R8. |
 
@@ -53,7 +53,7 @@ The subject of each question event is the question, not the reply. The `system` 
 ## `Subscription` [first]
 
 - **Definition.** A named consumer of events with a saved position.
-- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `position`, `state` (`running` or `stopped`).
+- **Attributes.** `name`, `owner`, `filter` (see [Filters](#filters-first)), `position`, `state` (`running` or `stopped`).
 - **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`.
 
 A consumer can get the events in these ways:
@@ -75,6 +75,41 @@ A consumer can get the events in these ways:
 - A consumer gets only the events that its owner can read at the time of delivery.
 - If a task moves to a lane that the consumer cannot read, the consumer gets a notice with the old key only.
 - A consumer can also read the events without a subscription, and keep its own [position](api.md#positions). Many consumers can do this at the same time, such as user interfaces. A position contains the history identifier of the store, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
+
+## Filters [first]
+
+A subscription, the plain event stream and the list of events accept the same filters.
+
+| Filter | Selects | Example |
+| --- | --- | --- |
+| `lane` | Events that concern the lane | `--lane SHOP` |
+| `type` | One event type, or a group of types | `--type comment.added` |
+| `subject` | Events of one object | `--subject ENG-40` |
+
+- A caller can repeat each filter. A repeated filter means "one of these".
+- An event must match each kind of filter that the caller gives. Without a filter, all events match.
+
+**Values of `type`**
+
+| Value | Matches |
+| --- | --- |
+| `comment.added` | Exactly this type |
+| `task` | Each type that starts with `task.` |
+| `task.*` | The same as `task`. In a shell, it needs quotes. |
+| `task.status_changed:done` | A status change to a status of the type `done` |
+
+- Each value stands alone. For example, this subscription gets all task events and one other type:
+
+  ```sh
+  trasker subscription create triage --type task --type comment.added
+  ```
+
+- A group follows the names of the events. Thus `task` does not include comments, questions, relations or artifacts. For everything around a task, name each group: `--type task --type comment --type question --type relation --type artifact`.
+- A group is stored as a group. Thus it also matches types that a later version adds.
+- `*` can stand only for the full second part. The server refuses `*.created` and `task.*_changed`.
+- Only `task.status_changed` accepts a status type after a colon. The filter uses the new status type, not the old one.
+- To find each task that closes, use `task.status_changed:done` and `task.status_changed:canceled`. A task that someone creates in a closed status has only `task.created`, so it does not match.
+- The server refuses an unknown type, group or status type with `invalid_value`.
 
 ## Rules for all changes
 

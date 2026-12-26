@@ -26,7 +26,10 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
-7. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
+7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
+8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
+9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it.
+10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 
 **Lanes and defaults**
 

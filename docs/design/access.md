@@ -26,7 +26,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Definition.** A secret that proves which actor sends a command.
 - **Attributes.** `name`, `actor`, `kind`, `created_at`, `expires_at`, `revoked_at`.
 - **Commands.** `create`, `revoke`.
-- **Constraints.** The tracker shows the secret one time and stores only a hash of it.
+- **Constraints.** The tracker shows the secret one time and stores only a hash of it. The command line can [save it](running.md#identity) and not print it.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
 - **Lost token.** A command of `trasker-server` can create a new admin token. It is an offline command, and it needs access to the data directory. See [Offline commands](running.md#offline-commands).

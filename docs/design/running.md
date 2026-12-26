@@ -145,6 +145,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 | Saved token, by name | `--as` | `TRASKER_AS` | `default_as` |
 | Secret of a token | None, because other processes can read arguments | `TRASKER_TOKEN` | |
 | Session | `--session` | `TRASKER_SESSION` | |
+| Event that made the caller act, for `caused_by` | None, because the [listener](#run-the-command) sets it | `TRASKER_CAUSED_BY` | |
 | [Time limit](command-line.md#lost-replies-first) in seconds | `--timeout` | `TRASKER_TIMEOUT` | `timeout` |
 | Maximum number of [mentions](queries.md#attention-list-first) in the summary | `--mentions`, only for `summary` | `TRASKER_MENTIONS` | `mentions` |
 
@@ -213,6 +214,10 @@ The token decides the actor and the kind. A client cannot send a different actor
 - **Default.** `trasker init` sets the `agent` token as the default. Thus a caller that selects nothing does not get the access of the admin. Later, MCP also uses the `agent` token, and the terminal UI uses the `human` token.
 - **Act as the human.** Use `--as human`, or a shell alias such as `alias tg='trasker --as human'`. Do not export `TRASKER_AS=human`. Each agent that starts from that shell inherits it, and then acts as the admin.
 - **Names.** The name of a saved token exists only in the client configuration. It is not the handle of an actor. `--as` does not search the actors on the server.
+- **Save a token.** `trasker token create <actor> --save <name>` writes the secret to a file in the [tokens directory](#files) and adds the name to the client configuration. It does not print the secret. It never changes `default_as`.
+  - Before it sends the command, the client checks that the name is free and that it can write both files. If the name exists, it refuses with `saved_token_exists`.
+  - It needs a workspace from the client configuration. Thus it refuses with a replaced connection.
+  - If the save fails after the server made the token, the message gives the token to revoke. It does not print the secret.
 - **Unknown name.** If no saved token has the name, the client refuses before it contacts the server. It lists the saved names.
 - **Two selections.** `--as` replaces both variables. If `TRASKER_AS` and `TRASKER_TOKEN` are both set without `--as`, the client refuses.
 - **No second choice.** If the selected token is missing or not valid, the command fails. It never uses the default token instead.
@@ -261,19 +266,108 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 
 ## Listener [first]
 
-The listener has one output: it runs a configured shell command for each event.
+The listener runs one command for each event of a [subscription](events.md#subscription-first). It has no other output, and no configuration.
+
+```sh
+trasker subscription create on-close --as notifier \
+  --type task.status_changed:done --type task.status_changed:canceled
+trasker listener run on-close --as notifier -- ./notify.sh
+```
 
 A command can do all other work. For example, it can send a web request with `curl`, or publish the event to a local message service for a web UI.
 
-- The configuration can have many listeners. Each one has a filter and a command.
-- The listener uses a `Subscription`, so it continues from its saved position after a restart.
-- A user starts the listener. It has its own actor, token and grants.
-- It runs one command at a time, in event order. A slow command thus delays the next one. A time limit stops a command that does not end.
-- If a command fails, the listener records the failure in its own output and continues with the next event. It does not try again.
-- After a crash, a command can get the same event again.
-- Thus the listener is a best-effort tool. A program that must not miss work must follow the stream itself.
-- **Loops.** The listener gives the command the event identifier in an environment variable. It also gives the command its own connection and token, in `TRASKER_CONNECTION` and `TRASKER_TOKEN`, and removes `TRASKER_AS`. The `trasker` command line reads these values. It sets `caused_by`, and it operates as the actor of the listener, not as the default agent. By default, the listener ignores events that its own actor caused. Thus a command that adds a comment does not start itself again.
-- Two listeners with different actors can still cause a loop. A listener can also cause one through calculated events, because the `system` actor causes them. `caused_by` shows such loops.
-- **The listener must send the event to a command as JSON on standard input.** It must never put event text in the command itself. Otherwise the title of an email could run code.
+- **Filter.** The [filter](events.md#filters-first) belongs to the subscription. The listener has no filter of its own.
+- **Command.** The words after `--` are a program and its arguments. The listener starts the program directly, without a shell. For a pipe, use `-- sh -c '...'`.
+- **Many listeners.** Each `listener run` follows one subscription. For a second command, start a second listener with its own subscription.
+
+### Set up a listener
+
+Give each listener its own actor. An admin does this one time:
+
+```sh
+trasker actor create notifier --kind agent --as human
+trasker grant give notifier read --lane SHOP --as human
+trasker token create notifier --save notifier --as human
+```
+
+- `read` is sufficient for a command that only sends a notice. A command that adds comments needs `comment`.
+- `listener run` refuses the default token of the configuration. The caller must give `--as`, `TRASKER_AS` or `TRASKER_TOKEN`. The listener ignores the events of its own actor. With the token `agent`, it would thus miss each task that the local agent closes.
+- The refusal has the code `identity_not_selected`. It says to use a separate actor.
+
+### Run the command
+
+- The listener runs one command at a time, in event order. A slow command thus delays the next one.
+- **The command gets the event as JSON on standard input.** The listener never puts event text in the arguments or in an environment variable. Otherwise the title of an email could run code.
+- The output of the command goes to the output of the listener. The listener writes its own messages to standard error.
+- When the command ends, the listener acknowledges the event.
+- If a command fails, the listener writes the failure to its output and continues with the next event. It does not try again.
+- A command has a limit of 60 seconds. `--command-timeout 10m` changes it. At the limit, the listener asks the command and its child processes to stop. After 10 more seconds, it kills them. This is a failure.
+- The listener continues to read the stream while a command runs. Thus the server does not close the stream. It keeps a maximum of 1,000 events in memory.
+
+**Environment of the command**
+
+| Variable | Value |
+| --- | --- |
+| `TRASKER_CONNECTION`, `TRASKER_TOKEN` | The connection and the token of the listener |
+| `TRASKER_CAUSED_BY` | The `id` of the event |
+| `TRASKER_AS` | Removed |
+
+The `trasker` command line reads these values. Thus it operates as the actor of the listener, not as the default agent, and it sets `caused_by`.
+
+**Loops.** The listener acknowledges the events of its own actor and does not run the command for them. Thus a command that adds a comment does not start itself again. No option changes this. Two listeners with different actors can still cause a loop. A listener can also cause one through calculated events, because the `system` actor causes them. `caused_by` shows such loops.
+
+### Keep a listener running
+
+`listener run` stays in the foreground. A terminal, `launchd` or `systemd` keeps it running.
+
+| Event | What the listener does |
+| --- | --- |
+| No server answers, at the start or later | Says so one time, and tries again until a server answers. The wait grows from 1 to 30 seconds. |
+| The connection stops while a command runs | Lets the command end. When a server answers, it acknowledges the event first. |
+| An error that a new try cannot correct, such as `token_invalid`, `subscription_stopped`, `subscription_in_use` or `connection_blocked` | Stops with the [exit code](command-line.md#output-first) of the error |
+| A user stops the listener | Stops the command as at the time limit, but does not acknowledge the event. The command gets the event again at the next start. |
+
+- After a crash, a command can also get the same event again.
+- After a [restore](storage.md#snapshots-and-restore-first), each subscription is stopped. The owner must use `subscription start` before the listener operates again.
+- The listener is a best-effort tool. A program that must not miss work must follow the stream itself.
+
+The listener connects again itself. Thus the supervisor must start it again only after a crash. If the supervisor starts it after each error, a revoked token causes a loop.
+
+For `systemd`, use `~/.config/systemd/user/trasker-on-close.service`:
+
+```ini
+[Service]
+ExecStart=%h/.local/bin/trasker listener run on-close --workspace personal --as notifier -- %h/bin/notify.sh
+Restart=on-abnormal
+
+[Install]
+WantedBy=default.target
+```
+
+For `launchd`, use `~/Library/LaunchAgents/trasker.on-close.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>trasker.on-close</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/me/.local/bin/trasker</string>
+    <string>listener</string><string>run</string><string>on-close</string>
+    <string>--workspace</string><string>personal</string>
+    <string>--as</string><string>notifier</string>
+    <string>--</string>
+    <string>/Users/me/bin/notify.sh</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>Crashed</key><true/></dict>
+  <key>StandardErrorPath</key><string>/tmp/trasker-on-close.log</string>
+</dict>
+</plist>
+```
+
+Use full paths. Give `--workspace`, because neither program starts in a [directory](#directories) of the configuration.
 
 A program that needs many events quickly can read the event stream of the HTTP API directly, and not start a process for each event. The command line can also print the stream as one line of JSON for each event. The web UI [later] uses the stream.
