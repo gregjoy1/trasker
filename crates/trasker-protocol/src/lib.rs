@@ -24,8 +24,8 @@ pub use reply::Reply;
 pub use server::ServerState;
 pub use time::{TimeError, time_from_text, time_to_text};
 pub use work::{
-    CreateTask, Edit, ListTasks, Priority, SetTaskStatus, ShowTask, Task, TaskOrKey, TaskRow,
-    UpdateTask,
+    CreateTask, Edit, ExternalOrigin, ListTasks, Origin, Priority, SetTaskMetadata, SetTaskStatus,
+    ShowTask, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
 /// The version of the HTTP API. It is also the first part of each path, such as

@@ -1,12 +1,14 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use super::EventType;
+use std::collections::BTreeMap;
+
 use crate::{
     ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Label, Priority, Task, Title},
+    work::{Label, MetadataKey, MetadataValue, Priority, Task, Title},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -92,6 +94,7 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskMetadataChanged(TaskMetadataChanged),
 }
 
 /// A value before and after a change.
@@ -128,6 +131,17 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// New values of metadata keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskMetadataChanged {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    /// Only the keys that changed. `None` says that the key was or is empty.
+    pub changes: BTreeMap<MetadataKey, Replaced<Option<MetadataValue>>>,
+}
+
 /// The object that an event changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "each name is the type of the object")]
@@ -157,6 +171,7 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskMetadataChanged(_) => EventType::TaskMetadataChanged,
         }
     }
 
@@ -174,6 +189,7 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskMetadataChanged(change) => Subject::Task(change.task),
         }
     }
 
@@ -187,6 +203,7 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskMetadataChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
@@ -209,7 +226,8 @@ impl EventData {
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)
             | Self::LaneCreated(_)
-            | Self::StatusCreated(_) => None,
+            | Self::StatusCreated(_)
+            | Self::TaskMetadataChanged(_) => None,
         }
     }
 }

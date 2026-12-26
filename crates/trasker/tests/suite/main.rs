@@ -25,6 +25,7 @@ mod shared_repository;
 mod story;
 mod task;
 mod task_change;
+mod task_metadata;
 
 /// `home` finds the server with this function. Cargo gives a test only the path
 /// of the programs of its own crate.

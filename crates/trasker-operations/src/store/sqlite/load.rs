@@ -6,7 +6,7 @@ use trasker_domain::{
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::{Label, Priority, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
+    work::{ExternalRef, Label, Priority, SavedTask, StoredTask, Task, TaskKey, TaskNumber, Title},
 };
 use uuid::Uuid;
 
@@ -14,6 +14,7 @@ use super::{HasConnection, events};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
+    metadata,
     store::{EventSelection, ListedTask, Position, Reader, StoreError, TaskSelection},
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
@@ -21,7 +22,9 @@ use crate::{
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
-        due_at, created_by, created_at, updated_at, version
+        due_at, tasks.origin, external_ref, created_by, created_at, updated_at, version,
+        (SELECT json_group_object(key, json(value)) FROM task_metadata
+         WHERE task_id = tasks.id) AS metadata
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
@@ -40,7 +43,7 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
         statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
-        created_by, actors.handle AS creator, created_at, updated_at, version
+        tasks.origin, external_ref, created_by, actors.handle AS creator, created_at, updated_at, version
      FROM page
      JOIN tasks ON tasks.id = page.id
      JOIN lanes ON lanes.id = tasks.lane_id
@@ -238,6 +241,18 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn task_by_external_ref(
+        &self,
+        external_ref: &ExternalRef,
+    ) -> Result<Option<TaskId>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id FROM tasks WHERE external_ref = ?1",
+            params![external_ref.as_str()],
+            |row| Ok(TaskId::new(uuid(row, "id")?)),
+        )
+    }
+
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError> {
         let TaskSelection {
             lanes,
@@ -357,6 +372,11 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status_type: named(row, "status_type")?,
             priority: priority(row)?,
             due_at: due_at.map(Timestamp::from_unix_millis),
+            origin: named(row, "origin")?,
+            external_ref: optional_text(row, "external_ref")?,
+            metadata: checked(row, "metadata", |values| {
+                metadata::from_json(serde_json::from_str(&values).ok()?)
+            })?,
             created_by: ActorId::new(uuid(row, "created_by")?),
             created_at: Timestamp::from_unix_millis(row.get("created_at")?),
             updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
@@ -380,6 +400,8 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status_type: named(row, "status_type")?,
         priority: priority(row)?,
         due_at: due_at.map(Timestamp::from_unix_millis),
+        origin: named(row, "origin")?,
+        external_ref: optional_text(row, "external_ref")?,
         created_by: ActorId::new(uuid(row, "created_by")?),
         creator: checked(row, "creator", |handle| Handle::new(handle).ok())?,
         created_at: Timestamp::from_unix_millis(row.get("created_at")?),
