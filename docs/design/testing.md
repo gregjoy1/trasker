@@ -1,6 +1,6 @@
 # Tests
 
-How tests prove the behaviour that is difficult to test: failed saves, crashes, parallel work and time limits. It also describes the sample workspaces. The [build plan](../first-version.md) lists the checks for each step.
+How tests prove the behaviour that is difficult to test: failed saves, crashes, parallel work, time limits and complete stories. It also describes the sample workspaces. The [build plan](../first-version.md) lists the checks for each step.
 
 ## Which form a test has [first]
 
@@ -9,6 +9,7 @@ How tests prove the behaviour that is difficult to test: failed saves, crashes, 
 | A rule | Call the domain. It needs no database and no clock. |
 | Access, a failed save, a redaction, a restore, or parallel transactions | Call the operation directly, with the SQLite driver and a temporary file. |
 | The process, the socket, the lock, a kill, a stream, the listener, an exit code or a lost reply | Start a real server. |
+| Many steps that depend on each other | Add them to an [end-to-end story](#end-to-end-stories-first). |
 
 Product code contains no switch, flag or variable that causes a fault for a test.
 
@@ -18,6 +19,34 @@ Product code contains no switch, flag or variable that causes a fault for a test
 - Tests that need both binaries are in `crates/trasker/tests/`. They find `trasker-server` in the directory that contains `trasker`. If it is missing, the test fails and names the command `cargo test --workspace`.
 - One helper file starts and kills servers. Both directories include it by its path, because `trasker` must not depend on `trasker-server`.
 - After a change to the server, do not trust `cargo test -p trasker`. It does not build the server, so it can use an old one. `make check` always builds both.
+
+## End-to-end stories [first]
+
+An end-to-end story is one long test that starts from nothing and uses only the two real binaries. There are three:
+
+| Story | Contents | Build steps |
+| --- | --- | --- |
+| Shared repository | Setup, sub-tasks and blockers, two agents in two worktrees, a question and its answer, a listener, and the history | Starts in step 1, and grows through step 5 |
+| Email | All steps of the [walkthrough](walkthrough.md), with a separate actor and separate grants for each role | Step 4 |
+| Recovery | A snapshot, more work, a redaction, a restore, a reset of a lost token, then more work. The old tokens are refused, and the listener does not repeat its command | Step 6 |
+
+**Critical paths.** A path is critical if it is a line of the [result](../first-version.md#result) of the first version, a step of the walkthrough, or a way to recover data. This table shows that each one has a story. When you add a critical path, add it here.
+
+| Critical path | Story |
+| --- | --- |
+| Result 1 to 6 | Shared repository |
+| Result 7 | Recovery |
+| Walkthrough 1 to 10 | Email |
+| `snapshot create`, `redact`, `restore`, `reset-token` | Recovery |
+
+No test checks that a story uses each operation. Each operation has its own tests, and rare commands would make the stories difficult to read.
+
+**Rules**
+- The stories are in `crates/trasker/tests/`, and obey the rules for process tests.
+- Each story has its own temporary directory. It sets `XDG_CONFIG_HOME` and `XDG_DATA_HOME` to paths in it, and removes each inherited `TRASKER_*` variable. Thus it never touches a real workspace.
+- Each step has a name, such as `Email 5: the human replies`.
+- A story stops at its first failure, because the later steps depend on it. It prints the name of the step, the command, the exit code, the output and the end of the server log. It keeps its directory and prints the path. It never prints a secret.
+- The stories run in `make check`. If all three together take more than approximately 20 seconds, move the slowest one to `make check-slow`.
 
 ## Sample workspaces [first]
 

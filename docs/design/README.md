@@ -15,7 +15,7 @@ The rules that `trasker` must obey. These files are authoritative for behaviour.
 | [External content](external-content.md) | Text from outside, such as email |
 | [Queries and search](queries.md) | Filters, order, pages, the summary, text search |
 | [Architecture](architecture.md) | Crates, dependency rules, code structure, driver traits |
-| [Tests](testing.md) | How tests prove parallel and crash behaviour, the sample workspaces, and which tests run separately |
+| [Tests](testing.md) | How tests prove parallel and crash behaviour, the end-to-end stories, the sample workspaces, and which tests run separately |
 | [Running trasker](running.md) | The two programs, `init`, connections, tokens, both configurations, the local server, the listener |
 | [HTTP API](api.md) | Routes, versions, requests, replies, the event stream, file transfers |
 | [Command line](command-line.md) | The form of a command, output, exit codes, confirmation |

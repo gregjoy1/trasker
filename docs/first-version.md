@@ -53,7 +53,7 @@ Get these correct in steps 1 to 3.
 
 ## Build order
 
-Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next. [Tests](design/testing.md) says how to write the checks for parallel work, crashes and time limits.
+Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next. [Tests](design/testing.md) says how to write the checks for parallel work, crashes, time limits and end-to-end stories.
 
 ### Step 1. One task from end to end
 
@@ -88,6 +88,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A request for a different version of the API gets `protocol_mismatch`.
   - `GET /v1/server` answers without a token. Each other route refuses.
   - `make sample` changes nothing outside its directory in `target/`, except build files.
+  - The story "Shared repository" passes for the setup and the first task.
 
 ### Step 2. Work that agents can share
 
@@ -121,6 +122,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `trasker guide` operates without a server and without a configuration.
   - The parser accepts each `trasker` command in the guide and the skill.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
+  - The story "Shared repository" passes with sub-tasks, blockers and two agents in different worktrees.
 
 ### Step 3. Access
 
@@ -154,6 +156,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
   - Each part of the summary, except mentions, has a maximum of 20 rows, and names the command that lists the rest.
+  - The story "Email" passes. The story "Shared repository" passes with a question and its answer.
 - **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
 
 ### Step 5. Events for other programs
@@ -179,6 +182,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If a user stops a listener during a command, the next start runs that event again.
   - A task title that contains shell code does not run.
   - A revoked token closes its stream.
+  - The story "Shared repository" passes with the listener and the history. It is then complete.
   - A person gives a new agent only the skill and a small workspace. The agent takes a task, asks a question, waits for the reply, and closes the task with `--version`.
 
 ### Step 6. Protect the data
@@ -197,6 +201,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `reset-token` stops the old `human` tokens of the admin, and keeps the `agent` tokens.
   - The warning, the output and the event of a redaction do not contain the removed text or a metadata key.
   - The program upgrades the sample store of each released version.
+  - The story "Recovery" passes.
   - Writes continue during a snapshot.
   - A stop during a snapshot leaves no incomplete snapshot in a list.
   - Without the snapshot directory, the server continues, does not create the directory, and warns a workspace admin in the summary. An upgrade refuses to start.
