@@ -3,5 +3,7 @@
 mod event;
 mod request;
 
-pub use event::{Cause, Event, EventData, EventNumber, Subject};
+pub use event::{
+    Cause, Event, EventData, EventNumber, Replaced, Subject, TaskStatusChanged, TaskUpdated,
+};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

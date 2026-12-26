@@ -10,7 +10,7 @@ use trasker_operations::{
     Answer, Context, Credentials, OperationError,
     fields::{Fields, FromFields, ResponseTo},
     flow::create_lane,
-    work::{CreateTask, create_task},
+    work::{CreateTask, create_task, set_task_status, update_task},
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
 
@@ -102,6 +102,50 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
 
     assert!(!second.is_repeat());
     assert_eq!(full(second).key, "ENG-2");
+}
+
+/// After the first command, its version is old. Without the `request_id`, the
+/// second one would be a conflict.
+#[test]
+fn a_repeat_of_a_change_is_not_a_conflict() {
+    let workspace = TestWorkspace::new();
+    let human = workspace.human();
+
+    workspace.add_lane("ENG");
+
+    let task = full(create(&workspace, &human, &task_request("first")));
+    let values = json!({
+        "task": "ENG-1",
+        "version": task.version,
+        "title": "Fix logout",
+        "request_id": "second",
+    });
+    let update = || send(workspace.context(), &human, update_task, &values);
+    let updated = full(update());
+    let done = json!({
+        "task": "ENG-1",
+        "version": updated.version,
+        "status_type": "done",
+        "request_id": "third",
+    });
+    let set_status = |request: &Value| send(workspace.context(), &human, set_task_status, request);
+    let done_task = full(set_status(&done));
+
+    // It changes nothing, but the tracker remembers it.
+    let mut same = done.clone();
+
+    same["version"] = done_task.version.into();
+    same["request_id"] = "fourth".into();
+    assert!(!set_status(&same).is_repeat());
+
+    let events = all_events(&workspace);
+
+    for repeat in [update(), set_status(&done), set_status(&same)] {
+        assert!(repeat.is_repeat());
+        assert_eq!(full(repeat), done_task);
+    }
+
+    assert_eq!(all_events(&workspace), events);
 }
 
 #[test]

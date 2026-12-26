@@ -94,6 +94,10 @@ pub trait Reader {
 
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
+
+    /// The events of one task after a number, in number order.
+    fn task_events_after(&self, task: TaskId, after: EventNumber)
+    -> Result<Vec<Event>, StoreError>;
 }
 
 /// Selects one page of tasks. Each lane must be one that the caller can read,

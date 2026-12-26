@@ -78,6 +78,7 @@ trasker task set-status ENG-2 Done --version 4183
 
 - A command that replaces a title or a description needs `--version`.
 - For other changes, it is optional. Without it, the command line reads the current version itself and sends that. This does not protect the caller from a change that it did not see. Thus an agent must always give `--version`.
+- With `--request-id`, the command also needs `--version`. The version is a part of the content, so a version that the command line reads again would make a different command.
 - The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
 - `task show`, `task next`, `task take` and each command that changes a task print the version.
 
@@ -182,7 +183,7 @@ If the connection stops after the client sent a write, the command could have su
 
 1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
-3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`.
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one.
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, or if no server answers it, the code is also `outcome_unknown`, because nothing says what became of the first command. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 

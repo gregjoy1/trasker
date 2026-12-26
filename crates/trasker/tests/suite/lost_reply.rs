@@ -3,6 +3,7 @@
 use std::{
     io::{self, Read, Write},
     net::Shutdown,
+    ops::Range,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::mpsc,
@@ -17,7 +18,7 @@ use crate::{
     home::Server,
 };
 
-/// Stands between the client and a real server. It loses the first replies.
+/// Stands between the client and a real server. It loses some of the replies.
 struct LossySocket {
     address: String,
     /// Gives one value for each connection of a client.
@@ -25,7 +26,7 @@ struct LossySocket {
 }
 
 impl LossySocket {
-    fn new(client: &ClientHome, name: &str, replies_to_lose: usize) -> Self {
+    fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
         let path = client.home.path(name);
         let listener = UnixListener::bind(&path).unwrap();
         let server = client.home.socket("personal");
@@ -35,7 +36,7 @@ impl LossySocket {
         thread::spawn(move || {
             for (number, stream) in listener.incoming().enumerate() {
                 connected.send(()).ok();
-                forward(&stream.unwrap(), &server, number < replies_to_lose);
+                forward(&stream.unwrap(), &server, replies_to_lose.contains(&number));
             }
         });
 
@@ -106,7 +107,7 @@ const CREATE: [&str; 6] = ["task", "create", "Fix login", "--lane", "ENG", "--js
 #[test]
 fn after_one_lost_reply_the_client_repeats_the_command_and_the_work_is_done_once() {
     let (client, _server) = with_lane();
-    let socket = LossySocket::new(&client, "lossy", 1);
+    let socket = LossySocket::new(&client, "lossy", 0..1);
     let created = as_human(&client, &socket.address, &CREATE);
 
     assert!(
@@ -125,7 +126,7 @@ fn after_one_lost_reply_the_client_repeats_the_command_and_the_work_is_done_once
 #[test]
 fn after_two_lost_replies_the_caller_can_repeat_the_command_with_its_request_id() {
     let (client, _server) = with_lane();
-    let socket = LossySocket::new(&client, "lossy", 2);
+    let socket = LossySocket::new(&client, "lossy", 0..2);
     let lost = as_human(&client, &socket.address, &CREATE);
     let error: Value = serde_json::from_str(&lost.stderr).unwrap();
     let request_id = error["error"]["details"]["request_id"].as_str().unwrap();
@@ -147,6 +148,46 @@ fn after_two_lost_replies_the_caller_can_repeat_the_command_with_its_request_id(
     assert_eq!(created["key"], "ENG-1");
     assert_eq!(created["repeated"], true);
     assert_eq!(tasks(&client), ["ENG-1"]);
+}
+
+/// The version is a part of the content of the command, so a repeat with a
+/// version that the client reads again would not be the same command.
+#[test]
+fn after_two_lost_replies_a_change_names_the_version_that_the_client_read() {
+    let (client, _server) = with_lane();
+    // The first reply gives the version of the task.
+    let socket = LossySocket::new(&client, "lossy", 1..3);
+
+    client
+        .run(&[&CREATE[..], &["--as", "human"]].concat())
+        .success();
+
+    let change = ["task", "set-status", "ENG-1", "Done", "--json"];
+    let lost = as_human(&client, &socket.address, &change);
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let request_id = error["error"]["details"]["request_id"].as_str().unwrap();
+    let version = error["error"]["details"]["version"].to_string();
+    let flags = ["--request-id", request_id, "--version", &version];
+
+    assert_eq!(error["error"]["code"], "outcome_unknown");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&flags.join(" "))
+    );
+
+    let without_version = [&change[..], &flags[..2]].concat();
+    let refused = as_human(&client, &socket.address, &without_version);
+
+    assert_eq!(refused.code, Some(2));
+    assert!(refused.stderr.contains("version_required"), "{refused:?}");
+
+    let again = [&change[..], &flags].concat();
+    let done = as_human(&client, &socket.address, &again).json();
+
+    assert_eq!(done["repeated"], true);
+    assert_eq!(done["status"]["name"], "Done");
 }
 
 #[test]
@@ -183,7 +224,7 @@ fn the_caller_can_name_a_command_from_the_start() {
 #[test]
 fn a_query_with_a_lost_reply_is_not_sent_again() {
     let (client, _server) = with_lane();
-    let socket = LossySocket::new(&client, "lossy", 1);
+    let socket = LossySocket::new(&client, "lossy", 0..1);
 
     as_human(&client, &socket.address, &["lane", "list"]).assert_error(4, "server_unreachable");
     assert_eq!(socket.connections.try_iter().count(), 1);

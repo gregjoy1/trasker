@@ -5,10 +5,11 @@ use std::thread;
 
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
-    LabelId, Name,
+    ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::Handle,
     events::{Cause, EventData, EventNumber},
-    work::Label,
+    flow::{Lane, LaneKey, StatusChoice, StatusType},
+    work::{Label, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
 };
 use trasker_operations::{
     Identifiers,
@@ -58,6 +59,107 @@ fn a_commit_saves_a_change_with_its_event() {
             &events[0].data,
             EventData::LabelCreated(label) if label.name().as_str() == "urgent"
         ));
+    });
+}
+
+/// Saves two new tasks in one lane, and gives their identifiers.
+fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [TaskId; 2] {
+    let lane = Lane::create(
+        LaneId::new(ids.next()),
+        LaneKey::new("ENG").unwrap(),
+        Name::new("Engineering").unwrap(),
+        None,
+        [(); 7].map(|()| StatusId::new(ids.next())),
+        false,
+    )
+    .unwrap();
+    let statuses: Vec<_> = lane
+        .statuses
+        .iter()
+        .map(|new| new.object().clone())
+        .collect();
+    let mut changes = Changes::new(Cause::system(creator), NOW);
+    let tasks = [1, 2].map(|number| {
+        let new = NewTask {
+            id: TaskId::new(ids.next()),
+            number: TaskNumber::new(number).unwrap(),
+            title: Title::new("Fix login").unwrap(),
+            description: None,
+            status: None,
+            priority: Priority::Medium,
+            due_at: None,
+            created_by: creator,
+            created_at: NOW,
+        };
+
+        Task::create(lane.lane.object(), &statuses, new).unwrap()
+    });
+    let task_ids = tasks.each_ref().map(|task| task.object().id());
+
+    changes.add_new_lane(ids, lane);
+
+    for task in tasks {
+        changes.add(ids, Change::Task(task));
+    }
+
+    let writer = store.writer().unwrap();
+
+    writer.prepare(changes).unwrap().commit().unwrap();
+
+    task_ids
+}
+
+#[test]
+fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let later = Timestamp::from_unix_millis(NOW.unix_millis() + 1);
+        let system = store.reader().unwrap().actor_by_handle(&Handle::system());
+        let system = system.unwrap().unwrap().id();
+        let [id, other] = add_tasks(&ids, store, system);
+        let before = store.reader().unwrap().task(id).unwrap().unwrap();
+        let unchanged = store.reader().unwrap().task(other).unwrap();
+
+        let writer = store.writer().unwrap();
+        let statuses = writer.lane_statuses(before.task.lane()).unwrap();
+        let mut changes = Changes::new(Cause::system(system), later);
+        let update = TaskUpdate {
+            title: Some(Title::new("Fix the login").unwrap()),
+            priority: Some(Priority::High),
+            ..TaskUpdate::default()
+        };
+        let updated = before.update(before.version, update, later).unwrap();
+        let updated_task = SavedTask {
+            task: updated.object().clone(),
+            version: before.version,
+        };
+        let done = StatusChoice::Type(StatusType::Done);
+        let moved = updated_task
+            .set_status(before.version, done, &statuses, later)
+            .unwrap();
+        let expected = moved.object().clone();
+
+        changes.add(&ids, Change::Task(updated));
+        changes.add(&ids, Change::Task(moved));
+
+        let committed = writer.prepare(changes).unwrap().commit().unwrap();
+        let reader = store.reader().unwrap();
+        let after = reader.task(id).unwrap().unwrap();
+        let events = reader.task_events_after(id, before.version).unwrap();
+
+        assert_eq!(after.task, expected);
+        assert_eq!(after.version, committed.last_event);
+        assert_eq!(reader.task(other).unwrap(), unchanged);
+        assert!(matches!(
+            events.iter().map(|event| &event.data).collect::<Vec<_>>()[..],
+            [EventData::TaskUpdated(_), EventData::TaskStatusChanged(_)]
+        ));
+        assert_eq!(events[1].number, after.version);
+        assert_eq!(
+            reader.events_after(before.version, 10).unwrap()[1..],
+            events
+        );
+        assert_eq!(reader.task_events_after(id, after.version).unwrap(), []);
     });
 }
 

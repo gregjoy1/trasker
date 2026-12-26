@@ -67,7 +67,7 @@ impl TaskPlace {
 
 /// A unit of work with a status and an end.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Task(StoredTask);
+pub struct Task(pub(super) StoredTask);
 
 /// The values of a task, for code that loads one.
 #[derive(Clone, Debug, PartialEq, Eq)]

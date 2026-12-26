@@ -1,12 +1,13 @@
 use clap::{
-    Args, Subcommand,
+    Args, Subcommand, ValueEnum,
     builder::{PossibleValuesParser, TypedValueParser},
 };
 use trasker_protocol::{
-    Choice, CreateTask, ListTasks, Page, Priority, ShowTask, StatusType, Task, TaskOrKey, TaskRow,
+    Choice, CreateTask, Edit, ListTasks, Page, Priority, SetTaskStatus, ShowTask, StatusType, Task,
+    TaskOrKey, TaskRow, UpdateTask,
 };
 
-use super::{PageArguments, call, call_with, list};
+use super::{PageArguments, call, call_with, exchange, list};
 use crate::{
     arguments::CommonArguments,
     error::ClientError,
@@ -22,8 +23,12 @@ pub(crate) enum TaskCommand {
     Create(CreateArguments),
     /// List the open tasks that you can read, by priority and then by age
     List(ListArguments),
+    /// Move a task to a different status of its lane
+    SetStatus(SetStatusArguments),
     /// Print a task with its description and its version
     Show(ShowArguments),
+    /// Change the title, the description, the priority or the due date of a task
+    Update(UpdateArguments),
 }
 
 #[derive(Debug, Args)]
@@ -82,6 +87,68 @@ pub(crate) struct ShowArguments {
     task: String,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct SetStatusArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// The name of a status of the lane, in any case
+    #[arg(
+        required_unless_present = "status_type",
+        conflicts_with = "status_type"
+    )]
+    status: Option<String>,
+
+    /// Use the first status of this type
+    #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
+    status_type: Option<StatusType>,
+
+    /// The version that you read. The command is refused if the task changed
+    /// after it. An agent must always give it
+    #[arg(long, value_name = "NUMBER")]
+    version: Option<i64>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct UpdateArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// The version that you read. The command is refused if the task changed
+    /// after it. A new title or description needs it, and an agent must always
+    /// give it
+    #[arg(long, value_name = "NUMBER")]
+    version: Option<i64>,
+
+    /// What the work is, in one line. `-` reads standard input
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+
+    /// The details, in Markdown. `-` reads standard input
+    #[arg(long, value_name = "TEXT")]
+    description: Option<String>,
+
+    /// How important the task is
+    #[arg(long, value_parser = choices::<Priority>())]
+    priority: Option<Priority>,
+
+    /// When the task must be complete: a date, which is the end of that day, or
+    /// a time with an offset
+    #[arg(long, value_name = "TIME", value_parser = time_argument)]
+    due_at: Option<String>,
+
+    /// Remove this value. It can repeat
+    #[arg(long, value_name = "FIELD")]
+    clear: Vec<ClearField>,
+}
+
+/// The values that a task does not need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ClearField {
+    Description,
+    DueAt,
+}
+
 pub(super) fn run(
     command: TaskCommand,
     common: &CommonArguments,
@@ -92,7 +159,7 @@ pub(super) fn run(
             let selection = Selection::find(common)?;
             let request = create(arguments, &selection)?;
 
-            call_with(&selection, output, &request, created)
+            call_with(&selection, output, &request, changed)
         }
         TaskCommand::List(arguments) => {
             let selection = Selection::find(common)?;
@@ -116,7 +183,23 @@ pub(super) fn run(
                 rows,
             )
         }
+        TaskCommand::SetStatus(arguments) => {
+            let selection = Selection::find(common)?;
+            let version = arguments.version;
+            let request = set_status(arguments, &selection, output)?;
+
+            call_with(&selection, output, &request, changed)
+                .map_err(|error| name_read_version(error, version, request.version))
+        }
         TaskCommand::Show(arguments) => call(common, output, &show(&arguments), full),
+        TaskCommand::Update(arguments) => {
+            let selection = Selection::find(common)?;
+            let version = arguments.version;
+            let request = update(arguments, &selection, output)?;
+
+            call_with(&selection, output, &request, changed)
+                .map_err(|error| name_read_version(error, version, request.version))
+        }
     }
 }
 
@@ -163,6 +246,117 @@ fn show(arguments: &ShowArguments) -> ShowTask {
     }
 }
 
+fn set_status(
+    arguments: SetStatusArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<SetTaskStatus, ClientError> {
+    let SetStatusArguments {
+        task,
+        status,
+        status_type,
+        version,
+    } = arguments;
+    let task = key(&task);
+
+    Ok(SetTaskStatus {
+        version: expected_version(version, &task, selection, output)?,
+        task,
+        status,
+        status_type,
+    })
+}
+
+fn update(
+    arguments: UpdateArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<UpdateTask, ClientError> {
+    let UpdateArguments {
+        task,
+        version,
+        title,
+        description,
+        priority,
+        due_at,
+        clear,
+    } = arguments;
+    let task = key(&task);
+    let mut texts = TextArguments::default();
+    let title = title.map(|text| texts.read(text)).transpose()?;
+    let description = description.map(|text| texts.read(text)).transpose()?;
+    let clears = |field| clear.contains(&field);
+    let description = edit(
+        "--description",
+        description,
+        clears(ClearField::Description),
+    )?;
+    let due_at = edit("--due-at", due_at, clears(ClearField::DueAt))?;
+
+    if version.is_none() && (title.is_some() || !description.is_keep()) {
+        return Err(ClientError::VersionRequired { task });
+    }
+
+    Ok(UpdateTask {
+        version: expected_version(version, &task, selection, output)?,
+        task,
+        title,
+        description,
+        priority,
+        due_at,
+    })
+}
+
+/// Joins a flag that gives a value with `--clear`, which removes it.
+fn edit(flag: &str, value: Option<String>, clear: bool) -> Result<Edit<String>, ClientError> {
+    match (value, clear) {
+        (Some(_), true) => Err(ClientError::Argument(format!(
+            "{flag} gives a value, and --clear removes it. Use only one of them."
+        ))),
+        (Some(value), false) => Ok(Edit::Set(value)),
+        (None, true) => Ok(Edit::Clear),
+        (None, false) => Ok(Edit::Keep),
+    }
+}
+
+/// Gives the version that the caller read. Without one, it reads the current
+/// version, which does not protect the caller from a change that it did not see.
+/// A command that replaces a text must refuse before this.
+fn expected_version(
+    version: Option<i64>,
+    task: &str,
+    selection: &Selection,
+    output: Output,
+) -> Result<i64, ClientError> {
+    if let Some(version) = version {
+        return Ok(version);
+    }
+
+    if selection.request_id.is_some() {
+        return Err(ClientError::RepeatNeedsVersion {
+            task: task.to_owned(),
+        });
+    }
+
+    let request = ShowTask {
+        task: task.to_owned(),
+    };
+    let shown = exchange(selection, output, &request)?;
+
+    shown["version"].as_i64().ok_or(ClientError::ReplyNotKnown)
+}
+
+/// Tells a caller that gave no version which one the lost command had.
+fn name_read_version(error: ClientError, given: Option<i64>, sent: i64) -> ClientError {
+    match error {
+        ClientError::OutcomeUnknown { request_id, .. } => ClientError::OutcomeUnknown {
+            request_id,
+            read_version: given.is_none().then_some(sent),
+        },
+        other => other,
+    }
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()
@@ -175,7 +369,7 @@ fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
 }
 
 /// Does not repeat the description, because the caller just wrote it.
-fn created(reply: &TaskOrKey) -> String {
+fn changed(reply: &TaskOrKey) -> String {
     match reply {
         TaskOrKey::Task(task) => summary(task),
         TaskOrKey::Key { key } => key.clone(),
