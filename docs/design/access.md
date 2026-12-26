@@ -16,20 +16,20 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `id`, `handle`, `display_name`, `kind`, `origin`, `state`.
 - **Kinds.** `human`, `agent` or `system`. The kind is a label. It gives no access and changes no rule. It selects only the first grants of a new actor and the usual kind of its tokens.
 - **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
-- **System.** The `system` actor is the tracker itself. It has no token.
-- **Commands.** `create`, `update`, `deactivate`, `reactivate`.
-- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.
+- **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
+- **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
+- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]
 
 - **Definition.** A secret that proves which actor sends a command.
 - **Attributes.** `name`, `actor`, `kind`, `created_at`, `expires_at`, `revoked_at`.
-- **Commands.** `create`, `revoke`.
+- **Commands.** `create`, `revoke`, `redact`.
 - **Constraints.** The tracker shows the secret one time and stores only a hash of it. The command line can [save it](running.md#identity) and not print it.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
-- **Lost token.** A command of `trasker-server` can create a new admin token. It is an offline command, and it needs access to the data directory. See [Offline commands](running.md#offline-commands).
+- **Lost token.** An admin makes a new token for any other actor. If the admin token itself is lost, `trasker-server reset-token` replaces it. This offline command needs access to the data directory. See [Reset a lost admin token](running.md#reset-a-lost-admin-token-first).
 
 ## `Role` [later]
 
@@ -86,7 +86,7 @@ A lane can represent a department. Roles then show who can see it:
 4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient.
 5. A new sub-task needs `work` on the parent and `submit` in the lane of the sub-task. To give a task a different parent, the caller needs `work` on the task and on the new parent.
 6. A new assignee must have `work` on the task.
-7. Only a workspace admin can redact, or manage actors, grants of the workspace and tokens.
+7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
 8. An actor needs `work` on a project to add a task to it.
 9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release.
 10. If a token is revoked or an actor is deactivated, the server also closes its open event streams.

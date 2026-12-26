@@ -46,7 +46,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
-The subject of each question event is the question, not the reply. The `system` actor causes the calculated events. Their `caused_by` value is the event that started the calculation.
+The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation.
 
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 
@@ -54,7 +54,7 @@ The subject of each question event is the question, not the reply. The `system` 
 
 - **Definition.** A named consumer of events with a saved position.
 - **Attributes.** `name`, `owner`, `filter` (see [Filters](#filters-first)), `position`, `state` (`running` or `stopped`).
-- **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`.
+- **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`, `redact`.
 
 A consumer can get the events in these ways:
 
@@ -152,7 +152,13 @@ A subscription, the plain event stream and the list of events accept the same fi
 6. It deletes a stored file, unless a different artifact uses the same content. The reply then lists those artifacts, so the user can redact them too.
 7. It cleans the database file, because SQLite usually keeps deleted text on the disk. See [SQLite rules](storage.md#sqlite-rules).
 8. It makes a new snapshot and deletes all older snapshots, because they contain the text. It also deletes the removed file from the snapshot directory. Thus older recovery points are lost.
-9. It leaves a visible event with the actor, the time, the object and the field names.
+9. It leaves a visible event with the actor, the time, the object and the field names. For metadata, the event says only `metadata`. It never gives the key, because the key can be the text to remove.
+
+[Redact a field](command-line.md#redact-a-field-first) gives the command and its warning.
+
+**Only old text is wrong.** Redaction also removes the current text of the field, even if someone already corrected it. Save the good text first, and write it back after the redaction. The tracker cannot prove that the current text is clean.
+
+**Handles and lane keys.** Redaction cannot remove them. Texts, commits and other programs contain names such as `@greg` and `ENG-40`, so a removal would break references and still leave copies. A user can redact the `display_name`. For a different handle, create a new actor and deactivate the old one. The old handle stays visible.
 
 Snapshots and redactions never operate at the same time.
 

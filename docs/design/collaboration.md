@@ -10,7 +10,7 @@ The rules for comments, questions and artifacts.
 
 **Relationships.** Exactly 1 `Task`, 0..1 parent comment, 0..n replies, 0..n `Artifact`.
 
-**Commands.** `add`, `reply`, `edit`, `redact`. A question has its own commands: `ask`, `reply`, `accept`, `withdraw`.
+**Commands.** `add`, `reply`, `edit`, `redact`. A question has its own commands: `ask`, `reply`, `accept`, `withdraw`, `redact`.
 
 **Constraints**
 - Replies have one level. A reply always belongs to a top-level comment.

@@ -49,23 +49,36 @@ A snapshot is a complete copy of the database and the artifact files at one even
 - The server makes one each day, if there were changes. It also makes one before an upgrade and when a workspace admin asks.
 - For SQLite, it uses `VACUUM INTO`. This copy is consistent. It contains no deleted text, if the search index obeys the [SQLite rules](#sqlite-rules).
 - Artifact files never change, so the server copies each file only one time.
-- The [server configuration](running.md#server-configuration) controls how many snapshots to keep. The default is 7.
-- The default location is in the data directory. The server configuration can select a different one. Use a different disk or a synchronized directory. Each store has its own subdirectory there, with the history identifier as its name. A snapshot on the same disk does not protect against a disk failure.
+- The [server configuration](running.md#server-configuration) controls how many snapshots to keep. The default is 7. It counts each snapshot of the current history, also one that an admin made. The server never deletes a snapshot of an older history. A user does that.
+- The server configuration names the snapshot directory. `trasker-server init` puts it next to the data directory, not in it. Thus a user can delete an old data directory and keep the snapshots.
+- Use a different disk or a synchronized directory. A snapshot on the same disk does not protect against a disk failure.
+- Each store has its own subdirectory there, with the history identifier as its name.
+- The name of a snapshot is its time in UTC and its event number, such as `2026-12-25T030000Z-4183`.
 - If the database is lost, all changes after the last snapshot are lost.
 - A snapshot contains all data without access limits. Protect it as you protect the store.
 
+**Ask for a snapshot**
+
+A workspace admin uses `trasker snapshot create`. It waits until the snapshot is complete, then prints its name and path.
+
+- If nothing changed after the newest snapshot, the server returns that one.
+- A snapshot makes no event, because the workspace does not change.
+- To keep a snapshot permanently, copy it to a different place. A [redaction](events.md#redaction) does not reach that copy.
+
+`trasker snapshot list` shows the snapshots of the current history. Only a workspace admin can use it.
+
 **Restore a snapshot**
 
-`trasker-server restore` does these steps. It is an [offline command](running.md#offline-commands).
+`trasker-server restore` does these steps. It is an [offline command](running.md#offline-commands). [Restore a workspace](running.md#restore-a-workspace-first) gives its arguments and its warning.
 
-1. The user stops the old server. If the old store still exists, the tracker holds its lock until the restore is complete. Thus no one can start the old server. The user then selects a snapshot and a new, empty data directory. A restore never overwrites a store.
+1. The user stops the old server. If the old store still exists, the tracker holds its lock until the restore is complete. Thus no one can start the old server. The user then selects a snapshot. The new data directory must be empty or missing. A restore never overwrites a store, and the old one stays until the user deletes it.
 2. The tracker copies the database and its own set of artifact files. It checks each hash.
-3. It revokes all tokens. It makes new tokens for one workspace admin and one agent that the user names. Otherwise a token that was revoked after the snapshot operates again.
+3. It revokes all tokens. It makes new tokens for one workspace admin and one agent. Otherwise a token that was revoked after the snapshot operates again.
 4. It stops all subscriptions. Each owner must use `start` again, from the end of the log or from a selected position. Otherwise a listener can repeat old commands, such as an email.
 5. It increases the next event number, and the next task number of each lane, by a large step. Thus a new event or task does not get a number that the lost data already used, and an old task `version` never looks current.
 6. It gives the store a new history identifier. A consumer can then see that its old position is not valid.
 7. It restores the old grants. An admin must check them, because later changes are lost.
-8. It writes the new secrets to the token files of the workspace, and changes `data_dir` in the server configuration to the new directory. The snapshot settings and the client configuration do not change.
+8. It writes the new secrets to the token files `human` and `agent` of the workspace, and changes `data_dir` in the server configuration to the new directory. The snapshot settings and the client configuration do not change. If there is no server configuration, it writes a new one.
 
 The new store has a mark until step 8 is complete. A server refuses to open a store with this mark. After a failure, delete the new directory and start again.
 

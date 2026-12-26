@@ -28,7 +28,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
 7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
-9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it.
+9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it. `--replace` permits a saved name that exists.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
@@ -107,6 +107,46 @@ It has no time limit. `--for 10m` sets one, and the command then stops with the 
 - `--output` is necessary. The `file_name` of an artifact can come from outside, and can point to a different directory.
 - The command refuses to replace a file that exists.
 
+## Redact a field [first]
+
+Each object with free text has the command `redact`. It removes a full field from the store. [Redaction](events.md#redaction) gives the rules.
+
+```sh
+trasker task redact ENG-2 --field title --field description
+trasker event redact <id> --field session
+```
+
+| Object | Values of `--field` |
+| --- | --- |
+| `task` | `title`, `description`, `external-ref`, `metadata`, `metadata.<key>` |
+| `comment`, `question` | `body` |
+| `artifact` | `title`, `kind`, `uri`, `file-name`, `media-type`, `file` |
+| `lane`, `status`, `label`, `project` | `name`, `description` |
+| `actor` | `display-name` |
+| `token`, `subscription` | `name` |
+| `event` | `session`, `reason` |
+
+- `--field` is necessary, and a caller can repeat it.
+- `metadata.<key>` removes the key and its value. `metadata` removes all keys.
+- `redact` does not accept `--version`. The text must go, even if someone changed the field a moment ago.
+
+**Warning.** The command never shows the text or a metadata key, because a terminal or an agent would then keep a new copy.
+
+```text
+Redact description of ENG-2.
+  This removes the full field from the task and from all its events.
+  This deletes all 7 older snapshots. The oldest is from 2026-12-19.
+  You cannot undo this.
+  Copies can remain in other objects, in programs that read the events,
+  and in snapshots or old stores in other places.
+If a secret leaked, change the secret first.
+Redact? [y/N]
+```
+
+For a session name, the first lines say that it goes from all tasks and events.
+
+**Result.** The command prints the object as it is now, the number of changed events, the number of deleted snapshots and the name of the new snapshot. If a different artifact uses the same file, it lists that artifact and says that the file is not deleted yet.
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
@@ -142,13 +182,13 @@ If the connection stops after the client sent a write, the command could have su
 | --- | --- |
 | Usual commands | 30 seconds for the full reply |
 | File transfers and event streams | 30 seconds without data |
-| `redact` | None, because the cleaning of a large database can be slow |
+| `redact`, `snapshot create` | None, because work on a large database can be slow |
 
-Only the flag `--timeout` changes the limit of `redact`. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
+Only the flag `--timeout` changes the limit of these two. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
 
 ## Confirmation [first]
 
-Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
+Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`. The commands of `trasker-server` do the same.
 
 ## Why the command line has this form
 

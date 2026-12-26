@@ -12,6 +12,7 @@ The formats and sizes of names, identifiers and text in every object.
 
 - A handle has 1 to 32 characters: lowercase letters, digits and single hyphens. It starts with a letter and does not end with a hyphen.
 - A handle is unique and cannot change. The tracker never uses it again. An old text such as `@greg` thus always means the same actor. The `display_name` can change.
+- [Redaction](events.md#redaction) cannot remove a handle.
 - The handle `system` belongs to the `system` actor.
 
 [Flow](flow.md#lane-first) gives the format of a lane key. [Running trasker](running.md#make-a-workspace) gives the format of a workspace name.
