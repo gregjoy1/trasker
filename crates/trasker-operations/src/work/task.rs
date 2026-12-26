@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    access::{Guarded, Level, Scope},
+    access::{LaneSight, Level, Scope},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
 };
@@ -110,7 +110,8 @@ pub fn create_task(
 }
 
 /// A command can leave the caller without the right to read the task. The caller
-/// then gets only the key.
+/// then gets only the key. The key names the lane, so a caller that cannot see
+/// the lane gets nothing.
 impl Reply for TaskOrKey {
     type Id = TaskId;
 
@@ -121,13 +122,13 @@ impl Reply for TaskOrKey {
             return Ok(None);
         };
 
-        if task.is_visible(&caller.access) {
-            Ok(Some(Self::Task(Box::new(reply(reader, &task)?))))
-        } else {
-            Ok(Some(Self::Key {
+        Ok(match caller.access.sight_of(task.task.lane()) {
+            Some(LaneSight::Full) => Some(Self::Task(Box::new(reply(reader, &task)?))),
+            Some(LaneSight::ForSubmit) => Some(Self::Key {
                 key: task.task.key().to_string(),
-            }))
-        }
+            }),
+            None => None,
+        })
     }
 }
 

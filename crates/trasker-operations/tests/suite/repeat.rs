@@ -232,8 +232,8 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         || -> Answer<Lane> { send(workspace.context(), &agent, create_lane, &lane_request) };
 
     workspace.give_agent(Level::Admin, Scope::Workspace);
-    full(create(&workspace, &agent, &task_request("first")));
 
+    let task = full(create(&workspace, &agent, &task_request("first")));
     let ops = create_ops().result.unwrap();
 
     // No operation can revoke a grant yet.
@@ -244,31 +244,43 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
     );
     workspace.give_agent(Level::Submit, lane);
 
-    for _ in ["with submit", "without any grant"] {
-        let repeat = create(&workspace, &agent, &task_request("first"));
+    let only_key = create(&workspace, &agent, &task_request("first"));
 
-        assert!(repeat.is_repeat());
+    assert!(only_key.is_repeat());
+    assert_eq!(
+        serde_json::to_value(only_key.result.unwrap()).unwrap(),
+        json!({"key": "ENG-1"})
+    );
+
+    let assert_hidden = |repeated: bool, error: ErrorBody, object: &str, id: String| {
+        assert!(repeated);
+        assert_eq!(error.code, "not_found");
         assert_eq!(
-            serde_json::to_value(repeat.result.unwrap()).unwrap(),
-            json!({"key": "ENG-1"})
+            error.details,
+            *json!({"object": object, "name": id}).as_object().unwrap()
         );
+        assert!(!error.message.contains("ENG") && !error.message.contains("OPS"));
+    };
+    let hidden = create_ops();
 
-        let hidden = create_ops();
+    assert_hidden(
+        hidden.is_repeat(),
+        error(hidden),
+        "lane",
+        ops.id.to_string(),
+    );
 
-        assert!(hidden.is_repeat());
+    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
 
-        let hidden = error(hidden);
+    // The key of the task names a lane that the agent cannot see.
+    let hidden = create(&workspace, &agent, &task_request("first"));
 
-        assert_eq!(hidden.code, "not_found");
-        assert_eq!(
-            hidden.details,
-            *json!({"object": "lane", "name": ops.id.to_string()})
-                .as_object()
-                .unwrap()
-        );
-
-        change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
-    }
+    assert_hidden(
+        hidden.is_repeat(),
+        error(hidden),
+        "task",
+        task.id.to_string(),
+    );
 
     workspace.give_agent(Level::Submit, Scope::Lane(LaneId::new(ops.id)));
 
