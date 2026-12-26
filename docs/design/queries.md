@@ -19,7 +19,7 @@ A caller can list tasks with these filters, and can combine them:
 
 - **Access.** The result contains only tasks that the caller can read.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
-- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions for an actor.
+- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
 - **Summary.** One query returns the open questions for the caller, the held tasks with their age, and the recent changes. Each part has a maximum of 20 rows. If there are more, it names the command that lists them.
 
 ## Order [first]
@@ -65,7 +65,7 @@ Each list and each search returns one page. The rules are the same for all of th
 
 A row of a task list contains the short fields of the task, its labels, its holder and its calculated values. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
 
-The full task contains the number of its comments and artifacts, but not their contents. A caller lists them separately. No count includes an object that the caller cannot read.
+The full task contains its open questions, and the number of its comments and artifacts, but not their contents. A caller lists them separately. No count includes an object that the caller cannot read.
 
 ## Search [first]
 

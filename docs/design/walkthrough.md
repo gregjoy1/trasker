@@ -27,7 +27,7 @@ A human uses the same commands as an agent, from the command line or a user inte
 | --- | --- |
 | See what is important | Open the summary: my open questions, who holds which task and for how long, and recent changes. |
 | Observe | Follow the live events of a lane, a project or one actor. Read the history of a task. |
-| Answer questions | List the open questions, reply, and mark the answer. |
+| Answer questions | List the open questions, reply, and mark the answer. Replace the answer if it was wrong. |
 | Give feedback | Comment on a task, or mention an actor. The agent sees the event. |
 | Add work | Create a task in any lane and status, or a sub-task below the work of an agent. |
 | Change direction | Change the description or priority, move the task, or cancel it. |

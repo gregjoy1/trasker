@@ -24,6 +24,9 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. One command can do this only one time.
 3. `task set-status` takes a status name, or a type with `--type done`. A type selects the first status of that type in the lane, by position.
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
+5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
+6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
+7. `--mine` limits `question list` to the questions that the session of the caller asked. Without a session name, the command refuses it.
 
 **Lanes and defaults**
 
@@ -68,7 +71,7 @@ trasker task set-status ENG-2 Done --version 4183
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
 - **JSON.** Only `--json` gives JSON. A script must use it, because the text format can change in each version.
-- **Full task.** `task next` and `task take` print the full task, with its description, parent, labels and version, and the number of its comments and artifacts. Thus an agent does not need a second command.
+- **Full task.** `task next` and `task take` print the full task, with its description, parent, labels, version and open questions, and the number of its comments and artifacts. Thus an agent does not need a second command.
 - **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
 
 **Exit codes**

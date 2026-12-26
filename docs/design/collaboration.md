@@ -14,7 +14,7 @@ The rules for comments, questions and artifacts.
 
 **Constraints**
 - Replies have one level. A reply always belongs to a top-level comment.
-- Only the author can edit a comment. The event keeps the old text.
+- Only the author can edit a comment. The event keeps the old text. An accepted answer cannot be edited.
 - Users cannot delete a comment.
 - A mention of an actor, such as `@greg`, publishes `comment.mentioned`. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
 
@@ -28,8 +28,17 @@ The rules for comments, questions and artifacts.
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
 - The asker or the asked actor can mark the answer. The asker or a lane admin can withdraw the question.
-- The named actor must have access to comment on the task.
+- The named actor must have access to comment on the task. An actor cannot ask itself.
+- A question records the session that asked it. Thus sessions that share one actor can find their own questions.
+- It is the **turn** of the asker or the asked actor if the question is open and a different actor wrote last.
+- An open question has no effect on whether a task is ready. The question can be unimportant for the work, and a forgotten question must not hide a task. An agent that cannot continue keeps its hold, or asks the question on a sub-task.
 - The list of open questions shows only questions on open tasks. It also shows who replied last, so an actor can see whose turn it is.
+
+**Correct a wrong answer.** An answered question still accepts replies. The asker or the asked actor can accept a different reply, which replaces the answer.
+
+- The caller must say that it wants to replace the answer. Otherwise the tracker refuses with `question_closed`. Thus an agent that accepts a reply does not remove an answer that a human accepted at the same moment.
+- The state stays `answered`. A new `question.answered` event contains the old and the new answer.
+- A withdrawn question is final. It accepts no replies and no answer.
 
 ## `Artifact` [first]
 
@@ -63,6 +72,7 @@ The database holds the attributes. A separate driver holds the file content. See
 
 ## Why the model has this form
 
+- **An answer can be replaced, but a question cannot open again.** Later readers see the correct answer, and the events keep the wrong one. An open question would look unanswered, although work already used the answer.
 - **A question has a state.** Without it, an agent cannot find which questions still need an answer.
 - **The tracker keeps its own copy of a file.** Agents need a dependable place for their results. A file in a worktree can disappear.
 - **Content does not change.** Readers can always see which version a reviewer checked.

@@ -46,7 +46,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
-The `system` actor causes the calculated events. Their `caused_by` value is the event that started the calculation.
+The subject of each question event is the question, not the reply. The `system` actor causes the calculated events. Their `caused_by` value is the event that started the calculation.
 
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 

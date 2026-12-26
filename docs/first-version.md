@@ -131,6 +131,9 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Read:** [Planning](design/planning.md), [Collaboration](design/collaboration.md), [Walkthrough](design/walkthrough.md), [Storage](design/storage.md), "Artifact store", and [Queries and search](design/queries.md).
 - **Checks:**
   - The open question list shows who replied last.
+  - A new answer without `--replace` is refused on an answered question. With it, the event contains the old and the new answer.
+  - An edit of an accepted answer is refused.
+  - An open question does not stop `next`.
   - A download of an HTML file has the headers that prevent a browser from running it.
   - Uploads and clean-up at the same time never leave an artifact without its file.
   - The command line removes terminal control characters from text.
