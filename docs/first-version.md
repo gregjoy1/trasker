@@ -80,8 +80,10 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A token that is revoked while a command waits in the queue does not operate.
   - If a list has more rows, the command line says so and gives the flag to continue.
   - A page size above 200 is refused.
-  - A command with three format mistakes reports all three.
+  - A request with three format mistakes reports all three.
+  - An unknown flag with `--json` gives a JSON error and the exit code `2`.
   - An unknown field and an unknown query parameter are refused.
+  - Each operation has a command, and each command has an operation, except those that the test names.
   - A time without an offset is refused.
   - A request for a different version of the API gets `protocol_mismatch`.
   - `GET /v1/server` answers without a token. Each other route refuses.
@@ -102,6 +104,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A row of a task list does not contain the description.
   - Tasks without a due date are last when a caller sorts by `due_at`, in both directions.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
+  - `task update --clear parent` removes the parent. An empty `--parent` is refused and changes nothing.
   - An unknown label is refused.
   - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.
@@ -146,6 +149,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - When there are more mentions than the maximum, the oldest rows leave the list. Questions and tasks stay.
   - A download of an HTML file has the headers that prevent a browser from running it.
   - Uploads and clean-up at the same time never leave an artifact without its file.
+  - `artifact download` refuses to run without `--output`, and refuses to replace a file.
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
   - Each part of the summary, except mentions, has a maximum of 20 rows, and names the command that lists the rest.
@@ -153,7 +157,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 5. Events for other programs
 
-- **Build:** subscriptions, the live stream, `question wait` and the listener. Add `question wait` to the guide.
+- **Build:** subscriptions, the live stream, `event follow`, `question wait` and the listener. Add `question wait` to the guide.
 - **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Command line](design/command-line.md) "Wait for a reply", [Running trasker](design/running.md), "Listener".
 - **Checks:**
   - A consumer that reconnects misses no event.

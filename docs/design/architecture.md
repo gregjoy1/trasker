@@ -71,7 +71,7 @@ trasker-domain/src/
 
 **Add an operation or an object**
 
-`trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route, the main value of the [CLI command](command-line.md) and the use in MCP.
+`trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route and the use in MCP. The [command line](#commands-of-the-command-line-first) has its own code for flags and help text.
 
 Two Rust types hold the list:
 - The enum `Operation` has one case for each operation. A `match` gives the data of each case, such as its name, route and access.
@@ -85,11 +85,12 @@ Two Rust types hold the list:
   }
   ```
 
-The server and the command line each have a `match` on `Operation`. Thus a new case does not compile until both handle it.
+The server has a `match` on `Operation`. Thus a new case does not compile until the server handles it. For the command line, a test does this check.
 
 | Part | Result of a new operation or object |
 | --- | --- |
-| HTTP API and a basic CLI command | The code makes them from the list. |
+| HTTP API | The code makes the route from the list. |
+| Command line | A test in `make check` fails until the command exists. |
 | MCP [later] | The entry must say if MCP shows the operation. Too many tools fill the context of an agent. |
 | Steps in `trasker-operations` | The code does not compile until they exist. |
 | Drivers | The code does not compile until they have each new trait method. |
@@ -99,6 +100,29 @@ The server and the command line each have a `match` on `Operation`. Thus a new c
 - These checks need a `match` that names each case. The Clippy lint `wildcard_enum_match_arm` refuses a general `_` case. Switch it on only in the modules that handle operations, objects and events, because it applies to almost all types.
 - The compiler checks that code exists, and not that it is correct. The shared test suites must check the drivers and the database changes.
 - Write the first entries of the list by hand. Add a macro only when the pattern is stable.
+
+## Commands of the command line [first]
+
+`trasker` has one argument struct for each command, and one function that changes it into the request. The structs use the derive macros of `clap`. Their doc comments are the help text.
+
+- **Parser.** `trasker-protocol` never depends on a parser. `trasker-server` can use `clap` for its own commands.
+- **Shared code.** Code that exists one time sends the request, repeats it after a lost reply, and prints the result or the error.
+- **No forgotten field.** The function writes each field of the request. Request types do not implement `Default`, and the function does not use `..`. Thus a new field does not compile until the command handles it.
+- **No forgotten command.** A test in `make check` goes through the list of operations. It looks for each command under the name of its operation, such as `task set-status` for `set_status`. It also refuses a command without an operation, and an operation without a command, unless a short list in the test names it with a reason.
+
+These commands do more than send one request:
+
+| Command | Additional work |
+| --- | --- |
+| `init`, `guide` | Local work. `guide` contacts no server. |
+| `question wait`, `event follow`, `listener run` | Follow a stream |
+| `artifact add`, `artifact download` | Send or get a file |
+| `token create --save` | Writes the secret and the client configuration |
+| `question reply` | Finds the question from a task key |
+| Changes to a task | Read the version or the holder first, if necessary. One shared helper does this. |
+| Commands with a [warning](command-line.md#confirmation-first) | Ask the user, or need `--yes`. One shared helper does this. |
+
+**Why the flags do not come from the list.** Few commands have flags that agree exactly with the fields of the request. For example, `task create` uses the lane of the directory, and `--all-lanes` is not a field. A parser on the request types would also put `clap` in the server. A table of flags in the list would need our own parser code, and the compiler could not compare it with the request. The cost of this form is that field names appear two times.
 
 ## HTTP crates [first]
 

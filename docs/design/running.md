@@ -370,4 +370,4 @@ For `launchd`, use `~/Library/LaunchAgents/trasker.on-close.plist`:
 
 Use full paths. Give `--workspace`, because neither program starts in a [directory](#directories) of the configuration.
 
-A program that needs many events quickly can read the event stream of the HTTP API directly, and not start a process for each event. The command line can also print the stream as one line of JSON for each event. The web UI [later] uses the stream.
+A program that needs many events quickly can read the event stream of the HTTP API directly, and not start a process for each event. The command [`event follow`](command-line.md#follow-events-first) also prints the stream as one line of JSON for each event. The web UI [later] uses the stream.
