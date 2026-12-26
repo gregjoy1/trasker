@@ -207,7 +207,47 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - The first version supports macOS and Linux.
 - GitHub Releases is the only distribution. There is no Windows build, Homebrew formula, crates.io package or Docker image.
 - The first agents run on the same computer as the server. Remote connections, for cloud agents, are the first work after this version.
-- This project moves its own work into `trasker` after step 6. Until then, use only data that you can lose.
+- This project [moves its own work](#move-this-project-into-trasker) into `trasker` after step 6. Until then, use only data that you can lose.
+
+## Move this project into `trasker`
+
+The workspace is `trasker`. Its lane is "Trasker development", with the key `DEV`. An agent does the move with the usual commands. There is no script and no import command.
+
+**Rehearse after step 5.** Use a throwaway workspace. An agent moves the map and a few tickets, and then works one Wayfinder ticket there. Correct [Use trasker with the agent skills](design/agent-skills.md) from the result.
+
+**Before the move**, all of these are true:
+
+- All checks of step 6 pass.
+- The workspace runs a released binary.
+- The snapshot directory is on a different disk, or is a synchronized directory.
+
+**What moves.** Open work, the spec, the map and all planning tickets move. Finished build issues stay out, because the git history covers them.
+
+| File in `.scratch/` | In `trasker` |
+| --- | --- |
+| `spec.md` | The description of the feature task "First version of trasker". If it is above the [limit](design/text.md), an artifact on that task. |
+| `map.md` | A sub-task of the feature task |
+| Planning ticket | A sub-task of the map. The question is the description, and the answer is a comment. |
+| `Type:` line | A `wayfinder:<type>` label |
+| `Blocked by:` line | A `blocks` relation |
+| Research and prototype files | Artifacts on their ticket |
+| Link to a different ticket | A task mention |
+
+**Steps**
+
+1. Set up the lane as [Use trasker with the agent skills](design/agent-skills.md#lane) says.
+2. Create all tasks as open, because a `done` parent cannot have an open sub-task. Give each one its file path as `external_ref`, so a repeated `create` makes no second task.
+3. Start each description with the file path, the date if the file gives one, and who decided. The agent is the author, and the tracker sets the date of the move.
+4. Add the relations, the answers and the artifacts. After an interruption, first check which comments and artifacts a task already has.
+5. Attach one archive of `.scratch/first-version/` to the feature task.
+6. Close the finished planning tickets, then the map, then the feature task if no work is open below it.
+7. Make a snapshot. Restore it from its path under a different workspace name, such as `trasker-check`, so the real store does not change. Compare its tasks, comments, relations and artifacts with the files.
+8. Replace `docs/agents/issue-tracker.md` and the "Issue tracker" section of `AGENTS.md`. The new file names the workspace, the lane and its statuses. It points to `trasker guide` and [Use trasker with the agent skills](design/agent-skills.md) for the rules. It also says that an agent stops and tells the owner if the server does not answer. A return to Markdown files would make two trackers.
+9. The owner deletes `.scratch/first-version/`. An agent does not.
+
+Until step 7 passes, the files in `.scratch/` are the authority.
+
+**Reports from other people** come through GitHub Issues, because the workspace is on the computer of the owner. The owner or an agent copies an accepted report into `DEV`, with its URL as `external_ref` and the origin `external`.
 
 ## Do not build
 
