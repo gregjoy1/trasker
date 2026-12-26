@@ -53,6 +53,7 @@ The number in the path is the version of the API.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
 - **Expected holder.** A command that checks the holder has the fields `expected_assignee`, `expected_assignee_session` and `expected_taken_at`, copied from the task. `expected_assignee` is always necessary, and is `null` if the task had no assignee. Otherwise a forgotten field would look like a task without an assignee.
 - **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
+- **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 
@@ -69,7 +70,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 ## Replies [first]
 
 - **Field names** use `snake_case`.
-- **Empty values.** Each field is always present. An empty one is `null`.
+- **Empty values.** Each field is always present. An empty one is `null`, and an empty list is `[]`.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
 - **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
@@ -104,6 +105,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones.
 - A lane in the filter needs `read`, and the server refuses it like a lane in a command. Otherwise a hidden lane would look like one without tasks. Without a lane, the list has the tasks of all lanes that the caller can read.
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by`, and the other task. For a hidden task, all fields except `key` and `is_open` are `null`.
 - A row of a task list has `has_description`, and not the description.

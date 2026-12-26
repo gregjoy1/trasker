@@ -6,12 +6,12 @@ use std::thread;
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::{Handle, Origin},
+    access::{Handle, Origin, Scope},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
-        Blockers, Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewTask, Priority,
-        SavedTask, Task, TaskNumber, TaskUpdate, Title,
+        Blockers, Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
+        Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title,
     },
 };
 use trasker_operations::{
@@ -28,7 +28,14 @@ fn for_each_driver(test: impl Fn(&dyn Store)) {
 
 fn add_label(ids: &FixedIdentifiers, writer: &dyn Writer, name: &str) -> Changes {
     let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
-    let label = Label::create(LabelId::new(ids.next()), Name::new(name).unwrap(), None);
+    let new = NewLabel {
+        id: LabelId::new(ids.next()),
+        scope: Scope::Workspace,
+        name: Name::new(name).unwrap(),
+        color: None,
+        description: None,
+    };
+    let label = Label::create(new, &writer.labels().unwrap()).unwrap();
     let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
     changes.add(ids, Change::Label(label));
@@ -37,7 +44,7 @@ fn add_label(ids: &FixedIdentifiers, writer: &dyn Writer, name: &str) -> Changes
 }
 
 fn has_label(reader: &dyn Reader, name: &str) -> bool {
-    let labels = reader.workspace_labels().unwrap();
+    let labels = reader.labels().unwrap();
 
     labels.iter().any(|label| label.name().as_str() == name)
 }
@@ -90,6 +97,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             description: None,
             status: None,
             priority: Priority::Medium,
+            labels: Vec::new(),
             due_at: None,
             origin: Origin::Internal,
             external_ref: None,
@@ -98,7 +106,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             created_at: NOW,
         };
 
-        Task::create(lane.lane.object(), &statuses, new).unwrap()
+        Task::create(lane.lane.object(), &statuses, &[], new).unwrap()
     });
     let task_ids = tasks.each_ref().map(|task| task.object().id());
 
@@ -134,7 +142,7 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
             priority: Some(Priority::High),
             ..TaskUpdate::default()
         };
-        let updated = before.update(before.version, update, later).unwrap();
+        let updated = before.update(before.version, update, &[], later).unwrap();
         let updated_task = SavedTask {
             task: updated.object().clone(),
             version: before.version,

@@ -9,6 +9,11 @@ use trasker_domain::access::Level;
 #[expect(missing_docs, reason = "the entry gives the name of each operation")]
 pub enum Operation {
     EventList,
+    LabelArchive,
+    LabelCreate,
+    LabelList,
+    LabelRestore,
+    LabelUpdate,
     LaneCreate,
     LaneList,
     RelationAdd,
@@ -65,8 +70,13 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 20] = [
         Self::EventList,
+        Self::LabelArchive,
+        Self::LabelCreate,
+        Self::LabelList,
+        Self::LabelRestore,
+        Self::LabelUpdate,
         Self::LaneCreate,
         Self::LaneList,
         Self::RelationAdd,
@@ -87,7 +97,7 @@ impl Operation {
     #[must_use]
     #[expect(
         clippy::too_many_lines,
-        reason = "it is a table, with one row for each operation"
+        reason = "it is a table with one entry for each operation"
     )]
     pub const fn entry(self) -> Entry {
         match self {
@@ -97,6 +107,41 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/events",
                 level: Some(Level::Read),
+            },
+            Self::LabelArchive => Entry {
+                object: "label",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/labels/{label}/archive",
+                level: Some(Level::Admin),
+            },
+            Self::LabelCreate => Entry {
+                object: "label",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/labels/create",
+                level: Some(Level::Admin),
+            },
+            Self::LabelList => Entry {
+                object: "label",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/labels",
+                level: Some(Level::Read),
+            },
+            Self::LabelRestore => Entry {
+                object: "label",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/labels/{label}/restore",
+                level: Some(Level::Admin),
+            },
+            Self::LabelUpdate => Entry {
+                object: "label",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/labels/{label}/update",
+                level: Some(Level::Admin),
             },
             Self::LaneCreate => Entry {
                 object: "lane",

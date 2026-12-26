@@ -125,6 +125,7 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
         description: None,
         priority: None,
         due_at: None,
+        labels: Vec::new(),
         status: None,
         status_type: Some(status_type),
         relations: BTreeMap::new(),

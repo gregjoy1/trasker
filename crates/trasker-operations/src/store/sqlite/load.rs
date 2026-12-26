@@ -1,14 +1,16 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::Value;
 use trasker_domain::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId, ShortText,
-    StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
-    access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
+    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
+    ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    access::{
+        Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
+    },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
         Assignment, ExternalRef, Hold, Label, Priority, Relation, RelationType, SavedTask,
-        StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
+        StoredLabel, StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
     },
 };
 use uuid::Uuid;
@@ -30,6 +32,7 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
         tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
         due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
+        (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
         (SELECT json_group_object(key, json(value)) FROM task_metadata
          WHERE task_id = tasks.id) AS metadata
      FROM tasks
@@ -51,7 +54,11 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
         tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
         statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
         assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
-        tasks.origin, external_ref, created_by, actors.handle AS creator, created_at, updated_at, version
+        tasks.origin, external_ref, created_by, actors.handle AS creator, created_at, updated_at,
+        version,
+        (SELECT json_group_array(json_array(labels.id, labels.name))
+         FROM task_labels JOIN labels ON labels.id = label_id
+         WHERE task_id = tasks.id) AS labels
      FROM page
      JOIN tasks ON tasks.id = page.id
      JOIN lanes ON lanes.id = tasks.lane_id
@@ -180,18 +187,21 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
-    fn workspace_labels(&self) -> Result<Vec<Label>, StoreError> {
+    fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, lane_id, name, color, description, is_archived FROM labels WHERE id = ?1",
+            params![id.to_string()],
+            label,
+        )
+    }
+
+    fn labels(&self) -> Result<Vec<Label>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, name, description FROM labels ORDER BY id",
+            "SELECT id, lane_id, name, color, description, is_archived FROM labels ORDER BY id",
             [],
-            |row| {
-                Ok(Label::from_stored(
-                    LabelId::new(uuid(row, "id")?),
-                    checked(row, "name", |name| Name::new(name).ok())?,
-                    optional_text(row, "description")?,
-                ))
-            },
+            label,
         )
     }
 
@@ -443,6 +453,22 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
     }))
 }
 
+fn label(row: &Row<'_>) -> Result<Label, StoreError> {
+    let color: Option<String> = row.get("color")?;
+
+    Ok(Label::from_stored(StoredLabel {
+        id: LabelId::new(uuid(row, "id")?),
+        scope: optional_uuid(row, "lane_id")?
+            .map_or(Scope::Workspace, |lane| Scope::Lane(LaneId::new(lane))),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        color: color
+            .map(|text| Color::new(text).map_err(|_| damaged("color")))
+            .transpose()?,
+        description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
+    }))
+}
+
 fn lane(row: &Row<'_>) -> Result<Lane, StoreError> {
     Ok(Lane::from_stored(StoredLane {
         id: LaneId::new(uuid(row, "id")?),
@@ -470,6 +496,11 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
             priority: priority(row)?,
+            labels: checked(row, "labels", |ids| {
+                let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
+
+                Some(ids.into_iter().map(LabelId::new).collect())
+            })?,
             due_at: due_at.map(Timestamp::from_unix_millis),
             assignment: assignment(row)?,
             origin: named(row, "origin")?,
@@ -499,6 +530,14 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
         status_type: named(row, "status_type")?,
         priority: priority(row)?,
+        labels: checked(row, "labels", |labels| {
+            let labels: Vec<(Uuid, String)> = serde_json::from_str(&labels).ok()?;
+
+            labels
+                .into_iter()
+                .map(|(id, name)| Some((LabelId::new(id), Name::new(name).ok()?)))
+                .collect()
+        })?,
         due_at: due_at.map(Timestamp::from_unix_millis),
         assignment: match assignment(row)? {
             Some(assignment) => {

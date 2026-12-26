@@ -209,6 +209,8 @@ fn lanes(source: &Task, target: &Task) -> [LaneId; 2] {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use uuid::Uuid;
 
     use super::*;
@@ -235,6 +237,7 @@ mod tests {
             priority: Priority::Medium,
             due_at: None,
             assignment: None,
+            labels: BTreeSet::new(),
             origin: Origin::Internal,
             external_ref: None,
             metadata: Metadata::default(),

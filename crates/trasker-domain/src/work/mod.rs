@@ -14,7 +14,9 @@ pub use assignment::{
     AssignError, Assignment, Hold, HolderCheck, HolderCheckError, ReleaseReason, TakeError,
 };
 pub use blockers::Blockers;
-pub use label::Label;
+pub use label::{
+    Label, LabelChoice, LabelError, LabelNameTaken, LabelUpdate, NewLabel, StoredLabel,
+};
 pub use link_loop::LinkLoop;
 pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,
@@ -24,7 +26,9 @@ pub use relation::{
     AddRelationError, NewRelation, Relation, RelationFacts, RelationType, StoredRelation,
 };
 pub use task::{
-    ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task, TaskPlace, Title,
+    CreateTaskError, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task,
+    TaskPlace, Title,
 };
-pub use task_change::{Edit, SetStatusError, TaskUpdate, VersionConflict};
+use task_change::replace;
+pub use task_change::{Edit, SetStatusError, TaskUpdate, UpdateTaskError, VersionConflict};
 pub use task_key::{TaskKey, TaskKeyError, TaskNumber};

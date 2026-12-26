@@ -9,7 +9,7 @@ use trasker_operations::{
     Credentials,
     events::list_events,
     store::Store,
-    work::{create_task, set_task_status, update_task},
+    work::{create_label, create_task, set_task_status, update_task},
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
 
@@ -46,6 +46,18 @@ fn add(workspace: &TestWorkspace, lane: &str, title: &str) -> String {
         TaskOrKey::Task(task) => task.id.to_string(),
         TaskOrKey::Key { key } => key,
     }
+}
+
+fn add_label(workspace: &TestWorkspace, lane: &str, name: &str) {
+    let request = json!({"lane": lane, "name": name});
+
+    create_label(
+        workspace.context(),
+        &workspace.human(),
+        read(&request).unwrap(),
+    )
+    .result
+    .unwrap();
 }
 
 /// Changes the content of a task without a check for lost changes.
@@ -295,6 +307,7 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
                 "status_type": created(json!("todo")),
                 "priority": created(json!("medium")),
                 "due_at": created(Value::Null),
+                "labels": created(json!([])),
                 "origin": created(json!("internal")),
                 "external_ref": created(Value::Null),
                 "metadata": created(json!({})),
@@ -395,28 +408,23 @@ fn a_caller_gets_only_the_events_that_it_can_read() {
     /// The workspace and its labels, and the own events of the agent.
     const WITHOUT_GRANTS: [(&str, usize); 4] =
         [("workspace", 1), ("label", 6), ("actor", 1), ("token", 1)];
+    /// The label of the lane comes after the six labels of the workspace.
+    const IN_LANE: &[(&str, usize)] = &[("grant", 1), ("lane", 1), ("status", 7), ("task", 1)];
 
     for (level, visible) in [
         (None, &[][..]),
         // `submit` shows the lane, but an event has all of it.
         (Some(Level::Submit), &[("grant", 1)][..]),
-        (
-            Some(Level::Read),
-            &[("grant", 1), ("lane", 1), ("status", 7), ("task", 1)],
-        ),
-        (
-            Some(Level::Work),
-            &[("grant", 1), ("lane", 1), ("status", 7), ("task", 1)],
-        ),
-        (
-            Some(Level::Admin),
-            &[("grant", 1), ("lane", 1), ("status", 7), ("task", 1)],
-        ),
+        (Some(Level::Read), IN_LANE),
+        (Some(Level::Work), IN_LANE),
+        (Some(Level::Admin), IN_LANE),
     ] {
         let workspace = TestWorkspace::new();
         let eng = workspace.add_lane("ENG");
 
         workspace.add_lane("HIDDEN");
+        add_label(&workspace, "ENG", "visible");
+        add_label(&workspace, "HIDDEN", "a hidden label");
         add(&workspace, "ENG", "Visible");
         add(&workspace, "HIDDEN", "A hidden title");
 
@@ -431,13 +439,21 @@ fn a_caller_gets_only_the_events_that_it_can_read() {
             .map(|(_, count)| count)
             .sum();
 
+        let has_label = level.is_some_and(|level| level != Level::Submit);
+        let labels = usize::from(has_label);
+
         for (object, count) in WITHOUT_GRANTS.iter().chain(visible) {
+            let count = if *object == "label" {
+                count + labels
+            } else {
+                *count
+            };
             let group = as_agent(&workspace, &json!({"type": object, "limit": 200}));
 
-            assert_eq!(group.len(), *count, "{level:?} {object}");
+            assert_eq!(group.len(), count, "{level:?} {object}");
         }
 
-        assert_eq!(events.len(), expected, "{level:?}");
+        assert_eq!(events.len(), expected + labels, "{level:?}");
         assert!(!serde_json::to_string(&events).unwrap().contains("hidden"));
         assert!(!serde_json::to_string(&events).unwrap().contains("HIDDEN"));
     }
@@ -653,6 +669,25 @@ fn a_cursor_belongs_to_its_filters_and_its_order() {
 
         assert_eq!(error.code, "cursor_mismatch", "{field}");
     }
+}
+
+/// A label of a lane also has the lane in its events.
+#[test]
+fn the_filter_of_a_lane_selects_its_labels_and_not_those_of_the_workspace() {
+    let workspace = TestWorkspace::new();
+
+    for lane in ["ENG", "OPS"] {
+        workspace.add_lane(lane);
+        add_label(&workspace, lane, "bug");
+    }
+
+    let found = as_human(&workspace, &json!({"lane": "ENG", "type": "label"}));
+
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].changes["lane"].new,
+        json!({"id": found[0].lanes[0].id})
+    );
 }
 
 /// The compiler finds a type without a reply. This finds one that the store

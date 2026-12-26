@@ -97,7 +97,8 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
 
             return both_tasks_are_in_a_lane();
         }
-        Readable::Only { actor, lanes } => (actor, lanes),
+        Readable::Only { actor, lanes } => (actor.as_ref(), lanes),
+        Readable::WorkspaceAnd { lanes } => (None, lanes),
     };
     let current = CurrentFacts::of(group.object);
     let mut conditions = vec!["FALSE".to_owned()];
@@ -110,6 +111,10 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     if let Some(lane) = current.lane {
         conditions.push(format!("{lane} {IN_LIST}"));
         values.push(json_list(lanes).into());
+
+        if matches!(group.readable, Readable::WorkspaceAnd { .. }) {
+            conditions.push(format!("{lane} = '{NO_LANE}'"));
+        }
     }
 
     format!("({})", conditions.join(" OR "))
@@ -126,6 +131,13 @@ fn both_tasks_are_in_a_lane() -> String {
     )
 }
 
+/// Stands for the lane of an object that belongs to the workspace. `NULL` is for
+/// an object that the store does not have.
+const NO_LANE: &str = "workspace";
+
+const LANE_OF_LABEL: &str =
+    "(SELECT ifnull(labels.lane_id, 'workspace') FROM labels WHERE labels.id = subject_id)";
+
 /// The SQL that finds the facts for access of the object of an event. It gives
 /// the state now, because the history moves with an object.
 struct CurrentFacts {
@@ -139,7 +151,8 @@ impl CurrentFacts {
     fn of(object: ObjectType) -> Self {
         let (actor, lane) = match object {
             // A relation belongs to two tasks: `both_tasks_are_in_a_lane`.
-            ObjectType::Workspace | ObjectType::Label | ObjectType::Relation => (None, None),
+            ObjectType::Workspace | ObjectType::Relation => (None, None),
+            ObjectType::Label => (None, Some(LANE_OF_LABEL)),
             ObjectType::Actor => (Some("subject_id"), None),
             ObjectType::Token => (
                 Some("(SELECT tokens.actor_id FROM tokens WHERE tokens.id = subject_id)"),

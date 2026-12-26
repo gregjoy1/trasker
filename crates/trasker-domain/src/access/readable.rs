@@ -17,6 +17,12 @@ pub enum Readable {
     },
     /// Each object between two tasks that are both in one of these lanes now.
     BetweenTasksIn(Vec<LaneId>),
+    /// Each object of the workspace itself, and each one that belongs to one of
+    /// these lanes now.
+    WorkspaceAnd {
+        /// The lanes.
+        lanes: Vec<LaneId>,
+    },
 }
 
 impl Access {
@@ -37,7 +43,10 @@ impl Access {
         };
 
         match object {
-            ObjectType::Workspace | ObjectType::Label => Readable::All,
+            ObjectType::Workspace => Readable::All,
+            ObjectType::Label => Readable::WorkspaceAnd {
+                lanes: lanes_with(Level::Read),
+            },
             // `submit` shows a part of a lane, but its events have all of it.
             ObjectType::Lane | ObjectType::Status | ObjectType::Task => Readable::Only {
                 actor: None,

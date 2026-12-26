@@ -100,7 +100,7 @@ fn a_row_says_what_changed_and_who_changed_it() {
     );
     assert_eq!(
         lines[2],
-        "  Changed: created_at, created_by, key, lane, metadata, origin, priority, status, status_type, title"
+        "  Changed: created_at, created_by, key, labels, lane, metadata, origin, priority, status, status_type, title"
     );
     assert_eq!(lines.len(), 3);
 }

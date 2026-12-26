@@ -2,13 +2,16 @@ use trasker_domain::{
     LongText,
     events::EventNumber,
     flow::StatusChoice,
-    work::{SavedTask, SetStatusError, TaskUpdate, Title, VersionConflict},
+    work::{
+        LabelChoice, SavedTask, SetStatusError, TaskUpdate, Title, UpdateTaskError, VersionConflict,
+    },
 };
 use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
 
 use super::{
     ChangedTask,
     holder::{ExpectedHolder, holder_refused},
+    label::{label_choices, label_error, visible_labels},
     relation::blockers_after,
     task::{requested_priority, status_choice, status_unknown, task_reference},
 };
@@ -41,6 +44,16 @@ impl FromFields for UpdateTask {
         let description = fields.edit("description", LongText::new);
         let priority = fields.one_of("priority");
         let due_at = fields.edit("due_at", |text| time_from_text(&text));
+        let add_labels = label_choices(fields, "add_labels");
+        let remove_labels = label_choices(fields, "remove_labels");
+
+        if let (Some(add), Some(remove)) = (&add_labels, &remove_labels)
+            && remove.iter().any(|label| is_in(label, add))
+        {
+            let problem = Problem::new("has a label that add_labels also has, so select one");
+
+            fields.refuse("remove_labels", problem);
+        }
 
         Some(Self {
             task: task?,
@@ -50,9 +63,20 @@ impl FromFields for UpdateTask {
                 description: description?,
                 priority: priority?.map(requested_priority),
                 due_at: due_at?,
+                add_labels: add_labels?,
+                remove_labels: remove_labels?,
             },
         })
     }
+}
+
+/// It cannot compare a name with an identifier. The domain then removes the
+/// label.
+fn is_in(label: &LabelChoice, labels: &[LabelChoice]) -> bool {
+    labels.iter().any(|other| match (label, other) {
+        (LabelChoice::Name(name), LabelChoice::Name(other)) => name.is_same_name(other),
+        _ => label == other,
+    })
 }
 
 /// Changes the content of a task.
@@ -63,9 +87,15 @@ pub fn update_task(
 ) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
+        let labels = visible_labels(reader, caller)?;
         let new_state = task
-            .update(request.version, request.values, caller.now)
-            .map_err(|conflict| version_conflict(reader, caller, &task, conflict))?;
+            .update(request.version, request.values, &labels, caller.now)
+            .map_err(|error| match error {
+                UpdateTaskError::VersionConflict(conflict) => {
+                    version_conflict(reader, caller, &task, conflict)
+                }
+                UpdateTaskError::Label(error) => label_error(error),
+            })?;
 
         let mut changes = permit.changes();
 

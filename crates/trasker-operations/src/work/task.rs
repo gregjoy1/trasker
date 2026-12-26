@@ -7,8 +7,8 @@ use trasker_domain::{
     access::{LaneSight, Origin},
     flow::{LaneKey, StatusChoice, StatusType},
     work::{
-        ExternalRef, Metadata, MetadataKey, MetadataValue, NewTask, Priority, SavedTask,
-        StatusUnknown, Task, TaskPlace, Title,
+        CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey, MetadataValue, NewTask,
+        Priority, SavedTask, StatusUnknown, Task, TaskPlace, Title,
     },
 };
 use trasker_protocol::{
@@ -17,9 +17,12 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
-use super::holder::ReplyAssignment;
-use super::metadata::metadata_values;
-use super::relation::{NewRelations, RequestedRelation, others_of_new_task};
+use super::{
+    holder::ReplyAssignment,
+    label::{label_choices, label_error, linked_labels, visible_labels},
+    metadata::metadata_values,
+    relation::{NewRelations, RequestedRelation, others_of_new_task},
+};
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     TaskReference,
@@ -44,6 +47,7 @@ pub struct CreateTask {
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
     pub relations: Vec<RequestedRelation>,
+    pub labels: Vec<LabelChoice>,
     pub origin: Option<Origin>,
     pub external_ref: Option<ExternalRef>,
     pub metadata: BTreeMap<MetadataKey, MetadataValue>,
@@ -62,6 +66,7 @@ impl FromFields for CreateTask {
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
         let relations = RequestedRelation::all_of_new_task(fields);
+        let labels = label_choices(fields, "labels");
         let origin = fields.one_of("origin");
         let external_ref = fields.optional("external_ref", ExternalRef::new);
         let metadata = metadata_values(fields, "metadata");
@@ -74,6 +79,7 @@ impl FromFields for CreateTask {
             due_at: due_at?,
             status: status?,
             relations: relations?,
+            labels: labels?,
             origin: origin?.map(requested_origin),
             external_ref: external_ref?,
             // In a new task, `null` is the same as an absent key.
@@ -138,6 +144,7 @@ pub fn create_task(
             description: request.description,
             status: request.status,
             priority: request.priority.unwrap_or_default(),
+            labels: request.labels,
             due_at: request.due_at,
             origin: caller.origin.of_new_object(request.origin),
             external_ref: request.external_ref,
@@ -146,7 +153,11 @@ pub fn create_task(
             created_at: caller.now,
         };
         let statuses = reader.lane_statuses(lane.id())?;
-        let task = Task::create(&lane, &statuses, new).map_err(status_unknown)?;
+        let labels = visible_labels(reader, caller)?;
+        let task = Task::create(&lane, &statuses, &labels, new).map_err(|error| match error {
+            CreateTaskError::StatusUnknown(unknown) => status_unknown(unknown),
+            CreateTaskError::Label(error) => label_error(error),
+        })?;
 
         let mut changes = permit.changes();
         let mut relations = NewRelations::new(context, reader, caller);
@@ -318,6 +329,7 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         },
         version: task.version.get(),
         priority: priority(task.priority),
+        labels: linked_labels(task.labels.clone()),
         due_at: task.due_at.map(time_text).transpose()?,
         assignee: assignment.assignee,
         assignee_session: assignment.session,
@@ -377,6 +389,15 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
     let statuses = reader.lane_statuses(task.lane())?;
     let status = statuses.iter().find(|status| status.id() == task.status());
     let creator = reader.actor(task.created_by())?;
+    let labels: Result<_, StoreError> = task
+        .labels()
+        .iter()
+        .map(|id| {
+            let label = reader.label(*id)?.ok_or_else(|| missing("label"))?;
+
+            Ok((*id, label.name().clone()))
+        })
+        .collect();
 
     let assignment = ReplyAssignment::load(reader, task)?;
 
@@ -391,6 +412,7 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         status: status.map(linked_status).ok_or_else(|| missing("status"))?,
         version: version.get(),
         priority: priority(task.priority()),
+        labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
         assignee: assignment.assignee,
         assignee_session: assignment.session,

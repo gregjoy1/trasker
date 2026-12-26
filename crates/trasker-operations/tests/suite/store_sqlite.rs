@@ -10,10 +10,10 @@ use rusqlite::Connection;
 use serde_json::json;
 use trasker_domain::{
     HistoryId, LabelId, LongText, Name,
-    access::{Handle, Origin, WorkspaceName},
+    access::{Handle, Origin, Scope, WorkspaceName},
     events::{Cause, EventNumber},
     flow::LaneKey,
-    work::{ExternalRef, Label, MetadataKey, MetadataValue, Title},
+    work::{ExternalRef, Label, MetadataKey, MetadataValue, NewLabel, Title},
 };
 use trasker_operations::{
     OperationError, Reference,
@@ -105,7 +105,10 @@ fn the_stored_form_of_an_event_does_not_change() {
         stored("label.created"),
         concat!(
             r#"{"name":{"old":null,"new":"ready-for-agent"},"#,
-            r#""description":{"old":null,"new":"An agent can do this task without a human"}}"#
+            r#""color":{"old":null,"new":null},"#,
+            r#""description":{"old":null,"new":"An agent can do this task without a human"},"#,
+            r#""scope":{"old":null,"new":"workspace"},"#,
+            r#""lane":{"old":null,"new":null}}"#
         )
     );
     assert_eq!(
@@ -145,6 +148,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             due_at: Some(NOW),
             status: None,
             relations: Vec::new(),
+            labels: Vec::new(),
             origin: Some(Origin::External),
             external_ref: Some(ExternalRef::new("mail-7").unwrap()),
             metadata: [(
@@ -167,6 +171,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             r#""status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"},"#,
             r#""status_type":{"old":null,"new":"todo"},"#,
             r#""priority":{"old":null,"new":"medium"},"#,
+            r#""labels":{"old":null,"new":[]},"#,
             r#""due_at":{"old":null,"new":1800000000000},"#,
             r#""origin":{"old":null,"new":"external"},"#,
             r#""external_ref":{"old":null,"new":"mail-7"},"#,
@@ -258,6 +263,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
                 due_at: None,
                 status: None,
                 relations: Vec::new(),
+                labels: Vec::new(),
                 origin: None,
                 external_ref: None,
                 metadata: BTreeMap::new(),
@@ -368,13 +374,17 @@ fn an_event_number_is_never_given_again() {
     let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
     let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
+    let new = NewLabel {
+        id: LabelId::new(Uuid::from_u128(999)),
+        scope: Scope::Workspace,
+        name: Name::new("urgent").unwrap(),
+        color: None,
+        description: None,
+    };
+
     changes.add(
         &FixedIdentifiers::starting_at(1_000),
-        Change::Label(Label::create(
-            LabelId::new(Uuid::from_u128(999)),
-            Name::new("urgent").unwrap(),
-            None,
-        )),
+        Change::Label(Label::create(new, &[]).unwrap()),
     );
 
     let committed = writer.prepare(changes).unwrap().commit().unwrap();

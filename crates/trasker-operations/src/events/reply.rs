@@ -1,13 +1,13 @@
 //! The form of the events in the API. It is separate from the stored form.
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LaneId, StatusId, TaskId, Timestamp,
+    ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::Scope,
-    events::{AssignmentChange, Event, EventData, Replaced, TaskUpdated},
+    events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
     work::{Assignment, Hold, Relation},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
@@ -77,8 +77,16 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         ]),
         EventData::LabelCreated(label) => created([
             ("name", text(label.name())),
+            (
+                "lane",
+                optional(label.scope().lane().as_ref(), |id| lane(*id)),
+            ),
+            ("color", optional(label.color(), text)),
             ("description", optional(label.description(), text)),
         ]),
+        EventData::LabelUpdated(change) => label_updated(change),
+        EventData::LabelArchived(_) => archiving(true),
+        EventData::LabelRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -99,6 +107,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("status", status(task.status())),
             ("status_type", name(task.status_type())),
             ("priority", name(task.priority())),
+            ("labels", labels(task.labels())),
             ("due_at", optional_time(task.due_at())?),
             ("origin", name(task.origin())),
             ("external_ref", optional(task.external_ref(), text)),
@@ -118,6 +127,9 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         EventData::TaskUnblocked(_) => blocked(false),
         EventData::RelationAdded(change) => created(relation(&change.relation)?),
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
+        EventData::TaskLabelsChanged(change) => {
+            replaced([("labels", both(&change.labels, labels))])
+        }
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             replaced(assignment(change)?)
         }
@@ -155,6 +167,50 @@ fn relation(relation: &Relation) -> Result<[(&'static str, Value); 4], StoreErro
         ("target", task(relation.target())),
         ("created_at", time(relation.created_at())?),
     ])
+}
+
+/// It has only the fields that changed.
+fn label_updated(change: &LabelUpdated) -> Changes {
+    let LabelUpdated {
+        label: _,
+        scope: _,
+        name,
+        color,
+        description,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        (
+            "color",
+            color
+                .as_ref()
+                .map(|color| both(color, |color| optional(color.as_ref(), text))),
+        ),
+        (
+            "description",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), text)
+                })
+            }),
+        ),
+    ];
+
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
+fn archiving(is_archived: bool) -> Changes {
+    replaced([(
+        "archived",
+        Change {
+            old: (!is_archived).into(),
+            new: is_archived.into(),
+        },
+    )])
 }
 
 /// It has only the fields that changed.
@@ -291,6 +347,10 @@ fn task(id: TaskId) -> Value {
 
 fn status(id: StatusId) -> Value {
     linked(id.as_uuid())
+}
+
+fn labels(ids: &BTreeSet<LabelId>) -> Value {
+    ids.iter().map(|id| linked(id.as_uuid())).collect()
 }
 
 fn scope(scope: Scope) -> Value {
