@@ -7,6 +7,7 @@ disallowed-methods = [
     { path = "std::time::SystemTime::now", reason = "the caller supplies the time" },
     { path = "std::time::Instant::now", reason = "the caller supplies the time" },
     { path = "std::env::var", reason = "the domain reads no environment" },
+    { path = "uuid::Uuid::now_v7", reason = "the caller supplies the identifiers", allow-invalid = true },
     { path = "std::thread::spawn", reason = "the domain starts no threads" },
 ]
 disallowed-types = [

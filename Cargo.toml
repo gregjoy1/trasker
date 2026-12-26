@@ -10,6 +10,22 @@ license = "MIT"
 repository = "https://github.com/gregjoy1/trasker"
 publish = false
 
+[workspace.dependencies]
+trasker-domain = { path = "crates/trasker-domain" }
+trasker-operations = { path = "crates/trasker-operations" }
+clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.4"
+# The bundled SQLite must be 3.51.3 or later: docs/design/storage.md.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
+rustix = { version = "1.1.7", features = ["fs", "pty"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+thiserror = "2.0.24"
+toml = "1.2.3"
+uuid = "1.30.0"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
