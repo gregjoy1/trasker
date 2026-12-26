@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
     ActorId, LaneId, Name, Timestamp,
-    access::{Access, Guarded, Level, Scope, Token, TokenInvalid},
+    access::{Access, Guarded, Handle, Level, Scope, Token, TokenInvalid},
     events::{Cause, SavedRequest, SentRequest},
     flow::Lane,
     work::SavedTask,
@@ -101,6 +101,8 @@ pub(crate) struct Caller {
     pub(crate) access: Access,
     token: Token,
     session: Option<Name>,
+    /// The `system` actor, which causes the calculated events.
+    system: ActorId,
     /// The time of the command.
     pub(crate) now: Timestamp,
 }
@@ -284,11 +286,16 @@ impl Caller {
 
         token.check(&actor, now)?;
 
+        let system = reader
+            .actor_by_handle(&Handle::system())?
+            .ok_or_else(|| StoreError::Damaged("the system actor is missing".to_owned()))?;
+
         Ok(Self {
             operation,
             access: Access::new(reader.grants(actor.id())?),
             token,
             session: credentials.session.clone(),
+            system: system.id(),
             now,
         })
     }
@@ -308,13 +315,25 @@ impl Caller {
         scope: Scope,
     ) -> Result<Permit<'_>, OperationError> {
         match self.operation.entry().level {
-            Some(level) if !self.access.permits(level, scope) => {
-                let scope = DeniedScope::load(reader, scope)?;
-
-                Err(OperationError::AccessDenied { level, scope })
-            }
-            _ => Ok(Permit(self)),
+            Some(level) => self.check_level(reader, level, scope),
+            None => Ok(Permit(self)),
         }
+    }
+
+    /// The same for a part of a command that needs a different level.
+    pub(crate) fn check_level(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        if self.access.permits(level, scope) {
+            return Ok(Permit(self));
+        }
+
+        let scope = DeniedScope::load(reader, scope)?;
+
+        Err(OperationError::AccessDenied { level, scope })
     }
 
     /// Loads the lane that a request names, for a caller with the level of the
@@ -338,12 +357,19 @@ impl Caller {
         reader: &dyn Reader,
         task: &TaskReference,
     ) -> Result<(SavedTask, Permit<'_>), OperationError> {
-        let loaded = match task {
-            Reference::Id(id) => reader.task(*id)?,
-            Reference::Name(key) => reader.task_by_key(key)?,
-        };
+        let loaded = find_task(reader, task)?;
 
         self.permit_object(reader, "task", task, loaded)
+    }
+
+    /// Loads a task that a request names, for a caller that can read it. The
+    /// steps must check each other level.
+    pub(crate) fn readable_task(
+        &self,
+        reader: &dyn Reader,
+        task: &TaskReference,
+    ) -> Result<SavedTask, OperationError> {
+        self.visible("task", task, find_task(reader, task)?)
     }
 
     /// The lanes that the filter of a list names, or `None` without a filter.
@@ -390,19 +416,36 @@ impl Caller {
         name: &impl Display,
         loaded: Option<T>,
     ) -> Result<(T, Permit<'_>), OperationError> {
-        let not_found = || OperationError::NotFound {
-            object,
-            name: name.to_string(),
-        };
-        let found = loaded.ok_or_else(not_found)?;
-
-        if !found.is_visible(&self.access) {
-            return Err(not_found());
-        }
-
+        let found = self.visible(object, name, loaded)?;
         let permit = self.check(reader, found.scope())?;
 
         Ok((found, permit))
+    }
+
+    fn visible<T: Guarded>(
+        &self,
+        object: &'static str,
+        name: &impl Display,
+        loaded: Option<T>,
+    ) -> Result<T, OperationError> {
+        loaded
+            .filter(|found| found.is_visible(&self.access))
+            .ok_or_else(|| OperationError::NotFound {
+                object,
+                name: name.to_string(),
+            })
+    }
+}
+
+/// Loads a task that a request names, also if the caller cannot read it. Use it
+/// only if a rule needs the hidden task, and never show that it exists.
+pub(crate) fn find_task(
+    reader: &dyn Reader,
+    task: &TaskReference,
+) -> Result<Option<SavedTask>, StoreError> {
+    match task {
+        Reference::Id(id) => reader.task(*id),
+        Reference::Name(key) => reader.task_by_key(key),
     }
 }
 
@@ -412,6 +455,7 @@ impl Permit<'_> {
         let Caller {
             token,
             session,
+            system,
             now,
             ..
         } = self.0;
@@ -424,7 +468,7 @@ impl Permit<'_> {
             request_id: None,
         };
 
-        Changes::new(cause, *now)
+        Changes::of_caller(cause, *system, *now)
     }
 }
 

@@ -9,7 +9,7 @@ use trasker_domain::{
 
 use super::load::{EVENTS, json_list};
 use crate::{
-    events::format::NEW_STATUS_TYPE,
+    events::format::{NEW_STATUS_TYPE, relation},
     store::{EventGroup, EventSelection},
     stored_name::StoredName,
 };
@@ -92,6 +92,11 @@ fn types(group: &EventGroup, values: &mut Vec<Value>) -> String {
 fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     let (actor, lanes) = match &group.readable {
         Readable::All => return "TRUE".to_owned(),
+        Readable::BetweenTasksIn(lanes) => {
+            values.push(json_list(lanes).into());
+
+            return both_tasks_are_in_a_lane();
+        }
         Readable::Only { actor, lanes } => (actor, lanes),
     };
     let current = CurrentFacts::of(group.object);
@@ -110,6 +115,17 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     format!("({})", conditions.join(" OR "))
 }
 
+/// Finds the two tasks in the event, because a relation that is gone has no row.
+fn both_tasks_are_in_a_lane() -> String {
+    let [source, target] = [relation::SOURCE, relation::TARGET]
+        .map(|[new, old]| format!("coalesce(changes ->> '{new}', changes ->> '{old}')"));
+
+    format!(
+        "(SELECT count(*) = 2 FROM tasks
+          WHERE tasks.id IN ({source}, {target}) AND tasks.lane_id {IN_LIST})"
+    )
+}
+
 /// The SQL that finds the facts for access of the object of an event. It gives
 /// the state now, because the history moves with an object.
 struct CurrentFacts {
@@ -122,7 +138,8 @@ struct CurrentFacts {
 impl CurrentFacts {
     fn of(object: ObjectType) -> Self {
         let (actor, lane) = match object {
-            ObjectType::Workspace | ObjectType::Label => (None, None),
+            // A relation belongs to two tasks: `both_tasks_are_in_a_lane`.
+            ObjectType::Workspace | ObjectType::Label | ObjectType::Relation => (None, None),
             ObjectType::Actor => (Some("subject_id"), None),
             ObjectType::Token => (
                 Some("(SELECT tokens.actor_id FROM tokens WHERE tokens.id = subject_id)"),

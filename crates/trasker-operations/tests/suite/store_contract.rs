@@ -9,7 +9,7 @@ use trasker_domain::{
     access::Handle,
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
-    work::{Label, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
+    work::{Blockers, Label, NewTask, Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title},
 };
 use trasker_operations::{
     Identifiers,
@@ -135,7 +135,13 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_event() 
         };
         let done = StatusChoice::Type(StatusType::Done);
         let moved = updated_task
-            .set_status(before.version, done, &statuses, later)
+            .set_status(
+                before.version,
+                done,
+                &statuses,
+                &mut Blockers::default(),
+                later,
+            )
             .unwrap();
         let expected = moved.object().clone();
 

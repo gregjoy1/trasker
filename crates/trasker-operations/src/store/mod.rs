@@ -15,7 +15,9 @@ use trasker_domain::{
     access::{Actor, Grant, Handle, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
+    work::{
+        Label, Priority, Relation, RelationType, SavedTask, TaskKey, TaskNumber, TaskPlace, Title,
+    },
 };
 
 use uuid::Uuid;
@@ -92,6 +94,20 @@ pub trait Reader {
     /// The tasks of a selection, in their default order.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
 
+    /// The relations of a task, in both directions.
+    fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;
+
+    /// Each `blocks` relation on a path that starts at a task, as its source and
+    /// its target.
+    fn blocks_after(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
+
+    /// The tasks that block a task, or did before they closed. It gives the
+    /// types of their statuses.
+    fn blockers(&self, task: TaskId) -> Result<Vec<(TaskId, StatusType)>, StoreError>;
+
+    /// The links of a task, from the oldest to the newest.
+    fn links(&self, selection: &LinkSelection) -> Result<Vec<ListedLink>, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
@@ -152,6 +168,46 @@ pub struct TaskSelection<'a> {
     pub after: Option<TaskPlace>,
     /// The maximum number of tasks.
     pub limit: u32,
+}
+
+/// Selects one page of the links of a task.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkSelection {
+    /// The task.
+    pub task: TaskId,
+    /// Selects only the links after the one with this time and identifier.
+    pub after: Option<(Timestamp, Uuid)>,
+    /// The maximum number of links.
+    pub limit: u32,
+}
+
+/// One link of a task. The store does not know the access, so it also gives
+/// the values of a task that the caller cannot read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedLink {
+    /// The identifier of the relation.
+    pub id: Uuid,
+    /// What the relation says.
+    pub relation_type: RelationType,
+    /// Says that the task of the list is the source.
+    pub is_source: bool,
+    /// When the link started.
+    pub created_at: Timestamp,
+    /// The task at the other end.
+    pub other: OtherTask,
+}
+
+/// The values of a task that a link shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct OtherTask {
+    pub id: TaskId,
+    pub key: TaskKey,
+    pub title: Title,
+    pub lane: LaneId,
+    pub status: StatusId,
+    pub status_name: Name,
+    pub status_type: StatusType,
 }
 
 /// The values of a task in a list, together with the names of its linked

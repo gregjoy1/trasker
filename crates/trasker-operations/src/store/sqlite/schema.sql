@@ -64,6 +64,22 @@ CREATE TABLE tasks (
 -- open ones does not read them.
 CREATE INDEX tasks_by_status ON tasks (status_id, priority, created_at, id);
 
+CREATE TABLE relations (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    source_id TEXT NOT NULL REFERENCES tasks (id),
+    target_id TEXT NOT NULL REFERENCES tasks (id),
+    created_at INTEGER NOT NULL
+) STRICT;
+
+-- A pair has one relation of each type, in any direction.
+CREATE UNIQUE INDEX relations_by_pair
+    ON relations (type, min(source_id, target_id), max(source_id, target_id));
+
+CREATE INDEX relations_by_source ON relations (source_id, type, target_id);
+
+CREATE INDEX relations_by_target ON relations (target_id, type, source_id);
+
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,
     actor_id TEXT NOT NULL REFERENCES actors (id),

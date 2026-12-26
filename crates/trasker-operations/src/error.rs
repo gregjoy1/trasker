@@ -3,10 +3,11 @@ use std::fmt;
 use serde_json::json;
 use thiserror::Error;
 use trasker_domain::{
-    LaneId,
+    LaneId, TaskId,
     access::{Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
+    work::TaskKey,
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
@@ -54,6 +55,28 @@ pub enum OperationError {
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
+    /// Both sides of a relation are the same task.
+    #[error("{0} cannot have a relation to itself. Select a different task.")]
+    RelationToSelf(TaskKey),
+    /// The two tasks have the relation in the other direction.
+    #[error(
+        "{task} and {other} have a relation of this type in the other direction, and a pair has \
+         only one of each type. Remove it first, if it is wrong."
+    )]
+    RelationReversed {
+        /// The task in the request.
+        task: TaskKey,
+        /// The other task.
+        other: TaskKey,
+    },
+    /// The link would make work wait for itself. It names only the tasks that
+    /// the caller can read.
+    #[error(
+        "This link would make a loop: {}. The loop can also contain tasks that you cannot read. \
+         Remove one of its links first.",
+        key_list(.0)
+    )]
+    Loop(Vec<(TaskId, TaskKey)>),
     /// The actor used the `request_id` for a different command.
     #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
     RequestIdReused(#[from] RequestIdReused),
@@ -171,6 +194,23 @@ impl OperationError {
                     .into_iter()
                     .fold(body, |body, (name, value)| body.with(name, value))
             }
+            Self::RelationToSelf(key) => {
+                ErrorBody::new(ErrorClass::Refused, "relation_to_self", message)
+                    .with("task", key.to_string())
+            }
+            Self::RelationReversed { task, other } => {
+                ErrorBody::new(ErrorClass::Refused, "relation_reversed", message)
+                    .with("task", task.to_string())
+                    .with("other", other.to_string())
+            }
+            Self::Loop(tasks) => {
+                let tasks: Vec<_> = tasks
+                    .iter()
+                    .map(|(id, key)| json!({"id": id.to_string(), "key": key.to_string()}))
+                    .collect();
+
+                ErrorBody::new(ErrorClass::Refused, "loop", message).with("tasks", tasks)
+            }
             Self::RequestIdReused(RequestIdReused(id)) => {
                 ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
                     .with("request_id", id.as_str())
@@ -193,6 +233,12 @@ impl OperationError {
             ) => ErrorBody::internal(),
         }
     }
+}
+
+fn key_list(tasks: &[(TaskId, TaskKey)]) -> String {
+    let keys: Vec<_> = tasks.iter().map(|(_, key)| key.to_string()).collect();
+
+    keys.join(", ")
 }
 
 /// The names in the API do not change if the code changes.

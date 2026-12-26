@@ -46,7 +46,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
-The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation.
+The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 

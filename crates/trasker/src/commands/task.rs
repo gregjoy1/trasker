@@ -358,7 +358,7 @@ fn name_read_version(error: ClientError, given: Option<i64>, sent: i64) -> Clien
 }
 
 /// The command line accepts a key in each case, and the API only one.
-fn key(text: &str) -> String {
+pub(super) fn key(text: &str) -> String {
     text.to_ascii_uppercase()
 }
 

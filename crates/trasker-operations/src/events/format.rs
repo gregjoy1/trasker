@@ -5,6 +5,7 @@
 //! older version.
 #![warn(clippy::wildcard_enum_match_arm)]
 
+pub(crate) mod relation;
 mod task;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -64,6 +65,17 @@ impl<T> Values<T> {
 
     fn created_optional(new: Option<T>) -> Self {
         Self { old: None, new }
+    }
+
+    fn removed(old: T) -> Self {
+        Self::created(old).reversed()
+    }
+
+    fn reversed(self) -> Self {
+        Self {
+            old: self.new,
+            new: self.old,
+        }
     }
 
     /// The new value, changed to its domain type.
@@ -209,6 +221,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
+        EventData::TaskBlocked(_) => task::encode_blocked(true)?,
+        EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
+        EventData::RelationAdded(change) => relation::encode_added(change)?,
+        EventData::RelationRemoved(change) => relation::encode_removed(change)?,
     };
 
     Ok(StoredData {
@@ -323,6 +339,12 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
+        EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),
+        EventType::TaskUnblocked => task::decode_task_of_lane(stored).map(EventData::TaskUnblocked),
+        EventType::RelationAdded => relation::decode_added(stored).map(EventData::RelationAdded),
+        EventType::RelationRemoved => {
+            relation::decode_removed(stored).map(EventData::RelationRemoved)
+        }
     }
 }
 
@@ -381,5 +403,6 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Lane(id) => id.as_uuid(),
         Subject::Status(id) => id.as_uuid(),
         Subject::Task(id) => id.as_uuid(),
+        Subject::Relation(id) => id.as_uuid(),
     }
 }

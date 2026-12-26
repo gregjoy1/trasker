@@ -2,11 +2,11 @@
 
 use super::EventType;
 use crate::{
-    ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    TokenId, WorkspaceId,
+    ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId, TaskId,
+    Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Label, Priority, Task, Title},
+    work::{Label, Priority, Relation, Task, Title},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -92,6 +92,10 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskBlocked(TaskOfLane),
+    TaskUnblocked(TaskOfLane),
+    RelationAdded(RelationChanged),
+    RelationRemoved(RelationChanged),
 }
 
 /// A value before and after a change.
@@ -128,6 +132,24 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// The task of a calculated event, which has no old or new values of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskOfLane {
+    pub task: TaskId,
+    /// The lane of the task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A relation that came or went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationChanged {
+    /// The relation, with all its values.
+    pub relation: Relation,
+    /// The lanes of the source and of the target at the time of the change.
+    pub lanes: [LaneId; 2],
+}
+
 /// The object that an event changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "each name is the type of the object")]
@@ -140,6 +162,7 @@ pub enum Subject {
     Lane(LaneId),
     Status(StatusId),
     Task(TaskId),
+    Relation(RelationId),
 }
 
 impl EventData {
@@ -157,6 +180,10 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskBlocked(_) => EventType::TaskBlocked,
+            Self::TaskUnblocked(_) => EventType::TaskUnblocked,
+            Self::RelationAdded(_) => EventType::RelationAdded,
+            Self::RelationRemoved(_) => EventType::RelationRemoved,
         }
     }
 
@@ -174,6 +201,10 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => Subject::Task(of.task),
+            Self::RelationAdded(change) | Self::RelationRemoved(change) => {
+                Subject::Relation(change.relation.id())
+            }
         }
     }
 
@@ -187,6 +218,16 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => vec![of.lane],
+            Self::RelationAdded(change) | Self::RelationRemoved(change) => {
+                let [source, target] = change.lanes;
+
+                if source == target {
+                    vec![source]
+                } else {
+                    vec![source, target]
+                }
+            }
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
@@ -196,7 +237,7 @@ impl EventData {
     }
 
     /// The task that gets a new version from this event (R3). A change to the
-    /// holder or the metadata of a task gives none.
+    /// holder, the metadata or the relations of a task gives none.
     #[must_use]
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
@@ -209,7 +250,11 @@ impl EventData {
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)
             | Self::LaneCreated(_)
-            | Self::StatusCreated(_) => None,
+            | Self::StatusCreated(_)
+            | Self::TaskBlocked(_)
+            | Self::TaskUnblocked(_)
+            | Self::RelationAdded(_)
+            | Self::RelationRemoved(_) => None,
         }
     }
 }

@@ -82,6 +82,12 @@ event_types! {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",
         TaskStatusChanged = "task.status_changed",
+        TaskBlocked = "task.blocked",
+        TaskUnblocked = "task.unblocked",
+    }
+    Relation = "relation" {
+        RelationAdded = "relation.added",
+        RelationRemoved = "relation.removed",
     }
 }
 

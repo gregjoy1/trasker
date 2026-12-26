@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
     ActorId, LaneId, LongText, StatusId, TaskId, Timestamp,
-    events::{EventData, TaskStatusChanged, TaskUpdated},
+    events::{EventData, TaskOfLane, TaskStatusChanged, TaskUpdated},
     work::{StoredTask, Task, TaskKey, Title},
 };
 use uuid::Uuid;
@@ -49,6 +49,13 @@ struct TaskStatusChanges {
     status_type: Values<String>,
 }
 
+/// A calculated value of a task. The event type already gives it, but a reader of
+/// the changes needs no list of types.
+#[derive(Debug, Serialize)]
+struct TaskBlockedChanges {
+    blocked: Values<bool>,
+}
+
 pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
     serde_json::to_string(&TaskChanges {
         key: Values::created(task.key().to_string()),
@@ -89,6 +96,23 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
     serde_json::to_string(&TaskStatusChanges {
         status: replaced(&change.status, |status| status.as_uuid()),
         status_type: replaced(&change.status_type, |value| value.stored_name().to_owned()),
+    })
+}
+
+pub(super) fn encode_blocked(is_blocked: bool) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskBlockedChanges {
+        blocked: Values {
+            old: Some(!is_blocked),
+            new: Some(is_blocked),
+        },
+    })
+}
+
+/// Reads the task of a calculated event.
+pub(super) fn decode_task_of_lane(stored: &StoredData) -> Result<TaskOfLane, FormatError> {
+    Ok(TaskOfLane {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
     })
 }
 

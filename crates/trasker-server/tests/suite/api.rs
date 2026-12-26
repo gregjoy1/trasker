@@ -553,7 +553,10 @@ fn each_query_gives_its_position() {
     for entry in queries {
         // No object has this key, so a route of one object refuses. The server
         // read the store for that too.
-        let path = entry.path.replace("{task}", "ENG-999");
+        let path = match entry.path {
+            "/v1/relations" => "/v1/relations?task=ENG-999".to_owned(),
+            path => path.replace("{task}", "ENG-999"),
+        };
         let reply = get(&server, &path, &human);
 
         assert!(reply.header("trasker-position").is_some(), "{path}");

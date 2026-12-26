@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LaneId, StatusId, Timestamp,
+    ActorId, LaneId, StatusId, TaskId, Timestamp,
     access::Scope,
     events::{Event, EventData, Replaced, TaskUpdated},
+    work::Relation,
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
@@ -110,9 +111,31 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
                 both(&change.status_type, |value| name(*value)),
             ),
         ]),
+        EventData::TaskBlocked(_) => blocked(true),
+        EventData::TaskUnblocked(_) => blocked(false),
+        EventData::RelationAdded(change) => created(relation(&change.relation)?),
+        EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
     };
 
     Ok(changes)
+}
+
+fn blocked(is_blocked: bool) -> Changes {
+    let change = Change {
+        old: (!is_blocked).into(),
+        new: is_blocked.into(),
+    };
+
+    replaced([("blocked", change)])
+}
+
+fn relation(relation: &Relation) -> Result<[(&'static str, Value); 4], StoreError> {
+    Ok([
+        ("type", name(relation.relation_type())),
+        ("source", task(relation.source())),
+        ("target", task(relation.target())),
+        ("created_at", time(relation.created_at())?),
+    ])
 }
 
 /// It has only the fields that changed.
@@ -185,6 +208,14 @@ fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
         .collect()
 }
 
+/// The fields of an object that is gone, which have no new values.
+fn removed<const N: usize>(fields: [(&str, Value); N]) -> Changes {
+    created(fields)
+        .into_iter()
+        .map(|(field, Change { old, new })| (field, Change { old: new, new: old }))
+        .collect()
+}
+
 fn object(id: Uuid) -> ObjectId {
     ObjectId { id }
 }
@@ -198,6 +229,10 @@ fn actor(id: ActorId) -> Value {
 }
 
 fn lane(id: LaneId) -> Value {
+    linked(id.as_uuid())
+}
+
+fn task(id: TaskId) -> Value {
     linked(id.as_uuid())
 }
 

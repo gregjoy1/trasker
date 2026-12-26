@@ -8,6 +8,7 @@ mod event;
 mod flow;
 mod operation;
 mod page;
+mod relation;
 mod reply;
 mod server;
 mod time;
@@ -20,6 +21,9 @@ pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
 pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use relation::{
+    AddRelation, LinkedTask, ListRelations, RelationType, RemoveRelation, TaskLink,
+};
 pub use reply::Reply;
 pub use server::ServerState;
 pub use time::{TimeError, time_from_text, time_to_text};

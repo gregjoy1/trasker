@@ -9,6 +9,16 @@ pub struct Changed<T> {
     object: T,
     is_new: bool,
     events: Vec<EventData>,
+    calculated: Vec<Calculated>,
+}
+
+/// An event that the tracker calculates from another one. The `system` actor
+/// causes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Calculated {
+    /// The place in `events` of the event that started the calculation.
+    started_by: usize,
+    event: EventData,
 }
 
 impl<T> Changed<T> {
@@ -18,6 +28,7 @@ impl<T> Changed<T> {
             object,
             is_new: true,
             events: vec![event],
+            calculated: Vec::new(),
         }
     }
 
@@ -28,7 +39,25 @@ impl<T> Changed<T> {
             object,
             is_new: false,
             events: events.into_iter().collect(),
+            calculated: Vec::new(),
         }
+    }
+
+    /// Adds the events that the tracker calculates from the events of this
+    /// change. `effects` gets each event of the change, in order.
+    pub(crate) fn calculate<E>(mut self, mut effects: impl FnMut(&EventData) -> E) -> Self
+    where
+        E: IntoIterator<Item = EventData>,
+    {
+        for (started_by, event) in self.events.iter().enumerate() {
+            let calculated = effects(event)
+                .into_iter()
+                .map(|event| Calculated { started_by, event });
+
+            self.calculated.extend(calculated);
+        }
+
+        self
     }
 
     /// The object as it is after the change.
@@ -45,5 +74,20 @@ impl<T> Changed<T> {
     /// changed nothing.
     pub fn events(&self) -> &[EventData] {
         &self.events
+    }
+
+    /// Each event of the change, together with the events that the tracker
+    /// calculated from it.
+    pub fn events_with_effects(&self) -> impl Iterator<Item = (&EventData, Vec<&EventData>)> {
+        self.events.iter().enumerate().map(|(index, event)| {
+            let effects = self
+                .calculated
+                .iter()
+                .filter(|calculated| calculated.started_by == index)
+                .map(|calculated| &calculated.event)
+                .collect();
+
+            (event, effects)
+        })
     }
 }

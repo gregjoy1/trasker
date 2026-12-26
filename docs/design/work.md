@@ -164,7 +164,7 @@ stateDiagram-v2
 | `mentions` | The text of the source names the target. The tracker makes this relation. | mentioned by |
 
 - **Commands.** `add`, `remove`. They do not apply to `mentions`.
-- **Constraints.** A task cannot relate to itself. A pair has a maximum of one relation of each type. `blocks` relations cannot make a loop.
+- **Constraints.** A task cannot relate to itself. A pair has a maximum of one relation of each type, in any direction. A second one in the same direction changes nothing. The tracker refuses one in the other direction, except for `relates_to`, which has none. `blocks` relations cannot make a loop.
 - **Note.** `blocks` gives information. It does not prevent a status change. The tracker publishes `task.blocked` when a task gets its first open blocker. It publishes `task.unblocked` when no open blocker remains. The cause can be a status change or a change to the relations.
 
 **Mentions**
@@ -181,7 +181,7 @@ A user writes `#EMAIL-12` in the description or a comment of a task. [Names and 
 8. External text makes no mentions. Otherwise an email could connect itself to internal tasks.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
-Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph.
+Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open.
 
 ## `Label` [first]
 

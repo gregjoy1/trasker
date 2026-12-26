@@ -1,6 +1,10 @@
 use std::fmt;
 
-use trasker_domain::{LaneId, TaskId, flow::LaneKey, work::TaskKey};
+use trasker_domain::{
+    LaneId, TaskId,
+    flow::LaneKey,
+    work::{TaskKey, TaskKeyError},
+};
 use uuid::Uuid;
 
 /// How a request names an object: with its permanent identifier, or with its
@@ -17,6 +21,13 @@ pub type LaneReference = Reference<LaneId, LaneKey>;
 
 /// Names a task.
 pub type TaskReference = Reference<TaskId, TaskKey>;
+
+impl TaskReference {
+    /// Reads the key or the identifier of a task.
+    pub(crate) fn of_task(text: String) -> Result<Self, TaskKeyError> {
+        Self::parse(text, TaskId::new, |key| TaskKey::parse(&key))
+    }
+}
 
 impl<I, N> Reference<I, N> {
     /// Reads a value in the form of a UUID always as an identifier.

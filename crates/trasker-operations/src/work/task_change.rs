@@ -8,6 +8,7 @@ use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
 
 use super::{
     ChangedTask,
+    relation::blockers_after,
     task::{requested_priority, status_choice, status_unknown, task_reference},
 };
 use crate::{
@@ -111,8 +112,15 @@ pub fn set_task_status(
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let statuses = reader.lane_statuses(task.task.lane())?;
+        let mut blockers = blockers_after(reader, task.task.id())?;
         let new_state = task
-            .set_status(request.version, request.status, &statuses, caller.now)
+            .set_status(
+                request.version,
+                request.status,
+                &statuses,
+                &mut blockers,
+                caller.now,
+            )
             .map_err(|error| match error {
                 SetStatusError::VersionConflict(conflict) => {
                     version_conflict(reader, caller, &task, conflict)

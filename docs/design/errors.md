@@ -52,6 +52,8 @@ What a caller gets when a command fails, and what it must do next.
 | | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first |
 | | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
 | | `loop` | A loop of parents or of `blocks` relations | Remove a link |
+| | `relation_to_self` | Both sides of a relation are the same task | Select a different task |
+| | `relation_reversed` | The two tasks have a relation of this type in the other direction. For `blocks`, this is a `loop`. | Remove it first, if it is wrong |
 | | `name_taken` | A name, key or handle that is not available | Select a different one |
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
