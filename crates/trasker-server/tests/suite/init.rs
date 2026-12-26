@@ -1,15 +1,10 @@
 use std::{
-    fs::{self, File, Permissions},
-    io::Write,
+    fs::{self, Permissions},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::Path,
     process::Output,
 };
 
-use rustix::{
-    fs::{Mode, OFlags},
-    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-};
 use trasker_domain::access::Handle;
 use trasker_operations::{
     access::SecretHash,
@@ -19,25 +14,12 @@ use trasker_operations::{
     },
 };
 
-use crate::home::{Home, stderr};
+use crate::home::{self, Home, stderr};
 
 const STORE: &str = "data/trasker/personal/data/store.sqlite3";
 
-/// Runs the program with a terminal as its input, and types the lines.
 fn run_in_terminal(home: &Home, arguments: &[&str], lines: &str) -> Output {
-    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-
-    grantpt(&controller).unwrap();
-    unlockpt(&controller).unwrap();
-
-    let name = ptsname(&controller, Vec::new()).unwrap();
-    let terminal = rustix::fs::open(name, OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
-
-    File::from(controller.try_clone().unwrap())
-        .write_all(lines.as_bytes())
-        .unwrap();
-
-    home.command(arguments).stdin(terminal).output().unwrap()
+    home::run_in_terminal(&mut home.command(arguments), lines)
 }
 
 fn open_store(home: &Home) -> SqliteStore {
