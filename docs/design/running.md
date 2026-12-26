@@ -48,7 +48,7 @@ It does these steps:
 
 1. It checks that the path of the socket is short enough. If not, it refuses.
 2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
-3. It creates one human admin, one agent without grants, and the starter labels for the agent skills, such as `ready-for-agent`. It creates no lane.
+3. It creates the `system` actor, one human admin, one agent without grants, and the starter labels for the agent skills. It creates no lane. The starter labels are `ready-for-agent`, `wayfinder:map`, `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling` and `wayfinder:task`.
 4. It saves the two tokens under the names `human` and `agent`.
 5. It writes the [server configuration](#server-configuration) last, with the paths of the data and the snapshots.
 
