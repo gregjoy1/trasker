@@ -127,7 +127,7 @@ The client finds each value separately, in this order: the flag, the variable, t
 | Session | `--session` | `TRASKER_SESSION` | |
 
 - **Different setups.** A different file can hold a different setup, for example for a sandbox or to test one agent.
-- **Missing file.** If the caller names a configuration file that does not exist, the client refuses. It does not use the usual file.
+- **Missing file.** If the caller names a configuration file that does not exist, the client refuses. It does not use the usual file. Only `trasker init` creates the missing file, because it makes a new setup.
 - **Network.** A connection can later be `https://host:port`. The first version refuses it with a clear message.
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.

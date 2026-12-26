@@ -55,6 +55,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A linked worktree outside the main checkout uses the lane of the main checkout.
   - If the caller selects a different workspace, the client ignores the lane of the directory.
   - If nothing selects a workspace, the client refuses.
+  - If the named configuration file is missing, only `init` creates it.
   - If `init` stops before it writes the configuration, the next `init` refuses and deletes nothing.
   - If a sandbox blocks the socket, the client does not start a server.
   - Each event records the kind of the token: `human` or `agent`.
