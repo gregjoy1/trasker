@@ -149,7 +149,7 @@ A subscription, the plain event stream and the list of events accept the same fi
 3. It removes the field from the object, and updates the mentions. It also removes the field from all events of that object, and from the search index. It removes a session name from all tasks and events.
 4. A required field gets the text `[redacted]`. A name that must be unique also gets a number.
 5. The tracker keeps a hash of a removed `external_ref`. Thus R4 still operates, and a second import does not bring the text back.
-6. It deletes a stored file, unless a different artifact uses the same content. The reply then lists those artifacts, so the user can redact them too.
+6. It deletes a stored file, unless a different artifact uses the same content. The server checks this again at the moment of the deletion, because an upload can bring the same content back. The reply lists those artifacts, so the user can redact them too.
 7. It cleans the database file, because SQLite usually keeps deleted text on the disk. See [SQLite rules](storage.md#sqlite-rules).
 8. It makes a new snapshot and deletes all older snapshots, because they contain the text. It also deletes the removed file from the snapshot directory. Thus older recovery points are lost.
 9. It leaves a visible event with the actor, the time, the object and the field names. For metadata, the event says only `metadata`. It never gives the key, because the key can be the text to remove.
@@ -162,17 +162,25 @@ A subscription, the plain event stream and the list of events accept the same fi
 
 Snapshots and redactions never operate at the same time.
 
-**If the server stops during a redaction**
+#### An incomplete redaction [first]
+
+The server can stop during a redaction, a disk can be full, or the snapshot directory can be missing. The first step removes the text from the objects, events and search index. The other steps can follow later.
+
 - One transaction removes the text from the database, adds the event of step 9, and saves a mark that the redaction is not complete. If the server stops before this transaction is saved, nothing changed.
-- The mark names the stored file to delete, if there is one. It does not contain the removed text, and it does not record progress.
+- The mark names each stored file to delete, and the snapshot directory at that time. It does not contain the removed text, and it does not record progress. A second redaction adds its files to the same mark.
 - The work outside this transaction is a fixed list of steps: delete the file, clean the database file, make the new snapshot, and delete the old copies. Each step is safe to repeat. The last step removes the mark.
-- A server that starts and finds the mark repeats all these steps before it accepts requests. The event is not added again.
+- If a step fails, the mark stays. The command still succeeds, because the text is not in the store and the event exists. The reply lists the remaining steps and the reason in `incomplete`.
+- A server that starts and finds the mark tries all these steps one time before it accepts requests. Then it starts, also if a step failed. Otherwise a disk that is not connected would stop all agents. The event is not added again.
+- While the mark exists, the server tries again each hour. `trasker snapshot create` tries immediately. The [warning](storage.md#snapshots-and-restore-first) to workspace admins says that old snapshots or the database file can still contain the text.
+- The new snapshot always comes before the deletion of the old ones, also if the disk is full. Thus one recovery point always exists. The user can free space, or delete the old snapshots.
+- If the server configuration now names a different snapshot directory, the server completes the steps there and removes the mark. It deletes nothing in the earlier directory. It writes to its log that the user must delete the old snapshots there.
 - The new snapshot also contains the mark. A store that is restored from it repeats the steps, which does no damage.
 
 Redaction cannot remove these copies:
 - Copies of the text in other objects. The user must search for them.
 - Copies that event consumers, listener commands or agents already have.
 - Backups and snapshots that a user moved to a different place.
+- Snapshots in an earlier snapshot directory, after a change of the server configuration.
 - An old store that a user kept after a restore, and its snapshots.
 
 ## Why the model has this form

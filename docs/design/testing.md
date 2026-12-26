@@ -25,11 +25,13 @@ Product code contains no switch, flag or variable that causes a fault for a test
 
 **A panic.** The test gives the write thread a closure that opens a `Writer` and then panics. The store must not change, and the next command must operate.
 
-**A stop during a redaction.** The steps are a [fixed list](events.md#redaction), and each is safe to repeat. For each number of steps, the test does this:
+**A stop during a redaction.** The steps are a [fixed list](events.md#an-incomplete-redaction-first), and each is safe to repeat. For each number of steps, the test does this:
 1. Run that number of steps, then close the store.
 2. Open the store in the same way as a server that starts.
 3. Check that the redacted word is not in the database file, the WAL file or a snapshot.
 4. Check that the mark is gone, and that the log has one redaction event.
+
+A second test removes the snapshot directory before the redaction. The command must succeed and report the remaining steps, and the server must start again. After the directory returns, `snapshot create` must complete the redaction.
 
 **A kill.** Many `trasker` processes write at the same time, and the test records each reply that confirms a change. The test then kills the server with `SIGKILL` and starts it again.
 - Each confirmed change must exist.

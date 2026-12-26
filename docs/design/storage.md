@@ -78,6 +78,7 @@ After a failure, `trasker summary` and `trasker snapshot list` show a warning to
 A workspace admin uses `trasker snapshot create`. It waits until the snapshot is complete, then prints its name and path.
 
 - If nothing changed after the newest snapshot, the server returns that one.
+- If a redaction is [incomplete](events.md#an-incomplete-redaction-first), the server completes it and returns its new snapshot.
 - A snapshot makes no event, because the workspace does not change.
 - To keep a snapshot permanently, copy it to a different place. A [redaction](events.md#redaction) does not reach that copy.
 
