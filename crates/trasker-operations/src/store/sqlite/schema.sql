@@ -108,3 +108,16 @@ CREATE TABLE events (
     caused_by TEXT,
     request_id TEXT
 ) STRICT;
+
+-- The commands that a caller can repeat: trasker-domain, events/request.rs. The
+-- hash is of the content, and no text of the command is here.
+CREATE TABLE requests (
+    actor_id TEXT NOT NULL REFERENCES actors (id),
+    request_id TEXT NOT NULL,
+    content_hash BLOB NOT NULL,
+    result_id TEXT NOT NULL,
+    saved_at INTEGER NOT NULL,
+    PRIMARY KEY (actor_id, request_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX requests_by_time ON requests (saved_at);

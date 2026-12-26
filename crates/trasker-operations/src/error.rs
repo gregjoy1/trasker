@@ -5,6 +5,7 @@ use thiserror::Error;
 use trasker_domain::{
     LaneId,
     access::{Level, Scope, TokenInvalid},
+    events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
@@ -49,6 +50,9 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The actor used the `request_id` for a different command.
+    #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
+    RequestIdReused(#[from] RequestIdReused),
     /// The cursor comes from a list with other filters or another order.
     #[error(
         "The cursor belongs to a list with other filters or another order. Start this list again \
@@ -147,6 +151,10 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
+            }
+            Self::RequestIdReused(RequestIdReused(id)) => {
+                ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
+                    .with("request_id", id.as_str())
             }
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::Store(StoreError::Failed(_)) => ErrorBody::new(

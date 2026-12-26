@@ -90,9 +90,10 @@ The command line finds these itself. They have the same form. For a [wrong argum
 ## Order of the checks [first]
 
 1. **Format.** The server checks the sizes, characters and fields first, and reports all these mistakes together. These checks do not read the store, so they show nothing hidden.
-2. **Access.** The server checks it before all rules.
-3. **Expected values.** The server checks the version or the holder.
-4. **Rules.** The server reports only the first failure of access, expected values and rules.
+2. **Repeat.** The server looks for the `request_id` of the actor. A [repeat](events.md#rules-for-all-changes) skips the other checks, because it changes nothing. Its reply shows only what the caller can see now.
+3. **Access.** The server checks it before all rules.
+4. **Expected values.** The server checks the version or the holder.
+5. **Rules.** The server reports only the first failure of access, expected values and rules.
 
 **A command that changes nothing succeeds.** For example, the caller adds a label that the task has, or removes a relation that does not exist. The reply shows the current state. There is no event and no new version. All checks still apply, so an old version is still a conflict.
 

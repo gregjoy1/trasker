@@ -319,10 +319,7 @@ fn the_list_has_only_the_lanes_that_the_caller_can_read_by_key() {
 #[test]
 fn a_token_that_does_not_operate_is_refused() {
     let workspace = TestWorkspace::new();
-    let unknown = Credentials {
-        token: SecretHash::of("trasker_wrong"),
-        session: None,
-    };
+    let unknown = Credentials::of_query(SecretHash::of("trasker_wrong"));
     let refused = |credentials: &Credentials| {
         let created = create(&workspace, credentials, "ENG");
         let listed = list(&workspace, credentials);

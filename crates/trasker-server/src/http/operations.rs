@@ -11,7 +11,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{MethodRouter, get, post},
 };
-use trasker_domain::Name;
 use trasker_operations::{
     Answer, Context, Credentials, RandomIdentifiers, SystemClock,
     fields::{FromFields, ResponseTo},
@@ -19,7 +18,7 @@ use trasker_operations::{
     store::Store,
     work::{create_task, list_tasks, show_task},
 };
-use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER};
+use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
 
 use super::{Shared, error::ApiError, request, token::secret_hash};
 
@@ -70,10 +69,8 @@ where
 
             request::add_path(&mut fields, &uri, path)?;
 
-            // The caller of `read` gets a wrong session with the other mistakes.
-            let session = fields.optional("session", Name::new).flatten();
+            let credentials = Credentials::of_command(token, Q::Call::OPERATION, &mut fields);
             let request = fields.read()?;
-            let credentials = Credentials { token, session };
 
             let answer = shared
                 .store()?
@@ -103,10 +100,7 @@ where
             request::add_path(&mut fields, &uri, path)?;
 
             let request = fields.read()?;
-            let credentials = Credentials {
-                token,
-                session: None,
-            };
+            let credentials = Credentials::of_query(token);
 
             let answer = shared
                 .store()?
@@ -129,8 +123,9 @@ fn context(store: &dyn Store) -> Context<'_> {
 }
 
 fn reply<T: serde::Serialize>(answer: Answer<T>) -> Response {
+    let repeated = answer.is_repeat();
     let mut response = match answer.result {
-        Ok(object) => Json(object).into_response(),
+        Ok(object) => Json(Reply { object, repeated }).into_response(),
         Err(error) => ApiError::from(error).into_response(),
     };
     let headers = response.headers_mut();
@@ -166,7 +161,7 @@ mod tests {
     use tokio::runtime::{Builder, Runtime};
     use tower::ServiceExt;
     use trasker_domain::{
-        HistoryId, LabelId,
+        HistoryId, LabelId, Name,
         access::{Handle, WorkspaceName},
         events::Cause,
         work::Label,
@@ -188,7 +183,7 @@ mod tests {
     /// A route that only the test has.
     const PANIC: &str = "/v1/test/panic";
 
-    type Reply = Pin<Box<dyn Future<Output = Response>>>;
+    type PendingReply = Pin<Box<dyn Future<Output = Response>>>;
 
     /// The routes and a store, without a process and a socket. Thus the test
     /// decides when the write thread continues.
@@ -229,7 +224,7 @@ mod tests {
         }
 
         /// Prepares a command to create a lane. It starts at its first poll.
-        fn create_lane(&self, path: &str, key: &str) -> Reply {
+        fn create_lane(&self, path: &str, key: &str) -> PendingReply {
             let routes = routes()
                 .route(PANIC, command(prepare_and_panic).1)
                 .with_state(Arc::clone(&self.shared));
@@ -244,7 +239,7 @@ mod tests {
         }
 
         /// Waits for the status and the body of a reply.
-        fn finish(&self, reply: Reply) -> (u16, Value) {
+        fn finish(&self, reply: PendingReply) -> (u16, Value) {
             self.runtime.block_on(async {
                 let reply = reply.await;
                 let status = reply.status().as_u16();
@@ -287,7 +282,7 @@ mod tests {
 
     /// Polls one time. The request is complete, so the command is then in the
     /// queue.
-    fn put_in_queue(reply: &mut Reply) {
+    fn put_in_queue(reply: &mut PendingReply) {
         let mut context = TaskContext::from_waker(Waker::noop());
 
         assert!(matches!(reply.as_mut().poll(&mut context), Poll::Pending));

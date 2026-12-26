@@ -10,6 +10,7 @@ mod access_workspace;
 mod common;
 mod flow_lane;
 mod pages;
+mod repeat;
 mod store_contract;
 mod store_sqlite;
 mod work_task;
