@@ -5,12 +5,13 @@ use std::fmt;
 use trasker_domain::{
     access::Handle,
     events::{EventType, ObjectType},
-    flow::LaneKey,
+    flow::{LaneKey, StatusType},
     work::TaskKey,
 };
+use trasker_protocol::{self as protocol, Choice};
 use uuid::Uuid;
 
-use crate::fields::Problem;
+use crate::{fields::Problem, flow::requested_type, stored_name::StoredName};
 
 /// One value of the filter `type`. A group stays a group, so that it also
 /// matches the types that a later version adds.
@@ -20,6 +21,8 @@ pub enum TypeFilter {
     Type(EventType),
     /// Each type of the events of this object.
     Group(ObjectType),
+    /// Each change to a status of this type.
+    NewStatus(StatusType),
 }
 
 impl TypeFilter {
@@ -29,6 +32,7 @@ impl TypeFilter {
         ObjectType::from_name(group)
             .map(Self::Group)
             .or_else(|| EventType::from_name(text).map(Self::Type))
+            .or_else(|| new_status(text).map(Self::NewStatus))
             .ok_or_else(|| unknown(text))
     }
 
@@ -37,6 +41,7 @@ impl TypeFilter {
         match self {
             Self::Type(selected) => selected == event,
             Self::Group(object) => object == event.object(),
+            Self::NewStatus(_) => false,
         }
     }
 }
@@ -46,8 +51,24 @@ impl fmt::Display for TypeFilter {
         match self {
             Self::Type(event) => formatter.write_str(event.name()),
             Self::Group(object) => formatter.write_str(object.name()),
+            Self::NewStatus(status) => write!(
+                formatter,
+                "{}:{}",
+                EventType::TaskStatusChanged.name(),
+                status.stored_name()
+            ),
         }
     }
+}
+
+/// Reads a value such as `task.status_changed:done`.
+fn new_status(text: &str) -> Option<StatusType> {
+    let (event, status) = text.split_once(':')?;
+
+    EventType::from_name(event)
+        .filter(|event| *event == EventType::TaskStatusChanged)
+        .and_then(|_| protocol::StatusType::from_name(status))
+        .map(requested_type)
 }
 
 fn unknown(text: &str) -> Problem {
@@ -55,9 +76,12 @@ fn unknown(text: &str) -> Problem {
     let groups: Vec<_> = ObjectType::ALL.iter().map(|object| object.name()).collect();
 
     Problem::new(format!(
-        "has the unknown value {text:?}. The types are: {}. The groups are: {}",
+        "has the unknown value {text:?}. The types are: {}. The groups are: {}. Only \
+         {} accepts a status type, such as {}",
         types.join(", "),
-        groups.join(", ")
+        groups.join(", "),
+        EventType::TaskStatusChanged.name(),
+        TypeFilter::NewStatus(StatusType::Done),
     ))
 }
 

@@ -99,6 +99,10 @@ pub trait Reader {
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
 
+    /// The events of one task after a number, in number order.
+    fn task_events_after(&self, task: TaskId, after: EventNumber)
+    -> Result<Vec<Event>, StoreError>;
+
     /// The events of a selection.
     fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError>;
 }
@@ -132,6 +136,8 @@ pub struct EventGroup {
     pub readable: Readable,
     /// The types of the events.
     pub types: Vec<EventType>,
+    /// Also selects each `task.status_changed` to a status of these types.
+    pub new_status_types: Vec<StatusType>,
 }
 
 /// Selects one page of tasks. Each lane must be one that the caller can read,

@@ -2,11 +2,11 @@
 
 use super::EventType;
 use crate::{
-    ActorId, EventId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
-    WorkspaceId,
+    ActorId, EventId, GrantId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
+    TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
-    flow::{Lane, Status},
-    work::{Label, Task},
+    flow::{Lane, Status, StatusType},
+    work::{Label, Priority, Task, Title},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -90,6 +90,42 @@ pub enum EventData {
     LaneCreated(Lane),
     StatusCreated(Status),
     TaskCreated(Task),
+    TaskUpdated(TaskUpdated),
+    TaskStatusChanged(TaskStatusChanged),
+}
+
+/// A value before and after a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the names say which value it is")]
+pub struct Replaced<T> {
+    pub old: T,
+    pub new: T,
+}
+
+/// New content of a task. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskUpdated {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub title: Option<Replaced<Title>>,
+    pub description: Option<Replaced<Option<LongText>>>,
+    pub priority: Option<Replaced<Priority>>,
+    pub due_at: Option<Replaced<Option<Timestamp>>>,
+}
+
+/// The move of a task to a different status of its lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskStatusChanged {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub status: Replaced<StatusId>,
+    /// The two types can be equal, because a lane can have many statuses of one
+    /// type.
+    pub status_type: Replaced<StatusType>,
 }
 
 /// The object that an event changed.
@@ -119,6 +155,8 @@ impl EventData {
             Self::LaneCreated(_) => EventType::LaneCreated,
             Self::StatusCreated(_) => EventType::StatusCreated,
             Self::TaskCreated(_) => EventType::TaskCreated,
+            Self::TaskUpdated(_) => EventType::TaskUpdated,
+            Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
         }
     }
 
@@ -134,6 +172,8 @@ impl EventData {
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
             Self::StatusCreated(status) => Subject::Status(status.id()),
             Self::TaskCreated(task) => Subject::Task(task.id()),
+            Self::TaskUpdated(change) => Subject::Task(change.task),
+            Self::TaskStatusChanged(change) => Subject::Task(change.task),
         }
     }
 
@@ -145,6 +185,8 @@ impl EventData {
             Self::LaneCreated(lane) => vec![lane.id()],
             Self::StatusCreated(status) => vec![status.lane()],
             Self::TaskCreated(task) => vec![task.lane()],
+            Self::TaskUpdated(change) => vec![change.lane],
+            Self::TaskStatusChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
@@ -159,6 +201,8 @@ impl EventData {
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
             Self::TaskCreated(task) => Some(task.id()),
+            Self::TaskUpdated(change) => Some(change.task),
+            Self::TaskStatusChanged(change) => Some(change.task),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
             | Self::GrantGiven(_)

@@ -5,7 +5,12 @@ use trasker_domain::{
     access::{Handle, Level, Scope},
     events::EventType,
 };
-use trasker_operations::{Credentials, events::list_events, store::Store, work::create_task};
+use trasker_operations::{
+    Credentials,
+    events::list_events,
+    store::Store,
+    work::{create_task, set_task_status, update_task},
+};
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
 
 use crate::common::{TestWorkspace, all_events, change_store, read};
@@ -41,6 +46,41 @@ fn add(workspace: &TestWorkspace, lane: &str, title: &str) -> String {
         TaskOrKey::Task(task) => task.id.to_string(),
         TaskOrKey::Key { key } => key,
     }
+}
+
+/// Changes the content of a task without a check for lost changes.
+fn change(workspace: &TestWorkspace, task: &str, values: &Value) {
+    let mut request = values.clone();
+
+    request["task"] = task.into();
+    request["version"] = version(workspace, task).into();
+    update_task(
+        workspace.context(),
+        &workspace.human(),
+        read(&request).unwrap(),
+    )
+    .result
+    .unwrap();
+}
+
+fn set_status(workspace: &TestWorkspace, task: &str, status_type: &str) {
+    let version = version(workspace, task);
+    let request = json!({"task": task, "status_type": status_type, "version": version});
+
+    set_task_status(
+        workspace.context(),
+        &workspace.human(),
+        read(&request).unwrap(),
+    )
+    .result
+    .unwrap();
+}
+
+/// The number of the last event of a task.
+fn version(workspace: &TestWorkspace, task: &str) -> i64 {
+    let request = json!({"subject": task, "newest_first": true, "limit": 1});
+
+    as_human(workspace, &request)[0].number
 }
 
 fn numbers(events: &[Event]) -> Vec<i64> {
@@ -157,14 +197,27 @@ fn a_group_matches_each_type_of_its_object() {
             .collect::<Vec<_>>()
     };
 
-    for filter in ["task", "task.*", "task.created"] {
-        assert_eq!(found(json!(filter)), ["task.created"], "{filter}");
+    change(&workspace, "ENG-1", &json!({"title": "Two"}));
+    set_status(&workspace, "ENG-1", "done");
+
+    for filter in ["task", "task.*"] {
+        assert_eq!(
+            found(json!(filter)),
+            ["task.created", "task.updated", "task.status_changed"],
+            "{filter}"
+        );
     }
 
     assert_eq!(
         found(json!(["task", "lane.created", "lane"])),
-        ["lane.created", "task.created"]
+        [
+            "lane.created",
+            "task.created",
+            "task.updated",
+            "task.status_changed"
+        ]
     );
+    assert_eq!(found(json!("task.updated")), ["task.updated"]);
     assert_eq!(found(json!("status")), ["status.created"; 7]);
 
     // Without a filter, no type is missing.
@@ -190,6 +243,10 @@ fn an_unknown_type_is_refused_with_the_permitted_values() {
         "Task",
         "task ",
         "task.created:done",
+        "task.status_changed:",
+        "task.status_changed:closed",
+        "task.status_changed:Done",
+        "task.status_changed:done:done",
         "task:done",
         "task.*:done",
     ] {
@@ -245,6 +302,88 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
             "request_id": null,
         })
     );
+}
+
+#[test]
+fn a_status_type_in_the_filter_is_the_new_one() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("ENG");
+
+    let [first, second] = ["One", "Two"].map(|title| add(&workspace, "ENG", title));
+
+    set_status(&workspace, "ENG-1", "active");
+    set_status(&workspace, "ENG-1", "done");
+    set_status(&workspace, "ENG-2", "canceled");
+    // The old type is `done`.
+    set_status(&workspace, "ENG-1", "active");
+
+    let found = |filter: Value| {
+        as_human(&workspace, &json!({"type": filter}))
+            .iter()
+            .map(|event| {
+                let new = event
+                    .changes
+                    .get("status_type")
+                    .map_or(&Value::Null, |change| &change.new);
+
+                (event.subject.id.to_string(), new.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        found(json!("task.status_changed:done")),
+        [(first.clone(), json!("done"))]
+    );
+    assert_eq!(
+        found(json!([
+            "task.status_changed:done",
+            "task.status_changed:canceled"
+        ])),
+        [(first.clone(), json!("done")), (second, json!("canceled"))]
+    );
+    assert_eq!(found(json!("task.status_changed:review")), []);
+    // Each value stands alone.
+    assert_eq!(
+        found(json!(["task.status_changed:done", "task.status_changed"])).len(),
+        4
+    );
+    assert_eq!(
+        found(json!(["task.status_changed:done", "lane.created"])).len(),
+        2
+    );
+}
+
+#[test]
+fn a_change_has_only_its_fields_with_the_old_and_the_new_value() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("ENG");
+    add(&workspace, "ENG", "One");
+    change(
+        &workspace,
+        "ENG-1",
+        &json!({"title": "Two", "priority": "high", "due_at": "2027-02-01T09:00:00+01:00"}),
+    );
+    set_status(&workspace, "ENG-1", "done");
+
+    let events = as_human(&workspace, &json!({"subject": "ENG-1"}));
+    let changes = |index: usize| serde_json::to_value(&events[index].changes).unwrap();
+    let created = changes(0);
+    let moved = changes(2);
+
+    assert_eq!(
+        changes(1),
+        json!({
+            "title": {"old": "One", "new": "Two"},
+            "priority": {"old": "medium", "new": "high"},
+            "due_at": {"old": null, "new": "2027-02-01T08:00:00.000Z"},
+        })
+    );
+    assert_eq!(moved["status"]["old"], created["status"]["new"]);
+    assert_ne!(moved["status"]["new"], moved["status"]["old"]);
+    assert_eq!(moved["status_type"], json!({"old": "todo", "new": "done"}));
 }
 
 /// One row for each type of object in "Who can read and create other objects".
@@ -523,5 +662,11 @@ fn each_type_is_a_filter() {
         for filter in [event.name(), event.object().name()] {
             as_human(&workspace, &json!({"type": filter}));
         }
+    }
+
+    for status in ["triage", "backlog", "todo", "active", "review", "done"] {
+        let filter = format!("task.status_changed:{status}");
+
+        assert_eq!(as_human(&workspace, &json!({"type": filter})), []);
     }
 }

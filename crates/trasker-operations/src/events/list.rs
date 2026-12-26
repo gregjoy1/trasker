@@ -5,7 +5,7 @@ use trasker_domain::{
     LaneId,
     access::{Level, Scope},
     events::{EventNumber, EventType, ObjectType},
-    flow::{Lane, LaneKey},
+    flow::{Lane, LaneKey, StatusType},
 };
 use trasker_protocol::{self as protocol, Page};
 use uuid::Uuid;
@@ -138,9 +138,25 @@ impl Filter {
                     .types
                     .retain(|event| self.types.iter().any(|filter| filter.selects(*event)));
 
+                if group.object == ObjectType::Task
+                    && !group.types.contains(&EventType::TaskStatusChanged)
+                {
+                    group.new_status_types = self.new_status_types();
+                }
+
                 group
             })
-            .filter(|group| !group.types.is_empty())
+            .filter(|group| !group.types.is_empty() || !group.new_status_types.is_empty())
+            .collect()
+    }
+
+    fn new_status_types(&self) -> Vec<StatusType> {
+        self.types
+            .iter()
+            .filter_map(|filter| match filter {
+                TypeFilter::NewStatus(status) => Some(*status),
+                TypeFilter::Type(_) | TypeFilter::Group(_) => None,
+            })
             .collect()
     }
 
@@ -198,6 +214,7 @@ fn readable_groups(reader: &dyn Reader, caller: &Caller) -> Result<Vec<EventGrou
                 .copied()
                 .filter(|event| event.object() == *object)
                 .collect(),
+            new_status_types: Vec::new(),
         })
         .collect())
 }

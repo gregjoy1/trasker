@@ -80,6 +80,8 @@ event_types! {
     }
     Task = "task" {
         TaskCreated = "task.created",
+        TaskUpdated = "task.updated",
+        TaskStatusChanged = "task.status_changed",
     }
 }
 

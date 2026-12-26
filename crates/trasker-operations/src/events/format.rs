@@ -5,15 +5,16 @@
 //! older version.
 #![warn(clippy::wildcard_enum_match_arm)]
 
+mod task;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, LongText, Name, ShortText, StatusId, TaskId, Timestamp,
-    TokenId, WorkspaceId,
+    ActorId, GrantId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
-    events::{EventData, EventType, Subject},
+    events::{EventData, EventType, Replaced, Subject},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::{Label, StoredTask, Task, TaskKey, Title},
+    work::Label,
 };
 use uuid::Uuid;
 
@@ -22,11 +23,17 @@ use crate::stored_name::{StoredName, scope_name, stored_scope};
 /// The version of the format that this program writes.
 pub(crate) const FORMAT_VERSION: i64 = 1;
 
+/// The place of the new status type in the changes of `task.status_changed`. A
+/// filter reads it there.
+pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
+
 /// The stored form of what changed.
 #[derive(Debug)]
 pub(crate) struct StoredData {
     pub(crate) event_type: String,
     pub(crate) subject: Uuid,
+    /// The lanes that the change concerns.
+    pub(crate) lanes: Vec<Uuid>,
     /// A JSON object. It gives each field an `old` and a `new` value.
     pub(crate) changes: String,
 }
@@ -66,6 +73,38 @@ impl<T> Values<T> {
         convert: impl FnOnce(T) -> Option<U>,
     ) -> Result<U, FormatError> {
         self.new.and_then(convert).ok_or(FormatError::Field(field))
+    }
+
+    /// Both values, changed to their domain type.
+    fn read_both<U>(
+        self,
+        field: &'static str,
+        convert: impl Fn(T) -> Option<U>,
+    ) -> Result<Replaced<U>, FormatError> {
+        let read = |value: Option<T>| value.and_then(&convert).ok_or(FormatError::Field(field));
+
+        Ok(Replaced {
+            old: read(self.old)?,
+            new: read(self.new)?,
+        })
+    }
+
+    /// The same for a value that the object does not need.
+    fn read_both_optional<U>(
+        self,
+        field: &'static str,
+        convert: impl Fn(T) -> Option<U>,
+    ) -> Result<Replaced<Option<U>>, FormatError> {
+        let read = |value: Option<T>| {
+            value
+                .map(|value| convert(value).ok_or(FormatError::Field(field)))
+                .transpose()
+        };
+
+        Ok(Replaced {
+            old: read(self.old)?,
+            new: read(self.new)?,
+        })
     }
 }
 
@@ -124,22 +163,6 @@ struct StatusChanges {
     position: Values<u32>,
 }
 
-/// It has no `updated_at`, because that is the time of the event, and no version,
-/// because that is the number of the event.
-#[derive(Debug, Serialize, Deserialize)]
-struct TaskChanges {
-    key: Values<String>,
-    title: Values<String>,
-    description: Values<String>,
-    lane: Values<Uuid>,
-    status: Values<Uuid>,
-    status_type: Values<String>,
-    priority: Values<String>,
-    due_at: Values<i64>,
-    created_by: Values<Uuid>,
-    created_at: Values<i64>,
-}
-
 /// Changes an event to its stored form.
 pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
     let changes = match data {
@@ -183,23 +206,15 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             status_type: created_name(status.status_type()),
             position: Values::created(status.position()),
         })?,
-        EventData::TaskCreated(task) => serde_json::to_string(&TaskChanges {
-            key: Values::created(task.key().to_string()),
-            title: Values::created(task.title().to_string()),
-            description: Values::created_optional(task.description().map(ToString::to_string)),
-            lane: Values::created(task.lane().as_uuid()),
-            status: Values::created(task.status().as_uuid()),
-            status_type: created_name(task.status_type()),
-            priority: created_name(task.priority()),
-            due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
-            created_by: Values::created(task.created_by().as_uuid()),
-            created_at: Values::created(task.created_at().unix_millis()),
-        })?,
+        EventData::TaskCreated(task) => task::encode_created(task)?,
+        EventData::TaskUpdated(change) => task::encode_updated(change)?,
+        EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
     };
 
     Ok(StoredData {
         event_type: data.event_type().name().to_owned(),
         subject: subject_id(data.subject()),
+        lanes: data.lanes().into_iter().map(LaneId::as_uuid).collect(),
         changes,
     })
 }
@@ -305,41 +320,18 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 },
             )))
         }
-        EventType::TaskCreated => decode_task(stored),
+        EventType::TaskCreated => task::decode_created(stored),
+        EventType::TaskUpdated => task::decode_updated(stored),
+        EventType::TaskStatusChanged => task::decode_status_changed(stored),
     }
 }
 
-fn decode_task(stored: &StoredData) -> Result<EventData, FormatError> {
-    let changes: TaskChanges = parse(stored)?;
-    let created_at = changes.created_at.read("created_at", |millis| {
-        Some(Timestamp::from_unix_millis(millis))
-    })?;
-
-    Ok(EventData::TaskCreated(Task::from_stored(StoredTask {
-        id: TaskId::new(stored.subject),
-        key: changes.key.read("key", |key| TaskKey::parse(&key).ok())?,
-        title: changes
-            .title
-            .read("title", |title| Title::new(title).ok())?,
-        description: changes
-            .description
-            .new
-            .map(LongText::new)
-            .transpose()
-            .map_err(|_| FormatError::Field("description"))?,
-        lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
-        status: changes
-            .status
-            .read("status", |id| Some(StatusId::new(id)))?,
-        status_type: read_name(changes.status_type, "status_type")?,
-        priority: read_name(changes.priority, "priority")?,
-        due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
-        created_by: changes
-            .created_by
-            .read("created_by", |id| Some(ActorId::new(id)))?,
-        created_at,
-        updated_at: created_at,
-    })))
+/// The lane of an event that concerns exactly one.
+fn only_lane(stored: &StoredData) -> Result<LaneId, FormatError> {
+    match stored.lanes[..] {
+        [lane] => Ok(LaneId::new(lane)),
+        _ => Err(FormatError::Field("lanes")),
+    }
 }
 
 fn parse<T: DeserializeOwned>(stored: &StoredData) -> Result<T, FormatError> {
@@ -348,6 +340,20 @@ fn parse<T: DeserializeOwned>(stored: &StoredData) -> Result<T, FormatError> {
 
 fn created_name(value: impl StoredName) -> Values<String> {
     Values::created(value.stored_name().to_owned())
+}
+
+fn replaced<T, U>(values: &Replaced<T>, convert: impl Fn(&T) -> U) -> Values<U> {
+    Values {
+        old: Some(convert(&values.old)),
+        new: Some(convert(&values.new)),
+    }
+}
+
+fn replaced_optional<T, U>(values: &Replaced<Option<T>>, convert: impl Fn(&T) -> U) -> Values<U> {
+    Values {
+        old: values.old.as_ref().map(&convert),
+        new: values.new.as_ref().map(&convert),
+    }
 }
 
 fn read_name<T: StoredName>(values: Values<String>, field: &'static str) -> Result<T, FormatError> {

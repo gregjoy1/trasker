@@ -19,7 +19,7 @@ const DEFAULT_STATUSES: [(&str, StatusType); 7] = [
 pub(super) const FIRST_DEFAULT: usize = 2;
 
 /// The meaning of a status. All rules use it, and never the name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StatusType {
     /// New, and not reviewed.
     Triage,

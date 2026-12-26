@@ -153,6 +153,19 @@ impl TestWorkspace {
         Scope::Lane(LaneId::new(created.result.unwrap().id))
     }
 
+    /// The scope of the grants of a lane that exists.
+    pub(crate) fn lane_scope(&self, key: &str) -> Scope {
+        let reader = self.test.store.reader().unwrap();
+        let lane = reader.lane_by_key(&LaneKey::new(key).unwrap());
+
+        Scope::Lane(lane.unwrap().unwrap().id())
+    }
+
+    /// Moves the clock.
+    pub(crate) fn set_time(&mut self, now: Timestamp) {
+        self.clock = FixedClock(now);
+    }
+
     pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
         let reader = self.test.store.reader().unwrap();
         let agent = reader.actor_by_handle(&Handle::first_agent()).unwrap();
@@ -196,4 +209,16 @@ pub(crate) fn change_store(workspace: &TestWorkspace, sql: &str) {
         .unwrap()
         .execute_batch(sql)
         .unwrap();
+}
+
+/// The changes in the first event of a type.
+pub(crate) fn stored_changes(workspace: &TestWorkspace, event_type: &str) -> String {
+    Connection::open(path(&workspace.test.directory))
+        .unwrap()
+        .query_row(
+            "SELECT changes FROM events WHERE type = ?1 ORDER BY number LIMIT 1",
+            [event_type],
+            |row| row.get(0),
+        )
+        .unwrap()
 }

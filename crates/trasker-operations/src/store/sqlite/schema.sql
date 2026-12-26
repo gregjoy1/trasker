@@ -109,8 +109,8 @@ CREATE TABLE events (
     request_id TEXT
 ) STRICT;
 
--- Each entry also has the number, which is the key of the row.
-CREATE INDEX events_by_subject ON events (subject_id);
+-- The history of one object.
+CREATE INDEX events_by_subject ON events (subject_id, number);
 
 -- The commands that a caller can repeat: trasker-domain, events/request.rs. The
 -- hash is of the content, and no text of the command is here.

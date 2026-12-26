@@ -2,14 +2,17 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use rusqlite::types::Value;
-use trasker_domain::{access::Readable, events::ObjectType};
+use trasker_domain::{
+    access::Readable,
+    events::{EventType, ObjectType},
+};
 
-use super::load::json_list;
-use crate::store::{EventGroup, EventSelection};
-
-/// The columns that an event needs.
-pub(super) const EVENT_COLUMNS: &str = "number, format_version, id, occurred_at, actor_id, session,
-        token_id, token_kind, type, subject_id, changes, caused_by, request_id";
+use super::load::{EVENTS, json_list};
+use crate::{
+    events::format::NEW_STATUS_TYPE,
+    store::{EventGroup, EventSelection},
+    stored_name::StoredName,
+};
 
 /// Gives the SQL, and the values of its parameters in their order.
 pub(super) fn query(selection: &EventSelection<'_>) -> (String, Vec<Value>) {
@@ -59,7 +62,7 @@ pub(super) fn query(selection: &EventSelection<'_>) -> (String, Vec<Value>) {
 
     (
         format!(
-            "SELECT {EVENT_COLUMNS} FROM events
+            "{EVENTS}
              WHERE {conditions} ORDER BY number {order} LIMIT ?"
         ),
         values,
@@ -72,7 +75,16 @@ const IN_LIST: &str = "IN (SELECT value FROM json_each(?))";
 fn types(group: &EventGroup, values: &mut Vec<Value>) -> String {
     values.push(json_list(group.types.iter().map(|event| event.name())).into());
 
-    format!("type {IN_LIST}")
+    if group.new_status_types.is_empty() {
+        return format!("type {IN_LIST}");
+    }
+
+    let new_types = group.new_status_types.iter().map(|new| new.stored_name());
+
+    values.push(EventType::TaskStatusChanged.name().to_owned().into());
+    values.push(json_list(new_types).into());
+
+    format!("(type {IN_LIST} OR (type = ? AND changes ->> '{NEW_STATUS_TYPE}' {IN_LIST}))")
 }
 
 /// Compares the object with the access of the caller. If the store does not

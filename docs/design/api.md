@@ -51,7 +51,7 @@ The number in the path is the version of the API.
 
 - **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
-- **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". In a `create`, a missing optional field gets its default value.
+- **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 
@@ -72,7 +72,7 @@ The number in the path is the version of the API.
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
-A repeat shows only what the caller can see now. If the caller can no longer read the task, it gets only the key. If it can no longer see a different object, it gets `not_found` with the `id` of that object. The first command still succeeded.
+A repeat shows only what the caller can see now. If the caller can no longer read the task but has `submit` in its lane, it gets only the key. If it can no longer see the lane of the task, or a different object, it gets `not_found` with the `id` of that object. Otherwise the current key could name a hidden lane, after another actor moved the task. The first command still succeeded.
 
 `next` with nothing to take is a success with `"task": null`.
 

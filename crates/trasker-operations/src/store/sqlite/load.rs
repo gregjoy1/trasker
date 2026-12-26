@@ -10,10 +10,7 @@ use trasker_domain::{
 };
 use uuid::Uuid;
 
-use super::{
-    HasConnection,
-    events::{self, EVENT_COLUMNS},
-};
+use super::{HasConnection, events};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
@@ -50,6 +47,12 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      JOIN statuses ON statuses.id = tasks.status_id
      JOIN actors ON actors.id = tasks.created_by
      ORDER BY priority, created_at, tasks.id";
+
+/// Selects the values of events. A `WHERE` can follow it.
+pub(super) const EVENTS: &str =
+    "SELECT number, format_version, id, occurred_at, actor_id, session, token_id,
+        token_kind, type, subject_id, lanes, changes, caused_by, request_id
+     FROM events";
 
 impl<T: HasConnection> Reader for T {
     fn position(&self) -> Result<Position, StoreError> {
@@ -289,9 +292,7 @@ impl<T: HasConnection> Reader for T {
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError> {
         many(
             self.connection(),
-            &format!(
-                "SELECT {EVENT_COLUMNS} FROM events WHERE number > ?1 ORDER BY number LIMIT ?2"
-            ),
+            &format!("{EVENTS} WHERE number > ?1 ORDER BY number LIMIT ?2"),
             params![after.get(), limit],
             event,
         )
@@ -301,6 +302,19 @@ impl<T: HasConnection> Reader for T {
         let (sql, values) = events::query(selection);
 
         many(self.connection(), &sql, params_from_iter(values), event)
+    }
+
+    fn task_events_after(
+        &self,
+        task: TaskId,
+        after: EventNumber,
+    ) -> Result<Vec<Event>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{EVENTS} WHERE subject_id = ?1 AND number > ?2 ORDER BY number"),
+            params![task.to_string(), after.get()],
+            event,
+        )
     }
 }
 
@@ -400,6 +414,7 @@ fn event(row: &Row<'_>) -> Result<Event, StoreError> {
     let stored = StoredData {
         event_type: row.get("type")?,
         subject: uuid(row, "subject_id")?,
+        lanes: checked(row, "lanes", |lanes| serde_json::from_str(&lanes).ok())?,
         changes: row.get("changes")?,
     };
     let data = format::decode(row.get("format_version")?, &stored)

@@ -57,8 +57,13 @@ impl Changes {
     }
 
     /// Adds a change after the others. The events get their numbers in this
-    /// order.
+    /// order. A change without an event changed nothing, so the store does not
+    /// get it.
     pub fn add(&mut self, ids: &dyn Identifiers, change: Change) {
+        if change.events().is_empty() {
+            return;
+        }
+
         self.events
             .extend(change.events().iter().map(|data| NewEvent {
                 id: EventId::new(ids.next()),

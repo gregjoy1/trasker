@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LaneId, StatusId, Timestamp,
     access::Scope,
-    events::{Event, EventData},
+    events::{Event, EventData, Replaced, TaskUpdated},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
@@ -102,9 +102,75 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("created_by", actor(task.created_by())),
             ("created_at", time(task.created_at())?),
         ]),
+        EventData::TaskUpdated(change) => updated(change)?,
+        EventData::TaskStatusChanged(change) => replaced([
+            ("status", both(&change.status, |id| status(*id))),
+            (
+                "status_type",
+                both(&change.status_type, |value| name(*value)),
+            ),
+        ]),
     };
 
     Ok(changes)
+}
+
+/// It has only the fields that changed.
+fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
+    let TaskUpdated {
+        task: _,
+        lane: _,
+        title,
+        description,
+        priority,
+        due_at,
+    } = change;
+    let due_at = due_at
+        .map(|due_at| {
+            Ok::<_, StoreError>(Change {
+                old: optional_time(due_at.old)?,
+                new: optional_time(due_at.new)?,
+            })
+        })
+        .transpose()?;
+    let fields = [
+        ("title", title.as_ref().map(|title| both(title, text))),
+        (
+            "description",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), text)
+                })
+            }),
+        ),
+        (
+            "priority",
+            priority
+                .as_ref()
+                .map(|priority| both(priority, |value| name(*value))),
+        ),
+        ("due_at", due_at),
+    ];
+
+    Ok(replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    ))
+}
+
+fn replaced<'a>(fields: impl IntoIterator<Item = (&'a str, Change)>) -> Changes {
+    fields
+        .into_iter()
+        .map(|(field, change)| (field.to_owned(), change))
+        .collect()
+}
+
+fn both<T>(values: &Replaced<T>, write: impl Fn(&T) -> Value) -> Change {
+    Change {
+        old: write(&values.old),
+        new: write(&values.new),
+    }
 }
 
 /// The fields of a new object, which have no old values.

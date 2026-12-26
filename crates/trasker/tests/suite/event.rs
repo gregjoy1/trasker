@@ -69,6 +69,21 @@ fn each_filter_can_repeat() {
 }
 
 #[test]
+fn a_listener_can_find_each_task_that_closes() {
+    let (client, _server) = with_tasks();
+    let close = ["task", "set-status", "ENG-1", "Done"];
+
+    as_human(&client, &close).success();
+
+    let flags = ["--type", "task.status_changed:done"];
+    let text = list(&client, &flags).success();
+
+    assert!(text.contains("  task.status_changed  "));
+    assert!(text.ends_with("  Changed: status, status_type\n"));
+    assert_eq!(text.lines().count(), 3);
+}
+
+#[test]
 fn a_row_says_what_changed_and_who_changed_it() {
     let (client, _server) = with_tasks();
     let reply = list(&client, &["--subject", "ENG-1", "--json"]).json();
