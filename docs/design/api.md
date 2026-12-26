@@ -121,7 +121,7 @@ A position is `<history identifier>:<event number>`. The server refuses a positi
 - `position` is a query parameter. The events after it come first, and then the stream sends new events immediately.
 - The stream also accepts the standard header `Last-Event-ID`, which replaces `position`.
 - The two subscription routes refuse both. Only the commands of the [subscription](events.md#subscription-first) move its position.
-- The first two routes accept filters for the lane, the event type and the subject. A subscription has its own filter.
+- The first two routes accept the [event filters](events.md#filters-first) as query parameters, such as `type=task&type=comment.added`. A subscription has its own filter.
 
 ### Which stream to use
 

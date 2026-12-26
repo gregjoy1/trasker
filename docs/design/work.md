@@ -79,7 +79,7 @@ The rules for tasks, relations and labels.
 **Move to a different lane**
 
 1. The task gets a new key. The old key continues to find the task.
-2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status.
+2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
 3. The tracker removes labels that belong to the old lane.
 4. The tracker releases the task if the assignee cannot work in the new lane.
 5. The full history moves with the task. Thus readers of the new lane can read the old events. The client warns the user before the move.
