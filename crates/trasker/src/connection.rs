@@ -1,4 +1,4 @@
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path};
 
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -10,12 +10,10 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value};
 use tokio::{net::UnixStream, runtime, time::timeout};
-use trasker_protocol::{Call, ErrorBody, ErrorReply, GRANTS_HEADER, Method, NO_GRANTS};
+use trasker_protocol::{Call, ErrorBody, ErrorClass, ErrorReply, GRANTS_HEADER, Method, NO_GRANTS};
+use uuid::Uuid;
 
 use crate::{error::ClientError, selection::Selection};
-
-/// The time for the full reply.
-const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// The answer of a server.
 #[derive(Debug)]
@@ -26,35 +24,79 @@ pub(crate) struct Reply {
 }
 
 /// Sends one request, and waits for the full reply.
+///
+/// If the reply to a command is lost, the command could have succeeded. This
+/// then sends the same command one more time, and its `request_id` prevents that
+/// the server does the work two times.
 pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply, ClientError> {
-    let method = C::OPERATION.entry().method;
-    let request = http_request::<C>(selection, request)?;
-    let socket = &selection.socket;
+    let request_id = match C::OPERATION.entry().method {
+        Method::Get => None,
+        Method::Post => Some(
+            selection
+                .request_id
+                .clone()
+                .unwrap_or_else(|| Uuid::now_v7().to_string()),
+        ),
+    };
+    let request = http_request::<C>(selection, request, request_id.as_deref())?;
 
     runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(ClientError::Runtime)?
         .block_on(async {
-            let stream = timeout(TIME_LIMIT, UnixStream::connect(socket))
-                .await
-                .map_err(|_| ClientError::NoReply(socket.clone()))?
-                .map_err(|error| connect_error(socket, error))?;
+            let first = attempt(selection, request.clone()).await;
 
-            match timeout(TIME_LIMIT, exchange(stream, request)).await {
-                Ok(Ok((headers, body))) => read_reply(&headers, &body),
-                // A query changes nothing, so its outcome is not important.
-                Ok(Err(_)) | Err(_) => Err(match method {
-                    Method::Get => ClientError::NoReply(socket.clone()),
-                    Method::Post => ClientError::OutcomeUnknown,
-                }),
+            let (Err(ClientError::NoReply(_)), Some(request_id)) = (&first, request_id) else {
+                return first;
+            };
+
+            match attempt(selection, request).await {
+                Ok(reply) if reply.is_from_operation() => Ok(reply),
+                // Nothing here says what became of the first command.
+                Ok(_) | Err(_) => Err(ClientError::OutcomeUnknown { request_id }),
             }
         })
+}
+
+/// Sends a request one time. `NoReply` says that the server could have received
+/// it. The time limit is for the connection and the reply together.
+async fn attempt(
+    selection: &Selection,
+    request: Request<Full<Bytes>>,
+) -> Result<Reply, ClientError> {
+    let socket = &selection.socket;
+    let replied = timeout(selection.time_limit, async {
+        let stream = UnixStream::connect(socket)
+            .await
+            .map_err(|error| connect_error(socket, error))?;
+
+        exchange(stream, request)
+            .await
+            .map_err(|_| ClientError::NoReply(socket.clone()))
+    });
+    let (headers, body) = replied
+        .await
+        .map_err(|_| ClientError::NoReply(socket.clone()))??;
+
+    read_reply(&headers, &body)
+}
+
+impl Reply {
+    /// Says that the server looked for the command and gave a usable answer. The
+    /// other errors can come before that, for example while the server starts.
+    fn is_from_operation(&self) -> bool {
+        self.result
+            .as_ref()
+            .err()
+            .is_none_or(|error| error.class != ErrorClass::Unavailable)
+    }
 }
 
 fn http_request<C: Call>(
     selection: &Selection,
     request: &C,
+    request_id: Option<&str>,
 ) -> Result<Request<Full<Bytes>>, ClientError> {
     let entry = C::OPERATION.entry();
     // Each request type is a struct, so its JSON is an object.
@@ -69,6 +111,10 @@ fn http_request<C: Call>(
         Method::Post => {
             if let Some(session) = &selection.session {
                 values.insert("session".to_owned(), session.as_str().into());
+            }
+
+            if let Some(request_id) = request_id {
+                values.insert("request_id".to_owned(), request_id.into());
             }
 
             (path, Value::Object(values).to_string())

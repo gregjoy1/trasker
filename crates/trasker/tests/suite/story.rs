@@ -23,8 +23,8 @@ const WORKSPACE: &str = "personal";
 const LINES_OF_LOG: usize = 30;
 
 /// Longer than each limit of the programs, so that a program can print its own
-/// error first.
-const LIMIT_OF_COMMAND: Duration = Duration::from_secs(60);
+/// error first. A command waits two times for 30 seconds.
+const LIMIT_OF_COMMAND: Duration = Duration::from_secs(90);
 
 /// Each secret of trasker has this prefix, and then only hexadecimal digits.
 const SECRET_PREFIX: &str = "trasker_";
