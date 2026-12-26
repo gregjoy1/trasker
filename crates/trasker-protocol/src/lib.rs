@@ -6,6 +6,7 @@ mod choice;
 mod error;
 mod event;
 mod flow;
+mod label;
 mod operation;
 mod page;
 mod reply;
@@ -18,6 +19,9 @@ pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
 pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
+pub use label::{
+    ArchiveLabel, CreateLabel, Label, LinkedLabel, ListLabels, RestoreLabel, UpdateLabel,
+};
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
 pub use reply::Reply;

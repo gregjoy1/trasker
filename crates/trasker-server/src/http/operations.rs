@@ -18,8 +18,9 @@ use trasker_operations::{
     flow::{create_lane, list_lanes},
     store::Store,
     work::{
-        assign_task, create_task, list_tasks, release_task, set_task_metadata, set_task_status,
-        show_task, take_task, update_task,
+        archive_label, assign_task, create_label, create_task, list_labels, list_tasks,
+        release_task, restore_label, set_task_metadata, set_task_status, show_task, take_task,
+        update_label, update_task,
     },
 };
 use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
@@ -51,6 +52,11 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 fn handler(operation: Operation) -> Handler {
     match operation {
         Operation::EventList => query(list_events),
+        Operation::LabelArchive => command(archive_label),
+        Operation::LabelCreate => command(create_label),
+        Operation::LabelList => query(list_labels),
+        Operation::LabelRestore => command(restore_label),
+        Operation::LabelUpdate => command(update_label),
         Operation::LaneCreate => command(create_lane),
         Operation::LaneList => query(list_lanes),
         Operation::TaskAssign => command(assign_task),
@@ -174,9 +180,9 @@ mod tests {
     use tower::ServiceExt;
     use trasker_domain::{
         HistoryId, LabelId, Name,
-        access::{Handle, WorkspaceName},
+        access::{Handle, Scope, WorkspaceName},
         events::Cause,
-        work::Label,
+        work::{Label, NewLabel},
     };
     use trasker_operations::{
         Identifiers,
@@ -310,11 +316,14 @@ mod tests {
         let writer = context.store.writer().unwrap();
         let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
         let mut changes = Changes::new(Cause::system(system.id()), context.clock.now());
-        let label = Label::create(
-            LabelId::new(context.ids.next()),
-            Name::new("urgent").unwrap(),
-            None,
-        );
+        let new = NewLabel {
+            id: LabelId::new(context.ids.next()),
+            scope: Scope::Workspace,
+            name: Name::new("urgent").unwrap(),
+            color: None,
+            description: None,
+        };
+        let label = Label::create(new, &[]).unwrap();
 
         changes.add(context.ids, Change::Label(label));
 

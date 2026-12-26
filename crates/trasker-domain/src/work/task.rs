@@ -1,10 +1,10 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use thiserror::Error;
 
-use super::{Assignment, Metadata, TaskKey, TaskNumber};
+use super::{Assignment, Label, LabelChoice, LabelError, Metadata, TaskKey, TaskNumber};
 use crate::{
-    ActorId, Changed, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
+    ActorId, Changed, LabelId, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
     flow::{Lane, Status, StatusChoice, StatusType},
@@ -86,6 +86,7 @@ pub struct StoredTask {
     pub status: StatusId,
     pub status_type: StatusType,
     pub priority: Priority,
+    pub labels: BTreeSet<LabelId>,
     pub due_at: Option<Timestamp>,
     pub assignment: Option<Assignment>,
     pub origin: Origin,
@@ -120,6 +121,7 @@ pub struct NewTask {
     /// Without one, the task gets the default status of the lane.
     pub status: Option<StatusChoice>,
     pub priority: Priority,
+    pub labels: Vec<LabelChoice>,
     pub due_at: Option<Timestamp>,
     pub origin: Origin,
     pub external_ref: Option<ExternalRef>,
@@ -134,17 +136,30 @@ pub struct NewTask {
 #[error("the lane does not have the selected status")]
 pub struct StatusUnknown(pub Option<StatusChoice>);
 
+/// The reason that a lane does not get a new task.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[expect(missing_docs, reason = "each error describes itself")]
+pub enum CreateTaskError {
+    #[error(transparent)]
+    StatusUnknown(#[from] StatusUnknown),
+    #[error(transparent)]
+    Label(#[from] LabelError),
+}
+
 impl Task {
-    /// Makes a task in a lane. `statuses` has all statuses of the lane.
+    /// Makes a task in a lane. `statuses` has all statuses of the lane, and
+    /// `labels` has all labels that the caller can use.
     ///
     /// # Errors
     ///
-    /// Refuses a status that the lane does not have.
+    /// Refuses a status that the lane does not have, and a label that its tasks
+    /// cannot get.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
+        labels: &[Label],
         new: NewTask,
-    ) -> Result<Changed<Self>, StatusUnknown> {
+    ) -> Result<Changed<Self>, CreateTaskError> {
         let default = StatusChoice::Id(lane.default_status());
         let status = new
             .status
@@ -153,8 +168,13 @@ impl Task {
             .find(statuses)
             .filter(|status| status.lane() == lane.id());
         let Some(status) = status else {
-            return Err(StatusUnknown(new.status));
+            return Err(StatusUnknown(new.status).into());
         };
+        let mut task_labels = BTreeSet::new();
+
+        for choice in &new.labels {
+            choice.add_to(&mut task_labels, lane.id(), labels)?;
+        }
 
         let task = Self(StoredTask {
             id: new.id,
@@ -165,6 +185,7 @@ impl Task {
             status: status.id(),
             status_type: status.status_type(),
             priority: new.priority,
+            labels: task_labels,
             due_at: new.due_at,
             assignment: None,
             origin: new.origin,
@@ -230,6 +251,12 @@ impl Task {
     #[must_use]
     pub fn priority(&self) -> Priority {
         self.0.priority
+    }
+
+    /// The labels of the task.
+    #[must_use]
+    pub fn labels(&self) -> &BTreeSet<LabelId> {
+        &self.0.labels
     }
 
     /// The place in the default order of a list.
@@ -318,7 +345,7 @@ mod tests {
         lane: &Lane,
         statuses: &[Status],
         status: Option<StatusChoice>,
-    ) -> Result<Changed<Task>, StatusUnknown> {
+    ) -> Result<Changed<Task>, CreateTaskError> {
         let new = NewTask {
             id: TaskId::new(Uuid::from_u128(1)),
             number: TaskNumber::new(12).unwrap(),
@@ -326,6 +353,7 @@ mod tests {
             description: None,
             status,
             priority: Priority::default(),
+            labels: Vec::new(),
             due_at: None,
             origin: Origin::Internal,
             external_ref: None,
@@ -334,7 +362,7 @@ mod tests {
             created_at: Timestamp::from_unix_millis(5),
         };
 
-        Task::create(lane, statuses, new)
+        Task::create(lane, statuses, &[], new)
     }
 
     #[test]
@@ -362,7 +390,7 @@ mod tests {
 
         assert_eq!(
             create(&lane, &statuses, unknown.clone()),
-            Err(StatusUnknown(unknown))
+            Err(StatusUnknown(unknown).into())
         );
     }
 

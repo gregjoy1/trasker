@@ -3,7 +3,8 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    event::EventCommand, init::InitArguments, lane::LaneCommand, task::TaskCommand,
+    event::EventCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
+    task::TaskCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -62,6 +63,9 @@ pub(crate) enum Command {
     /// The history: a permanent record of each change
     #[command(subcommand)]
     Event(EventCommand),
+    /// Words that classify tasks
+    #[command(subcommand)]
+    Label(LabelCommand),
     /// Permanent areas of work
     #[command(subcommand)]
     Lane(LaneCommand),

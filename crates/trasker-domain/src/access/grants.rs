@@ -1,5 +1,9 @@
 use super::{Grant, Level, Scope};
-use crate::{LaneId, flow::Lane, work::SavedTask};
+use crate::{
+    LaneId,
+    flow::Lane,
+    work::{Label, SavedTask},
+};
 
 /// Everything that one actor can do: the sum of its grants.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +36,21 @@ impl Guarded for Lane {
 
     fn is_visible(&self, access: &Access) -> bool {
         access.sight_of(self.id()).is_some()
+    }
+}
+
+impl Guarded for Label {
+    fn scope(&self) -> Scope {
+        self.scope()
+    }
+
+    /// Each actor knows the labels of the workspace. `submit` does not show the
+    /// labels of a lane.
+    fn is_visible(&self, access: &Access) -> bool {
+        match self.scope() {
+            Scope::Workspace => true,
+            scope @ Scope::Lane(_) => access.permits(Level::Read, scope),
+        }
     }
 }
 

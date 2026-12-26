@@ -101,10 +101,15 @@ CREATE TABLE tokens (
     revoked_at INTEGER
 ) STRICT;
 
+-- The domain checks that a name is unique, because SQLite ignores the case only
+-- for ASCII.
 CREATE TABLE labels (
     id TEXT PRIMARY KEY,
+    lane_id TEXT REFERENCES lanes (id), -- NULL: a label of the workspace
     name TEXT NOT NULL,
-    description TEXT
+    color TEXT,
+    description TEXT,
+    is_archived INTEGER NOT NULL
 ) STRICT;
 
 -- AUTOINCREMENT, so that no number is given a second time.
@@ -140,3 +145,10 @@ CREATE TABLE requests (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX requests_by_time ON requests (saved_at);
+
+-- An archived label stays on its tasks.
+CREATE TABLE task_labels (
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    label_id TEXT NOT NULL REFERENCES labels (id),
+    PRIMARY KEY (task_id, label_id)
+) STRICT, WITHOUT ROWID;

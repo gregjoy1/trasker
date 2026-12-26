@@ -2,10 +2,13 @@ use std::mem;
 
 use thiserror::Error;
 
-use super::{HolderCheck, HolderCheckError, Priority, SavedTask, StatusUnknown, Task, Title};
+use super::{
+    HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, Priority, SavedTask,
+    StatusUnknown, Task, Title,
+};
 use crate::{
     Changed, LongText, Timestamp,
-    events::{EventData, EventNumber, Replaced, TaskStatusChanged, TaskUpdated},
+    events::{EventData, EventNumber, Replaced, TaskLabelsChanged, TaskStatusChanged, TaskUpdated},
     flow::{Status, StatusChoice},
 };
 
@@ -29,6 +32,10 @@ pub struct TaskUpdate {
     pub description: Edit<LongText>,
     pub priority: Option<Priority>,
     pub due_at: Edit<Timestamp>,
+    /// The labels that the task must have after the change.
+    pub add_labels: Vec<LabelChoice>,
+    /// The labels that it must not have. They win over the others.
+    pub remove_labels: Vec<LabelChoice>,
 }
 
 /// The caller read a different version of the task (R3).
@@ -39,6 +46,16 @@ pub struct VersionConflict {
     pub expected: EventNumber,
     /// The version of the task now.
     pub current: EventNumber,
+}
+
+/// The reason that a task does not get new content.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[expect(missing_docs, reason = "each error describes itself")]
+pub enum UpdateTaskError {
+    #[error(transparent)]
+    VersionConflict(#[from] VersionConflict),
+    #[error(transparent)]
+    Label(#[from] LabelError),
 }
 
 /// The reason that a task does not get a different status.
@@ -55,18 +72,19 @@ pub enum SetStatusError {
 
 impl SavedTask {
     /// Changes the content of the task. `expected` is the version that the
-    /// caller read.
+    /// caller read, and `labels` has all labels that the caller can use.
     ///
     /// # Errors
     ///
     /// Refuses each version except the current one, also if the command changes
-    /// nothing.
+    /// nothing. Refuses a label that the task cannot get.
     pub fn update(
         &self,
         expected: EventNumber,
         update: TaskUpdate,
+        labels: &[Label],
         now: Timestamp,
-    ) -> Result<Changed<Task>, VersionConflict> {
+    ) -> Result<Changed<Task>, UpdateTaskError> {
         self.check_version(expected)?;
 
         let TaskUpdate {
@@ -74,10 +92,12 @@ impl SavedTask {
             description,
             priority,
             due_at,
+            add_labels,
+            remove_labels,
         } = update;
         let mut task = self.task.clone();
         let values = &mut task.0;
-        let event = TaskUpdated {
+        let content = TaskUpdated {
             task: values.id,
             lane: values.lane,
             title: title.and_then(|title| replace(&mut values.title, title)),
@@ -86,13 +106,36 @@ impl SavedTask {
             due_at: due_at.apply(&mut values.due_at),
         };
 
-        if task == self.task {
-            return Ok(Changed::existing(task, []));
+        let has_new_content = task != self.task;
+        let mut new_labels = task.labels().clone();
+
+        for choice in &add_labels {
+            choice.add_to(&mut new_labels, task.lane(), labels)?;
         }
 
-        task.0.updated_at = now;
+        for choice in &remove_labels {
+            choice.remove_from(&mut new_labels, task.lane(), labels)?;
+        }
 
-        Ok(Changed::existing(task, [EventData::TaskUpdated(event)]))
+        let new_labels = replace(&mut task.0.labels, new_labels);
+
+        if has_new_content || new_labels.is_some() {
+            task.0.updated_at = now;
+        }
+
+        let content = has_new_content.then_some(EventData::TaskUpdated(content));
+        let new_labels = new_labels.map(|labels| {
+            EventData::TaskLabelsChanged(TaskLabelsChanged {
+                task: task.id(),
+                lane: task.lane(),
+                labels,
+            })
+        });
+
+        Ok(Changed::existing(
+            task,
+            content.into_iter().chain(new_labels),
+        ))
     }
 
     /// Moves the task to a status of its lane. `expected` is the version that
@@ -190,7 +233,7 @@ impl Task {
 impl<T: Clone + PartialEq> Edit<T> {
     /// Changes the value, and gives the old and the new one if they are
     /// different.
-    fn apply(self, value: &mut Option<T>) -> Option<Replaced<Option<T>>> {
+    pub(super) fn apply(self, value: &mut Option<T>) -> Option<Replaced<Option<T>>> {
         match self {
             Self::Keep => None,
             Self::Set(new) => replace(value, Some(new)),
@@ -199,7 +242,7 @@ impl<T: Clone + PartialEq> Edit<T> {
     }
 }
 
-fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
+pub(super) fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
     if *value == new {
         return None;
     }
@@ -211,16 +254,16 @@ fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
 
 #[cfg(test)]
 mod tests {
-    use std::slice::from_ref;
+    use std::{collections::BTreeSet, slice::from_ref};
 
     use uuid::Uuid;
 
     use super::*;
     use crate::{
-        ActorId, LaneId, Name, StatusId, TaskId,
-        access::Origin,
+        ActorId, LabelId, LaneId, Name, StatusId, TaskId,
+        access::{Origin, Scope},
         flow::{StatusType, StoredStatus},
-        work::{Metadata, StoredTask, TaskKey},
+        work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
 
     const LANE: LaneId = LaneId::new(Uuid::from_u128(1));
@@ -259,6 +302,7 @@ mod tests {
                 status: statuses()[0].id(),
                 status_type: StatusType::Todo,
                 priority: Priority::Medium,
+                labels: BTreeSet::new(),
                 due_at: None,
                 assignment: None,
                 origin: Origin::Internal,
@@ -289,8 +333,9 @@ mod tests {
             // The task has this value already.
             priority: Some(Priority::Medium),
             due_at: Edit::Set(NOW),
+            ..TaskUpdate::default()
         };
-        let changed = before.update(VERSION, update, NOW).unwrap();
+        let changed = before.update(VERSION, update, &[], NOW).unwrap();
         let task = changed.object();
 
         assert_eq!(task.title(), &title("Fix the login"));
@@ -330,9 +375,10 @@ mod tests {
                 description: Edit::Set(LongText::new("It fails.").unwrap()),
                 priority: Some(Priority::Medium),
                 due_at: Edit::Clear,
+                ..TaskUpdate::default()
             },
         ] {
-            let changed = before.update(VERSION, update, NOW).unwrap();
+            let changed = before.update(VERSION, update, &[], NOW).unwrap();
 
             assert_eq!(changed.object(), &before.task);
             assert_eq!(changed.events(), []);
@@ -413,8 +459,8 @@ mod tests {
             };
 
             assert_eq!(
-                saved().update(expected, TaskUpdate::default(), NOW),
-                Err(conflict)
+                saved().update(expected, TaskUpdate::default(), &[], NOW),
+                Err(conflict.into())
             );
 
             for name in ["Todo", "Doing"] {
@@ -424,5 +470,156 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn label(id: u128, scope: Scope, name: &str) -> Label {
+        Label::from_stored(StoredLabel {
+            id: LabelId::new(Uuid::from_u128(id)),
+            scope,
+            name: Name::new(name).unwrap(),
+            color: None,
+            description: None,
+            is_archived: false,
+        })
+    }
+
+    fn label_named(name: &str) -> LabelChoice {
+        LabelChoice::Name(Name::new(name).unwrap())
+    }
+
+    fn adds(choice: LabelChoice) -> TaskUpdate {
+        TaskUpdate {
+            add_labels: vec![choice],
+            ..TaskUpdate::default()
+        }
+    }
+
+    #[test]
+    fn a_label_change_records_all_labels_before_and_after() {
+        let mut before = saved();
+        let labels = [
+            label(30, Scope::Workspace, "Bug"),
+            label(31, Scope::Lane(LANE), "ui"),
+            label(32, Scope::Lane(LANE), "api"),
+        ];
+        let [bug, ui, api] = labels.each_ref().map(Label::id);
+
+        before.task.0.labels = [bug, ui].into();
+
+        let update = TaskUpdate {
+            title: Some(title("Fix the login")),
+            add_labels: vec![label_named("API"), LabelChoice::Id(bug)],
+            remove_labels: vec![label_named("ui")],
+            ..TaskUpdate::default()
+        };
+        let changed = before.update(VERSION, update, &labels, NOW).unwrap();
+
+        assert_eq!(changed.object().labels(), &[bug, api].into());
+        assert_eq!(changed.object().updated_at(), NOW);
+
+        let [
+            EventData::TaskUpdated(_),
+            EventData::TaskLabelsChanged(change),
+        ] = changed.events()
+        else {
+            panic!("the content comes first, and then the labels");
+        };
+
+        assert_eq!(
+            change,
+            &TaskLabelsChanged {
+                task: before.task.id(),
+                lane: LANE,
+                labels: Replaced {
+                    old: [bug, ui].into(),
+                    new: [bug, api].into(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn a_label_that_the_task_has_or_does_not_have_already_changes_nothing() {
+        let mut before = saved();
+        let mut labels = [
+            label(30, Scope::Workspace, "bug"),
+            label(31, Scope::Lane(LANE), "ui"),
+        ];
+
+        before.task.0.labels = [labels[0].id()].into();
+
+        for _ in 0..2 {
+            let update = TaskUpdate {
+                add_labels: vec![label_named("BUG")],
+                remove_labels: vec![label_named("ui")],
+                ..TaskUpdate::default()
+            };
+            let changed = before.update(VERSION, update, &labels, NOW).unwrap();
+
+            assert_eq!(changed.object(), &before.task);
+            assert_eq!(changed.events(), []);
+
+            // An archived label stays on the task, so the result is the same.
+            labels = labels.map(|label| label.archive().object().clone());
+        }
+    }
+
+    #[test]
+    fn a_task_cannot_get_an_archived_label_or_one_of_a_different_lane() {
+        let other = LaneId::new(Uuid::from_u128(4));
+        let archived = label(30, Scope::Workspace, "Old")
+            .archive()
+            .object()
+            .clone();
+        let elsewhere = label(31, Scope::Lane(other), "bug");
+        let labels = [archived.clone(), elsewhere.clone()];
+        let unknown = |choice: LabelChoice| (choice.clone(), LabelError::Unknown(choice));
+
+        for (choice, error) in [
+            (
+                label_named("old"),
+                LabelError::Archived(archived.name().clone()),
+            ),
+            unknown(label_named("bug")),
+            unknown(LabelChoice::Id(elsewhere.id())),
+            unknown(label_named("missing")),
+        ] {
+            assert_eq!(
+                saved().update(VERSION, adds(choice), &labels, NOW),
+                Err(error.into())
+            );
+        }
+
+        assert!(matches!(
+            saved().update(
+                EventNumber::new(39),
+                adds(label_named("missing")),
+                &labels,
+                NOW
+            ),
+            Err(UpdateTaskError::VersionConflict(_))
+        ));
+    }
+
+    #[test]
+    fn an_archived_label_can_go_from_an_old_task() {
+        let mut before = saved();
+        let archived = label(30, Scope::Workspace, "old")
+            .archive()
+            .object()
+            .clone();
+
+        before.task.0.labels = [archived.id()].into();
+
+        let update = TaskUpdate {
+            remove_labels: vec![label_named("old")],
+            ..TaskUpdate::default()
+        };
+        let changed = before
+            .update(VERSION, update, from_ref(&archived), NOW)
+            .unwrap();
+
+        assert_eq!(changed.object().labels(), &BTreeSet::new());
+        assert_eq!(changed.events().len(), 1);
     }
 }

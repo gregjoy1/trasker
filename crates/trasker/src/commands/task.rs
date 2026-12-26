@@ -6,9 +6,9 @@ use clap::{
 };
 use serde_json::Value;
 use trasker_protocol::{
-    AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks, Origin,
-    Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, StatusType, TakeTask,
-    Task, TaskOrKey, TaskRow, UpdateTask,
+    AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
+    ListTasks, Origin, Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask,
+    StatusType, TakeTask, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
 use super::{PageArguments, call, call_with, exchange, list};
@@ -39,7 +39,8 @@ pub(crate) enum TaskCommand {
     Show(ShowArguments),
     /// Take a task, so that no other session can take it, and print it in full
     Take(TakeArguments),
-    /// Change the title, the description, the priority or the due date of a task
+    /// Change the title, the description, the priority, the due date or the labels
+    /// of a task
     Update(UpdateArguments),
 }
 
@@ -72,6 +73,10 @@ pub(crate) struct CreateArguments {
     /// Use the first status of this type
     #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
     status_type: Option<StatusType>,
+
+    /// Give the task this label. It can repeat
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
 
     /// Mark the text as external, because it came from outside, such as an email
     #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
@@ -270,6 +275,14 @@ pub(crate) struct UpdateArguments {
     #[arg(long, value_name = "TIME", value_parser = time_argument)]
     due_at: Option<String>,
 
+    /// Give the task this label. It can repeat
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
+
+    /// Take this label from the task. It can repeat
+    #[arg(long, value_name = "NAME")]
+    remove_label: Vec<String>,
+
     /// Remove this value. It can repeat
     #[arg(long, value_name = "FIELD")]
     clear: Vec<ClearField>,
@@ -397,6 +410,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        label,
         origin,
         external_ref,
         metadata,
@@ -415,6 +429,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        labels: label,
         origin,
         external_ref,
         metadata: entries([metadata, metadata_json].concat())?,
@@ -550,6 +565,8 @@ fn update(
         description,
         priority,
         due_at,
+        label,
+        remove_label,
         clear,
     } = arguments;
     let task = key(&task);
@@ -576,13 +593,19 @@ fn update(
         description,
         priority,
         due_at,
+        add_labels: label,
+        remove_labels: remove_label,
     };
 
     Ok((request, read))
 }
 
 /// Joins a flag that gives a value with `--clear`, which removes it.
-fn edit(flag: &str, value: Option<String>, clear: bool) -> Result<Edit<String>, ClientError> {
+pub(super) fn edit(
+    flag: &str,
+    value: Option<String>,
+    clear: bool,
+) -> Result<Edit<String>, ClientError> {
     match (value, clear) {
         (Some(_), true) => Err(ClientError::Argument(format!(
             "{flag} gives a value, and --clear removes it. Use only one of them."
@@ -700,7 +723,7 @@ fn send_change<C: Call>(
 }
 
 /// The command line accepts a key in each case, and the API only one.
-fn key(text: &str) -> String {
+pub(super) fn key(text: &str) -> String {
     text.to_ascii_uppercase()
 }
 
@@ -760,13 +783,25 @@ fn row(task: &TaskRow) -> String {
         facts.push("has a description".to_owned());
     }
 
+    let labels = if task.labels.is_empty() {
+        String::new()
+    } else {
+        format!("  [{}]", label_names(&task.labels))
+    };
+
     format!(
-        "{:<10}  {:<6}  {}  ({})",
+        "{:<10}  {:<6}  {}{labels}  ({})",
         task.key,
         task.priority.name(),
         task.title,
         facts.join(", ")
     )
+}
+
+fn label_names(labels: &[LinkedLabel]) -> String {
+    let names: Vec<_> = labels.iter().map(|label| label.name.as_str()).collect();
+
+    names.join(", ")
 }
 
 /// Says how long a session holds a task. A person can thus find a worker that
@@ -810,6 +845,10 @@ fn summary(task: &Task) -> String {
         ),
         format!("  Priority: {}", task.priority.name()),
     ];
+
+    if !task.labels.is_empty() {
+        lines.push(format!("  Labels: {}", label_names(&task.labels)));
+    }
 
     if let Some(due_at) = &task.due_at {
         lines.push(format!("  Due: {}", local_time(due_at)));

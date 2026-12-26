@@ -7,7 +7,7 @@ use trasker_domain::{
     access::{Handle, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
-    work::{Metadata, MetadataFull, MetadataKey, TaskKey},
+    work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
 
@@ -52,6 +52,21 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The name belongs to a label. A lane and the workspace share their names.
+    #[error(
+        "The label name {} is not available, because each name must mean one label for a task. \
+         Select a different one.",
+        .0.0
+    )]
+    LabelNameTaken(#[from] LabelNameTaken),
+    /// New data cannot use an archived object.
+    #[error("The {object} {name} is archived. Restore it, or use a different one.")]
+    Archived {
+        /// The type of the object.
+        object: &'static str,
+        /// Its name.
+        name: String,
+    },
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
@@ -169,6 +184,10 @@ impl OperationError {
     /// The error that the caller gets. The log of the server must keep the
     /// cause of a failed store, because this does not contain it.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table with one entry for each error"
+    )]
     pub fn body(&self) -> ErrorBody {
         let message = self.to_string();
 
@@ -207,6 +226,16 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
+            }
+            Self::LabelNameTaken(LabelNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "label")
+                    .with("name", name.as_str())
+            }
+            Self::Archived { object, name } => {
+                ErrorBody::new(ErrorClass::Refused, "archived", message)
+                    .with("object", *object)
+                    .with("name", name.as_str())
             }
             Self::VersionConflict(changed) => {
                 let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);

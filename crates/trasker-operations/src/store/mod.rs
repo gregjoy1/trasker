@@ -11,7 +11,7 @@ use std::fmt;
 
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId, LaneId, Name, StatusId, TaskId, Timestamp,
+    ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -66,8 +66,12 @@ pub trait Reader {
     /// The token with this hash. It can be expired or revoked.
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError>;
 
-    /// The labels of the workspace, from the oldest to the newest.
-    fn workspace_labels(&self) -> Result<Vec<Label>, StoreError>;
+    /// The label with this identifier.
+    fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError>;
+
+    /// All labels of the workspace and its lanes, also the archived ones, by
+    /// identifier.
+    fn labels(&self) -> Result<Vec<Label>, StoreError>;
 
     /// The lane with this identifier.
     fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError>;
@@ -176,6 +180,8 @@ pub struct ListedTask {
     pub status_name: Name,
     pub status_type: StatusType,
     pub priority: Priority,
+    /// The labels of the task with their names, in no order.
+    pub labels: Vec<(LabelId, Name)>,
     pub due_at: Option<Timestamp>,
     /// Who must do the task, with the handle of the assignee.
     pub assignment: Option<(Handle, Assignment)>,

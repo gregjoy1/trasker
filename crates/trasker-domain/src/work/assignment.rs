@@ -230,6 +230,8 @@ impl Task {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use uuid::Uuid;
 
     use super::*;
@@ -259,6 +261,7 @@ mod tests {
             status: StatusId::new(Uuid::from_u128(10)),
             status_type,
             priority: Priority::Medium,
+            labels: BTreeSet::new(),
             due_at: None,
             assignment,
             origin: Origin::Internal,

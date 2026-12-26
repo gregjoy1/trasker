@@ -1,13 +1,14 @@
 //! The format of the events of a task.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use trasker_domain::{
-    ActorId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
+    ActorId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     events::{
-        AssignmentChange, EventData, Replaced, TaskMetadataChanged, TaskStatusChanged, TaskUpdated,
+        AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged,
+        TaskStatusChanged, TaskUpdated,
     },
     work::{Assignment, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title},
 };
@@ -30,6 +31,7 @@ struct TaskChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
     priority: Values<String>,
+    labels: Values<Vec<Uuid>>,
     due_at: Values<i64>,
     origin: Values<String>,
     external_ref: Values<String>,
@@ -55,6 +57,11 @@ struct TaskContentChanges {
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskLabelsChanges {
+    labels: Values<Vec<Uuid>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,6 +94,7 @@ pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
         status: Values::created(task.status().as_uuid()),
         status_type: created_name(task.status_type()),
         priority: created_name(task.priority()),
+        labels: Values::created(uuids(task.labels())),
         due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
         origin: created_name(task.origin()),
         external_ref: Values::created_optional(task.external_ref().map(ToString::to_string)),
@@ -122,6 +130,20 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
         status: replaced(&change.status, |status| status.as_uuid()),
         status_type: replaced(&change.status_type, |value| value.stored_name().to_owned()),
     })
+}
+
+pub(super) fn encode_labels_changed(change: &TaskLabelsChanged) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskLabelsChanges {
+        labels: replaced(&change.labels, uuids),
+    })
+}
+
+fn uuids(labels: &BTreeSet<LabelId>) -> Vec<Uuid> {
+    labels.iter().map(|label| label.as_uuid()).collect()
+}
+
+fn labels(ids: Vec<Uuid>) -> BTreeSet<LabelId> {
+    ids.into_iter().map(LabelId::new).collect()
 }
 
 pub(super) fn encode_assignment(change: &AssignmentChange) -> serde_json::Result<String> {
@@ -198,6 +220,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
             .read("status", |id| Some(StatusId::new(id)))?,
         status_type: read_name(changes.status_type, "status_type")?,
         priority: read_name(changes.priority, "priority")?,
+        labels: changes.labels.read("labels", |ids| Some(labels(ids)))?,
         due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
         assignment: None,
         origin: read_name(changes.origin, "origin")?,
@@ -252,6 +275,18 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
         status_type: changes
             .status_type
             .read_both("status_type", |name| StoredName::from_stored_name(&name))?,
+    }))
+}
+
+pub(super) fn decode_labels_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskLabelsChanges = parse(stored)?;
+
+    Ok(EventData::TaskLabelsChanged(TaskLabelsChanged {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
+        labels: changes
+            .labels
+            .read_both("labels", |ids| Some(labels(ids)))?,
     }))
 }
 

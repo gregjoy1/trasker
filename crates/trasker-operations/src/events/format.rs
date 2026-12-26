@@ -5,16 +5,16 @@
 //! older version.
 #![warn(clippy::wildcard_enum_match_arm)]
 
+mod label;
 mod task;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
+    ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
-    work::Label,
 };
 use uuid::Uuid;
 
@@ -141,12 +141,6 @@ struct TokenChanges {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct LabelChanges {
-    name: Values<String>,
-    description: Values<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 struct LaneChanges {
     key: Values<String>,
     name: Values<String>,
@@ -190,10 +184,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             expires_at: Values::created_optional(token.expires_at().map(Timestamp::unix_millis)),
             revoked_at: Values::created_optional(token.revoked_at().map(Timestamp::unix_millis)),
         })?,
-        EventData::LabelCreated(label) => serde_json::to_string(&LabelChanges {
-            name: Values::created(label.name().to_string()),
-            description: Values::created_optional(label.description().map(ToString::to_string)),
-        })?,
+        EventData::LabelCreated(label) => label::encode_created(label)?,
+        EventData::LabelUpdated(change) => label::encode_updated(change)?,
+        EventData::LabelArchived(_) => label::encode_archiving(true)?,
+        EventData::LabelRestored(_) => label::encode_archiving(false)?,
         EventData::LaneCreated(lane) => serde_json::to_string(&LaneChanges {
             key: Values::created(lane.key().to_string()),
             name: Values::created(lane.name().to_string()),
@@ -209,6 +203,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
+        EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
         }
@@ -290,15 +285,10 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
             })))
         }
-        EventType::LabelCreated => {
-            let changes: LabelChanges = parse(stored)?;
-
-            Ok(EventData::LabelCreated(Label::from_stored(
-                LabelId::new(subject),
-                changes.name.read("name", |name| Name::new(name).ok())?,
-                read_optional_text(changes.description, "description")?,
-            )))
-        }
+        EventType::LabelCreated => label::decode_created(stored),
+        EventType::LabelUpdated => label::decode_updated(stored),
+        EventType::LabelArchived => Ok(EventData::LabelArchived(label::decode_archiving(stored)?)),
+        EventType::LabelRestored => Ok(EventData::LabelRestored(label::decode_archiving(stored)?)),
         EventType::LaneCreated => {
             let changes: LaneChanges = parse(stored)?;
 
@@ -328,6 +318,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
+        EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),
         EventType::TaskAssigned => Ok(EventData::TaskAssigned(task::decode_assignment(stored)?)),

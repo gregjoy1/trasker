@@ -5,6 +5,7 @@
 
 pub mod access;
 mod changed;
+mod color;
 pub mod events;
 pub mod flow;
 mod identifier;
@@ -13,6 +14,7 @@ mod time;
 pub mod work;
 
 pub use changed::Changed;
+pub use color::{Color, ColorError};
 pub use identifier::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, StatusId, TaskId, TokenId, WorkspaceId,
 };

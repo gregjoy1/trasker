@@ -75,7 +75,7 @@ fn only_the_human_has_a_grant() {
 #[test]
 fn a_new_workspace_has_the_starter_labels() {
     let test = initialized();
-    let labels = test.store.reader().unwrap().workspace_labels().unwrap();
+    let labels = test.store.reader().unwrap().labels().unwrap();
     let names: Vec<&str> = labels.iter().map(|label| label.name().as_str()).collect();
 
     assert_eq!(
@@ -126,7 +126,7 @@ fn each_object_has_an_event_with_all_its_values() {
 
     assert_eq!(events.len(), 1 + 3 + 1 + 2 + 6);
     assert_eq!(tokens, 2);
-    assert_eq!(labels, reader.workspace_labels().unwrap());
+    assert_eq!(labels, reader.labels().unwrap());
 }
 
 #[test]

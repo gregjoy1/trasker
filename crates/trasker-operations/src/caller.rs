@@ -4,11 +4,11 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, LaneId, Name, Timestamp,
+    ActorId, LabelId, LaneId, Name, Timestamp,
     access::{Access, Guarded, Level, Origin, Scope, Token, TokenInvalid},
     events::{Cause, SavedRequest, SentRequest},
     flow::Lane,
-    work::SavedTask,
+    work::{Label, SavedTask},
 };
 use trasker_protocol::{Call, Operation};
 use uuid::Uuid;
@@ -364,6 +364,17 @@ impl Caller {
         };
 
         self.permit_object(reader, "task", task, loaded)
+    }
+
+    /// The same for the label that a request names.
+    pub(crate) fn label(
+        &self,
+        reader: &dyn Reader,
+        id: LabelId,
+    ) -> Result<(Label, Permit<'_>), OperationError> {
+        let loaded = reader.label(id)?;
+
+        self.permit_object(reader, "label", &id, loaded)
     }
 
     /// The lanes that the filter of a list names, or `None` without a filter.

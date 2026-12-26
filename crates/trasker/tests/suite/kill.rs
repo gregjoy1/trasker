@@ -96,6 +96,8 @@ fn write(client: &ClientHome, name: &str, is_lane: bool) -> Finished {
                 name,
                 "--lane",
                 "ENG",
+                "--label",
+                "ready-for-agent",
                 "--external-ref",
                 name,
                 "--metadata",
@@ -170,6 +172,11 @@ fn assert_nothing_is_half_saved(store: &Connection) {
             "a task whose version is not its event",
             "SELECT tasks.id FROM tasks JOIN events ON events.number = tasks.version
              WHERE events.subject_id <> tasks.id",
+        ),
+        (
+            "a task without its one label",
+            "SELECT id FROM tasks
+             WHERE (SELECT count(*) FROM task_labels WHERE task_id = tasks.id) <> 1",
         ),
         (
             "a task without its metadata",
