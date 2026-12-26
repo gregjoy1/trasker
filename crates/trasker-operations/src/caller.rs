@@ -6,18 +6,20 @@ use std::{collections::BTreeSet, fmt::Display};
 use trasker_domain::{
     ActorId, LaneId, Name, Timestamp,
     access::{Access, Guarded, Level, Scope, Token, TokenInvalid},
-    events::Cause,
+    events::{Cause, SavedRequest, SentRequest},
     flow::Lane,
     work::SavedTask,
 };
 use trasker_protocol::{Call, Operation};
+use uuid::Uuid;
 
 use crate::{
     Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
     access::SecretHash,
     error::DeniedScope,
-    fields::{FromFields, ResponseTo},
-    store::{Changes, Position, Reader, Store, StoreError},
+    fields::{Fields, FromFields, ResponseTo},
+    reply::Reply,
+    store::{Changes, Position, Reader, Store, StoreError, Writer},
 };
 
 /// What an operation uses from outside.
@@ -39,6 +41,39 @@ pub struct Credentials {
     pub token: SecretHash,
     /// The worker that sends the request. It proves nothing.
     pub session: Option<Name>,
+    /// Makes a repeat of the command safe. A query has none.
+    pub request: Option<SentRequest>,
+}
+
+impl Credentials {
+    /// Takes the values that each command can have from its fields. Call this
+    /// after the fields are complete, because the content of the command is all
+    /// that remains. `read` then reports a wrong value.
+    pub fn of_command(token: SecretHash, operation: Operation, fields: &mut Fields) -> Self {
+        // A new session can repeat the command of an old one, so the session is
+        // not a part of the content.
+        let session = fields.optional("session", Name::new).flatten();
+        let request_id = fields.optional("request_id", Name::new).flatten();
+
+        Self {
+            token,
+            session,
+            request: request_id.map(|id| SentRequest {
+                id,
+                content: fields.content_hash(operation),
+            }),
+        }
+    }
+
+    /// A query has only a token.
+    #[must_use]
+    pub fn of_query(token: SecretHash) -> Self {
+        Self {
+            token,
+            session: None,
+            request: None,
+        }
+    }
 }
 
 /// The result of an operation, together with the facts that each reply gives.
@@ -52,7 +87,13 @@ pub struct Answer<T> {
     pub has_no_grants: bool,
     /// The state that a query read. A command has none.
     pub position: Option<Position>,
+    /// Private, so that only this module can make an answer. Thus no operation
+    /// can go around the steps that all commands share.
+    is_repeat: bool,
 }
+
+/// The identifier of the object in the reply to a command.
+type ResultOf<Q> = <ResponseTo<Q> as Reply>::Id;
 
 /// The actor that sent a request, in the transaction of its operation.
 pub(crate) struct Caller {
@@ -72,18 +113,21 @@ pub(crate) struct Permit<'a>(&'a Caller);
 impl Context<'_> {
     /// Runs a command in one write transaction, and saves it.
     ///
-    /// The steps only read. They return the changes, and a function that reads
-    /// the reply from the state after these changes. That function runs before
-    /// the commit, so an error always means that nothing is saved.
-    pub(crate) fn command<Q, R>(
+    /// The steps only read. They return the changes, and the identifier of the
+    /// object that the reply shows. If the caller sent the same command before,
+    /// the steps do not run, and the reply shows the object as it is now.
+    ///
+    /// The reply is read before the commit, so an error always means that
+    /// nothing is saved.
+    pub(crate) fn command<Q>(
         &self,
         credentials: &Credentials,
         request: Q,
-        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, R), OperationError>,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, ResultOf<Q>), OperationError>,
     ) -> Answer<ResponseTo<Q>>
     where
         Q: FromFields,
-        R: FnOnce(&dyn Reader, &Caller) -> Result<ResponseTo<Q>, StoreError>,
+        ResponseTo<Q>: Reply,
     {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
@@ -93,21 +137,27 @@ impl Context<'_> {
 
             Ok((writer, caller))
         });
+        let (writer, caller) = match started {
+            Ok(started) => started,
+            Err(error) => return Answer::failed(error),
+        };
 
-        match started {
-            Ok((writer, caller)) => Answer {
-                result: steps(&*writer, &caller, request).and_then(|(changes, read_reply)| {
-                    let prepared = writer.prepare(changes)?;
-                    let reply = read_reply(&*prepared, &caller)?;
+        let sent = credentials.request.as_ref();
+        let (result, is_repeat) = match first_result(&*writer, &caller, sent) {
+            Ok(Some(id)) => (reply_to_repeat(&*writer, &caller, id), true),
+            Ok(None) => {
+                let run = |reader: &dyn Reader, caller: &Caller| steps(reader, caller, request);
 
-                    prepared.commit()?;
+                (save(writer, &caller, sent, run), false)
+            }
+            Err(error) => (Err(error), false),
+        };
 
-                    Ok(reply)
-                }),
-                has_no_grants: caller.access.is_empty(),
-                position: None,
-            },
-            Err(error) => Answer::failed(error),
+        Answer {
+            result,
+            has_no_grants: caller.access.is_empty(),
+            position: None,
+            is_repeat,
         }
     }
 
@@ -135,6 +185,7 @@ impl Context<'_> {
                 result: steps(&*reader, &caller, request),
                 has_no_grants: caller.access.is_empty(),
                 position: Some(position),
+                is_repeat: false,
             },
             Err(error) => Answer::failed(error),
         }
@@ -147,8 +198,74 @@ impl<T> Answer<T> {
             result: Err(error),
             has_no_grants: false,
             position: None,
+            is_repeat: false,
         }
     }
+
+    /// Says that the caller sent the same command before, so this one changed
+    /// nothing.
+    #[must_use]
+    pub fn is_repeat(&self) -> bool {
+        self.is_repeat
+    }
+}
+
+/// The result of the same command, if the caller sent it before.
+fn first_result(
+    reader: &dyn Reader,
+    caller: &Caller,
+    sent: Option<&SentRequest>,
+) -> Result<Option<Uuid>, OperationError> {
+    let Some(sent) = sent else {
+        return Ok(None);
+    };
+
+    match reader.request(caller.actor(), &sent.id)? {
+        Some(saved) => Ok(saved.result_for(&sent.content, caller.now)?),
+        None => Ok(None),
+    }
+}
+
+fn reply_to_repeat<R: Reply>(
+    reader: &dyn Reader,
+    caller: &Caller,
+    result: Uuid,
+) -> Result<R, OperationError> {
+    let id = R::Id::from(result);
+
+    R::read(reader, caller, id)?.ok_or_else(|| OperationError::NotFound {
+        object: R::OBJECT,
+        name: id.to_string(),
+    })
+}
+
+/// Runs the steps of a new command, and saves its changes together with its
+/// `request_id`.
+fn save<R: Reply>(
+    writer: Box<dyn Writer + '_>,
+    caller: &Caller,
+    sent: Option<&SentRequest>,
+    steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R::Id), OperationError>,
+) -> Result<R, OperationError> {
+    let (mut changes, id) = steps(&*writer, caller)?;
+
+    if let Some(sent) = sent {
+        changes.remember(SavedRequest {
+            actor: caller.actor(),
+            sent: sent.clone(),
+            result: id.into(),
+            saved_at: caller.now,
+        });
+    }
+
+    let prepared = writer.prepare(changes)?;
+    let reply = R::read(&*prepared, caller, id)?.ok_or_else(|| {
+        StoreError::Damaged(format!("the {} {id} of a command is missing", R::OBJECT))
+    })?;
+
+    prepared.commit()?;
+
+    Ok(reply)
 }
 
 impl Caller {
@@ -303,6 +420,7 @@ impl Permit<'_> {
             session: session.clone(),
             token: Some((token.id(), token.kind())),
             caused_by: None,
+            // `Changes::remember` sets it.
             request_id: None,
         };
 
@@ -319,13 +437,11 @@ mod tests {
         flow::LaneKey,
     };
     use trasker_protocol::{ErrorBody, ErrorClass};
-    use uuid::Uuid;
 
     use super::*;
     use crate::{
         RandomIdentifiers, SystemClock,
         access::{Secret, initialize},
-        fields::Fields,
         flow::{CreateLane, create_lane},
         store::{
             Change,
@@ -355,10 +471,7 @@ mod tests {
     }
 
     fn credentials(secret: &Secret) -> Credentials {
-        Credentials {
-            token: secret.hash(),
-            session: None,
-        }
+        Credentials::of_query(secret.hash())
     }
 
     /// Gives the key of the lane.

@@ -66,7 +66,17 @@ fn exchange<C: Call>(
         );
     }
 
-    reply.result.map_err(ClientError::Server)
+    let body = reply.result.map_err(ClientError::Server)?;
+
+    if body["repeated"] == true {
+        output.notice(
+            "repeated",
+            "The server did this command before, so it changed nothing now. The result shows the \
+             current state.",
+        );
+    }
+
+    Ok(body)
 }
 
 /// The flags of each list.

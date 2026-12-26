@@ -4,6 +4,7 @@ use rusqlite::{Connection, params};
 use trasker_domain::{
     LongText, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
+    events::SavedRequest,
     flow::{Lane, Status},
     work::{Label, Task},
 };
@@ -33,6 +34,37 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
     for new_event in &command.events {
         event(connection, command, new_event)?;
     }
+
+    forget_old_requests(connection, command.occurred_at)?;
+
+    if let Some(saved) = &command.request {
+        request(connection, saved)?;
+    }
+
+    Ok(())
+}
+
+fn forget_old_requests(connection: &Connection, now: Timestamp) -> Result<(), StoreError> {
+    connection
+        .prepare_cached("DELETE FROM requests WHERE saved_at <= ?1")?
+        .execute(params![SavedRequest::forget_until(now).unix_millis()])?;
+
+    Ok(())
+}
+
+fn request(connection: &Connection, request: &SavedRequest) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO requests (actor_id, request_id, content_hash, result_id, saved_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?
+        .execute(params![
+            request.actor.to_string(),
+            request.sent.id.as_str(),
+            request.sent.content.as_bytes(),
+            request.result.to_string(),
+            request.saved_at.unix_millis(),
+        ])?;
 
     Ok(())
 }

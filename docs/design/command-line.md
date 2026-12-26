@@ -66,7 +66,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
@@ -184,9 +184,11 @@ If the connection stops after the client sent a write, the command could have su
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
 3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`.
 
+A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, or if no server answers it, the code is also `outcome_unknown`, because nothing says what became of the first command. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
+
 `token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
 
-**Time limit.** The command line waits 30 seconds for a reply. The caller can [change this](running.md#client-configuration).
+**Time limit.** The command line waits 30 seconds for a reply. This includes the time to connect. The repeat has its own 30 seconds, so a write stops after a maximum of 60 seconds. The caller can [change this](running.md#client-configuration).
 
 | Command | Default limit |
 | --- | --- |

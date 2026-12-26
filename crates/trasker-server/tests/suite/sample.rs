@@ -44,10 +44,7 @@ impl MadeSample {
             clock: &SystemClock,
             ids: &RandomIdentifiers,
         };
-        let agent = Credentials {
-            token: self.secrets.agent.hash(),
-            session: None,
-        };
+        let agent = Credentials::of_query(self.secrets.agent.hash());
         let all_tasks = ListTasks {
             closed: true,
             ..ListTasks::default()

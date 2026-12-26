@@ -173,6 +173,7 @@ impl TestWorkspace {
 
 fn credentials(secret: &Secret) -> Credentials {
     Credentials {
+        request: None,
         token: secret.hash(),
         session: Some(Name::new("worker 1").unwrap()),
     }

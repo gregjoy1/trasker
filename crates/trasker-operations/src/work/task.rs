@@ -19,6 +19,7 @@ use crate::{
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, reply_type, requested_type},
     page::ListIdentity,
+    reply::Reply,
     store::{Change, ListedTask, Reader, StoreError, TaskSelection},
 };
 
@@ -102,22 +103,30 @@ pub fn create_task(
 
         changes.add(context.ids, Change::Task(task));
 
-        let read_reply = move |saved: &dyn Reader, caller: &Caller| {
-            let task = saved
-                .task(id)?
-                .ok_or_else(|| StoreError::Damaged(format!("the new task {id} is missing")))?;
+        Ok((changes, id))
+    })
+}
 
-            if task.is_visible(&caller.access) {
-                Ok(TaskOrKey::Task(Box::new(reply(saved, &task)?)))
-            } else {
-                Ok(TaskOrKey::Key {
-                    key: task.task.key().to_string(),
-                })
-            }
+/// A command can leave the caller without the right to read the task. The caller
+/// then gets only the key.
+impl Reply for TaskOrKey {
+    type Id = TaskId;
+
+    const OBJECT: &'static str = "task";
+
+    fn read(reader: &dyn Reader, caller: &Caller, id: TaskId) -> Result<Option<Self>, StoreError> {
+        let Some(task) = reader.task(id)? else {
+            return Ok(None);
         };
 
-        Ok((changes, read_reply))
-    })
+        if task.is_visible(&caller.access) {
+            Ok(Some(Self::Task(Box::new(reply(reader, &task)?))))
+        } else {
+            Ok(Some(Self::Key {
+                key: task.task.key().to_string(),
+            }))
+        }
+    }
 }
 
 /// The checked form of [`protocol::ListTasks`].

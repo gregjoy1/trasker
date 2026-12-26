@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{num::NonZeroU32, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand};
 
@@ -40,6 +40,15 @@ pub(crate) struct CommonArguments {
     /// Name the worker that sends the command [variable: `TRASKER_SESSION`]
     #[arg(long, global = true, value_name = "NAME")]
     pub(crate) session: Option<String>,
+
+    /// Wait this time for each reply. Without it, 30 seconds [variable: `TRASKER_TIMEOUT`]
+    #[arg(long, global = true, value_name = "SECONDS")]
+    pub(crate) timeout: Option<NonZeroU32>,
+
+    /// Name this command, so that the same command with the same name changes
+    /// nothing. Use it to repeat a command whose reply was lost
+    #[arg(long, global = true, value_name = "ID")]
+    pub(crate) request_id: Option<String>,
 
     /// Print JSON for programs
     #[arg(long, global = true)]

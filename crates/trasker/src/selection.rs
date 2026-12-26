@@ -1,6 +1,8 @@
 use std::{
     env, fmt, fs,
+    num::NonZeroU32,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use crate::{
@@ -9,6 +11,9 @@ use crate::{
     directory::Location,
     error::ClientError,
 };
+
+/// The usual time for a reply, in seconds.
+const USUAL_TIME_LIMIT: u32 = 30;
 
 /// The server, the identity and the session of one command.
 ///
@@ -20,6 +25,10 @@ pub(crate) struct Selection {
     pub(crate) socket: PathBuf,
     pub(crate) secret: Secret,
     pub(crate) session: Option<String>,
+    /// The time for each reply.
+    pub(crate) time_limit: Duration,
+    /// The caller names the command itself, because it can be a repeat.
+    pub(crate) request_id: Option<String>,
     /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
     /// command replaces it.
     pub(crate) lane: Option<String>,
@@ -60,6 +69,7 @@ impl Selection {
             })
             .transpose()?;
         let session = choose(common.session.as_ref(), "TRASKER_SESSION")?;
+        let time_limit = time_limit(common, workspace.as_ref().map(|(_, workspace)| *workspace))?;
 
         let (socket, secret) = match (replaced, identity, workspace) {
             // The wrong server could otherwise receive the secret of another.
@@ -85,6 +95,8 @@ impl Selection {
             socket,
             secret,
             session,
+            time_limit,
+            request_id: common.request_id.clone(),
             lane,
         })
     }
@@ -104,6 +116,8 @@ impl Selection {
             socket: socket_in(name, workspace)?,
             secret: Identity::find(common)?.secret(name, workspace)?,
             session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
+            time_limit: time_limit(common, Some(workspace))?,
+            request_id: common.request_id.clone(),
             lane: None,
         })
     }
@@ -119,6 +133,25 @@ pub(crate) fn configuration_path(common: &CommonArguments) -> Result<Option<Path
 
 fn replaced_connection(common: &CommonArguments) -> Result<Option<String>, ClientError> {
     choose(common.connection.as_ref(), "TRASKER_CONNECTION")
+}
+
+fn time_limit(
+    common: &CommonArguments,
+    workspace: Option<&ConfiguredWorkspace>,
+) -> Result<Duration, ClientError> {
+    const VARIABLE: &str = "TRASKER_TIMEOUT";
+
+    let selected = match (common.timeout, variable(VARIABLE)?) {
+        (Some(seconds), _) => Some(seconds),
+        (None, Some(text)) => Some(text.parse().map_err(|_| ClientError::Variable {
+            variable: VARIABLE,
+            problem: "is not a number of seconds from 1",
+        })?),
+        (None, None) => workspace.and_then(|workspace| workspace.timeout),
+    };
+    let seconds = selected.map_or(USUAL_TIME_LIMIT, NonZeroU32::get);
+
+    Ok(Duration::from_secs(seconds.into()))
 }
 
 /// The lane of the directory. The same key in a different workspace is a
