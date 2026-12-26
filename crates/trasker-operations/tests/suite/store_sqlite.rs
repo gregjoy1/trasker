@@ -246,7 +246,9 @@ fn an_event_number_is_never_given_again() {
         )),
     );
 
-    assert!(writer.commit(changes).unwrap().last_event > last);
+    let committed = writer.prepare(changes).unwrap().commit().unwrap();
+
+    assert!(committed.last_event > last);
 }
 
 #[test]

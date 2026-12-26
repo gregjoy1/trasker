@@ -147,7 +147,7 @@ impl TestWorkspace {
         let mut changes = Changes::new(Cause::system(actor(Handle::system())), NOW);
 
         changes.add(&self.ids, Change::Grant(grant));
-        writer.commit(changes).unwrap();
+        writer.prepare(changes).unwrap().commit().unwrap();
     }
 }
 

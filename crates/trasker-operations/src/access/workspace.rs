@@ -94,7 +94,7 @@ pub fn initialize(
         changes.add(ids, Change::Label(label));
     }
 
-    writer.commit(changes)?;
+    writer.prepare(changes)?.commit()?;
 
     Ok(secrets)
 }

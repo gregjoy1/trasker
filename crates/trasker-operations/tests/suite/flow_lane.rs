@@ -218,6 +218,33 @@ fn a_key_is_never_used_again() {
     assert_eq!(all_events(&workspace), before);
 }
 
+/// After an error, the caller can repeat the command. Thus an error must never
+/// come from a command that is saved.
+#[test]
+fn a_command_whose_reply_cannot_be_read_saves_nothing() {
+    let workspace = TestWorkspace::new();
+    let before = all_events(&workspace).len();
+
+    change_store(
+        &workspace,
+        "CREATE TRIGGER damage AFTER INSERT ON statuses BEGIN
+             UPDATE statuses SET type = 'wrong' WHERE id = NEW.id;
+         END",
+    );
+
+    let error = create(&workspace, &workspace.human(), "SHOP")
+        .result
+        .unwrap_err();
+
+    assert!(matches!(error, OperationError::Store(_)), "{error}");
+    assert_eq!(all_events(&workspace).len(), before);
+
+    change_store(&workspace, "DROP TRIGGER damage");
+    create(&workspace, &workspace.human(), "SHOP")
+        .result
+        .unwrap();
+}
+
 #[test]
 fn a_new_lane_needs_admin_on_the_workspace() {
     let workspace = TestWorkspace::new();
