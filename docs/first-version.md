@@ -53,11 +53,11 @@ Get these correct in steps 1 to 3.
 
 ## Build order
 
-Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next. [Tests](design/testing.md) says how to write the checks for parallel work, crashes and time limits.
+Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next. [Tests](design/testing.md) says how to write the checks for parallel work, crashes, time limits and end-to-end stories.
 
 ### Step 1. One task from end to end
 
-- **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
+- **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive. Add `make sample` with the samples `new` and `busy`, and name it in `AGENTS.md`. Each later step adds its objects to `busy`.
 - **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Errors](design/errors.md), [Access](design/access.md), [HTTP API](design/api.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
@@ -87,10 +87,12 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A time without an offset is refused.
   - A request for a different version of the API gets `protocol_mismatch`.
   - `GET /v1/server` answers without a token. Each other route refuses.
+  - `make sample` changes nothing outside its directory in `target/`, except build files.
+  - The story "Shared repository" passes for the setup and the first task.
 
 ### Step 2. Work that agents can share
 
-- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. Add `make check-slow`, run it in CI on each push to `main`, and make a release depend on it. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
+- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. Add the sample `large`. Add `make check-slow`, run it in CI on each push to `main`, and make a release depend on it. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
 - **Read:** [Guide for agents](design/guide.md), [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
 - **Checks:**
   - Many parallel `next` calls never give one task to two sessions.
@@ -111,7 +113,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - An old `version` is refused. A metadata change does not change the version.
   - A change to a title or a description without `--version` is refused.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
-  - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
+  - The sample `large`, which has the [size to support](#size-to-support), meets the time target with 50 parallel agents.
   - A label that the task already has adds no event and no new version.
   - A repeated command with the same `request_id` changes nothing, and returns the current state.
   - If the reply to `task next` is lost, the command line repeats it and does not take a second task.
@@ -120,6 +122,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `trasker guide` operates without a server and without a configuration.
   - The parser accepts each `trasker` command in the guide and the skill.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
+  - The story "Shared repository" passes with sub-tasks, blockers and two agents in different worktrees.
 
 ### Step 3. Access
 
@@ -153,6 +156,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
   - Each part of the summary, except mentions, has a maximum of 20 rows, and names the command that lists the rest.
+  - The story "Email" passes. The story "Shared repository" passes with a question and its answer.
 - **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
 
 ### Step 5. Events for other programs
@@ -178,6 +182,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If a user stops a listener during a command, the next start runs that event again.
   - A task title that contains shell code does not run.
   - A revoked token closes its stream.
+  - The story "Shared repository" passes with the listener and the history. It is then complete.
   - A person gives a new agent only the skill and a small workspace. The agent takes a task, asks a question, waits for the reply, and closes the task with `--version`.
 
 ### Step 6. Protect the data
@@ -195,7 +200,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A restore from a path works without a server configuration.
   - `reset-token` stops the old `human` tokens of the admin, and keeps the `agent` tokens.
   - The warning, the output and the event of a redaction do not contain the removed text or a metadata key.
-  - The program upgrades an example store of an older version.
+  - The program upgrades the sample store of each released version.
+  - The story "Recovery" passes.
   - Writes continue during a snapshot.
   - A stop during a snapshot leaves no incomplete snapshot in a list.
   - Without the snapshot directory, the server continues, does not create the directory, and warns a workspace admin in the summary. An upgrade refuses to start.

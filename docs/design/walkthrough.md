@@ -1,6 +1,6 @@
 # Walkthrough: an email
 
-One email from its arrival to its reply, and how humans take part.
+One email from its arrival to its reply, and how humans take part. An [end-to-end story](testing.md#end-to-end-stories-first) runs each step.
 
 The Email lane has the statuses Triage (`triage`), Planning (`active`), Execute (`active`), Done (`done`) and Canceled (`canceled`).
 

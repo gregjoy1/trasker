@@ -109,4 +109,4 @@ Test the restore regularly. The test suite must include it.
 - If the newest snapshot has the same event number and the same store format, the program uses it. Otherwise each failed upgrade would push out an older, good snapshot.
 - A program refuses a store that is newer than itself.
 - The program must always read old event versions. It changes them to the new form when it reads them.
-- The tests keep an example store of each released version, and upgrade it.
+- The tests keep a [sample store](testing.md#sample-workspaces-first) of each released version, and upgrade it.
