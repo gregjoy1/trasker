@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::access::WorkspaceName;
 
-use crate::directory::Location;
+use crate::{directory::Location, error::list};
 
 /// The client configuration: the connection and the saved tokens of each
 /// workspace, and the workspace and the lane of each directory.
@@ -236,8 +236,8 @@ pub(crate) enum ConfigurationError {
         source: toml::de::Error,
     },
     #[error(
-        "The client configuration has no workspace {name}. It has: {}.",
-        known.join(", ")
+        "The client configuration has no workspace {name}. {}",
+        list("It has", known)
     )]
     WorkspaceUnknown { name: String, known: Vec<String> },
     #[error(

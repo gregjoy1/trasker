@@ -186,6 +186,13 @@ fn without_a_workspace_the_client_refuses() {
     assert!(unknown.stderr.contains("personal"));
 
     finish(&mut client.command(&["lane", "list", "--workspace", "personal"])).success();
+
+    client.configure("");
+
+    let unknown = finish(&mut client.command(&["lane", "list", "--workspace", "work"]));
+
+    unknown.assert_error(2, "config_invalid");
+    assert!(unknown.stderr.contains("It has: none."), "{unknown:?}");
 }
 
 #[test]
