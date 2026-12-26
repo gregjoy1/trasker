@@ -75,6 +75,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Each event records the kind of the token: `human` or `agent`.
   - A text above its limit is refused, and the error gives the limit and the actual size.
   - If a save fails, the store contains neither the change nor its event.
+  - If a command panics, the store does not change, the caller gets `internal_error`, and the next command operates.
+  - A token that is revoked while a command waits in the queue does not operate.
   - If a list has more rows, the command line says so and gives the flag to continue.
   - A page size above 200 is refused.
   - A command with three format mistakes reports all three.
@@ -92,6 +94,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A late `release` does not remove a newer hold.
   - `next` does not return a task with open sub-tasks.
   - `next` takes the first ready task of the default list order.
+  - In workspaces with random contents, the query for ready tasks and the domain function select the same tasks.
   - A task without a priority in its `create` command is `medium`.
   - A task that closes between two pages does not hide a different task.
   - A cursor is refused with different filters or a different order.
