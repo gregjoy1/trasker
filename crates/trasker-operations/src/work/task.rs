@@ -18,6 +18,7 @@ use trasker_protocol::{
 use uuid::Uuid;
 
 use super::{
+    holder::ReplyAssignment,
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
 };
@@ -295,6 +296,12 @@ impl From<SavedPlace> for TaskPlace {
 }
 
 fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
+    let assignment = task
+        .assignment
+        .as_ref()
+        .map(|(handle, assignment)| (handle, assignment));
+    let assignment = ReplyAssignment::new(assignment)?;
+
     Ok(protocol::TaskRow {
         id: task.id.as_uuid(),
         key: task.key.to_string(),
@@ -312,6 +319,9 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         priority: priority(task.priority),
         labels: linked_labels(task.labels.clone()),
         due_at: task.due_at.map(time_text).transpose()?,
+        assignee: assignment.assignee,
+        assignee_session: assignment.session,
+        taken_at: assignment.taken_at,
         origin: origin(task.origin),
         external_ref: task.external_ref.as_ref().map(ToString::to_string),
         has_description: task.has_description,
@@ -379,6 +389,8 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         })
         .collect();
 
+    let assignment = ReplyAssignment::load(reader, task)?;
+
     Ok(protocol::Task {
         id: task.id().as_uuid(),
         key: task.key().to_string(),
@@ -392,6 +404,9 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         priority: priority(task.priority()),
         labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
+        assignee: assignment.assignee,
+        assignee_session: assignment.session,
+        taken_at: assignment.taken_at,
         description: task.description().map(ToString::to_string),
         origin: origin(task.origin()),
         external_ref: task.external_ref().map(ToString::to_string),

@@ -9,6 +9,7 @@ use trasker_domain::{
     events::{Event, EventData, TaskUpdated},
     work::{SavedTask, TaskKey, VersionConflict},
 };
+use trasker_protocol::length_to_text;
 
 use super::task::time_text;
 use crate::store::{Reader, StoreError};
@@ -134,7 +135,10 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::LaneCreated(_)
         | EventData::StatusCreated(_)
         | EventData::TaskCreated(_)
-        // It gives no version, so it is never a later change.
+        // These give no version, so they are never a later change.
+        | EventData::TaskTaken(_)
+        | EventData::TaskReleased(..)
+        | EventData::TaskAssigned(_)
         | EventData::TaskMetadataChanged(_) => Vec::new(),
     }
 }
@@ -162,10 +166,10 @@ impl fmt::Display for ChangedTask {
         for change in changes {
             writeln!(
                 formatter,
-                "  {}, by {}, {}",
+                "  {}, by {}, {} ago",
                 change.fields.join(" and "),
                 change.handle,
-                age(change.occurred_at, *now)
+                length_to_text(change.occurred_at, *now)
             )?;
         }
 
@@ -173,49 +177,5 @@ impl fmt::Display for ChangedTask {
             formatter,
             "Read the task again before you change it: trasker task show {key}"
         )
-    }
-}
-
-/// Says how long ago a time was. The clock of a server can move back, so a later
-/// time counts as now.
-fn age(time: Timestamp, now: Timestamp) -> String {
-    const MINUTE: i64 = 60_000;
-    const HOUR: i64 = 60 * MINUTE;
-    const DAY: i64 = 24 * HOUR;
-
-    let millis = now.unix_millis().saturating_sub(time.unix_millis());
-    let (number, unit) = match millis {
-        ..MINUTE => return "less than a minute ago".to_owned(),
-        MINUTE..HOUR => (millis / MINUTE, "minute"),
-        HOUR..DAY => (millis / HOUR, "hour"),
-        DAY.. => (millis / DAY, "day"),
-    };
-    let plural = if number == 1 { "" } else { "s" };
-
-    format!("{number} {unit}{plural} ago")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_age_uses_the_largest_unit_that_fits() {
-        const SECOND: i64 = 1_000;
-
-        for (seconds, expected) in [
-            (-5, "less than a minute ago"),
-            (59, "less than a minute ago"),
-            (60, "1 minute ago"),
-            (150, "2 minutes ago"),
-            (3_600, "1 hour ago"),
-            (86_399, "23 hours ago"),
-            (172_800, "2 days ago"),
-        ] {
-            let time = Timestamp::from_unix_millis(0);
-            let now = Timestamp::from_unix_millis(seconds * SECOND);
-
-            assert_eq!(age(time, now), expected);
-        }
     }
 }

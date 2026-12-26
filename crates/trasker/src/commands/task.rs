@@ -6,32 +6,39 @@ use clap::{
 };
 use serde_json::Value;
 use trasker_protocol::{
-    Choice, CreateTask, Edit, ExternalOrigin, LinkedLabel, ListTasks, Origin, Page, Priority,
-    SetTaskMetadata, SetTaskStatus, ShowTask, StatusType, Task, TaskOrKey, TaskRow, UpdateTask,
+    AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
+    ListTasks, Origin, Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask,
+    StatusType, TakeTask, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
 use super::{PageArguments, call, call_with, exchange, list};
 use crate::{
     arguments::CommonArguments,
-    error::ClientError,
+    error::{ClientError, ReadValues},
     output::Output,
     selection::Selection,
     text_argument::TextArguments,
-    time::{local_time, time_argument},
+    time::{length_since, local_time, time_argument},
 };
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum TaskCommand {
+    /// Reserve a task for one actor. Its hold starts when this actor takes it
+    Assign(AssignArguments),
     /// Make a task, and print its key
     Create(CreateArguments),
     /// List the open tasks that you can read, by priority and then by age
     List(ListArguments),
+    /// Remove the assignee of a task, so that others can take it
+    Release(ReleaseArguments),
     /// Set or remove metadata keys of a task. All changes succeed, or none do
     SetMetadata(SetMetadataArguments),
     /// Move a task to a different status of its lane
     SetStatus(SetStatusArguments),
     /// Print a task with its description and its version
     Show(ShowArguments),
+    /// Take a task, so that no other session can take it, and print it in full
+    Take(TakeArguments),
     /// Change the title, the description, the priority, the due date or the labels
     /// of a task
     Update(UpdateArguments),
@@ -115,6 +122,64 @@ pub(crate) struct ShowArguments {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct TakeArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ReleaseArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// Why the work stops, in one line. `-` reads standard input
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
+
+    #[command(flatten)]
+    expected: ExpectedArguments,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AssignArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// The handle of the new assignee, such as `greg`, or its identifier
+    assignee: String,
+
+    #[command(flatten)]
+    expected: ExpectedArguments,
+}
+
+/// The holder that the caller read. Without these flags, the client reads the
+/// holder itself.
+#[derive(Debug, Args)]
+#[command(next_help_heading = "Expected holder")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the names of the flags come from them, and other flags have the short names"
+)]
+pub(crate) struct ExpectedArguments {
+    /// The assignee that you read. The command is refused if the task now has a
+    /// different holder. Without it, the command reads the holder itself
+    #[arg(long, value_name = "ACTOR")]
+    expected_assignee: Option<String>,
+
+    /// The session that held the task
+    #[arg(long, value_name = "NAME", requires = "expected_taken_at")]
+    expected_session: Option<String>,
+
+    /// The start of the hold, exactly as `task show --json` gives it
+    #[arg(long, value_name = "TIME", value_parser = time_argument, requires = "expected_assignee")]
+    expected_taken_at: Option<String>,
+
+    /// The task had no assignee
+    #[arg(long, conflicts_with = "expected_assignee")]
+    expected_unassigned: bool,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct SetMetadataArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
@@ -173,6 +238,13 @@ pub(crate) struct SetStatusArguments {
     /// after it. An agent must always give it
     #[arg(long, value_name = "NUMBER")]
     version: Option<i64>,
+
+    /// Release the task too
+    #[arg(long)]
+    release: bool,
+
+    #[command(flatten)]
+    expected: ExpectedArguments,
 }
 
 #[derive(Debug, Args)]
@@ -229,6 +301,23 @@ pub(super) fn run(
     output: Output,
 ) -> Result<(), ClientError> {
     match command {
+        TaskCommand::Assign(arguments) => {
+            let selection = Selection::find(common)?;
+            let AssignArguments {
+                task,
+                assignee,
+                expected,
+            } = arguments;
+            let task = key(&task);
+            let (expected, read) = expected.holder(&task, &selection, output)?;
+            let request = AssignTask {
+                task,
+                assignee,
+                expected,
+            };
+
+            send_change(&selection, output, &request, read, changed)
+        }
         TaskCommand::Create(arguments) => {
             let selection = Selection::find(common)?;
             let request = create(arguments, &selection)?;
@@ -257,25 +346,57 @@ pub(super) fn run(
                 rows,
             )
         }
+        TaskCommand::Release(arguments) => {
+            let selection = Selection::find(common)?;
+            let ReleaseArguments {
+                task,
+                reason,
+                expected,
+            } = arguments;
+            let task = key(&task);
+            let mut texts = TextArguments::default();
+            let reason = reason.map(|text| texts.read(text)).transpose()?;
+            let (expected, read) = expected.holder(&task, &selection, output)?;
+            let request = ReleaseTask {
+                task,
+                expected,
+                reason,
+            };
+
+            send_change(&selection, output, &request, read, changed)
+        }
         TaskCommand::SetMetadata(arguments) => {
             call(common, output, &set_metadata(arguments)?, changed)
         }
         TaskCommand::SetStatus(arguments) => {
             let selection = Selection::find(common)?;
-            let version = arguments.version;
-            let request = set_status(arguments, &selection, output)?;
+            let (request, read) = set_status(arguments, &selection, output)?;
 
-            call_with(&selection, output, &request, changed)
-                .map_err(|error| name_read_version(error, version, request.version))
+            send_change(&selection, output, &request, read, changed)
         }
         TaskCommand::Show(arguments) => call(common, output, &show(&arguments), full),
+        TaskCommand::Take(arguments) => {
+            let selection = Selection::find(common)?;
+
+            if selection.session.is_none() {
+                output.notice(
+                    "no_session",
+                    "Without a session name, this hold belongs to no session, so you cannot take \
+                     the task again. Give a unique name with --session or TRASKER_SESSION.",
+                );
+            }
+
+            let request = TakeTask {
+                task: key(&arguments.task),
+            };
+
+            call_with(&selection, output, &request, taken)
+        }
         TaskCommand::Update(arguments) => {
             let selection = Selection::find(common)?;
-            let version = arguments.version;
-            let request = update(arguments, &selection, output)?;
+            let (request, read) = update(arguments, &selection, output)?;
 
-            call_with(&selection, output, &request, changed)
-                .map_err(|error| name_read_version(error, version, request.version))
+            send_change(&selection, output, &request, read, changed)
         }
     }
 }
@@ -391,28 +512,52 @@ fn set_status(
     arguments: SetStatusArguments,
     selection: &Selection,
     output: Output,
-) -> Result<SetTaskStatus, ClientError> {
+) -> Result<(SetTaskStatus, ReadValues), ClientError> {
     let SetStatusArguments {
         task,
         status,
         status_type,
         version,
+        release,
+        expected,
     } = arguments;
     let task = key(&task);
 
-    Ok(SetTaskStatus {
-        version: expected_version(version, &task, selection, output)?,
+    if !release && expected.is_given() {
+        return Err(ClientError::Argument(
+            "Only --release uses the expected holder. Add --release, or remove these flags."
+                .to_owned(),
+        ));
+    }
+
+    let mut read = ReadValues::default();
+    let version = expected_version(version, &task, selection, output, &mut read)?;
+    let expected = if release {
+        let (expected, holder) = expected.holder(&task, selection, output)?;
+
+        read.holder = holder.holder;
+
+        Some(expected)
+    } else {
+        None
+    };
+    let request = SetTaskStatus {
+        version,
         task,
         status,
         status_type,
-    })
+        release,
+        expected,
+    };
+
+    Ok((request, read))
 }
 
 fn update(
     arguments: UpdateArguments,
     selection: &Selection,
     output: Output,
-) -> Result<UpdateTask, ClientError> {
+) -> Result<(UpdateTask, ReadValues), ClientError> {
     let UpdateArguments {
         task,
         version,
@@ -440,8 +585,9 @@ fn update(
         return Err(ClientError::VersionRequired { task });
     }
 
-    Ok(UpdateTask {
-        version: expected_version(version, &task, selection, output)?,
+    let mut read = ReadValues::default();
+    let request = UpdateTask {
+        version: expected_version(version, &task, selection, output, &mut read)?,
         task,
         title,
         description,
@@ -449,7 +595,9 @@ fn update(
         due_at,
         add_labels: label,
         remove_labels: remove_label,
-    })
+    };
+
+    Ok((request, read))
 }
 
 /// Joins a flag that gives a value with `--clear`, which removes it.
@@ -476,6 +624,7 @@ fn expected_version(
     task: &str,
     selection: &Selection,
     output: Output,
+    read: &mut ReadValues,
 ) -> Result<i64, ClientError> {
     if let Some(version) = version {
         return Ok(version);
@@ -487,23 +636,90 @@ fn expected_version(
         });
     }
 
+    let shown = read_task(task, selection, output)?;
+    let version = shown["version"]
+        .as_i64()
+        .ok_or(ClientError::ReplyNotKnown)?;
+
+    read.version = Some(version);
+
+    Ok(version)
+}
+
+impl ExpectedArguments {
+    fn is_given(&self) -> bool {
+        // The other two flags need this one.
+        self.expected_assignee.is_some() || self.expected_unassigned
+    }
+
+    /// Gives the holder that the caller read. Without one, it reads the current
+    /// holder, which does not protect a newer hold that the caller did not see.
+    fn holder(
+        self,
+        task: &str,
+        selection: &Selection,
+        output: Output,
+    ) -> Result<(ExpectedHolder, ReadValues), ClientError> {
+        if self.is_given() {
+            let given = ExpectedHolder {
+                expected_assignee: self.expected_assignee,
+                expected_assignee_session: self.expected_session,
+                expected_taken_at: self.expected_taken_at,
+            };
+
+            return Ok((given, ReadValues::default()));
+        }
+
+        if selection.request_id.is_some() {
+            return Err(ClientError::RepeatNeedsHolder {
+                task: task.to_owned(),
+            });
+        }
+
+        let shown = read_task(task, selection, output)?;
+        let text = |value: &Value| match value {
+            Value::Null => Ok(None),
+            Value::String(text) => Ok(Some(text.clone())),
+            _ => Err(ClientError::ReplyNotKnown),
+        };
+        let holder = ExpectedHolder {
+            expected_assignee: text(&shown["assignee"]["id"])?,
+            expected_assignee_session: text(&shown["assignee_session"])?,
+            expected_taken_at: text(&shown["taken_at"])?,
+        };
+        let read = ReadValues {
+            holder: Some(holder.clone()),
+            ..ReadValues::default()
+        };
+
+        Ok((holder, read))
+    }
+}
+
+fn read_task(task: &str, selection: &Selection, output: Output) -> Result<Value, ClientError> {
     let request = ShowTask {
         task: task.to_owned(),
     };
-    let shown = exchange(selection, output, &request)?;
 
-    shown["version"].as_i64().ok_or(ClientError::ReplyNotKnown)
+    exchange(selection, output, &request)
 }
 
-/// Tells a caller that gave no version which one the lost command had.
-fn name_read_version(error: ClientError, given: Option<i64>, sent: i64) -> ClientError {
-    match error {
+/// Sends a change to a task. If its result is not known, the error names the
+/// values that the client read itself.
+fn send_change<C: Call>(
+    selection: &Selection,
+    output: Output,
+    request: &C,
+    read: ReadValues,
+    text: impl FnOnce(&C::Response) -> String,
+) -> Result<(), ClientError> {
+    call_with(selection, output, request, text).map_err(|error| match error {
         ClientError::OutcomeUnknown { request_id, .. } => ClientError::OutcomeUnknown {
             request_id,
-            read_version: given.is_none().then_some(sent),
+            read: Box::new(read),
         },
         other => other,
-    }
+    })
 }
 
 /// The command line accepts a key in each case, and the API only one.
@@ -525,6 +741,14 @@ fn changed(reply: &TaskOrKey) -> String {
     }
 }
 
+/// Prints the full task, so that an agent does not need a second command.
+fn taken(reply: &TaskOrKey) -> String {
+    match reply {
+        TaskOrKey::Task(task) => full(task),
+        TaskOrKey::Key { key } => key.clone(),
+    }
+}
+
 fn rows(page: &Page<TaskRow>) -> String {
     if page.items.is_empty() {
         return "No tasks.".to_owned();
@@ -541,6 +765,15 @@ fn row(task: &TaskRow) -> String {
             .as_ref()
             .map(|due_at| format!("due {}", local_time(due_at))),
     );
+
+    facts.extend(task.assignee.as_ref().map(|assignee| match &task.taken_at {
+        Some(taken_at) => {
+            let period = period(taken_at, task.assignee_session.as_deref());
+
+            format!("held by {} {period}", assignee.handle)
+        }
+        None => format!("reserved for {}", assignee.handle),
+    }));
 
     if task.origin == Origin::External {
         facts.push("external".to_owned());
@@ -569,6 +802,14 @@ fn label_names(labels: &[LinkedLabel]) -> String {
     let names: Vec<_> = labels.iter().map(|label| label.name.as_str()).collect();
 
     names.join(", ")
+}
+
+/// Says how long a session holds a task. A person can thus find a worker that
+/// stopped.
+fn period(taken_at: &str, session: Option<&str>) -> String {
+    let session = session.map_or_default(|session| format!(" in the session {session}"));
+
+    format!("for {}{session}", length_since(taken_at))
 }
 
 fn full(task: &Task) -> String {
@@ -611,6 +852,20 @@ fn summary(task: &Task) -> String {
 
     if let Some(due_at) = &task.due_at {
         lines.push(format!("  Due: {}", local_time(due_at)));
+    }
+
+    if let Some(assignee) = &task.assignee {
+        let state = match &task.taken_at {
+            Some(taken_at) => {
+                format!(
+                    "held {}",
+                    period(taken_at, task.assignee_session.as_deref())
+                )
+            }
+            None => "reserved".to_owned(),
+        };
+
+        lines.push(format!("  Assignee: {} ({state})", assignee.handle));
     }
 
     lines.push(format!("  Origin: {}", task.origin.name()));

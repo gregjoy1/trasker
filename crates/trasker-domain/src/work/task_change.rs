@@ -2,7 +2,10 @@ use std::mem;
 
 use thiserror::Error;
 
-use super::{Label, LabelChoice, LabelError, Priority, SavedTask, StatusUnknown, Task, Title};
+use super::{
+    HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, Priority, SavedTask,
+    StatusUnknown, Task, Title,
+};
 use crate::{
     Changed, LongText, Timestamp,
     events::{EventData, EventNumber, Replaced, TaskLabelsChanged, TaskStatusChanged, TaskUpdated},
@@ -63,6 +66,8 @@ pub enum SetStatusError {
     VersionConflict(#[from] VersionConflict),
     #[error(transparent)]
     StatusUnknown(#[from] StatusUnknown),
+    #[error(transparent)]
+    Holder(#[from] HolderCheckError),
 }
 
 impl SavedTask {
@@ -159,6 +164,27 @@ impl SavedTask {
         Ok(self.task.move_to(status, now))
     }
 
+    /// Moves the task like `set_status`, and also releases it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses what `set_status` and `Task::release` refuse.
+    pub fn set_status_and_release(
+        &self,
+        expected: EventNumber,
+        choice: StatusChoice,
+        statuses: &[Status],
+        check: &HolderCheck<'_>,
+        now: Timestamp,
+    ) -> Result<Changed<Task>, SetStatusError> {
+        self.check_version(expected)?;
+        self.task.check_holder(check)?;
+
+        let moved = self.set_status(expected, choice, statuses, now)?;
+
+        Ok(moved.and_then(|task| task.without_assignment(None, now)))
+    }
+
     pub(super) fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
         if expected != self.version {
             return Err(VersionConflict {
@@ -173,7 +199,8 @@ impl SavedTask {
 
 impl Task {
     /// Decides what a different status changes. Each command that gives a task
-    /// a status of the same lane must come here.
+    /// a status of the same lane must come here. A task that closes is always
+    /// released.
     fn move_to(&self, status: &Status, now: Timestamp) -> Changed<Self> {
         let mut task = self.clone();
         let Some(status_change) = replace(&mut task.0.status, status.id()) else {
@@ -193,7 +220,13 @@ impl Task {
 
         task.0.updated_at = now;
 
-        Changed::existing(task, [EventData::TaskStatusChanged(event)])
+        let moved = Changed::existing(task, [EventData::TaskStatusChanged(event)]);
+
+        if status.status_type().is_closed() {
+            moved.and_then(|task| task.without_assignment(None, now))
+        } else {
+            moved
+        }
     }
 }
 
@@ -271,6 +304,7 @@ mod tests {
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,
+                assignment: None,
                 origin: Origin::Internal,
                 external_ref: None,
                 metadata: Metadata::default(),

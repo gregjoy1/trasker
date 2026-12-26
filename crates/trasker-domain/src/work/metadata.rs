@@ -385,6 +385,7 @@ mod tests {
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,
+                assignment: None,
                 origin: Origin::Internal,
                 external_ref: None,
                 metadata: Metadata::new(metadata).unwrap(),

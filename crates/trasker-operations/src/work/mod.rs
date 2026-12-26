@@ -1,12 +1,16 @@
 //! The commands and queries for tasks and labels.
 
+mod assignment;
 mod changed_task;
+mod holder;
 mod label;
 mod metadata;
 mod task;
 mod task_change;
 
+pub use assignment::{AssignTask, ReleaseTask, TakeTask, assign_task, release_task, take_task};
 pub use changed_task::ChangedTask;
+pub use holder::{ExpectedHolder, TaskHolder};
 pub use label::{
     ArchiveLabel, CreateLabel, ListLabels, RestoreLabel, UpdateLabel, archive_label, create_label,
     list_labels, restore_label, update_label,

@@ -2,7 +2,7 @@ use std::{cmp::Reverse, collections::BTreeSet};
 
 use thiserror::Error;
 
-use super::{Label, LabelChoice, LabelError, Metadata, TaskKey, TaskNumber};
+use super::{Assignment, Label, LabelChoice, LabelError, Metadata, TaskKey, TaskNumber};
 use crate::{
     ActorId, Changed, LabelId, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
@@ -88,6 +88,7 @@ pub struct StoredTask {
     pub priority: Priority,
     pub labels: BTreeSet<LabelId>,
     pub due_at: Option<Timestamp>,
+    pub assignment: Option<Assignment>,
     pub origin: Origin,
     pub external_ref: Option<ExternalRef>,
     pub metadata: Metadata,
@@ -186,6 +187,7 @@ impl Task {
             priority: new.priority,
             labels: task_labels,
             due_at: new.due_at,
+            assignment: None,
             origin: new.origin,
             external_ref: new.external_ref,
             metadata: new.metadata,
@@ -267,6 +269,12 @@ impl Task {
     #[must_use]
     pub fn due_at(&self) -> Option<Timestamp> {
         self.0.due_at
+    }
+
+    /// Who must do the task. A closed task has none.
+    #[must_use]
+    pub fn assignment(&self) -> Option<&Assignment> {
+        self.0.assignment.as_ref()
     }
 
     /// Whether the text of the task came from outside. It never changes.

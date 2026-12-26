@@ -9,8 +9,8 @@ use trasker_domain::{
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
     work::{
-        ExternalRef, Label, Priority, SavedTask, StoredLabel, StoredTask, Task, TaskKey,
-        TaskNumber, Title,
+        Assignment, ExternalRef, Hold, Label, Priority, SavedTask, StoredLabel, StoredTask, Task,
+        TaskKey, TaskNumber, Title,
     },
 };
 use uuid::Uuid;
@@ -27,7 +27,8 @@ use crate::{
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
-        due_at, tasks.origin, external_ref, created_by, created_at, updated_at, version,
+        due_at, assignee_id, assignee_session, taken_at,
+        tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
         (SELECT json_group_object(key, json(value)) FROM task_metadata
          WHERE task_id = tasks.id) AS metadata
@@ -49,6 +50,7 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
         statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
+        assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, actors.handle AS creator, created_at, updated_at,
         version,
         (SELECT json_group_array(json_array(labels.id, labels.name))
@@ -59,6 +61,7 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id
      JOIN actors ON actors.id = tasks.created_by
+     LEFT JOIN actors AS assignees ON assignees.id = tasks.assignee_id
      ORDER BY priority, created_at, tasks.id";
 
 /// Selects the values of events. A `WHERE` can follow it.
@@ -406,6 +409,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
                 Some(ids.into_iter().map(LabelId::new).collect())
             })?,
             due_at: due_at.map(Timestamp::from_unix_millis),
+            assignment: assignment(row)?,
             origin: named(row, "origin")?,
             external_ref: optional_text(row, "external_ref")?,
             metadata: checked(row, "metadata", |values| {
@@ -442,6 +446,14 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
                 .collect()
         })?,
         due_at: due_at.map(Timestamp::from_unix_millis),
+        assignment: match assignment(row)? {
+            Some(assignment) => {
+                let handle = checked(row, "assignee", |handle| Handle::new(handle).ok())?;
+
+                Some((handle, assignment))
+            }
+            None => None,
+        },
         origin: named(row, "origin")?,
         external_ref: optional_text(row, "external_ref")?,
         created_by: ActorId::new(uuid(row, "created_by")?),
@@ -450,6 +462,22 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn assignment(row: &Row<'_>) -> Result<Option<Assignment>, StoreError> {
+    let Some(assignee) = optional_uuid(row, "assignee_id")? else {
+        return Ok(None);
+    };
+    let taken_at: Option<i64> = row.get("taken_at")?;
+    let session = optional_text(row, "assignee_session")?;
+
+    Ok(Some(Assignment {
+        assignee: ActorId::new(assignee),
+        hold: taken_at.map(|taken_at| Hold {
+            session,
+            taken_at: Timestamp::from_unix_millis(taken_at),
+        }),
+    }))
 }
 
 fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {

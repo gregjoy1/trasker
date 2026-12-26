@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, Timestamp,
     access::Scope,
-    events::{Event, EventData, LabelUpdated, Replaced, TaskUpdated},
+    events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
+    work::{Assignment, Hold},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
@@ -125,6 +126,17 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
+        EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
+            replaced(assignment(change)?)
+        }
+        EventData::TaskReleased(change, reason) => {
+            let reason = Change {
+                old: Value::Null,
+                new: optional(reason.as_ref(), text),
+            };
+
+            replaced(assignment(change)?.into_iter().chain([("reason", reason)]))
+        }
         EventData::TaskMetadataChanged(change) => {
             let values = metadata::changes_to_json(&change.changes);
 
@@ -221,6 +233,40 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
             .into_iter()
             .filter_map(|(field, change)| Some((field, change?))),
     ))
+}
+
+fn assignment(change: &AssignmentChange) -> Result<[(&'static str, Change); 3], StoreError> {
+    let assignment = &change.assignment;
+    let hold = |value: &Option<Assignment>| value.as_ref().and_then(|value| value.hold.clone());
+    let holds = Replaced {
+        old: hold(&assignment.old),
+        new: hold(&assignment.new),
+    };
+    let taken_at = |hold: &Option<Hold>| optional_time(hold.as_ref().map(|hold| hold.taken_at));
+
+    Ok([
+        (
+            "assignee",
+            both(assignment, |value| {
+                optional(value.as_ref(), |value| actor(value.assignee))
+            }),
+        ),
+        (
+            "assignee_session",
+            both(&holds, |hold| {
+                let session = hold.as_ref().and_then(|hold| hold.session.as_ref());
+
+                optional(session, text)
+            }),
+        ),
+        (
+            "taken_at",
+            Change {
+                old: taken_at(&holds.old)?,
+                new: taken_at(&holds.new)?,
+            },
+        ),
+    ])
 }
 
 fn replaced<'a>(fields: impl IntoIterator<Item = (&'a str, Change)>) -> Changes {

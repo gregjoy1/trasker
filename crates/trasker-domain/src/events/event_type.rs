@@ -86,6 +86,9 @@ event_types! {
         TaskUpdated = "task.updated",
         TaskStatusChanged = "task.status_changed",
         TaskLabelsChanged = "task.labels_changed",
+        TaskTaken = "task.taken",
+        TaskReleased = "task.released",
+        TaskAssigned = "task.assigned",
         TaskMetadataChanged = "task.metadata_changed",
     }
 }

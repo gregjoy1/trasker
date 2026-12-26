@@ -51,6 +51,7 @@ The number in the path is the version of the API.
 
 - **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
+- **Expected holder.** A command that checks the holder has the fields `expected_assignee`, `expected_assignee_session` and `expected_taken_at`, copied from the task. `expected_assignee` is always necessary, and is `null` if the task had no assignee. Otherwise a forgotten field would look like a task without an assignee.
 - **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
 - **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.

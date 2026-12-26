@@ -1,9 +1,84 @@
-use std::{io, path::PathBuf, process::ExitCode};
+use std::{fmt, io, path::PathBuf, process::ExitCode};
 
 use thiserror::Error;
-use trasker_protocol::{ErrorBody, ErrorClass};
+use trasker_protocol::{ErrorBody, ErrorClass, ExpectedHolder};
 
 use crate::configuration::ConfigurationError;
+
+/// The values that the client read itself for a command. A repeat must send the
+/// same ones, but a caller knows only the values that it gave.
+#[derive(Debug, Default)]
+pub(crate) struct ReadValues {
+    pub(crate) version: Option<i64>,
+    pub(crate) holder: Option<ExpectedHolder>,
+}
+
+impl ReadValues {
+    fn add_to(&self, mut body: ErrorBody) -> ErrorBody {
+        if let Some(version) = self.version {
+            body = body.with("version", version);
+        }
+
+        if let Some(holder) = &self.holder {
+            body = body
+                .with("expected_assignee", holder.expected_assignee.clone())
+                .with(
+                    "expected_assignee_session",
+                    holder.expected_assignee_session.clone(),
+                )
+                .with("expected_taken_at", holder.expected_taken_at.clone());
+        }
+
+        body
+    }
+}
+
+/// Writes the flags that send the same values again.
+impl fmt::Display for ReadValues {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(version) = self.version {
+            write!(formatter, " --version {version}")?;
+        }
+
+        let Some(ExpectedHolder {
+            expected_assignee,
+            expected_assignee_session,
+            expected_taken_at,
+        }) = &self.holder
+        else {
+            return Ok(());
+        };
+
+        if expected_assignee.is_none() {
+            return formatter.write_str(" --expected-unassigned");
+        }
+
+        for (flag, value) in [
+            ("--expected-assignee", expected_assignee),
+            ("--expected-session", expected_assignee_session),
+            ("--expected-taken-at", expected_taken_at),
+        ] {
+            if let Some(value) = value {
+                write!(formatter, " {flag}={}", shell_word(value))?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// A session name can contain any letter, and a caller copies it into a shell.
+fn shell_word(text: &str) -> String {
+    let is_plain = |character: char| {
+        character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ':' | '/')
+    };
+
+    if text.chars().all(is_plain) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
 
 /// The reason that a command did not succeed. The command line finds each one
 /// itself, except `Server`.
@@ -58,6 +133,13 @@ pub(crate) enum ClientError {
     )]
     RepeatNeedsVersion { task: String },
     #[error(
+        "With --request-id, this command also needs the holder that you read, because a repeat \
+         must send the same one. Give --expected-assignee, --expected-session and \
+         --expected-taken-at, or --expected-unassigned. Read the task first: trasker task show \
+         {task} --json"
+    )]
+    RepeatNeedsHolder { task: String },
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -93,13 +175,11 @@ pub(crate) enum ClientError {
          succeeded. To learn the result, run the same command again with --request-id \
          {request_id}{}. The server never does it two times. It remembers this request_id for 7 \
          days.",
-        .read_version.map_or_default(|version| format!(" --version {version}"))
+        .read
     )]
     OutcomeUnknown {
         request_id: String,
-        /// The version that the client read itself. A repeat must send the same
-        /// one, but a caller knows only the version that it gave.
-        read_version: Option<i64>,
+        read: Box<ReadValues>,
     },
     #[error(
         "The reply of the server is not known. Use trasker and trasker-server of the same \
@@ -157,22 +237,17 @@ impl ClientError {
             Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
                 new(Invalid, "version_required")
             }
+            Self::RepeatNeedsHolder { .. } => new(Invalid, "holder_required"),
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
                 new(Unavailable, "server_unreachable")
             }
             Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
-            Self::OutcomeUnknown {
-                request_id,
-                read_version,
-            } => {
+            Self::OutcomeUnknown { request_id, read } => {
                 let body =
                     new(Unavailable, "outcome_unknown").with("request_id", request_id.as_str());
 
-                match read_version {
-                    Some(version) => body.with("version", *version),
-                    None => body,
-                }
+                read.add_to(body)
             }
             Self::ConfirmationRequired(_) | Self::Declined => new(Refused, "confirmation_required"),
             Self::ReplyNotKnown | Self::Runtime(_) | Self::Input(_) | Self::Output(_) => {
@@ -206,4 +281,31 @@ pub(crate) fn list(title: &str, names: &[String]) -> String {
     };
 
     format!("{title}: {names}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flags_of_the_read_values_are_safe_in_a_shell() {
+        let read = |session: Option<&str>| ReadValues {
+            version: Some(41),
+            holder: Some(ExpectedHolder {
+                expected_assignee: Some("greg".to_owned()),
+                expected_assignee_session: session.map(ToOwned::to_owned),
+                expected_taken_at: Some("2026-12-31T16:00:00.000Z".to_owned()),
+            }),
+        };
+
+        assert_eq!(
+            read(Some("-it's; $HOME")).to_string(),
+            " --version 41 --expected-assignee=greg --expected-session='-it'\\''s; $HOME' \
+             --expected-taken-at=2026-12-31T16:00:00.000Z"
+        );
+        assert_eq!(
+            read(None).to_string(),
+            " --version 41 --expected-assignee=greg --expected-taken-at=2026-12-31T16:00:00.000Z"
+        );
+    }
 }

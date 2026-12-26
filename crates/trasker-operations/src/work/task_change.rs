@@ -10,6 +10,7 @@ use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
 
 use super::{
     ChangedTask,
+    holder::{ExpectedHolder, holder_refused},
     label::{label_choices, label_error, visible_labels},
     task::{requested_priority, status_choice, status_unknown, task_reference},
 };
@@ -110,6 +111,8 @@ pub struct SetTaskStatus {
     pub task: TaskReference,
     pub version: EventNumber,
     pub status: StatusChoice,
+    /// Releases the task too, if it still has this holder.
+    pub release: Option<ExpectedHolder>,
 }
 
 impl FromFields for SetTaskStatus {
@@ -119,6 +122,11 @@ impl FromFields for SetTaskStatus {
         let task = task_reference(fields);
         let version = fields.version();
         let status = status_choice(fields);
+        let release = match fields.choice("release") {
+            Some(true) => ExpectedHolder::from_fields(fields).map(Some),
+            Some(false) => Some(None),
+            None => None,
+        };
 
         if let Some(None) = status {
             fields.refuse("status", Problem::new("or status_type is necessary"));
@@ -128,6 +136,7 @@ impl FromFields for SetTaskStatus {
             task: task?,
             version: version?,
             status: status??,
+            release: release?,
         })
     }
 }
@@ -141,14 +150,27 @@ pub fn set_task_status(
     context.command(credentials, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let statuses = reader.lane_statuses(task.task.lane())?;
-        let new_state = task
-            .set_status(request.version, request.status, &statuses, caller.now)
-            .map_err(|error| match error {
-                SetStatusError::VersionConflict(conflict) => {
-                    version_conflict(reader, caller, &task, conflict)
-                }
-                SetStatusError::StatusUnknown(unknown) => status_unknown(unknown),
-            })?;
+        let SetTaskStatus {
+            version,
+            status,
+            release,
+            ..
+        } = request;
+        let moved = match release {
+            Some(expected) => {
+                let check = expected.check(reader, caller)?;
+
+                task.set_status_and_release(version, status, &statuses, &check, caller.now)
+            }
+            None => task.set_status(version, status, &statuses, caller.now),
+        };
+        let new_state = moved.map_err(|error| match error {
+            SetStatusError::VersionConflict(conflict) => {
+                version_conflict(reader, caller, &task, conflict)
+            }
+            SetStatusError::StatusUnknown(unknown) => status_unknown(unknown),
+            SetStatusError::Holder(error) => holder_refused(reader, caller, &task.task, error),
+        })?;
 
         let mut changes = permit.changes();
 
