@@ -7,14 +7,14 @@ use std::{
 
 use rustix::{
     io::Errno,
-    process::{Pid, Signal, kill_process, test_kill_process},
+    process::{Pid, Signal, kill_process},
 };
 use thiserror::Error;
 use trasker_operations::store::{StoreError, sqlite::StoreLock};
 
 use super::{
     CHECK_INTERVAL,
-    client::{ClientError, listening_process},
+    client::{ClientError, owns, server_process},
 };
 use crate::{
     arguments::ServerArguments,
@@ -31,7 +31,7 @@ pub(crate) fn stop(arguments: ServerArguments) -> Result<(), StopError> {
     let start = Instant::now();
 
     let message = loop {
-        if let Some(process) = listening_process(&workspace.configuration.socket)? {
+        if let Some(process) = server_process(&workspace.configuration.socket, &store)? {
             stop_process(process, &store, start)?;
 
             break "Stopped the server of";
@@ -55,10 +55,9 @@ fn stop_process(process: Pid, store: &Path, start: Instant) -> Result<(), StopEr
         Err(error) => return Err(StopError::Signal(error.into())),
     }
 
-    // The parent of a process in the foreground can keep its number after it
-    // ended, and a supervisor can start a new server at once. So one of the two
-    // is sufficient.
-    while test_kill_process(process) != Err(Errno::SRCH) && StoreLock::is_held(store)? {
+    // A supervisor can start a new server at once, and that one is then the
+    // owner.
+    while owns(process, store)? {
         wait(start)?;
     }
 
