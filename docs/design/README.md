@@ -12,7 +12,7 @@ The rules that `trasker` must obey. These files are authoritative for behaviour.
 | [Names and text](text.md) | Identifiers, handles, mentions in text, sizes, unique names |
 | [Events](events.md) | `Event`, `Subscription`, rules R1 to R9, redaction |
 | [External content](external-content.md) | Text from outside, such as email |
-| [Queries and search](queries.md) | Filters, order, the summary, text search |
+| [Queries and search](queries.md) | Filters, order, pages, the summary, text search |
 | [Architecture](architecture.md) | Crates, dependency rules, code structure, driver traits |
 | [Running trasker](running.md) | The two programs, `init`, connections, tokens, both configurations, the local server, the listener |
 | [Command line](command-line.md) | The form of a command, output, exit codes, confirmation |

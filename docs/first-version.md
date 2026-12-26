@@ -14,6 +14,19 @@ The first version is complete when this sequence operates:
 6. The history shows who changed what.
 7. A restored snapshot contains the same tasks.
 
+## Size to support
+
+The first version must operate well with one workspace of this size. The numbers are a target for the tests, and the server does not enforce them.
+
+| Subject | Target |
+| --- | --- |
+| Tasks | 100,000, of which 10,000 are open |
+| Events | 1 million |
+| Parallel agents | 50 |
+| Time in the server for `task next`, or for one page of `task list` | Less than 100 ms, without the wait for the write thread |
+
+Search has no time target.
+
 ## Rules that are expensive to change later
 
 Get these correct in steps 1 to 3.
@@ -45,7 +58,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
-- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
+- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
   - If no server answers, the client stops with the exit code `4` and starts nothing.
@@ -62,6 +75,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Each event records the kind of the token: `human` or `agent`.
   - A text above its limit is refused, and the error gives the limit and the actual size.
   - If a save fails, the store contains neither the change nor its event.
+  - If a list has more rows, the command line says so and gives the flag to continue.
+  - A page size above 200 is refused.
 
 ### Step 2. Work that agents can share
 
@@ -71,12 +86,19 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Many parallel `next` calls never give one task to two sessions.
   - A late `release` does not remove a newer hold.
   - `next` does not return a task with open sub-tasks.
+  - `next` takes the first ready task of the default list order.
+  - A task without a priority in its `create` command is `medium`.
+  - A task that closes between two pages does not hide a different task.
+  - A cursor is refused with different filters or a different order.
+  - A row of a task list does not contain the description.
+  - Tasks without a due date are last when a caller sorts by `due_at`, in both directions.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
   - An unknown label is refused.
   - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.
   - An old `version` is refused. A metadata change does not increase the version.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
+  - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
   - A repeated command with the same `request_id` changes nothing.
   - Two mentions of one task make one relation. It goes when the last mention goes.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
@@ -102,6 +124,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Uploads and clean-up at the same time never leave an artifact without its file.
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
+  - Each part of the summary has a maximum of 20 rows, and names the command that lists the rest.
 - **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
 
 ### Step 5. Events for other programs
