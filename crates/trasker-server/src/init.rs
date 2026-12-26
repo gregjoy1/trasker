@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{self, BufRead, IsTerminal, Write},
-    path::{Path, PathBuf},
+    path::{self, Path, PathBuf},
 };
 
 use thiserror::Error;
@@ -12,15 +12,18 @@ use trasker_domain::{
 use trasker_operations::{
     Identifiers, RandomIdentifiers, SystemClock,
     access::{InitializeError, Initialized, initialize},
-    store::{StoreError, sqlite::SqliteStore},
+    store::{
+        StoreError,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 
 use crate::{
     arguments::InitArguments,
     configuration::ServerConfiguration,
     files::{
-        HomeMissing, SocketPathTooLong, WorkspaceFiles, create_private_directory, exists,
-        write_private_file,
+        HomeMissing, SocketPathTooLong, WorkspaceFiles, check_socket_path,
+        create_private_directory, exists, write_private_file,
     },
 };
 
@@ -29,11 +32,16 @@ const PERMANENT: &str = "A handle is permanent. No one can change or remove it l
 /// Makes a workspace: `docs/design/running.md`, "Make a workspace".
 pub(crate) fn run(arguments: InitArguments) -> Result<(), InitError> {
     let name = WorkspaceName::new(arguments.workspace).map_err(InitError::WorkspaceName)?;
-    let files = WorkspaceFiles::find(&name)?;
+    let mut files = WorkspaceFiles::find(&name)?;
+
+    if let Some(path) = &arguments.config {
+        files.configuration = path::absolute(path).map_err(file_error(path))?;
+    }
+
     let configuration =
         ServerConfiguration::new(&files.data, &files.socket, &files.snapshots).to_toml()?;
 
-    files.check_socket_path()?;
+    check_socket_path(&files.socket)?;
     refuse_if_exists(&files.directory)?;
     refuse_if_exists(&files.configuration)?;
 
@@ -54,10 +62,15 @@ pub(crate) fn run(arguments: InitArguments) -> Result<(), InitError> {
          Agent: {agent}, without grants\n  \
          Tokens: {tokens}\n  \
          Configuration: {configuration}\n\
-         Start its server: trasker-server start {name}\n",
+         Start its server: trasker-server start {name}{flag}\n",
         agent = Handle::first_agent(),
         tokens = files.tokens.display(),
         configuration = files.configuration.display(),
+        flag = if arguments.config.is_some() {
+            format!(" --config {}", files.configuration.display())
+        } else {
+            String::new()
+        },
     )
     .map_err(InitError::Terminal)
 }
@@ -99,7 +112,8 @@ fn fill(
     }
 
     let ids = RandomIdentifiers;
-    let store = SqliteStore::create(&files.store, HistoryId::new(ids.next()))?;
+    let lock = StoreLock::acquire(&files.store)?;
+    let store = SqliteStore::create(lock, HistoryId::new(ids.next()))?;
     let Initialized { human, agent } = initialize(&store, &SystemClock, &ids, name, handle)?;
 
     for (token, secret) in [("human", human), ("agent", agent)] {
@@ -218,7 +232,7 @@ pub(crate) enum InitError {
     HomeMissing(#[from] HomeMissing),
     #[error("a path in the server configuration is not correct UTF-8")]
     Path(#[from] toml::ser::Error),
-    #[error(transparent)]
+    #[error("{0}. Use a shorter workspace name, or set XDG_DATA_HOME to a shorter path")]
     SocketPathTooLong(#[from] SocketPathTooLong),
     #[error(
         "{} exists already, and init does not change or delete it. \

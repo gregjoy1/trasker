@@ -48,7 +48,7 @@ The number in the path is the version of the API.
 
 ## Requests [first]
 
-- **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it.
+- **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
 - **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". In a `create`, a missing optional field gets its default value.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
@@ -59,7 +59,7 @@ The number in the path is the version of the API.
 - **Field names** use `snake_case`.
 - **Empty values.** Each field is always present. An empty one is `null`.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
-- **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
+- **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone.
 

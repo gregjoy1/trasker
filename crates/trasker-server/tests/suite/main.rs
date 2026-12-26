@@ -4,5 +4,14 @@
     reason = "clippy permits it only in a test itself"
 )]
 
+use std::path::PathBuf;
+
+mod api;
 mod home;
 mod init;
+mod process;
+
+/// `home` finds the program with this function.
+fn server_program() -> PathBuf {
+    env!("CARGO_BIN_EXE_trasker-server").into()
+}

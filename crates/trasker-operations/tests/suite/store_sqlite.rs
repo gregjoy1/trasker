@@ -1,6 +1,6 @@
 //! The behaviour that only the `SQLite` driver has.
 
-use crate::common::{FixedClock, FixedIdentifiers, NOW, empty, initialized, open, path};
+use crate::common::{FixedClock, FixedIdentifiers, NOW, empty, initialized, lock, open, path};
 use rusqlite::Connection;
 use trasker_domain::{
     HistoryId, LabelId, Name,
@@ -10,7 +10,10 @@ use trasker_domain::{
 };
 use trasker_operations::{
     access::{InitializeError, initialize},
-    store::{Change, Changes, Store, StoreError, sqlite::SqliteStore},
+    store::{
+        Change, Changes, Store, StoreError,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 use uuid::Uuid;
 
@@ -126,10 +129,15 @@ fn a_failed_save_leaves_nothing() {
 #[test]
 fn a_new_store_never_replaces_a_file() {
     let test = initialized();
-    let second = SqliteStore::create(&path(&test.directory), HistoryId::new(Uuid::nil()));
+    let path = path(&test.directory);
+
+    drop(test.store);
+
+    let second = SqliteStore::create(lock(&path), HistoryId::new(Uuid::nil()));
+    let first = open(&test.directory);
 
     assert!(matches!(second, Err(StoreError::Failed(_))));
-    assert!(test.store.reader().unwrap().workspace().unwrap().is_some());
+    assert!(first.reader().unwrap().workspace().unwrap().is_some());
 }
 
 #[test]
@@ -146,7 +154,7 @@ fn a_store_of_a_newer_program_is_refused_and_does_not_change() {
     let before = std::fs::read(&path).unwrap();
 
     assert!(matches!(
-        SqliteStore::open(&path),
+        SqliteStore::open(lock(&path)),
         Err(StoreError::NewerFormat {
             found: 2,
             supported: 1
@@ -160,7 +168,7 @@ fn a_file_that_is_not_a_store_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let path = path(&directory);
 
-    assert!(SqliteStore::open(&path).is_err());
+    assert!(SqliteStore::open(lock(&path)).is_err());
     assert!(!path.exists(), "an open must not make a file");
 
     Connection::open(&path)
@@ -169,7 +177,7 @@ fn a_file_that_is_not_a_store_is_refused() {
         .unwrap();
 
     assert!(matches!(
-        SqliteStore::open(&path),
+        SqliteStore::open(lock(&path)),
         Err(StoreError::NotAStore)
     ));
 }
@@ -201,4 +209,35 @@ fn an_event_number_is_never_given_again() {
     );
 
     assert!(writer.commit(changes).unwrap().last_event > last);
+}
+
+#[test]
+fn only_one_owner_at_a_time_has_the_lock() {
+    let test = initialized();
+    let path = path(&test.directory);
+
+    assert!(StoreLock::is_held(&path).unwrap());
+    assert!(matches!(StoreLock::acquire(&path), Err(StoreError::InUse)));
+
+    drop(test.store);
+
+    assert!(!StoreLock::is_held(&path).unwrap());
+
+    let first = lock(&path);
+    let clone = first.clone();
+
+    drop(first);
+    assert!(matches!(StoreLock::acquire(&path), Err(StoreError::InUse)));
+
+    drop(clone);
+    assert!(StoreLock::acquire(&path).is_ok());
+}
+
+#[test]
+fn a_failed_open_releases_the_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = path(&directory);
+
+    assert!(SqliteStore::open(lock(&path)).is_err());
+    assert!(!StoreLock::is_held(&path).unwrap());
 }

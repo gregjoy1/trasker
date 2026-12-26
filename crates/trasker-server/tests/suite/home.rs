@@ -1,12 +1,27 @@
-//! A throwaway home for the program, so no test touches a real workspace.
+//! A throwaway home for both programs, so no test touches a real workspace, and
+//! the one helper that starts and kills servers.
+//!
+//! The tests of `trasker` include this file by its path. Thus it uses no crate
+//! of the server, and the including crate supplies `server_program`.
 
 use std::{
     ffi::OsStr,
-    path::PathBuf,
-    process::{Command, Output, Stdio},
+    fs::{self, File},
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
+use serde_json::Value;
 use tempfile::TempDir;
+
+use crate::server_program;
+
+/// Long, because a test must not fail only because the computer is busy.
+const LIMIT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Home(TempDir);
 
@@ -20,13 +35,22 @@ impl Home {
         self.0.path().join(below)
     }
 
-    /// The program without the environment of the developer. `USER` is
+    /// `trasker-server` without the environment of the developer. `USER` is
     /// `Greg.Joy`.
     pub(crate) fn command<S: AsRef<OsStr>>(
         &self,
         arguments: impl IntoIterator<Item = S>,
     ) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trasker-server"));
+        self.command_of(&server_program(), arguments)
+    }
+
+    /// The same for either of the two programs.
+    pub(crate) fn command_of<S: AsRef<OsStr>>(
+        &self,
+        program: &Path,
+        arguments: impl IntoIterator<Item = S>,
+    ) -> Command {
+        let mut command = Command::new(program);
 
         command
             .args(arguments)
@@ -40,9 +64,187 @@ impl Home {
         command
     }
 
-    /// Runs the program without a terminal.
+    /// Runs `trasker-server` without a terminal.
     pub(crate) fn run(&self, arguments: &[&str]) -> Output {
         self.command(arguments).output().unwrap()
+    }
+
+    pub(crate) fn init(&self, workspace: &str) {
+        let output = self.run(&["init", workspace, "--yes"]);
+
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    pub(crate) fn socket(&self, workspace: &str) -> PathBuf {
+        self.path(&format!("data/trasker/{workspace}/run/socket"))
+    }
+
+    /// Runs the server of a workspace in the foreground, and waits until it is
+    /// ready.
+    pub(crate) fn serve(&self, workspace: &str) -> Server {
+        let server = self.spawn_server(workspace);
+
+        wait_until("the server is ready", || {
+            assert!(server.is_running(), "it stopped: {}", server.log());
+            server.is_ready()
+        });
+
+        server
+    }
+
+    /// The same, but does not wait.
+    pub(crate) fn spawn_server(&self, workspace: &str) -> Server {
+        let log = self.path(&format!("{workspace}.log"));
+        let process = self
+            .command(["run", workspace])
+            .stderr(File::create(&log).unwrap())
+            .spawn()
+            .unwrap();
+
+        Server {
+            process: process.into(),
+            socket: self.socket(workspace),
+            log,
+        }
+    }
+}
+
+/// A server in the foreground. It is killed at the end of the test.
+pub(crate) struct Server {
+    process: std::cell::RefCell<Child>,
+    socket: PathBuf,
+    log: PathBuf,
+}
+
+impl Server {
+    pub(crate) fn id(&self) -> u32 {
+        self.process.borrow().id()
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        self.process.borrow_mut().try_wait().unwrap().is_none()
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        is_ready(&self.socket)
+    }
+
+    pub(crate) fn log(&self) -> String {
+        fs::read_to_string(&self.log).unwrap()
+    }
+
+    /// Stops the server with `SIGKILL`, so it cannot do any last steps.
+    pub(crate) fn kill(&self) {
+        let mut process = self.process.borrow_mut();
+
+        process.kill().unwrap();
+        process.wait().unwrap();
+    }
+
+    /// Waits until the server ends itself, and gives its exit code.
+    pub(crate) fn wait(&self) -> Option<i32> {
+        wait_until("the server ends", || !self.is_running());
+
+        self.process.borrow_mut().wait().unwrap().code()
+    }
+
+    pub(crate) fn get(&self, path: &str) -> Reply {
+        self.request("GET", path, &[])
+    }
+
+    pub(crate) fn request(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> Reply {
+        request(&self.socket, method, path, headers).unwrap()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let process = self.process.get_mut();
+
+        // Both fail if the server ended already.
+        process.kill().ok();
+        process.wait().ok();
+    }
+}
+
+/// Stops a server that `trasker-server start` made, also after a failed test.
+pub(crate) struct StopAtEnd<'home>(pub(crate) &'home Home, pub(crate) &'home str);
+
+impl Drop for StopAtEnd<'_> {
+    fn drop(&mut self) {
+        self.0.command(["stop", self.1]).output().ok();
+    }
+}
+
+pub(crate) struct Reply {
+    pub(crate) status: u16,
+    headers: Vec<(String, String)>,
+    pub(crate) body: Value,
+}
+
+impl Reply {
+    /// The name of a header is in lowercase.
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub(crate) fn error_code(&self) -> Option<&str> {
+        self.body["error"]["code"].as_str()
+    }
+}
+
+pub(crate) fn is_ready(socket: &Path) -> bool {
+    request(socket, "GET", "/v1/server", &[]).is_some_and(|reply| reply.body["ready"] == true)
+}
+
+/// Sends one request and reads a reply with a JSON body. Gives nothing if no
+/// server answers.
+pub(crate) fn request(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> Option<Reply> {
+    let mut stream = UnixStream::connect(socket).ok()?;
+    let mut message = format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n");
+
+    for (name, value) in headers {
+        message.extend([*name, ": ", *value, "\r\n"]);
+    }
+
+    message.push_str("\r\n");
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    stream.write_all(message.as_bytes()).ok()?;
+
+    let mut reply = String::new();
+
+    stream.read_to_string(&mut reply).ok()?;
+
+    let (head, body) = reply.split_once("\r\n\r\n")?;
+    let mut lines = head.lines();
+    let status = lines.next()?.split(' ').nth(1)?.parse().unwrap();
+    let headers = lines
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.to_lowercase(), value.to_owned()))
+        .collect();
+
+    Some(Reply {
+        status,
+        headers,
+        body: serde_json::from_str(body).unwrap(),
+    })
+}
+
+/// Repeats a check until it is true. The test fails after a long time limit.
+pub(crate) fn wait_until(expected: &str, mut is_true: impl FnMut() -> bool) {
+    let start = Instant::now();
+
+    while !is_true() {
+        assert!(start.elapsed() < LIMIT, "not in time: {expected}");
+        thread::sleep(Duration::from_millis(5));
     }
 }
 

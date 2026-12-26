@@ -22,7 +22,7 @@ In the first version, one server is the only writer, so agents in many worktrees
 
 ### Offline commands
 
-Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store. The lock is on the file `store.lock`, next to the database. The operating system releases it when the process ends, and no program deletes the file.
 
 The `system` actor causes their events, and the events have no token. No token proves who ran the command, so the log does not name a person.
 
@@ -245,6 +245,7 @@ keep = 7                                # the default
 
 - **What belongs here.** This file holds the facts about the computer, such as paths. A rule about the content of the workspace belongs in the store. There, a change needs `admin` and makes an event, and a restore keeps it. The first version has no such setting.
 - **Changes.** A user edits the file and restarts the server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
+- **Paths.** Each path in the file is absolute, because the server does not run in the directory of the user.
 - **Unknown keys.** The server refuses to start, and names the key. Otherwise a spelling mistake in the snapshot settings has no visible effect.
 - **A different file.** Each command that takes a workspace name also accepts `--config` with a path. The server ignores `TRASKER_CONFIG`, which belongs to the client.
 
@@ -256,7 +257,7 @@ macOS and Linux use the same locations. Both programs obey `XDG_CONFIG_HOME` and
 | --- | --- |
 | `~/.config/trasker/cli/config.toml` | The [client configuration](#client-configuration), for all workspaces |
 | `~/.config/trasker/server/<workspace>.toml` | The [server configuration](#server-configuration) of one workspace |
-| `~/.local/share/trasker/<workspace>/data/` | The database and the artifacts. After a restore, the directory is `data-<time>/`. |
+| `~/.local/share/trasker/<workspace>/data/` | The database, its lock, the artifacts and `server.log`. After a restore, the directory is `data-<time>/`. |
 | `~/.local/share/trasker/<workspace>/snapshots/` | The snapshots |
 | `~/.local/share/trasker/<workspace>/tokens/` | One file for each secret, such as `human` and `agent` |
 | `~/.local/share/trasker/<workspace>/run/socket` | The socket |
@@ -304,7 +305,7 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 | --- | --- |
 | `trasker-server start <workspace>` | Starts the server in the background, and returns when the server is [ready](api.md#state-of-the-server-first). If the server already runs, the command succeeds and changes nothing. |
 | `trasker-server run <workspace>` | Runs the server in the foreground, for `launchd`, `systemd` or a container |
-| `trasker-server stop <workspace>` | Stops the server |
+| `trasker-server stop <workspace>` | Stops the server, and returns when it no longer uses the store. If no server runs, the command succeeds and says so. |
 | `trasker-server list` | Lists the workspaces that have a server configuration |
 | `trasker-server snapshots <workspace>` | Lists the [snapshots](#restore-a-workspace-first) |
 | `trasker-server restore <workspace>` | Makes a new store from a [snapshot](#restore-a-workspace-first) |
@@ -317,6 +318,9 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
   | The socket file is missing (`ENOENT`), or no server listens on it (`ECONNREFUSED`) | No server answers. If it is on this computer, start it with `trasker-server start <workspace>`, outside any sandbox. `trasker-server list` shows the names. |
   | `EPERM` or `EACCES` | A sandbox or a file permission blocks the socket. A server can still be running. The message does not suggest a start. |
 
+- **The log.** `run` writes its log to standard error. `start` adds it to `server.log` in the data directory. If the server stops before it is ready, `start` shows the reason from the log.
+- **A store in use.** `run` stops with the exit code `3`. Thus `start` knows that a different server won, and waits for that one.
+- **How `stop` finds the server.** It connects to the socket, and the operating system names the process that listens. It then sends `SIGTERM`. No file holds a process number, because an old number could belong to a different program. The server gives open connections 10 seconds to end.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.

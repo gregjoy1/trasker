@@ -16,6 +16,9 @@ use trasker_domain::access::WorkspaceName;
 /// The size of the path in a socket address, without its last NUL byte.
 const MAX_SOCKET_PATH_BYTES: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
 
+/// The name of the database in a data directory.
+const STORE: &str = "store.sqlite3";
+
 /// The usual places of the files of one workspace. `docs/design/running.md`
 /// lists them.
 #[derive(Debug)]
@@ -44,31 +47,43 @@ impl WorkspaceFiles {
         let run = directory.join("run");
 
         Self {
-            store: data.join("store.sqlite3"),
+            store: store_in(&data),
             data,
             snapshots: directory.join("snapshots"),
             tokens: directory.join("tokens"),
             socket: run.join("socket"),
             run,
             directory,
-            configuration: configuration_home
-                .join("trasker/server")
+            configuration: configurations_below(configuration_home)
                 .join(format!("{workspace}.toml")),
         }
     }
+}
 
-    pub(crate) fn check_socket_path(&self) -> Result<(), SocketPathTooLong> {
-        let actual = self.socket.as_os_str().as_bytes().len();
+/// The usual directory of the server configurations.
+pub(crate) fn configurations() -> Result<PathBuf, HomeMissing> {
+    base_directory("XDG_CONFIG_HOME", ".config").map(|home| configurations_below(&home))
+}
 
-        if actual > MAX_SOCKET_PATH_BYTES {
-            return Err(SocketPathTooLong {
-                path: self.socket.clone(),
-                actual,
-            });
-        }
+fn configurations_below(configuration_home: &Path) -> PathBuf {
+    configuration_home.join("trasker/server")
+}
 
-        Ok(())
+pub(crate) fn store_in(data_directory: &Path) -> PathBuf {
+    data_directory.join(STORE)
+}
+
+pub(crate) fn check_socket_path(socket: &Path) -> Result<(), SocketPathTooLong> {
+    let actual = socket.as_os_str().as_bytes().len();
+
+    if actual > MAX_SOCKET_PATH_BYTES {
+        return Err(SocketPathTooLong {
+            path: socket.to_owned(),
+            actual,
+        });
     }
+
+    Ok(())
 }
 
 /// A base directory of the XDG rules, which ignore a path that is not absolute.
@@ -121,8 +136,7 @@ pub(crate) struct HomeMissing;
 /// The operating system cannot make a socket with this path.
 #[derive(Debug, Error)]
 #[error(
-    "the socket path has {actual} bytes, and the maximum is {MAX_SOCKET_PATH_BYTES}: {}. \
-     Use a shorter workspace name, or set XDG_DATA_HOME to a shorter path",
+    "the socket path has {actual} bytes, and the maximum is {MAX_SOCKET_PATH_BYTES}: {}",
     path.display()
 )]
 pub(crate) struct SocketPathTooLong {
@@ -145,7 +159,7 @@ mod tests {
             let files = WorkspaceFiles::below(&home, &home, &name);
 
             assert_eq!(
-                files.check_socket_path().is_ok(),
+                check_socket_path(&files.socket).is_ok(),
                 SocketAddr::from_pathname(&files.socket).is_ok(),
                 "{home_length}"
             );
