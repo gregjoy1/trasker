@@ -96,10 +96,21 @@ A caller that is not the asker or the asked actor waits only for the last two.
 
 It has no time limit. `--for 10m` sets one, and the command then stops with the exit code `3`. `--timeout` is different: it applies only to a server that does not reply.
 
+## Follow events [first]
+
+`trasker event follow` prints the [event stream](api.md#event-stream-first), with one line of JSON for each event. It accepts the filters of `event list`. It starts with new events, or after the position in `--position`.
+
+## Download a file [first]
+
+`trasker artifact download <id> --output <path>` gets the file of an artifact. `--output -` writes it to standard output.
+
+- `--output` is necessary. The `file_name` of an artifact can come from outside, and can point to a different directory.
+- The command refuses to replace a file that exists.
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
-- **JSON.** Only `--json` gives JSON. A script must use it, because the text format can change in each version.
+- **JSON.** Only `--json` gives JSON, except for `event follow`, which always prints it. A script must use it, because the text format can change in each version.
 - **Full task.** `task next` and `task take` print the full task, with its description, parent, labels, version and open questions, and the number of its comments and artifacts. Thus an agent does not need a second command.
 - **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
 

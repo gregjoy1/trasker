@@ -106,7 +106,7 @@ Each [class](errors.md#classes-first) has one HTTP status. If the server finds m
 
 ## Event stream [first]
 
-The stream uses [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). The command line prints it as one line of JSON for each event, so scripts do not read this format.
+The stream uses [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). The command [`event follow`](command-line.md#follow-events-first) prints it as one line of JSON for each event, so scripts do not read this format.
 
 ### Positions
 
@@ -165,7 +165,7 @@ The server marks each file as a download (`Content-Disposition: attachment`) and
 
 `GET /v1/server` needs no token. It returns the version of the program, the version of the API, and whether the server is ready. It answers also while the server upgrades the store. It does not return the name of the workspace, which needs a token.
 
-No route stops the server.
+No route stops the server. The command line has no command for this route, because its errors already say if the server does not answer or has a different version.
 
 ## Why the API has this form
 
