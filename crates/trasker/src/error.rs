@@ -1,0 +1,141 @@
+use std::{io, path::PathBuf, process::ExitCode};
+
+use thiserror::Error;
+use trasker_protocol::{ErrorBody, ErrorClass};
+
+use crate::configuration::ConfigurationError;
+
+/// The reason that a command did not succeed. The command line finds each one
+/// itself, except `Server`.
+#[derive(Debug, Error)]
+pub(crate) enum ClientError {
+    #[error("{0}")]
+    Argument(String),
+    #[error("The variable {variable} {problem}. Correct it, or remove it.")]
+    Variable {
+        variable: &'static str,
+        problem: &'static str,
+    },
+    #[error("The connection {address} is wrong: {problem}.")]
+    Connection {
+        address: String,
+        problem: &'static str,
+    },
+    #[error(
+        "TRASKER_AS and TRASKER_TOKEN are both set. Remove one of them, or select a saved token \
+         with --as."
+    )]
+    TwoIdentities,
+    #[error(transparent)]
+    Configuration(#[from] ConfigurationError),
+    #[error(
+        "Nothing selects a workspace. Give --workspace or TRASKER_WORKSPACE. {}",
+        list("The client configuration has these workspaces", .known)
+    )]
+    WorkspaceNotSelected { known: Vec<String> },
+    #[error(
+        "No saved token of the workspace {workspace} has the name {name}. {}",
+        list("The saved names are", .saved)
+    )]
+    SavedTokenUnknown {
+        workspace: String,
+        name: String,
+        saved: Vec<String>,
+    },
+    #[error(
+        "The connection is replaced, so the client does not send a saved token to it. Give the \
+         secret for this server in TRASKER_TOKEN."
+    )]
+    TokenRequired,
+    #[error(
+        "No server answers on {}. If it is on this computer, start it with \
+         trasker-server start <workspace>, outside any sandbox. trasker-server list shows the \
+         names.",
+        .0.display()
+    )]
+    ServerUnreachable(PathBuf),
+    #[error("The server on {} did not complete its reply. Repeat the command later.", .0.display())]
+    NoReply(PathBuf),
+    #[error(
+        "A sandbox or a file permission blocks the socket {}. A server can still be running. \
+         Ask a human to permit this socket.",
+        .0.display()
+    )]
+    ConnectionBlocked(PathBuf),
+    #[error("Cannot use the socket {}: {source}.", socket.display())]
+    Socket { socket: PathBuf, source: io::Error },
+    #[error(
+        "The reply was lost, so the command could have succeeded. Read the current state before \
+         you repeat it."
+    )]
+    OutcomeUnknown,
+    #[error(
+        "The reply of the server is not known. Use trasker and trasker-server of the same \
+         version, then restart the server."
+    )]
+    ReplyNotKnown,
+    #[error("Cannot start the network code: {0}.")]
+    Runtime(#[source] io::Error),
+    #[error("Cannot write the output: {0}.")]
+    Output(#[source] io::Error),
+    #[error("{}", .0.message)]
+    Server(ErrorBody),
+}
+
+impl ClientError {
+    /// The error in the form that the server also uses.
+    pub(crate) fn body(&self) -> ErrorBody {
+        use ErrorClass::{Internal, Invalid, Unavailable};
+
+        let new = |class, code| ErrorBody::new(class, code, self.to_string());
+
+        match self {
+            Self::Argument(_)
+            | Self::Variable { .. }
+            | Self::Connection { .. }
+            | Self::TwoIdentities => new(Invalid, "invalid_value"),
+            Self::Configuration(_) => new(Invalid, "config_invalid"),
+            Self::WorkspaceNotSelected { known } => {
+                new(Invalid, "workspace_not_selected").with("workspaces", known.clone())
+            }
+            Self::SavedTokenUnknown { saved, .. } => {
+                new(Invalid, "saved_token_unknown").with("saved", saved.clone())
+            }
+            Self::TokenRequired => new(Invalid, "token_required"),
+            Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
+                new(Unavailable, "server_unreachable")
+            }
+            Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
+            Self::OutcomeUnknown => new(Unavailable, "outcome_unknown"),
+            Self::ReplyNotKnown | Self::Runtime(_) | Self::Output(_) => {
+                new(Internal, "internal_error")
+            }
+            Self::Server(body) => body.clone(),
+        }
+    }
+
+    /// The table is in `docs/design/errors.md`.
+    pub(crate) fn exit_code(&self) -> ExitCode {
+        match self.body().class {
+            ErrorClass::Invalid => 2,
+            ErrorClass::Unavailable => 4,
+            ErrorClass::Unauthenticated
+            | ErrorClass::Denied
+            | ErrorClass::NotFound
+            | ErrorClass::Conflict
+            | ErrorClass::Refused
+            | ErrorClass::Internal => 1,
+        }
+        .into()
+    }
+}
+
+fn list(title: &str, names: &[String]) -> String {
+    let names = if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    };
+
+    format!("{title}: {names}.")
+}

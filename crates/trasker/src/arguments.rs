@@ -1,0 +1,52 @@
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+use crate::commands::lane::LaneCommand;
+
+/// Tracks the work of humans and agents.
+#[derive(Debug, Parser)]
+#[command(name = "trasker", version)]
+pub(crate) struct Arguments {
+    #[command(flatten)]
+    pub(crate) common: CommonArguments,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+/// Each variable in `selection.rs` can give the same value as its flag.
+#[derive(Debug, Args)]
+#[command(next_help_heading = "Common options")]
+pub(crate) struct CommonArguments {
+    /// Read this client configuration, not the usual one [variable: `TRASKER_CONFIG`]
+    #[arg(long, global = true, value_name = "FILE")]
+    pub(crate) config: Option<PathBuf>,
+
+    /// Use this workspace of the client configuration [variable: `TRASKER_WORKSPACE`]
+    #[arg(long, global = true, value_name = "NAME")]
+    pub(crate) workspace: Option<String>,
+
+    /// Use this server, such as `unix:///path/to/socket` [variable: `TRASKER_CONNECTION`]
+    #[arg(long, global = true, value_name = "ADDRESS")]
+    pub(crate) connection: Option<String>,
+
+    /// Act with this saved token [variable: `TRASKER_AS`]
+    #[arg(long = "as", global = true, value_name = "TOKEN")]
+    pub(crate) saved_token: Option<String>,
+
+    /// Name the worker that sends the command [variable: `TRASKER_SESSION`]
+    #[arg(long, global = true, value_name = "NAME")]
+    pub(crate) session: Option<String>,
+
+    /// Print JSON for programs
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Permanent areas of work
+    #[command(subcommand)]
+    Lane(LaneCommand),
+}

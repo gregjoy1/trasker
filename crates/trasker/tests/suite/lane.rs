@@ -1,0 +1,110 @@
+use serde_json::{Value, json};
+
+use crate::client_home::ClientHome;
+
+#[test]
+fn a_human_creates_a_lane_and_lists_it() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let created = client
+        .run(&[
+            "lane",
+            "create",
+            "Web shop",
+            "--key",
+            "shop",
+            "--description",
+            "The shop",
+            "--as",
+            "human",
+        ])
+        .success();
+
+    assert_eq!(
+        created,
+        "SHOP        Web shop\n  The shop\n  Statuses: Triage, Backlog, Todo (default), \
+         In Progress, In Review, Done, Canceled\n"
+    );
+
+    client
+        .run(&[
+            "lane",
+            "create",
+            "Engineering",
+            "--key",
+            "ENG",
+            "--as",
+            "human",
+        ])
+        .success();
+
+    assert_eq!(
+        client.run(&["lane", "list", "--as", "human"]).success(),
+        "ENG         Engineering\nSHOP        Web shop\n"
+    );
+}
+
+#[test]
+fn json_gives_the_reply_of_the_server() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let as_human = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    assert_eq!(
+        as_human(&["lane", "list"]),
+        json!({"items": [], "next_cursor": null})
+    );
+
+    let created = as_human(&["lane", "create", "Shop", "--key", "SHOP"]);
+
+    assert_eq!(created["key"], "SHOP");
+    assert_eq!(created["description"], Value::Null);
+    assert_eq!(as_human(&["lane", "list"])["items"], json!([created]));
+}
+
+#[test]
+fn an_error_of_the_server_has_the_exit_code_of_its_class() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let create = |key: &str, token: &str| {
+        client.run(&["lane", "create", "Shop", "--key", key, "--as", token])
+    };
+
+    create("SHOP", "human").success();
+
+    create("SHOP", "human").assert_error(1, "name_taken");
+    create("MY-SHOP", "human").assert_error(2, "invalid_value");
+
+    let denied = create("ENG", "agent");
+
+    denied.assert_error(1, "access_denied");
+    assert!(denied.stderr.contains("admin on the workspace"));
+    assert!(!denied.stderr.contains("--as"));
+    assert!(!denied.stderr.contains("human"));
+}
+
+#[test]
+fn an_actor_without_grants_learns_it_beside_the_result() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let text = client.run(&["lane", "list"]);
+    let json = client.run(&["lane", "list", "--json"]);
+    let refused = client.run(&["lane", "create", "Shop", "--key", "SHOP"]);
+    let human = client.run(&["lane", "list", "--as", "human"]);
+
+    assert!(text.stderr.starts_with("Notice: This actor has no grants"));
+    assert_eq!(text.success(), "No lanes.\n");
+
+    let notice: Value = serde_json::from_str(&json.stderr).unwrap();
+
+    assert_eq!(notice["notice"]["code"], "no_grants");
+    assert_eq!(json.json()["items"], json!([]));
+
+    assert!(refused.stderr.contains("has no grants"));
+    refused.assert_error(1, "access_denied");
+    assert_eq!(human.stderr, "");
+}

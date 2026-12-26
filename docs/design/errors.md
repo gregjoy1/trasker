@@ -11,6 +11,7 @@ What a caller gets when a command fails, and what it must do next.
 | `message` | Plain text that says what happened and what to do next |
 | `details` | Facts for programs, such as the current version or the holder |
 
+- For a wrong format, `details.mistakes` lists each field with its `problem`. For a size, it also gives the `limit` and the `actual` size. The code is `too_large` only if each mistake is a size, and otherwise `invalid_value`.
 - A code never changes its meaning, but new codes can come. A client that does not know a code uses the class.
 - The [HTTP API](api.md#errors-first) gives each class one HTTP status.
 - A rule gets its own code only if the caller must act differently. Thus all size limits share one code, and `details` gives the field and the limit.
