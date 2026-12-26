@@ -2,15 +2,20 @@ use std::cmp::Reverse;
 
 use thiserror::Error;
 
-use super::{Assignment, TaskKey, TaskNumber};
+use super::{Assignment, Metadata, TaskKey, TaskNumber};
 use crate::{
     ActorId, Changed, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
+    access::Origin,
     events::{EventData, EventNumber},
     flow::{Lane, Status, StatusChoice, StatusType},
 };
 
 /// What a task is about, in one line.
 pub type Title = ShortText<200>;
+
+/// The identifier of a task in the system it came from, such as an email message
+/// ID. Only one task can have it.
+pub type ExternalRef = ShortText<1_000>;
 
 /// How important a task is. A later one is more important.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +88,9 @@ pub struct StoredTask {
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
     pub assignment: Option<Assignment>,
+    pub origin: Origin,
+    pub external_ref: Option<ExternalRef>,
+    pub metadata: Metadata,
     pub created_by: ActorId,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -113,6 +121,9 @@ pub struct NewTask {
     pub status: Option<StatusChoice>,
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
+    pub origin: Origin,
+    pub external_ref: Option<ExternalRef>,
+    pub metadata: Metadata,
     pub created_by: ActorId,
     pub created_at: Timestamp,
 }
@@ -156,6 +167,9 @@ impl Task {
             priority: new.priority,
             due_at: new.due_at,
             assignment: None,
+            origin: new.origin,
+            external_ref: new.external_ref,
+            metadata: new.metadata,
             created_by: new.created_by,
             created_at: new.created_at,
             updated_at: new.created_at,
@@ -236,6 +250,24 @@ impl Task {
         self.0.assignment.as_ref()
     }
 
+    /// Whether the text of the task came from outside. It never changes.
+    #[must_use]
+    pub fn origin(&self) -> Origin {
+        self.0.origin
+    }
+
+    /// The identifier in the system that the task came from.
+    #[must_use]
+    pub fn external_ref(&self) -> Option<&ExternalRef> {
+        self.0.external_ref.as_ref()
+    }
+
+    /// The keys and values of other programs.
+    #[must_use]
+    pub fn metadata(&self) -> &Metadata {
+        &self.0.metadata
+    }
+
     /// The actor that created the task.
     #[must_use]
     pub fn created_by(&self) -> ActorId {
@@ -295,6 +327,9 @@ mod tests {
             status,
             priority: Priority::default(),
             due_at: None,
+            origin: Origin::Internal,
+            external_ref: None,
+            metadata: Metadata::default(),
             created_by: ActorId::new(Uuid::from_u128(2)),
             created_at: Timestamp::from_unix_millis(5),
         };

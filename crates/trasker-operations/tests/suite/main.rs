@@ -15,5 +15,6 @@ mod repeat;
 mod store_contract;
 mod store_sqlite;
 mod work_assignment;
+mod work_metadata;
 mod work_task;
 mod work_task_change;

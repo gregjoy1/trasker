@@ -8,6 +8,7 @@ mod error;
 pub mod events;
 pub mod fields;
 pub mod flow;
+mod metadata;
 mod page;
 mod reference;
 mod reply;

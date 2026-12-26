@@ -5,8 +5,8 @@ mod event_type;
 mod request;
 
 pub use event::{
-    AssignmentChange, Cause, Event, EventData, EventNumber, Replaced, Subject, TaskStatusChanged,
-    TaskUpdated,
+    AssignmentChange, Cause, Event, EventData, EventNumber, Replaced, Subject, TaskMetadataChanged,
+    TaskStatusChanged, TaskUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

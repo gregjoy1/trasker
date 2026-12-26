@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 use uuid::Uuid;
@@ -25,6 +27,15 @@ pub struct CreateTask {
     pub status: Option<String>,
     /// Selects the first status of this type. It cannot come with `status`.
     pub status_type: Option<StatusType>,
+    /// Marks the text as external. Without it, the task has the origin of the
+    /// actor that creates it.
+    pub origin: Option<ExternalOrigin>,
+    /// The identifier in the system that the task comes from. If a task has it
+    /// already, the command changes nothing, and the reply shows that task.
+    pub external_ref: Option<String>,
+    /// The keys and values of other programs. A value is a text, a number, or
+    /// true or false.
+    pub metadata: BTreeMap<String, Value>,
 }
 
 impl Call for CreateTask {
@@ -78,6 +89,10 @@ pub struct TaskRow {
     /// The start of the hold. Without it, no one holds the task, and an assignee
     /// only has it reserved.
     pub taken_at: Option<String>,
+    /// Whether the text of the task came from outside.
+    pub origin: Origin,
+    /// The identifier in the system that the task came from.
+    pub external_ref: Option<String>,
     /// Says that the task has a description. Only the full task contains it.
     pub has_description: bool,
     /// The actor that created the task.
@@ -185,6 +200,27 @@ pub struct TakeTask {
 
 impl Call for TakeTask {
     const OPERATION: Operation = Operation::TaskTake;
+
+    type Response = TaskOrKey;
+}
+
+/// Sets or removes metadata keys of a task. All changes succeed, or none do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SetTaskMetadata {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The version that the caller read, or `None`. The server refuses an old
+    /// one.
+    pub version: Option<i64>,
+    /// The new values. `null` removes a key.
+    pub metadata: BTreeMap<String, Value>,
+    /// The values that the task must have before the change. `null` says that
+    /// the key must be empty.
+    pub expected: BTreeMap<String, Value>,
+}
+
+impl Call for SetTaskMetadata {
+    const OPERATION: Operation = Operation::TaskSetMetadata;
 
     type Response = TaskOrKey;
 }
@@ -300,6 +336,13 @@ pub struct Task {
     pub taken_at: Option<String>,
     /// The details, in Markdown.
     pub description: Option<String>,
+    /// Whether the text of the task came from outside.
+    pub origin: Origin,
+    /// The identifier in the system that the task came from.
+    pub external_ref: Option<String>,
+    /// The keys and values of other programs. A value is a text, a number, or
+    /// true or false.
+    pub metadata: BTreeMap<String, Value>,
     /// The actor that created the task.
     pub created_by: LinkedActor,
     /// When the actor created it.
@@ -316,5 +359,23 @@ choices! {
         Medium = "medium",
         High = "high",
         Urgent = "urgent",
+    }
+}
+
+choices! {
+    /// Whether text came from inside or outside, such as an email.
+    #[expect(missing_docs, reason = "each name is the origin")]
+    Origin {
+        Internal = "internal",
+        External = "external",
+    }
+}
+
+choices! {
+    /// The only origin that a caller can give to an object. Nobody can mark the
+    /// object of an external actor as internal.
+    #[expect(missing_docs, reason = "the name is the origin")]
+    ExternalOrigin {
+        External = "external",
     }
 }

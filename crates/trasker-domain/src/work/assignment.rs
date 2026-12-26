@@ -116,7 +116,7 @@ impl Task {
             }),
         };
 
-        Ok(self.with_assignment(Some(taken), EventData::TaskTaken))
+        Ok(self.with_assignment(Some(taken), now, EventData::TaskTaken))
     }
 
     /// Removes the assignee, and its hold if there is one.
@@ -129,10 +129,11 @@ impl Task {
         &self,
         check: &HolderCheck<'_>,
         reason: Option<ReleaseReason>,
+        now: Timestamp,
     ) -> Result<Changed<Self>, HolderCheckError> {
         self.check_holder(check)?;
 
-        Ok(self.without_assignment(reason))
+        Ok(self.without_assignment(reason, now))
     }
 
     /// Reserves the task for an actor that has the access `assignee_access`. The
@@ -147,6 +148,7 @@ impl Task {
         check: &HolderCheck<'_>,
         assignee: &Actor,
         assignee_access: &Access,
+        now: Timestamp,
     ) -> Result<Changed<Self>, AssignError> {
         self.check_holder(check)?;
 
@@ -167,7 +169,7 @@ impl Task {
             hold: None,
         };
 
-        Ok(self.with_assignment(Some(reserved), EventData::TaskAssigned))
+        Ok(self.with_assignment(Some(reserved), now, EventData::TaskAssigned))
     }
 
     pub(super) fn check_holder(&self, check: &HolderCheck<'_>) -> Result<(), HolderCheckError> {
@@ -193,14 +195,18 @@ impl Task {
         }
     }
 
-    pub(super) fn without_assignment(&self, reason: Option<ReleaseReason>) -> Changed<Self> {
-        self.with_assignment(None, |change| EventData::TaskReleased(change, reason))
+    pub(super) fn without_assignment(
+        &self,
+        reason: Option<ReleaseReason>,
+        now: Timestamp,
+    ) -> Changed<Self> {
+        self.with_assignment(None, now, |change| EventData::TaskReleased(change, reason))
     }
 
-    /// It does not set `updated_at`, because the version does not change either.
     fn with_assignment(
         &self,
         new: Option<Assignment>,
+        now: Timestamp,
         event: impl FnOnce(AssignmentChange) -> EventData,
     ) -> Changed<Self> {
         let mut task = self.clone();
@@ -208,6 +214,8 @@ impl Task {
         if task.0.assignment == new {
             return Changed::existing(task, []);
         }
+
+        task.0.updated_at = now;
 
         let old = std::mem::replace(&mut task.0.assignment, new.clone());
         let change = AssignmentChange {
@@ -227,10 +235,10 @@ mod tests {
     use super::*;
     use crate::{
         GrantId, LaneId, StatusId, TaskId,
-        access::{ActorKind, Grant, Handle, StoredActor},
+        access::{ActorKind, Grant, Handle, Origin, StoredActor},
         events::EventNumber,
         flow::{Status, StatusChoice, StatusType, StoredStatus},
-        work::{Priority, SavedTask, SetStatusError, StoredTask, TaskKey, Title},
+        work::{Metadata, Priority, SavedTask, SetStatusError, StoredTask, TaskKey, Title},
     };
 
     const LANE: LaneId = LaneId::new(Uuid::from_u128(1));
@@ -253,6 +261,9 @@ mod tests {
             priority: Priority::Medium,
             due_at: None,
             assignment,
+            origin: Origin::Internal,
+            external_ref: None,
+            metadata: Metadata::default(),
             created_by: OTHER,
             created_at: CREATED,
             updated_at: CREATED,
@@ -306,13 +317,13 @@ mod tests {
             display_name: handle.to_name(),
             handle,
             kind: ActorKind::Agent,
-            origin: crate::access::Origin::Internal,
+            origin: Origin::Internal,
             state,
         })
     }
 
     #[test]
-    fn a_free_or_reserved_task_gets_a_hold_and_keeps_its_time_of_change() {
+    fn a_free_or_reserved_task_gets_a_hold() {
         for before in [None, reserved(AGENT)] {
             let taken = open(before.clone())
                 .take(AGENT, session("one"), NOW)
@@ -320,7 +331,7 @@ mod tests {
             let after = held(AGENT, session("one"));
 
             assert_eq!(taken.object().assignment(), after.as_ref());
-            assert_eq!(taken.object().updated_at(), CREATED);
+            assert_eq!(taken.object().updated_at(), NOW);
             assert_eq!(
                 taken.events(),
                 [EventData::TaskTaken(AssignmentChange {
@@ -398,11 +409,11 @@ mod tests {
                 let task = open(current.clone());
 
                 assert_eq!(
-                    task.release(&check, None),
+                    task.release(&check, None, LATER),
                     Err(HolderCheckError::HolderChanged)
                 );
                 assert_eq!(
-                    task.assign(&check, &actor(ActorState::Active), &access),
+                    task.assign(&check, &actor(ActorState::Active), &access, LATER),
                     Err(HolderCheckError::HolderChanged.into())
                 );
             }
@@ -424,12 +435,12 @@ mod tests {
                     access: &access,
                 };
                 let task = open(before.clone());
-                let released = task.release(&check, None);
+                let released = task.release(&check, None, LATER);
                 let refused = HolderCheckError::NeedsAdmin;
 
                 assert_eq!(released.is_ok(), permitted);
 
-                match task.assign(&check, &actor(ActorState::Active), &access) {
+                match task.assign(&check, &actor(ActorState::Active), &access, LATER) {
                     Ok(_) => assert!(permitted),
                     Err(error) => assert_eq!((error, permitted), (refused.into(), false)),
                 }
@@ -448,7 +459,7 @@ mod tests {
             access: &access,
         };
         let released = open(before.clone())
-            .release(&check(before.clone()), Some(reason.clone()))
+            .release(&check(before.clone()), Some(reason.clone()), LATER)
             .unwrap();
 
         assert_eq!(released.object().assignment(), None);
@@ -458,7 +469,9 @@ mod tests {
                 if change.assignment == Replaced { old: before, new: None } && *recorded == reason
         ));
 
-        let nothing = open(None).release(&check(None), Some(reason)).unwrap();
+        let nothing = open(None)
+            .release(&check(None), Some(reason), LATER)
+            .unwrap();
 
         assert_eq!(nothing.events(), []);
     }
@@ -474,7 +487,7 @@ mod tests {
         let assign = |task: &Task, state, assignee_access| {
             let expected = task.assignment().cloned();
 
-            task.assign(&check(expected), &actor(state), assignee_access)
+            task.assign(&check(expected), &actor(state), assignee_access, LATER)
         };
 
         for (before, events) in [

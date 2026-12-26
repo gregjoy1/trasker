@@ -18,8 +18,8 @@ use trasker_operations::{
     flow::{create_lane, list_lanes},
     store::Store,
     work::{
-        assign_task, create_task, list_tasks, release_task, set_task_status, show_task, take_task,
-        update_task,
+        assign_task, create_task, list_tasks, release_task, set_task_metadata, set_task_status,
+        show_task, take_task, update_task,
     },
 };
 use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
@@ -57,6 +57,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),
         Operation::TaskRelease => command(release_task),
+        Operation::TaskSetMetadata => command(set_task_metadata),
         Operation::TaskSetStatus => command(set_task_status),
         Operation::TaskShow => query(show_task),
         Operation::TaskTake => command(take_task),

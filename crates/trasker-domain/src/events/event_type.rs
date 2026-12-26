@@ -85,6 +85,7 @@ event_types! {
         TaskTaken = "task.taken",
         TaskReleased = "task.released",
         TaskAssigned = "task.assigned",
+        TaskMetadataChanged = "task.metadata_changed",
     }
 }
 

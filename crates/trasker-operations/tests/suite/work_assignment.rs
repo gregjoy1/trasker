@@ -144,6 +144,7 @@ fn a_take_shows_the_holder_and_does_not_change_the_version() {
             assignee: taken.assignee.clone(),
             assignee_session: Some("worker 1".to_owned()),
             taken_at: Some("2027-01-15T08:01:00.000Z".to_owned()),
+            updated_at: "2027-01-15T08:01:00.000Z".to_owned(),
             ..before
         }
     );
@@ -310,10 +311,7 @@ fn an_assignment_reserves_the_task_for_one_actor() {
         (&assigned.assignee_session, &assigned.taken_at),
         (&None, &None)
     );
-    assert_eq!(
-        (assigned.version, &assigned.updated_at),
-        (before.version, &before.updated_at)
-    );
+    assert_eq!(assigned.version, before.version);
 
     let refused = error(take(&workspace, &workspace.human()));
 

@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
     ActorId, LaneId, Name, Timestamp,
-    access::{Access, Guarded, Level, Scope, Token, TokenInvalid},
+    access::{Access, Guarded, Level, Origin, Scope, Token, TokenInvalid},
     events::{Cause, SavedRequest, SentRequest},
     flow::Lane,
     work::SavedTask,
@@ -99,6 +99,8 @@ type ResultOf<Q> = <ResponseTo<Q> as Reply>::Id;
 pub(crate) struct Caller {
     pub(crate) operation: Operation,
     pub(crate) access: Access,
+    /// The origin of the actor.
+    pub(crate) origin: Origin,
     token: Token,
     session: Option<Name>,
     /// The time of the command.
@@ -233,10 +235,15 @@ fn reply_to_repeat<R: Reply>(
 ) -> Result<R, OperationError> {
     let id = R::Id::from(result);
 
-    R::read(reader, caller, id)?.ok_or_else(|| OperationError::NotFound {
+    R::read(reader, caller, id)?.ok_or_else(|| hidden::<R>(id))
+}
+
+/// The error for an object that exists, and that the caller cannot see.
+fn hidden<R: Reply>(id: R::Id) -> OperationError {
+    OperationError::NotFound {
         object: R::OBJECT,
         name: id.to_string(),
-    })
+    }
 }
 
 /// Runs the steps of a new command, and saves its changes together with its
@@ -248,6 +255,7 @@ fn save<R: Reply>(
     steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R::Id), OperationError>,
 ) -> Result<R, OperationError> {
     let (mut changes, id) = steps(&*writer, caller)?;
+    let changes_nothing = changes.is_empty();
 
     if let Some(sent) = sent {
         changes.remember(SavedRequest {
@@ -260,7 +268,13 @@ fn save<R: Reply>(
 
     let prepared = writer.prepare(changes)?;
     let reply = R::read(&*prepared, caller, id)?.ok_or_else(|| {
-        StoreError::Damaged(format!("the {} {id} of a command is missing", R::OBJECT))
+        if changes_nothing {
+            // The object is an older one, such as the task with an
+            // `external_ref`, and the caller cannot see it.
+            return hidden::<R>(id);
+        }
+
+        StoreError::Damaged(format!("the {} {id} of a command is missing", R::OBJECT)).into()
     })?;
 
     prepared.commit()?;
@@ -287,6 +301,7 @@ impl Caller {
         Ok(Self {
             operation,
             access: Access::new(reader.grants(actor.id())?),
+            origin: actor.origin(),
             token,
             session: credentials.session.clone(),
             now,

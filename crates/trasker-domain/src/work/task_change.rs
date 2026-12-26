@@ -139,10 +139,10 @@ impl SavedTask {
 
         let moved = self.set_status(expected, choice, statuses, now)?;
 
-        Ok(moved.and_then(|task| task.without_assignment(None)))
+        Ok(moved.and_then(|task| task.without_assignment(None, now)))
     }
 
-    fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
+    pub(super) fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
         if expected != self.version {
             return Err(VersionConflict {
                 expected,
@@ -180,7 +180,7 @@ impl Task {
         let moved = Changed::existing(task, [EventData::TaskStatusChanged(event)]);
 
         if status.status_type().is_closed() {
-            moved.and_then(|task| task.without_assignment(None))
+            moved.and_then(|task| task.without_assignment(None, now))
         } else {
             moved
         }
@@ -218,8 +218,9 @@ mod tests {
     use super::*;
     use crate::{
         ActorId, LaneId, Name, StatusId, TaskId,
+        access::Origin,
         flow::{StatusType, StoredStatus},
-        work::{StoredTask, TaskKey},
+        work::{Metadata, StoredTask, TaskKey},
     };
 
     const LANE: LaneId = LaneId::new(Uuid::from_u128(1));
@@ -260,6 +261,9 @@ mod tests {
                 priority: Priority::Medium,
                 due_at: None,
                 assignment: None,
+                origin: Origin::Internal,
+                external_ref: None,
+                metadata: Metadata::default(),
                 created_by: ActorId::new(Uuid::from_u128(3)),
                 created_at: CREATED,
                 updated_at: CREATED,

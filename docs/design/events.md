@@ -119,14 +119,14 @@ A subscription, the plain event stream and the list of events accept the same fi
 
 - **R1. One transaction.** A change and its events are saved together, or not at all.
 - **R2. Current state is the source of truth.** In usual operation, the tracker does not calculate the state from the events. Only the later journal does this.
-- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. A `set_status` that also releases checks both. `set_metadata` does not need one, because it changes each key separately.
+- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. A `set_status` that also releases checks both. `set_metadata` does not need one, because it changes each key separately. If a caller gives one, the tracker checks it.
   - The version is the number of the last event that changed the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane. If one command causes many such events, the last number counts.
   - The version does not change for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
   - Any newer version is a conflict, also if the two changes are to different fields. The tracker cannot know if a new label is important to the caller.
   - A caller must only copy a version and send it back. It must not calculate with it.
   - Each task command returns the current version.
   - Other objects have no version. The last change is used, and the events keep the old value.
-- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. If the caller cannot read that task, it gets only the key.
+- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
 - **R5. No loops.** Parent links and `blocks` relations cannot make loops.
 - **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
 - **R7. Events do not change.** `redact` is the only exception.

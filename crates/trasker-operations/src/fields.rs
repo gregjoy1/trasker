@@ -1,6 +1,10 @@
 //! Reads the values of a request, before any step needs the store.
 
-use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    ops::RangeInclusive,
+};
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -8,7 +12,7 @@ use trasker_domain::{
     TextError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
-    work::{Edit, TaskKeyError},
+    work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
 };
 use trasker_protocol::{Call, Choice, Operation, TimeError};
 
@@ -166,14 +170,22 @@ impl Fields {
 
     /// The version of a task that the caller read. A change must have it.
     pub fn version(&mut self) -> Option<EventNumber> {
+        let version = self.optional_version()?;
+
+        if version.is_none() {
+            self.refuse("version", Problem::new("is missing"));
+        }
+
+        version
+    }
+
+    /// The same for a change that does not need the version. The outer `None`
+    /// says that it is wrong, and the inner one that it is absent.
+    pub fn optional_version(&mut self) -> Option<Option<EventNumber>> {
         const FIELD: &str = "version";
 
         let number = match self.values.remove(FIELD) {
-            None | Some(Value::Null) => {
-                self.refuse(FIELD, Problem::new("is missing"));
-
-                return None;
-            }
+            None | Some(Value::Null) => return Some(None),
             Some(value) => value.as_i64().filter(|number| *number > 0),
         };
 
@@ -184,7 +196,7 @@ impl Fields {
             );
         }
 
-        number.map(EventNumber::new)
+        number.map(EventNumber::new).map(Some)
     }
 
     /// One of the values of a fixed list. The mistake names all of them.
@@ -276,6 +288,48 @@ impl Fields {
         self.values.contains_key(field)
     }
 
+    /// An object whose names the caller selects, such as metadata. A name with
+    /// `null` has no value. An absent field is an empty object.
+    pub fn entries<K: Ord, V, E: Into<Problem>>(
+        &mut self,
+        field: &str,
+        check_name: impl Fn(String) -> Result<K, E>,
+        check_value: impl Fn(Value) -> Result<V, Problem>,
+    ) -> Option<BTreeMap<K, Option<V>>> {
+        let values = match self.values.remove(field) {
+            None | Some(Value::Null) => return Some(BTreeMap::new()),
+            Some(Value::Object(values)) => values,
+            Some(_) => {
+                self.refuse(field, Problem::new("must be an object"));
+
+                return None;
+            }
+        };
+        let mistakes_before = self.mistakes.len();
+        let mut entries = BTreeMap::new();
+
+        for (name, value) in values {
+            let place = format!("{field}.{name}");
+            let value = match value {
+                Value::Null => Ok(None),
+                value => check_value(value).map(Some),
+            };
+
+            match (check_name(name).map_err(Into::into), value) {
+                (Ok(name), Ok(value)) => {
+                    entries.insert(name, value);
+                }
+                (name, value) => {
+                    for problem in [name.err(), value.err()].into_iter().flatten() {
+                        self.refuse(&place, problem);
+                    }
+                }
+            }
+        }
+
+        (self.mistakes.len() == mistakes_before).then_some(entries)
+    }
+
     /// Records a mistake.
     pub(crate) fn refuse(&mut self, field: &str, problem: Problem) {
         self.mistakes.push(Mistake {
@@ -353,6 +407,36 @@ impl From<TextError> for Problem {
             | TextError::Nul
             | TextError::ControlCharacter
             | TextError::OuterSpace => None,
+        };
+
+        Self {
+            message: error.to_string(),
+            size,
+        }
+    }
+}
+
+impl From<MetadataKeyError> for Problem {
+    fn from(error: MetadataKeyError) -> Self {
+        let size = match error {
+            MetadataKeyError::TooLong { limit, actual } => Some((limit, actual)),
+            MetadataKeyError::Empty | MetadataKeyError::WrongCharacter => None,
+        };
+
+        Self {
+            message: error.to_string(),
+            size,
+        }
+    }
+}
+
+impl From<MetadataValueError> for Problem {
+    fn from(error: MetadataValueError) -> Self {
+        let size = match error {
+            MetadataValueError::TooManyBytes { limit, actual } => Some((limit, actual)),
+            MetadataValueError::Empty | MetadataValueError::Nul | MetadataValueError::NotExact => {
+                None
+            }
         };
 
         Self {

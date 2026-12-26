@@ -9,9 +9,11 @@ use trasker_domain::{
     work::{Label, Task},
 };
 
+use super::load::json_list;
 use crate::{
     access::SecretHash,
     events::format,
+    metadata::value_to_json,
     store::{Change, Changes, NewEvent, StoreError},
     stored_name::{StoredName, priority_number, scope_name},
 };
@@ -186,15 +188,16 @@ fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
 /// version, the commit fails.
 const NEW_TASK: &str = "INSERT INTO tasks
      (id, lane_id, number, title, description, status_id, priority, due_at,
-      created_by, created_at, updated_at, assignee_id, assignee_session, taken_at, version)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)";
+      created_by, created_at, updated_at, assignee_id, assignee_session, taken_at,
+      origin, external_ref, version)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0)";
 
 /// It has the same values as `NEW_TASK`, but it keeps the version. Only an event
 /// changes that.
 const EXISTING_TASK: &str = "UPDATE tasks SET
      lane_id = ?2, number = ?3, title = ?4, description = ?5, status_id = ?6, priority = ?7,
      due_at = ?8, created_by = ?9, created_at = ?10, updated_at = ?11,
-     assignee_id = ?12, assignee_session = ?13, taken_at = ?14
+     assignee_id = ?12, assignee_session = ?13, taken_at = ?14, origin = ?15, external_ref = ?16
      WHERE id = ?1";
 
 fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
@@ -223,6 +226,8 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         assignment.map(|assignment| assignment.assignee.to_string()),
         hold.and_then(|hold| hold.session.as_ref().map(ShortText::as_str)),
         hold.map(|hold| hold.taken_at.unix_millis()),
+        task.origin().stored_name(),
+        task.external_ref().map(ShortText::as_str),
     ])?;
 
     if saved != 1 {
@@ -237,6 +242,30 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
             "UPDATE lanes SET next_task_number = max(next_task_number, ?2 + 1) WHERE id = ?1",
         )?
         .execute(params![task.lane().to_string(), number])?;
+
+    task_metadata(connection, task)
+}
+
+fn task_metadata(connection: &Connection, task: &Task) -> Result<(), StoreError> {
+    let id = task.id().to_string();
+    let keys = json_list(task.metadata().iter().map(|(key, _)| key));
+
+    connection
+        .prepare_cached(
+            "DELETE FROM task_metadata
+             WHERE task_id = ?1 AND key NOT IN (SELECT value FROM json_each(?2))",
+        )?
+        .execute(params![id, keys])?;
+
+    for (key, value) in task.metadata().iter() {
+        connection
+            .prepare_cached(
+                "INSERT INTO task_metadata (task_id, key, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (task_id, key) DO UPDATE SET value = excluded.value
+                 WHERE value <> excluded.value",
+            )?
+            .execute(params![id, key.as_str(), value_to_json(value).to_string()])?;
+    }
 
     Ok(())
 }

@@ -92,7 +92,7 @@ pub fn release_task(
         let task = &saved.task;
         let check = request.expected.check(reader, caller)?;
         let released = task
-            .release(&check, request.reason)
+            .release(&check, request.reason, caller.now)
             .map_err(|error| holder_refused(reader, caller, task, error))?;
 
         let mut changes = permit.changes();
@@ -140,7 +140,7 @@ pub fn assign_task(
         let check = request.expected.check(reader, caller)?;
         let actor = find_actor(reader, &request.assignee)?;
         let actor_access = Access::new(reader.grants(actor.id())?);
-        let assigned = match task.assign(&check, &actor, &actor_access) {
+        let assigned = match task.assign(&check, &actor, &actor_access, caller.now) {
             Ok(assigned) => assigned,
             Err(AssignError::Holder(error)) => {
                 return Err(holder_refused(reader, caller, task, error));
