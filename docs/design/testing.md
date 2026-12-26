@@ -68,7 +68,7 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 
 Each build step adds its own objects to `busy`.
 
-**How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/`, so no release contains it. Tests include it by its path.
+**How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/sample/`, so no release contains it. Tests include its directory `contents/` by its path.
 
 - The names, the text and the order are always the same. Only the secrets of the tokens are random.
 - All dates count back from a base time. By hand, it is the current time. In a test, it is fixed.
@@ -80,6 +80,9 @@ Each build step adds its own objects to `busy`.
 4. It prints a `source` command for the file `env` in that directory.
 
 The file `env` sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `PATH` for one shell, and removes each `TRASKER_*` variable. Thus both programs find only the sample, and not the real workspace.
+
+- **Each directory selects the sample.** The client configuration of the sample has one entry, for `/`, without a lane. Give `--lane` to create a task.
+- **The socket** is `target/samples/<name>/run/socket`. In its usual place below the data, the path is too long for a socket if the repository is a worktree in a deep directory.
 
 **In tests**
 
