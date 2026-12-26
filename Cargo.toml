@@ -33,6 +33,7 @@ thiserror = "2.0.24"
 # Version 1.54.0 has a memory fault: docs/design/architecture.md.
 tokio = { version = "1.55.0", features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "1.2.3"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 uuid = "1.30.0"
 
 [workspace.lints.rust]
