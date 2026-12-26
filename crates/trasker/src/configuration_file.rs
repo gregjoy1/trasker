@@ -2,11 +2,14 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{self, Path, PathBuf},
-    process, thread,
+    thread,
     time::{Duration, Instant},
 };
 
-use crate::configuration::{Configuration, ConfigurationError, read_contents, usual_path};
+use crate::{
+    configuration::{Configuration, ConfigurationError, read_contents, usual_path},
+    error::ClientError,
+};
 
 /// Long for a change that takes milliseconds, and short for a person.
 const LOCK_LIMIT: Duration = Duration::from_secs(10);
@@ -17,6 +20,7 @@ const LOCK_LIMIT: Duration = Duration::from_secs(10);
 pub(crate) struct ConfigurationFile {
     pub(crate) path: PathBuf,
     pub(crate) configuration: Configuration,
+    lock_limit: Duration,
 }
 
 impl ConfigurationFile {
@@ -40,6 +44,7 @@ impl ConfigurationFile {
         Ok(Self {
             path,
             configuration,
+            lock_limit: LOCK_LIMIT,
         })
     }
 
@@ -55,8 +60,16 @@ impl ConfigurationFile {
 
     /// Adds to the end of the file. Thus the text and the comments of the user
     /// stay as they are.
-    pub(crate) fn add(&self, additions: &Configuration) -> Result<(), ConfigurationError> {
-        self.update(|existing| self.contents_with(existing, additions))
+    ///
+    /// `first` runs when only the last step is left, which can fail only if an
+    /// editor changes the file in the meantime. If `first` fails, the file stays
+    /// as it is.
+    pub(crate) fn add(
+        &self,
+        additions: &Configuration,
+        first: impl FnOnce() -> Result<(), ClientError>,
+    ) -> Result<(), ClientError> {
+        self.update(|existing| self.contents_with(existing, additions), first)
     }
 
     /// Changes the contents of the file. Each command that writes the file must
@@ -65,32 +78,36 @@ impl ConfigurationFile {
     fn update(
         &self,
         change: impl FnOnce(&str) -> Result<String, ConfigurationError>,
-    ) -> Result<(), ConfigurationError> {
+        first: impl FnOnce() -> Result<(), ClientError>,
+    ) -> Result<(), ClientError> {
         let target = resolve(&self.path)?;
         let directory = target.parent().unwrap_or(&target);
 
         fs::create_dir_all(directory).map_err(|source| self.write_error(source))?;
 
-        let _lock = self.lock(directory, LOCK_LIMIT)?;
+        let _lock = self.lock(directory)?;
         let existing = read_contents(&target)?;
         let contents = change(existing.as_deref().unwrap_or_default())?;
 
         if existing.as_ref() == Some(&contents) {
-            return Ok(());
+            return first();
         }
 
         check_writable(&target).map_err(|source| self.write_error(source))?;
 
-        let temporary = target.with_extension(format!("new-{}", process::id()));
+        // The lock permits one name for all processes. Thus a process that was
+        // killed leaves a maximum of one file, and the next one replaces it.
+        let temporary = target.with_extension("trasker-new");
         let result = write_new(&temporary, &target, &contents)
-            .map_err(|source| self.write_error(source))
+            .map_err(|source| self.write_error(source).into())
+            .and_then(|()| first())
             .and_then(|()| {
                 // A text editor does not use the lock.
                 if read_contents(&target)? != existing {
-                    return Err(self.changed());
+                    return Err(self.changed().into());
                 }
 
-                fs::rename(&temporary, &target).map_err(|source| self.write_error(source))
+                fs::rename(&temporary, &target).map_err(|source| self.write_error(source).into())
             });
 
         if result.is_err() {
@@ -102,7 +119,7 @@ impl ConfigurationFile {
 
     /// Locks the directory and not the file, because each change replaces the
     /// file. A separate lock file would stay in a directory of the user.
-    fn lock(&self, directory: &Path, limit: Duration) -> Result<File, ConfigurationError> {
+    fn lock(&self, directory: &Path) -> Result<File, ConfigurationError> {
         let file = File::open(directory).map_err(|source| self.write_error(source))?;
         let start = Instant::now();
 
@@ -113,7 +130,7 @@ impl ConfigurationFile {
                 Err(TryLockError::WouldBlock) => {}
             }
 
-            if start.elapsed() > limit {
+            if start.elapsed() > self.lock_limit {
                 return Err(ConfigurationError::Locked {
                     path: self.path.clone(),
                     directory: directory.to_owned(),
@@ -227,6 +244,11 @@ fn check_writable(target: &Path) -> io::Result<()> {
 /// Writes a complete file next to the target. A rename then replaces the target
 /// in one step, so no one reads a part of it.
 fn write_new(temporary: &Path, target: &Path, contents: &str) -> io::Result<()> {
+    match fs::remove_file(temporary) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -248,6 +270,14 @@ mod tests {
         ConfigurationFile::find(Some(directory.join("config.toml"))).unwrap()
     }
 
+    fn entry(file: &ConfigurationFile, lane: &str) -> Configuration {
+        let text = format!(
+            "[[directories]]\npath = \"/shop\"\nworkspace = \"personal\"\nlane = \"{lane}\"\n"
+        );
+
+        Configuration::parse(&file.path, &text).unwrap()
+    }
+
     #[test]
     fn an_edit_during_a_change_stays() {
         let directory = tempfile::tempdir().unwrap();
@@ -255,12 +285,18 @@ mod tests {
 
         fs::write(&file.path, "# Old\n").unwrap();
 
-        let result = file.update(|existing| {
-            fs::write(&file.path, "# From the editor\n").unwrap();
-            Ok(format!("{existing}# From the command\n"))
-        });
+        let result = file.update(
+            |existing| Ok(format!("{existing}# From the command\n")),
+            || {
+                fs::write(&file.path, "# From the editor\n").unwrap();
+                Ok(())
+            },
+        );
 
-        assert!(matches!(result, Err(ConfigurationError::Changed(_))));
+        assert!(matches!(
+            result,
+            Err(ClientError::Configuration(ConfigurationError::Changed(_)))
+        ));
         assert_eq!(
             fs::read_to_string(&file.path).unwrap(),
             "# From the editor\n"
@@ -271,41 +307,64 @@ mod tests {
     #[test]
     fn the_wait_for_the_lock_has_a_limit() {
         let directory = tempfile::tempdir().unwrap();
-        let file = file_in(directory.path());
-        let lock = |limit| file.lock(directory.path(), limit);
-        let held = lock(Duration::ZERO).unwrap();
+        let mut file = file_in(directory.path());
+
+        file.lock_limit = Duration::from_millis(20);
+
+        let held = file.lock(directory.path()).unwrap();
+        let refused = file.add(&entry(&file, "SHOP"), || panic!("the lane comes too soon"));
 
         assert!(matches!(
-            lock(Duration::from_millis(20)),
-            Err(ConfigurationError::Locked { .. })
+            refused,
+            Err(ClientError::Configuration(
+                ConfigurationError::Locked { .. }
+            ))
         ));
 
         drop(held);
-        lock(Duration::ZERO).unwrap();
+        file.add(&entry(&file, "SHOP"), || Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_failure_before_the_last_step_leaves_the_file_as_it_is() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+
+        fs::write(&file.path, "# Old\n").unwrap();
+
+        let refused = file.add(&entry(&file, "SHOP"), || Err(ClientError::Declined));
+
+        assert!(matches!(refused, Err(ClientError::Declined)));
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), "# Old\n");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_that_a_killed_command_left_does_not_stop_the_next_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+
+        fs::write(directory.path().join("config.trasker-new"), "[[dir").unwrap();
+        file.add(&entry(&file, "SHOP"), || Ok(())).unwrap();
+
+        assert!(fs::read_to_string(&file.path).unwrap().contains("SHOP"));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn an_addition_never_replaces_a_new_entry_of_another_command() {
         let directory = tempfile::tempdir().unwrap();
         let file = file_in(directory.path());
-        let entry = |lane: &str| {
-            Configuration::parse(
-                &file.path,
-                &format!(
-                    "[[directories]]\npath = \"/shop\"\nworkspace = \"personal\"\nlane = \"{lane}\"\n"
-                ),
-            )
-            .unwrap()
-        };
+        let add = |lane| file.add(&entry(&file, lane), || Ok(()));
 
-        file.add(&entry("SHOP")).unwrap();
+        add("SHOP").unwrap();
 
         let before = fs::read_to_string(&file.path).unwrap();
 
-        file.add(&entry("SHOP")).unwrap();
+        add("SHOP").unwrap();
         assert!(matches!(
-            file.add(&entry("WEB")),
-            Err(ConfigurationError::Changed(_))
+            add("WEB"),
+            Err(ClientError::Configuration(ConfigurationError::Changed(_)))
         ));
         assert_eq!(fs::read_to_string(&file.path).unwrap(), before);
     }

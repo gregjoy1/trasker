@@ -262,7 +262,9 @@ pub(crate) enum ConfigurationError {
     #[error("The path of the socket {} is not UTF-8 text.", .0.display())]
     SocketNotText(PathBuf),
     #[error(
-        "Cannot add to the client configuration {} in its current form. Add this yourself:\n\n{text}",
+        "Cannot add to the client configuration {} in its current form, so nothing changed. Write \
+         its workspaces and directories as tables, such as [[directories]], then run trasker init \
+         again. It adds this:\n\n{text}",
         path.display()
     )]
     CannotAdd { path: PathBuf, text: String },
