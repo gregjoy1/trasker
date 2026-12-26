@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trasker_domain::flow::LaneKey;
 use trasker_protocol::{CreateLane, Lane, ListLanes, Page};
 
-use super::exchange;
+use super::{PageArguments, pages};
 use crate::{
     arguments::CommonArguments,
     configuration::{
@@ -204,7 +204,11 @@ fn find_workspace(
 }
 
 fn visible_lanes(selection: &Selection, output: Output) -> Result<Vec<Lane>, ClientError> {
-    let reply = exchange(selection, output, &ListLanes {})?;
+    let all = PageArguments {
+        all: true,
+        ..PageArguments::default()
+    };
+    let reply = pages(selection, output, all, |page| ListLanes { page })?;
     let page: Page<Lane> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
 
     Ok(page.items)

@@ -11,6 +11,7 @@ pub enum Operation {
     LaneCreate,
     LaneList,
     TaskCreate,
+    TaskList,
     TaskShow,
 }
 
@@ -28,7 +29,8 @@ pub struct Entry {
     pub path: &'static str,
     /// The level that the caller needs. The steps of the operation give the
     /// scope. `None` is for a query that each valid token can use: it returns
-    /// only what the caller can read.
+    /// only what the caller can read. A list with a level checks it only for the
+    /// lanes that the request names.
     pub level: Option<Level>,
 }
 
@@ -53,10 +55,11 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LaneCreate,
         Self::LaneList,
         Self::TaskCreate,
+        Self::TaskList,
         Self::TaskShow,
     ];
 
@@ -84,6 +87,13 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/tasks/create",
                 level: Some(Level::Submit),
+            },
+            Self::TaskList => Entry {
+                object: "task",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/tasks",
+                level: Some(Level::Read),
             },
             Self::TaskShow => Entry {
                 object: "task",

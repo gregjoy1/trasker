@@ -1,6 +1,6 @@
 //! Reads the values of a request, before any step needs the store.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 
 use serde_json::{Map, Value, json};
 use trasker_domain::{TextError, flow::LaneKeyError, work::TaskKeyError};
@@ -18,6 +18,8 @@ pub trait FromFields: Sized {
 #[derive(Debug, Default)]
 pub struct Fields {
     values: Map<String, Value>,
+    /// The values come from the query of a path, which contains only texts.
+    are_texts: bool,
     mistakes: Vec<Mistake>,
 }
 
@@ -42,7 +44,18 @@ impl Fields {
     pub fn new(values: Map<String, Value>) -> Self {
         Self {
             values,
-            mistakes: Vec::new(),
+            ..Self::default()
+        }
+    }
+
+    /// Starts to read a request that is in the query of a path. Each value is a
+    /// text, or a list of texts.
+    #[must_use]
+    pub fn from_query(values: Map<String, Value>) -> Self {
+        Self {
+            values,
+            are_texts: true,
+            ..Self::default()
         }
     }
 
@@ -123,14 +136,66 @@ impl Fields {
 
     /// A choice that is off if the request does not have it.
     pub fn choice(&mut self, field: &str) -> Option<bool> {
-        match self.values.remove(field) {
+        let choice = match self.values.remove(field) {
             None | Some(Value::Null) => Some(false),
             Some(Value::Bool(choice)) => Some(choice),
-            Some(_) => {
-                self.refuse(field, Problem::new("must be true or false"));
-                None
-            }
+            Some(Value::String(text)) if self.are_texts => text.parse().ok(),
+            Some(_) => None,
+        };
+
+        if choice.is_none() {
+            self.refuse(field, Problem::new("must be true or false"));
         }
+
+        choice
+    }
+
+    /// A number inside its limits. The outer `None` says that it is wrong, and
+    /// the inner one that it is absent.
+    pub fn number(&mut self, field: &str, permitted: RangeInclusive<u32>) -> Option<Option<u32>> {
+        let number = match self.values.remove(field) {
+            None | Some(Value::Null) => return Some(None),
+            Some(Value::Number(number)) => number.as_u64(),
+            Some(Value::String(text)) if self.are_texts => text.parse().ok(),
+            Some(_) => None,
+        };
+        let number = number
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| permitted.contains(number));
+
+        if number.is_none() {
+            let (first, last) = permitted.into_inner();
+
+            self.refuse(
+                field,
+                Problem::new(format!("must be a number from {first} to {last}")),
+            );
+        }
+
+        number.map(Some)
+    }
+
+    /// The texts of a field that can repeat. One text is a list of one, because
+    /// the query of a path cannot show the difference.
+    pub fn list<T, E: Into<Problem>>(
+        &mut self,
+        field: &str,
+        check: impl Fn(String) -> Result<T, E>,
+    ) -> Option<Vec<T>> {
+        let values = match self.values.remove(field) {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(values)) => values,
+            Some(value) => vec![value],
+        };
+        let checked: Result<Vec<_>, _> = values
+            .into_iter()
+            .map(|value| match value {
+                Value::String(text) => check(text).map_err(Into::into),
+                _ => Err(Problem::new("must be a list of texts")),
+            })
+            .collect();
+
+        checked.map_err(|problem| self.refuse(field, problem)).ok()
     }
 
     /// Records a mistake.

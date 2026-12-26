@@ -431,7 +431,11 @@ fn a_wrong_name_in_the_path_is_a_mistake_of_its_field() {
         assert_eq!(reply.error_code(), Some("route_unknown"), "{path}");
         assert_eq!(
             reply.body["error"]["details"]["routes"],
-            json!(["POST /v1/tasks/create", "GET /v1/tasks/{task}"])
+            json!([
+                "POST /v1/tasks/create",
+                "GET /v1/tasks",
+                "GET /v1/tasks/{task}"
+            ])
         );
     }
 }
@@ -464,4 +468,59 @@ fn a_request_with_three_format_mistakes_reports_all_three() {
         (&mistakes[0]["limit"], &mistakes[0]["actual"]),
         (&json!(200), &json!(201))
     );
+}
+
+/// The query of a path has only texts, and a repeated parameter is a list.
+#[test]
+fn a_list_reads_its_filters_and_its_page_from_the_query() {
+    let home = Home::new();
+
+    home.init("personal");
+
+    let server = home.serve("personal");
+    let human = home.secret("personal", "human");
+
+    for key in ["ENG", "OPS", "WEB"] {
+        let lane = json!({"key": key, "name": key}).to_string();
+        let task = json!({"lane": key, "title": key, "status_type": "done"}).to_string();
+
+        assert_eq!(
+            server.post("/v1/lanes/create", &human, &lane).error_code(),
+            None
+        );
+        assert_eq!(
+            server.post("/v1/tasks/create", &human, &task).error_code(),
+            None
+        );
+    }
+
+    let titles = |path: &str| -> Vec<String> {
+        let reply = get(&server, path, &human);
+        let items = reply.body["items"].as_array().unwrap();
+
+        items
+            .iter()
+            .map(|task| task["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(titles("/v1/tasks?closed=false"), [""; 0]);
+    assert_eq!(titles("/v1/tasks?closed=true&limit=2"), ["ENG", "OPS"]);
+    assert_eq!(
+        titles("/v1/tasks?closed=true&lane=WEB&lane=ENG"),
+        ["ENG", "WEB"]
+    );
+
+    let refused = get(
+        &server,
+        "/v1/tasks?limit=201&closed=yes&lane=eng&after=a",
+        &human,
+    );
+    let mistakes = refused.body["error"]["details"]["mistakes"]
+        .as_array()
+        .unwrap();
+    let fields: Vec<_> = mistakes.iter().map(|mistake| &mistake["field"]).collect();
+
+    assert_eq!(refused.error_code(), Some("invalid_value"));
+    assert_eq!(fields, ["lane", "closed", "limit", "after"]);
 }

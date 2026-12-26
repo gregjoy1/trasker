@@ -9,11 +9,11 @@ use std::error::Error as StdError;
 
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId, LaneId, TaskId,
+    ActorId, HistoryId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber},
-    flow::{Lane, LaneKey, Status},
-    work::{Label, SavedTask, TaskKey, TaskNumber},
+    flow::{Lane, LaneKey, Status, StatusType},
+    work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
 };
 
 use crate::access::SecretHash;
@@ -85,8 +85,57 @@ pub trait Reader {
     /// The task with this key.
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError>;
 
+    /// The tasks of a selection, in their default order.
+    fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
+
     /// The events after a number, in number order.
     fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
+}
+
+/// Selects one page of tasks. Each lane must be one that the caller can read,
+/// because the store does not know the access.
+#[derive(Clone, Copy, Debug)]
+pub struct TaskSelection<'a> {
+    /// The lanes of the tasks.
+    pub lanes: &'a [LaneId],
+    /// The types of the statuses of the tasks.
+    pub status_types: &'a [StatusType],
+    /// Selects only the tasks after this place.
+    pub after: Option<TaskPlace>,
+    /// The maximum number of tasks.
+    pub limit: u32,
+}
+
+/// The values of a task in a list, together with the names of its linked
+/// objects. It has no description, because one can have 64 KB.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct ListedTask {
+    pub id: TaskId,
+    pub key: TaskKey,
+    pub title: Title,
+    pub has_description: bool,
+    pub lane: LaneId,
+    pub status: StatusId,
+    pub status_name: Name,
+    pub status_type: StatusType,
+    pub priority: Priority,
+    pub due_at: Option<Timestamp>,
+    pub created_by: ActorId,
+    /// The handle of the actor that created the task.
+    pub creator: Handle,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    /// The last event that changed the task.
+    pub version: EventNumber,
+}
+
+impl ListedTask {
+    /// The place in the default order.
+    #[must_use]
+    pub fn place(&self) -> TaskPlace {
+        TaskPlace::new(self.priority, self.created_at, self.id)
+    }
 }
 
 /// An open write transaction, before the changes of its command. If the caller

@@ -12,7 +12,7 @@ use crate::{
     access::SecretHash,
     events::format,
     store::{Change, Changes, NewEvent, StoreError},
-    stored_name::{StoredName, scope_name},
+    stored_name::{StoredName, priority_number, scope_name},
 };
 
 /// Writes the objects first and the events last, into the open transaction.
@@ -169,7 +169,7 @@ fn task(connection: &Connection, task: &Task) -> Result<(), StoreError> {
             task.title().as_str(),
             task.description().map(LongText::as_str),
             task.status().to_string(),
-            task.priority().stored_name(),
+            priority_number(task.priority()),
             task.due_at().map(Timestamp::unix_millis),
             task.created_by().to_string(),
             task.created_at().unix_millis(),

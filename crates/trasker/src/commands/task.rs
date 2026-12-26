@@ -2,9 +2,11 @@ use clap::{
     Args, Subcommand,
     builder::{PossibleValuesParser, TypedValueParser},
 };
-use trasker_protocol::{Choice, CreateTask, Priority, ShowTask, StatusType, Task, TaskOrKey};
+use trasker_protocol::{
+    Choice, CreateTask, ListTasks, Page, Priority, ShowTask, StatusType, Task, TaskOrKey, TaskRow,
+};
 
-use super::{call, call_with};
+use super::{PageArguments, call, call_with, list};
 use crate::{
     arguments::CommonArguments,
     error::ClientError,
@@ -18,6 +20,8 @@ use crate::{
 pub(crate) enum TaskCommand {
     /// Make a task, and print its key
     Create(CreateArguments),
+    /// List the open tasks that you can read, by priority and then by age
+    List(ListArguments),
     /// Print a task with its description and its version
     Show(ShowArguments),
 }
@@ -54,6 +58,25 @@ pub(crate) struct CreateArguments {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct ListArguments {
+    /// The key of a lane. It can repeat. Without it, the lane of the directory,
+    /// or all lanes if there is none [variable: `TRASKER_LANE`]
+    #[arg(long, value_name = "KEY", conflicts_with = "all_lanes")]
+    lane: Vec<String>,
+
+    /// List the tasks of all lanes, also in a directory with a lane
+    #[arg(long)]
+    all_lanes: bool,
+
+    /// Add the closed tasks
+    #[arg(long)]
+    closed: bool,
+
+    #[command(flatten)]
+    page: PageArguments,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct ShowArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
@@ -70,6 +93,28 @@ pub(super) fn run(
             let request = create(arguments, &selection)?;
 
             call_with(&selection, output, &request, created)
+        }
+        TaskCommand::List(arguments) => {
+            let selection = Selection::find(common)?;
+            let ListArguments {
+                lane,
+                all_lanes,
+                closed,
+                page,
+            } = arguments;
+            let lane = selected_lanes(lane, all_lanes, &selection);
+
+            list(
+                &selection,
+                output,
+                page,
+                |page| ListTasks {
+                    lane: lane.clone(),
+                    closed,
+                    page,
+                },
+                rows,
+            )
         }
         TaskCommand::Show(arguments) => call(common, output, &show(&arguments), full),
     }
@@ -101,6 +146,17 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
     })
 }
 
+/// An empty list selects all lanes.
+fn selected_lanes(named: Vec<String>, all: bool, selection: &Selection) -> Vec<String> {
+    let lanes = if all || !named.is_empty() {
+        named
+    } else {
+        selection.lane.iter().cloned().collect()
+    };
+
+    lanes.iter().map(|lane| key(lane)).collect()
+}
+
 fn show(arguments: &ShowArguments) -> ShowTask {
     ShowTask {
         task: key(&arguments.task),
@@ -124,6 +180,36 @@ fn created(reply: &TaskOrKey) -> String {
         TaskOrKey::Task(task) => summary(task),
         TaskOrKey::Key { key } => key.clone(),
     }
+}
+
+fn rows(page: &Page<TaskRow>) -> String {
+    if page.items.is_empty() {
+        return "No tasks.".to_owned();
+    }
+
+    page.items.iter().map(row).collect::<Vec<_>>().join("\n")
+}
+
+fn row(task: &TaskRow) -> String {
+    let mut facts = vec![task.status.name.clone()];
+
+    facts.extend(
+        task.due_at
+            .as_ref()
+            .map(|due_at| format!("due {}", local_time(due_at))),
+    );
+
+    if task.has_description {
+        facts.push("has a description".to_owned());
+    }
+
+    format!(
+        "{:<10}  {:<6}  {}  ({})",
+        task.key,
+        task.priority.name(),
+        task.title,
+        facts.join(", ")
+    )
 }
 
 fn full(task: &Task) -> String {

@@ -1,19 +1,27 @@
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     access::{Level, Scope},
-    flow::{LaneKey, StatusChoice},
-    work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, Title},
+    flow::{Lane, LaneKey, StatusChoice, StatusType},
+    work::{NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title},
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedActor, LinkedLane, Operation, TaskOrKey, time_from_text,
-    time_to_text,
+    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Operation, Page, TaskOrKey,
+    time_from_text, time_to_text,
 };
+use uuid::Uuid;
 
 use crate::{
-    Answer, Context, Credentials, LaneReference, OperationError, Reference, TaskReference,
+    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
+    TaskReference,
+    caller::Caller,
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, reply_type, requested_type},
-    store::{Change, Reader, StoreError},
+    page::ListIdentity,
+    store::{Change, ListedTask, Reader, StoreError, TaskSelection},
 };
 
 /// The checked form of [`protocol::CreateTask`].
@@ -110,6 +118,174 @@ pub fn create_task(
         };
 
         Ok((changes, read_reply))
+    })
+}
+
+/// The checked form of [`protocol::ListTasks`].
+#[derive(Clone, Debug, Default)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ListTasks {
+    pub lanes: Vec<LaneReference>,
+    pub closed: bool,
+    pub page: PageRequest,
+}
+
+impl FromFields for ListTasks {
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let lanes = fields.list("lane", |text| {
+            Reference::parse(text, LaneId::new, LaneKey::new)
+        });
+        let closed = fields.choice("closed");
+        let page = PageRequest::from_fields(fields);
+
+        Some(Self {
+            lanes: lanes?,
+            closed: closed?,
+            page: page?,
+        })
+    }
+}
+
+/// Lists the tasks that the caller can read, in their default order.
+pub fn list_tasks(
+    context: Context<'_>,
+    credentials: &Credentials,
+    request: ListTasks,
+) -> Answer<Page<protocol::TaskRow>> {
+    context.query(credentials, |reader, caller| {
+        let ListTasks {
+            lanes,
+            closed,
+            page,
+        } = request;
+        let named = named_lanes(reader, caller, &lanes)?;
+        let list = identity(named.as_deref(), closed);
+        let after = page.after::<SavedPlace>(&list)?.map(TaskPlace::from);
+
+        let lanes = match named {
+            Some(lanes) => lanes,
+            None => readable_lanes(reader, caller)?,
+        };
+        let status_types: Vec<_> = StatusType::ALL
+            .into_iter()
+            .filter(|status_type| closed || !status_type.is_closed())
+            .collect();
+        let tasks = reader.tasks(&TaskSelection {
+            lanes: &lanes,
+            status_types: &status_types,
+            after,
+            limit: page.rows_to_load(),
+        })?;
+
+        let Page { items, next_cursor } =
+            page.page(list, tasks, |task| SavedPlace::from(task.place()));
+        let items: Result<_, StoreError> = items.iter().map(row).collect();
+
+        Ok(Page {
+            items: items?,
+            next_cursor,
+        })
+    })
+}
+
+/// The lanes that the request names. Each one must be readable, because an empty
+/// list would look like a lane without tasks.
+fn named_lanes(
+    reader: &dyn Reader,
+    caller: &Caller,
+    references: &[LaneReference],
+) -> Result<Option<Vec<LaneId>>, OperationError> {
+    if references.is_empty() {
+        return Ok(None);
+    }
+
+    let lanes: Result<BTreeSet<_>, _> = references
+        .iter()
+        .map(|reference| {
+            let (lane, _permit) = caller.lane(Operation::TaskList, reader, reference)?;
+
+            Ok::<_, OperationError>(lane.id())
+        })
+        .collect();
+
+    Ok(Some(Vec::from_iter(lanes?)))
+}
+
+fn readable_lanes(reader: &dyn Reader, caller: &Caller) -> Result<Vec<LaneId>, StoreError> {
+    let lanes = reader.lanes()?;
+
+    Ok(lanes
+        .iter()
+        .map(Lane::id)
+        .filter(|lane| caller.access.permits(Level::Read, Scope::Lane(*lane)))
+        .collect())
+}
+
+/// Without a named lane, the filter stays the same if the access changes.
+fn identity(lanes: Option<&[LaneId]>, closed: bool) -> ListIdentity {
+    let mut filters = Map::new();
+
+    if let Some(lanes) = lanes {
+        let lanes = lanes.iter().map(ToString::to_string).collect();
+
+        filters.insert("lane".to_owned(), lanes);
+    }
+
+    if closed {
+        filters.insert("closed".to_owned(), true.into());
+    }
+
+    ListIdentity::new(Operation::TaskList, &filters.into())
+}
+
+/// The form of a place in a cursor.
+#[derive(Serialize, Deserialize)]
+struct SavedPlace(protocol::Priority, i64, Uuid);
+
+impl From<TaskPlace> for SavedPlace {
+    fn from(place: TaskPlace) -> Self {
+        Self(
+            priority(place.priority()),
+            place.created_at().unix_millis(),
+            place.id().as_uuid(),
+        )
+    }
+}
+
+impl From<SavedPlace> for TaskPlace {
+    fn from(SavedPlace(priority, created_at, id): SavedPlace) -> Self {
+        Self::new(
+            requested_priority(priority),
+            Timestamp::from_unix_millis(created_at),
+            TaskId::new(id),
+        )
+    }
+}
+
+fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
+    Ok(protocol::TaskRow {
+        id: task.id.as_uuid(),
+        key: task.key.to_string(),
+        title: task.title.to_string(),
+        lane: LinkedLane {
+            id: task.lane.as_uuid(),
+            key: task.key.lane().to_string(),
+        },
+        status: LinkedStatus {
+            id: task.status.as_uuid(),
+            name: task.status_name.to_string(),
+            status_type: reply_type(task.status_type),
+        },
+        version: task.version.get(),
+        priority: priority(task.priority),
+        due_at: task.due_at.map(time_text).transpose()?,
+        has_description: task.has_description,
+        created_by: LinkedActor {
+            id: task.created_by.as_uuid(),
+            handle: task.creator.to_string(),
+        },
+        created_at: time_text(task.created_at)?,
+        updated_at: time_text(task.updated_at)?,
     })
 }
 

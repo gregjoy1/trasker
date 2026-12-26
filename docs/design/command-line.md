@@ -46,7 +46,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 | Command | In a [directory](running.md#directories) with a lane | In other places |
 | --- | --- | --- |
-| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
+| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and can repeat. `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
 | `task create` | The lane of the directory, unless the caller gives `--lane` | Refused without `--lane` |
 
 `TRASKER_LANE` replaces the lane of the directory. A flag replaces both.
@@ -64,7 +64,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 | `--after` | Continues after a cursor | Each list, and `search` |
 | `--all` | Gets all pages | Each list, and `search` |
 
-A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page.
+A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
 **Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 

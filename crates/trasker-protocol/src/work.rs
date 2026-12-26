@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, LinkedActor, LinkedLane, LinkedStatus, Operation, StatusType, choice::choices};
+use crate::{
+    Call, LinkedActor, LinkedLane, LinkedStatus, Operation, Page, PageRequest, StatusType,
+    choice::choices,
+};
 
 /// Makes a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -27,6 +30,54 @@ impl Call for CreateTask {
     const OPERATION: Operation = Operation::TaskCreate;
 
     type Response = TaskOrKey;
+}
+
+/// Lists the tasks that the caller can read. The highest priority is first, and
+/// then the oldest task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ListTasks {
+    /// The keys or the identifiers of the lanes. Without one, all lanes.
+    pub lane: Vec<String>,
+    /// Adds the closed tasks to the open ones.
+    pub closed: bool,
+    /// Selects the page.
+    #[serde(flatten)]
+    pub page: PageRequest,
+}
+
+impl Call for ListTasks {
+    const OPERATION: Operation = Operation::TaskList;
+
+    type Response = Page<TaskRow>;
+}
+
+/// A task in a list. Each time is in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRow {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The visible name, such as `ENG-12`.
+    pub key: String,
+    /// What the work is, in one line.
+    pub title: String,
+    /// The lane that the task belongs to.
+    pub lane: LinkedLane,
+    /// The step in the workflow of the lane.
+    pub status: LinkedStatus,
+    /// Proves which state of the task the caller read. Only copy it.
+    pub version: i64,
+    /// How important the task is.
+    pub priority: Priority,
+    /// When the task must be complete.
+    pub due_at: Option<String>,
+    /// Says that the task has a description. Only the full task contains it.
+    pub has_description: bool,
+    /// The actor that created the task.
+    pub created_by: LinkedActor,
+    /// When the actor created it.
+    pub created_at: String,
+    /// When the task changed last.
+    pub updated_at: String,
 }
 
 /// Reads one task.

@@ -39,7 +39,7 @@ pub(super) fn from_query(query: Option<&str>) -> Fields {
         }
     }
 
-    Fields::new(values)
+    Fields::from_query(values)
 }
 
 /// Adds the values in the path, such as the task in `/v1/tasks/{task}`.

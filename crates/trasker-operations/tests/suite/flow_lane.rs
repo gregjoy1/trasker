@@ -39,7 +39,7 @@ fn create_with(
 }
 
 fn list(workspace: &TestWorkspace, credentials: &Credentials) -> Answer<Page<Lane>> {
-    list_lanes(workspace.context(), credentials, ListLanes {})
+    list_lanes(workspace.context(), credentials, ListLanes::default())
 }
 
 fn keys(answer: Answer<Page<Lane>>) -> Vec<String> {

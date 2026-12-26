@@ -84,7 +84,10 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 ```
 
 - A task must match all filters.
+- `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones.
+- A lane in the filter needs `read`, and the server refuses it like a lane in a command. Otherwise a hidden lane would look like one without tasks. Without a lane, the list has the tasks of all lanes that the caller can read.
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- A row of a task list has `has_description`, and not the description.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 
 ## Errors [first]

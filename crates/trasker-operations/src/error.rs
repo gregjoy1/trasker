@@ -43,6 +43,12 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The cursor comes from a list with other filters or another order.
+    #[error(
+        "The cursor belongs to a list with other filters or another order. Start this list again \
+         without it."
+    )]
+    CursorMismatch,
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -95,6 +101,7 @@ impl OperationError {
                     .with("object", "lane")
                     .with("key", key.as_str())
             }
+            Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::Store(StoreError::Failed(_)) => ErrorBody::new(
                 ErrorClass::Unavailable,
                 "storage_failed",

@@ -17,11 +17,11 @@ use trasker_operations::{
     fields::FromFields,
     flow::{create_lane, list_lanes},
     store::Store,
-    work::{create_task, show_task},
+    work::{create_task, list_tasks, show_task},
 };
 use trasker_protocol::{
-    Call, CreateLane, CreateTask, GRANTS_HEADER, ListLanes, NO_GRANTS, Operation, POSITION_HEADER,
-    ShowTask,
+    Call, CreateLane, CreateTask, GRANTS_HEADER, ListLanes, ListTasks, NO_GRANTS, Operation,
+    POSITION_HEADER, ShowTask,
 };
 
 use super::{Shared, error::ApiError, request, token::secret_hash};
@@ -46,6 +46,7 @@ fn handler(operation: Operation) -> MethodRouter<Arc<Shared>> {
         Operation::LaneCreate => command::<CreateLane, _>(create_lane),
         Operation::LaneList => query::<ListLanes, _>(list_lanes),
         Operation::TaskCreate => command::<CreateTask, _>(create_task),
+        Operation::TaskList => query::<ListTasks, _>(list_tasks),
         Operation::TaskShow => query::<ShowTask, _>(show_task),
     }
 }

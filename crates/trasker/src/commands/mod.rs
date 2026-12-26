@@ -5,8 +5,10 @@ pub(crate) mod init;
 pub(crate) mod lane;
 pub(crate) mod task;
 
+use clap::Args;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::Call;
+use trasker_protocol::{Call, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
@@ -63,6 +65,72 @@ fn exchange<C: Call>(
     }
 
     reply.result.map_err(ClientError::Server)
+}
+
+/// The flags of each list.
+#[derive(Debug, Default, Args)]
+pub(crate) struct PageArguments {
+    /// The number of rows in a page, from 1 to 200. Without it, 50
+    #[arg(long, value_name = "ROWS")]
+    limit: Option<u32>,
+
+    /// Continue after this cursor
+    #[arg(long, value_name = "CURSOR")]
+    after: Option<String>,
+
+    /// Get all pages
+    #[arg(long)]
+    all: bool,
+}
+
+/// Prints one page of a list, or all pages. `request` asks for one page.
+fn list<C: Call<Response = Page<T>>, T: DeserializeOwned>(
+    selection: &Selection,
+    output: Output,
+    arguments: PageArguments,
+    request: impl Fn(PageRequest) -> C,
+    text: impl FnOnce(&Page<T>) -> String,
+) -> Result<(), ClientError> {
+    let reply = pages(selection, output, arguments, request)?;
+    let cursor = reply["next_cursor"].as_str().map(ToOwned::to_owned);
+
+    output.reply(reply, text)?;
+
+    if let Some(cursor) = cursor {
+        output.notice(
+            "more_rows",
+            &format!("There are more rows. To continue, repeat the command with --after {cursor}"),
+        );
+    }
+
+    Ok(())
+}
+
+/// Gives the reply for one page. With `all`, its rows are the rows of all pages.
+fn pages<C: Call>(
+    selection: &Selection,
+    output: Output,
+    arguments: PageArguments,
+    request: impl Fn(PageRequest) -> C,
+) -> Result<Value, ClientError> {
+    let PageArguments { limit, after, all } = arguments;
+    let limit = limit.or(all.then_some(MAX_PAGE_ROWS));
+    let next = |after| exchange(selection, output, &request(PageRequest { limit, after }));
+    let mut reply = next(after)?;
+
+    while let Some(cursor) = reply["next_cursor"].as_str().filter(|_| all) {
+        let mut page = next(Some(cursor.to_owned()))?;
+        let (Some(rows), Some(more)) =
+            (reply["items"].as_array_mut(), page["items"].as_array_mut())
+        else {
+            return Err(ClientError::ReplyNotKnown);
+        };
+
+        rows.append(more);
+        reply["next_cursor"] = page["next_cursor"].take();
+    }
+
+    Ok(reply)
 }
 
 #[cfg(test)]

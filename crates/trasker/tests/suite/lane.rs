@@ -108,3 +108,34 @@ fn an_actor_without_grants_learns_it_beside_the_result() {
     refused.assert_error(1, "access_denied");
     assert_eq!(human.stderr, "");
 }
+
+#[test]
+fn a_list_of_lanes_comes_in_pages() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+
+    for key in ["ENG", "OPS", "WEB"] {
+        client
+            .run(&["lane", "create", "A lane", "--key", key, "--as", "human"])
+            .success();
+    }
+
+    let list = |flags: &[&str]| client.run(&[&["lane", "list", "--as", "human"], flags].concat());
+    let first = list(&["--limit", "2"]);
+    let cursor = list(&["--limit", "2", "--json"]).json()["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert!(first.stderr.contains(&format!("--after {cursor}\n")));
+    assert_eq!(first.success(), "ENG         A lane\nOPS         A lane\n");
+    assert_eq!(
+        list(&["--after", &cursor]).success(),
+        "WEB         A lane\n"
+    );
+
+    let all = list(&["--limit", "1", "--all"]);
+
+    assert_eq!(all.stderr, "");
+    assert_eq!(all.success().lines().count(), 3);
+}
