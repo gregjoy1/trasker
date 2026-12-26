@@ -103,6 +103,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
   - A label that the task already has adds no event and no new version.
   - A repeated command with the same `request_id` changes nothing.
+  - If the reply to `task next` is lost, the command line repeats it and does not take a second task.
+  - If a server does not reply, the command line stops after its time limit and prints the `request_id`.
   - Two mentions of one task make one relation. It goes when the last mention goes.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
 

@@ -49,7 +49,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as` and `--session`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
@@ -83,7 +83,29 @@ trasker task set-status ENG-2 Done --version 4183
 
 The exit code gives only a coarse result. The [error](errors.md) in the output gives the class and the exact code.
 
-**Confirmation.** Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
+## Lost replies [first]
+
+If the connection stops after the client sent a write, the command could have succeeded. The command line handles this:
+
+1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
+2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`.
+
+`token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
+
+**Time limit.** The command line waits 30 seconds for a reply. The caller can [change this](running.md#client-configuration).
+
+| Command | Default limit |
+| --- | --- |
+| Usual commands | 30 seconds for the full reply |
+| File transfers and event streams | 30 seconds without data |
+| `redact` | None, because the cleaning of a large database can be slow |
+
+Only the flag `--timeout` changes the limit of `redact`. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.
+
+## Confirmation [first]
+
+Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
 
 ## Why the command line has this form
 
