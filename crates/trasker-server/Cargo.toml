@@ -11,13 +11,22 @@ publish.workspace = true
 [dependencies]
 trasker-domain.workspace = true
 trasker-operations.workspace = true
+trasker-protocol.workspace = true
+axum.workspace = true
 clap.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-rustix.workspace = true
+rusqlite.workspace = true
+rustix = { workspace = true, features = ["fs", "pty"] }
 tempfile.workspace = true
 
 [lints]

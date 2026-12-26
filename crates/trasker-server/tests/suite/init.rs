@@ -14,7 +14,7 @@ use trasker_domain::access::Handle;
 use trasker_operations::{
     access::SecretHash,
     store::{
-        Store,
+        Store, StoreError,
         sqlite::{SqliteStore, StoreLock},
     },
 };
@@ -339,4 +339,40 @@ fn only_one_of_two_parallel_inits_makes_the_workspace() {
 
     assert_eq!(succeeded, 1);
     assert!(has_actor(&home, "greg-joy"));
+}
+
+#[test]
+fn init_refuses_a_store_that_a_server_uses() {
+    let home = Home::new();
+
+    home.init("personal");
+
+    let server = home.serve("personal");
+    let output = home.run(&["init", "personal", "--yes"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("exists already"));
+    assert!(server.is_ready());
+
+    // Also without its first check, `init` cannot get the store.
+    assert!(matches!(
+        StoreLock::acquire(&home.path(STORE)),
+        Err(StoreError::InUse)
+    ));
+}
+
+#[test]
+fn init_writes_the_configuration_where_the_flag_says() {
+    let home = Home::new();
+    let configuration = home.path("other/personal.toml");
+    let configuration = configuration.to_str().unwrap();
+    let output = home.run(&["init", "personal", "--yes", "--config", configuration]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains(&format!("start personal --config {configuration}"))
+    );
+    assert!(Path::new(configuration).is_file());
+    assert!(!home.path("config").exists());
 }
