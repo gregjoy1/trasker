@@ -23,6 +23,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 # The bundled SQLite must be 3.51.3 or later: docs/design/storage.md.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 rustix = "1.1.7"
