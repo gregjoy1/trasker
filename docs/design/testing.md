@@ -1,6 +1,6 @@
 # Tests
 
-How tests prove the behaviour that is difficult to test: failed saves, crashes, parallel work and time limits. The [build plan](../first-version.md) lists the checks for each step.
+How tests prove the behaviour that is difficult to test: failed saves, crashes, parallel work and time limits. It also describes the sample workspaces. The [build plan](../first-version.md) lists the checks for each step.
 
 ## Which form a test has [first]
 
@@ -18,6 +18,51 @@ Product code contains no switch, flag or variable that causes a fault for a test
 - Tests that need both binaries are in `crates/trasker/tests/`. They find `trasker-server` in the directory that contains `trasker`. If it is missing, the test fails and names the command `cargo test --workspace`.
 - One helper file starts and kills servers. Both directories include it by its path, because `trasker` must not depend on `trasker-server`.
 - After a change to the server, do not trust `cargo test -p trasker`. It does not build the server, so it can use an old one. `make check` always builds both.
+
+## Sample workspaces [first]
+
+A sample workspace is a workspace with invented contents, for tests and to try the program by hand. "Seed" is not its name, because a seed is the start value of a [random test](#random-tests-first).
+
+| Name | Contents |
+| --- | --- |
+| `new` | The result of `trasker-server init`, with one empty lane |
+| `busy` | Approximately 40 tasks in three lanes. See the list below. |
+| `large` | The [size to support](../first-version.md#size-to-support) |
+
+`busy` contains at least one of each of these:
+- A task of each status type.
+- A new hold, and a hold that is three days old.
+- A reserved, a blocked and a ready task, and a sub-task in a different lane.
+- An open question on the turn of each side, an answered question and a withdrawn one.
+- A task mention, an actor mention, an artifact and external text.
+- An actor that can read only one lane, a stopped subscription and a complete redaction.
+
+Each build step adds its own objects to `busy`.
+
+**How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/`, so no release contains it. Tests include it by its path.
+
+- The names, the text and the order are always the same. Only the secrets of the tokens are random.
+- All dates count back from a base time. By hand, it is the current time. In a test, it is fixed.
+
+**By hand.** `make sample NAME=busy` does these steps:
+1. It builds both binaries.
+2. It stops the server of the old sample and deletes its directory, `target/samples/busy/`.
+3. It makes the sample there, starts its server and connects the client.
+4. It prints a `source` command for the file `env` in that directory.
+
+The file `env` sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `PATH` for one shell, and removes each `TRASKER_*` variable. Thus both programs find only the sample, and not the real workspace.
+
+**In tests**
+
+| Test | Sample |
+| --- | --- |
+| The size to support | `large` |
+| An upgrade | The `busy` store of each released version |
+| All others | None. Each test makes its own small data, so a change to `busy` does not break it. |
+
+**Stores for the upgrade test.** Before each release, save the database and the artifact files of `busy` in git. A release needs them. Never change or regenerate them, because new code would write the new format.
+
+A state that lasts only until the next start, such as an incomplete redaction, is not in a sample. Its own test makes it.
 
 ## Failures and crashes [first]
 
