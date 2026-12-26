@@ -44,6 +44,19 @@ impl LaneKey {
         Ok(Self(text))
     }
 
+    /// Makes a key from the name of a lane. Thus `web-shop` becomes `WEBSHOP`.
+    #[must_use]
+    pub fn suggest(name: &str) -> Option<Self> {
+        let characters: String = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .skip_while(char::is_ascii_digit)
+            .take(MAX_CHARACTERS)
+            .collect();
+
+        Self::new(characters.to_ascii_uppercase()).ok()
+    }
+
     /// The key.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -211,6 +224,25 @@ mod tests {
             ("BÄ", LaneKeyError::Characters),
         ] {
             assert_eq!(LaneKey::new(text), Err(error), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_suggested_key_has_the_correct_format() {
+        for (name, key) in [
+            ("shop", Some("SHOP")),
+            ("web-shop", Some("WEBSHOP")),
+            ("My shop 2", Some("MYSHOP2")),
+            ("2nd-shop", Some("NDSHOP")),
+            ("customer-support", Some("CUSTOMERSU")),
+            ("a", None),
+            ("42", None),
+            ("山田", None),
+            ("", None),
+        ] {
+            let suggested = LaneKey::suggest(name);
+
+            assert_eq!(suggested.as_ref().map(LaneKey::as_str), key, "{name}");
         }
     }
 
