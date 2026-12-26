@@ -162,8 +162,12 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - The server stops while streams are open.
   - A new listener does not run its command for old events.
   - A listener command that adds a comment does not start itself again.
+  - `listener run` refuses the default token of the configuration.
   - A subscription with `--type task --type comment.added` gets both. A subscription with `--type task.status_changed:done` gets only the tasks that become `done`, also through a move to a different lane.
   - An unknown event type, and a wildcard such as `*.created`, are refused.
+  - A listener that starts before its server operates when the server starts.
+  - A command above its time limit stops, together with its child processes, and the next event runs.
+  - If a user stops a listener during a command, the next start runs that event again.
   - A task title that contains shell code does not run.
   - A revoked token closes its stream.
   - A person gives a new agent only the skill and a small workspace. The agent takes a task, asks a question, waits for the reply, and closes the task with `--version`.

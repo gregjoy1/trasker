@@ -40,6 +40,7 @@ The design tried these ideas first. Read this before you suggest one of them aga
 | Client connection | A private protocol, with an optional REST API later | One HTTP API in the first version | One interface is easier to build, test and protect. A web UI can use it immediately. |
 | Listener | A separate binary called `relay` | A part of the `trasker` binary, called the listener | It is a client, as the command line is, and the name describes the function. |
 | Listener outputs | Shell command, web request and WebSocket | Shell command only | A command can do the other two. |
+| Listener configuration | A filter and a command for each listener, in a configuration | None. The subscription has the filter, and `listener run` gets the command. | Two copies of a filter can disagree. |
 | Read log | Proposed, for incident investigation | Removed. The tracker records writes only | Consequence: the log cannot show which information an agent read. |
 | Name of the unit of work | Issue | Task | The word also suits company work. MCP tool names need a prefix, because agents often have their own task tools. |
 | Artifact content | A link or a small text, with no binary data | Any file, or a link | Users want to upload screenshots, transcripts and binaries. |

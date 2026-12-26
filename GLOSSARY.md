@@ -225,7 +225,7 @@ A named consumer of **Events** with a saved **Position**.
 _Avoid_: Webhook, watcher, listener
 
 **Listener**:
-The mode of Trasker that follows a **Subscription** and runs a shell command for each **Event**.
+The mode of Trasker that follows one **Subscription** and runs a command for each **Event**.
 _Avoid_: Relay, hook, worker
 
 **History Identifier**:
