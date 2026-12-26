@@ -16,11 +16,11 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 - **Exceptions.** Four commands stand alone: `trasker init`, `trasker summary`, `trasker search` and `trasker guide`. The last one prints the [guide for agents](guide.md), and needs no server or configuration.
 - **Server.** The commands that start, stop, make or restore a store belong to a different program, `trasker-server`. See [Running trasker](running.md#local-server).
 - **Names.** An operation has the name that the model gives it, with a hyphen for each underscore. Thus `set_status` becomes `set-status`. `list` and `show` read objects.
-- **Source.** The code makes the basic commands from the list of operations. See [Architecture](architecture.md#code-structure-first).
+- **Source.** Each operation has a command, and a test checks this. The flags and the help text are code in `trasker`. See [Architecture](architecture.md#commands-of-the-command-line-first).
 
 **Arguments**
 
-1. The object comes first, then a maximum of one main value. The list of operations names the main value. All other values are flags.
+1. The object comes first, then a maximum of one main value. All other values are flags.
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. One command can do this only one time.
 3. `task set-status` takes a status name, or a type with `--type done`. A type selects the first status of that type in the lane, by position.
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.

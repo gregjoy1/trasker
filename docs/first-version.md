@@ -82,6 +82,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A page size above 200 is refused.
   - A command with three format mistakes reports all three.
   - An unknown field and an unknown query parameter are refused.
+  - Each operation has a command, and each command has an operation, except those that the test names.
   - A time without an offset is refused.
   - A request for a different version of the API gets `protocol_mismatch`.
   - `GET /v1/server` answers without a token. Each other route refuses.
