@@ -62,7 +62,7 @@ The number in the path is the version of the API.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
 - **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
-**Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone.
+**Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
 **Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are three exceptions:
 

@@ -7,8 +7,13 @@ use trasker_domain::Timestamp;
 /// # Errors
 ///
 /// Refuses each other text. It also refuses a time without an offset, because no
-/// one can know its time zone.
+/// one can know its time zone, and a time with the name of a zone, because the
+/// name can contradict the offset.
 pub fn time_from_text(text: &str) -> Result<Timestamp, TimeError> {
+    if text.contains('[') {
+        return Err(TimeError);
+    }
+
     let instant: Instant = text.parse().map_err(|_| TimeError)?;
 
     Ok(Timestamp::from_unix_millis(instant.as_millisecond()))
@@ -48,13 +53,14 @@ mod tests {
     }
 
     #[test]
-    fn a_time_without_an_offset_is_refused() {
+    fn a_time_that_is_not_exact_is_refused() {
         for text in [
             "",
             "2026-12-31",
             "2026-12-31T17:00:00",
             "2026-12-31 17:00",
             "2026-02-30T17:00:00Z",
+            "2026-12-31T17:00:00-05:00[Europe/Paris]",
             "tomorrow",
             "1800000000000",
         ] {
