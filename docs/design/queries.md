@@ -20,7 +20,7 @@ A caller can list tasks with these filters, and can combine them:
 - **Access.** The result contains only tasks that the caller can read.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
 - **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
-- **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit.
+- **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit. A workspace admin also sees a warning about a [failed snapshot](storage.md#snapshots-and-restore-first) or an [incomplete redaction](events.md#an-incomplete-redaction-first).
 
 ## Attention list [first]
 

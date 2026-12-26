@@ -150,7 +150,18 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 **Reads.** A `GET` of JSON uses one `Reader` for the token, the access, all queries and the position. The `Reader` sees one fixed state, and writes do not wait for it. `Trasker-Position` contains the highest event number in that state.
 
 - The server has 8 connections for reads. More reads wait.
-- A stream opens a short `Reader` for each group of events. An open one would let the WAL file grow, and would prevent the clean-up after a redaction.
+- A stream opens a short `Reader` for each group of events. An open one would let the WAL file grow, and would delay the clean-up after a redaction.
+
+**Maintenance.** One maintenance thread makes the snapshots, does the redactions and removes unused files. It does one job at a time, so these jobs never operate together.
+
+| Work | Thread | Writes during it |
+| --- | --- | --- |
+| Copy the store, and copy artifact files to a snapshot | Maintenance, with its own connection | Continue |
+| The transaction of a redaction, `erase_deleted`, and each deletion of an artifact file | Write thread, for the maintenance thread | Wait in the queue |
+
+- A redaction waits for its turn before its transaction starts. Thus a snapshot in progress does not stop other writes.
+- `erase_deleted` needs a moment without readers. The SQLite driver lets no new `Reader` open, waits until the open ones close, and empties the WAL file. Then readers can open again. It stops no query, and streams stay connected.
+- Writes continue before the new snapshot of a redaction starts, because the store no longer contains the text.
 
 **Token.** The handler gives only the hash of the token to the operation. The operation checks it with its own `Reader` or `Writer`. Thus a token that is revoked while a command waits in the queue does not operate.
 
@@ -174,6 +185,8 @@ A driver only loads and saves. The steps of a command exist one time, in `traske
 trait Store: Send + Sync {
     fn reader(&self) -> Result<Box<dyn Reader + '_>, StoreError>;
     fn writer(&self) -> Result<Box<dyn Writer + '_>, StoreError>;
+    fn copy_to(&self, path: &Path) -> Result<EventNumber, StoreError>;
+    fn erase_deleted(&self) -> Result<(), StoreError>;
 }
 
 trait Reader {
@@ -188,6 +201,9 @@ trait Writer: Reader {
 
 - **One save.** `commit` is the only method that saves a command. A `Writer` that is dropped without it saves nothing.
 - **`Changes`** contains each changed object together with its events. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
+- **Copy.** `copy_to` writes a complete copy of the store at one event number, and returns that number. Writes continue. SQLite uses `VACUUM INTO`.
+- **Erase.** `erase_deleted` removes deleted text from the disk. It succeeds only if no deleted text remains. SQLite uses `VACUUM` and empties the WAL file.
+- **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `commit`.
 - **All facts first.** An operation loads everything before it calls the domain. The domain calculates each further effect in memory, such as `task.unblocked` after many sub-tasks are canceled.
 - **Event numbers.** `commit` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
 - **Time and identifiers.** An operation gets a clock and a source of identifiers as arguments. It reads the clock one time, after the `Writer` opens. Thus the wait in the queue does not put the times of events in the wrong order. All events of one command have the same time.

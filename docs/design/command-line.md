@@ -147,6 +147,14 @@ For a session name, the first lines say that it goes from all tasks and events.
 
 **Result.** The command prints the object as it is now, the number of changed events, the number of deleted snapshots and the name of the new snapshot. If a different artifact uses the same file, it lists that artifact and says that the file is not deleted yet.
 
+If the redaction is [incomplete](events.md#an-incomplete-redaction-first), the exit code is still `0`. The command prints a warning to standard error, and `--json` gives the remaining steps in `incomplete`:
+
+```text
+Warning: the text is not in the store, but 7 old snapshots still contain it.
+  The snapshot directory is missing: /Volumes/backup/trasker
+  Connect the disk, then use: trasker snapshot create
+```
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
