@@ -100,6 +100,18 @@ impl Fields {
         }
     }
 
+    /// A choice that is off if the request does not have it.
+    pub fn choice(&mut self, field: &str) -> Option<bool> {
+        match self.values.remove(field) {
+            None | Some(Value::Null) => Some(false),
+            Some(Value::Bool(choice)) => Some(choice),
+            Some(_) => {
+                self.refuse(field, Problem::new("must be true or false"));
+                None
+            }
+        }
+    }
+
     fn refuse(&mut self, field: &str, problem: Problem) {
         self.mistakes.push(Mistake {
             field: field.to_owned(),

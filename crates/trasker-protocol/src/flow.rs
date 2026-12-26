@@ -12,6 +12,9 @@ pub struct CreateLane {
     pub name: String,
     /// What the lane is for.
     pub description: Option<String>,
+    /// Also gives the local agent `work` on the lane. The local agent is the
+    /// one that each new workspace has.
+    pub local_agent_works: bool,
 }
 
 impl Call for CreateLane {

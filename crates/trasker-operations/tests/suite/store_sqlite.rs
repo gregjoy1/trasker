@@ -54,6 +54,7 @@ fn the_stored_form_of_an_event_does_not_change() {
             key: LaneKey::new("SHOP").unwrap(),
             name: Name::new("Shop").unwrap(),
             description: None,
+            local_agent_works: false,
         },
     );
 

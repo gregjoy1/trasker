@@ -20,10 +20,20 @@ use trasker_protocol::{ErrorClass, Lane, Page, StatusType};
 use crate::common::{NOW, TestWorkspace, path};
 
 fn create(workspace: &TestWorkspace, credentials: &Credentials, key: &str) -> Answer<Lane> {
+    create_with(workspace, credentials, key, false)
+}
+
+fn create_with(
+    workspace: &TestWorkspace,
+    credentials: &Credentials,
+    key: &str,
+    local_agent_works: bool,
+) -> Answer<Lane> {
     let request = CreateLane {
         key: LaneKey::new(key).unwrap(),
         name: Name::new("Shop").unwrap(),
         description: Some(Summary::new("The web shop").unwrap()),
+        local_agent_works,
     };
 
     create_lane(workspace.context(), credentials, request)
@@ -133,6 +143,36 @@ fn the_events_of_a_new_lane_have_all_its_values_and_its_cause() {
     let data: Vec<_> = events.into_iter().map(|event| event.data).collect();
 
     assert_eq!(data, expected);
+}
+
+#[test]
+fn a_new_lane_gives_the_local_agent_work_only_on_request() {
+    let workspace = TestWorkspace::new();
+
+    create(&workspace, &workspace.human(), "ENG")
+        .result
+        .unwrap();
+    assert_eq!(keys(list(&workspace, &workspace.agent())), [""; 0]);
+
+    let lane = create_with(&workspace, &workspace.human(), "SHOP", true)
+        .result
+        .unwrap();
+    let last = all_events(&workspace).pop().unwrap();
+    let reader = workspace.test.store.reader().unwrap();
+    let agent = reader
+        .token_by_hash(&workspace.agent().token)
+        .unwrap()
+        .unwrap()
+        .actor();
+    let grants = reader.grants(agent).unwrap();
+    let [grant] = &grants[..] else {
+        panic!("the agent must have one grant");
+    };
+
+    assert_eq!(grant.level(), Level::Work);
+    assert_eq!(grant.scope(), Scope::Lane(LaneId::new(lane.id)));
+    assert_eq!(last.data, EventData::GrantGiven(grant.clone()));
+    assert_eq!(keys(list(&workspace, &workspace.agent())), ["SHOP"]);
 }
 
 #[test]
@@ -315,6 +355,7 @@ fn a_request_gets_all_its_format_mistakes_together() {
     let mistakes = read(&json!({
         "key": "shop",
         "description": 7,
+        "local_agent_works": "yes",
         "colour": "red",
         "size": null,
     }))
@@ -322,7 +363,14 @@ fn a_request_gets_all_its_format_mistakes_together() {
 
     assert_eq!(
         Vec::from_iter(mistakes.fields()),
-        ["colour", "description", "key", "name", "size"]
+        [
+            "colour",
+            "description",
+            "key",
+            "local_agent_works",
+            "name",
+            "size"
+        ]
     );
 
     let body = OperationError::from(mistakes).body();
@@ -358,8 +406,11 @@ fn a_text_above_its_limit_gives_the_limit_and_the_size() {
 fn an_optional_value_can_be_absent_or_null() {
     for request in [
         json!({"key": "SHOP", "name": "Shop"}),
-        json!({"key": "SHOP", "name": "Shop", "description": null}),
+        json!({"key": "SHOP", "name": "Shop", "description": null, "local_agent_works": null}),
     ] {
-        assert_eq!(read(&request).unwrap().description, None);
+        let request = read(&request).unwrap();
+
+        assert_eq!(request.description, None);
+        assert!(!request.local_agent_works);
     }
 }
