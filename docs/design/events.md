@@ -63,6 +63,7 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 | `webhook` | The server sends events to a web address and tries again after a failure. | [later] |
 
 **Constraints**
+- The name is [unique for its owner](text.md#unique-names-first).
 - A new subscription starts at the end of the log, unless the caller selects a position. Thus a new listener does not run its command for all old events.
 - Only one consumer can use a subscription at a time. Thus two copies of a listener do not both run a command.
 - Events arrive in order. An event can arrive more than one time, so consumers must ignore repeats.

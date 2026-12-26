@@ -10,7 +10,7 @@ The rules for tasks, relations and labels.
 
 | Attribute | Required | Note |
 | --- | --- | --- |
-| `id` | yes | Permanent and unique. The program creates it, not the database. |
+| `id` | yes | Permanent and unique. The program creates it, not the database. See [Names and text](text.md#permanent-identifiers-first). |
 | `key` | yes | Visible name, such as `EMAIL-12`. It changes if the task moves to a different lane. |
 | `title` | yes | |
 | `lane`, `status` | yes | The status must belong to the lane. |
@@ -95,9 +95,9 @@ Metadata lets another program keep structured data on a task. For example, a sof
 | `factory.branch` | `fix-login` |
 | `github.pr_number` | `123` |
 
-- **Keys.** A key has a prefix that names the program that owns it. The prefix is a convention, and the tracker does not control who uses it.
+- **Keys.** A key contains letters, digits, `.`, `_` and `-`. The case matters. A key has a prefix that names the program that owns it. The prefix is a convention, and the tracker does not control who uses it.
 - **Values.** A value is text, a number, or true or false.
-- **Limits.** A task has a maximum of 100 keys, and a value has a maximum of 4 KB. The limits are fixed.
+- **Limits.** A task has a maximum of 100 keys. A key has a maximum of 100 characters, and a value has a maximum of 4 KB. The limits are fixed.
 - **One key at a time.** A change to one key does not affect the other keys. If one command changes many keys, all changes succeed or none do.
 - **Conditional write.** A caller can set a key only if it is empty, or only if it still has an expected value. Thus a program can build its own claim or lock.
 - **Version.** A metadata change does not change the task `version`. Thus a program does not cause the edit of an agent to fail.
@@ -168,7 +168,7 @@ stateDiagram-v2
 
 **Mentions**
 
-A user writes `#EMAIL-12` in the description or a comment of a task. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
+A user writes `#EMAIL-12` in the description or a comment of a task. [Names and text](text.md#mentions-in-text-first) gives the exact form. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
 
 1. Many mentions of the same task, in the description and in all comments, make only one relation.
 2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes.
@@ -187,7 +187,7 @@ Sub-tasks, relations and mentions together make a graph of tasks. One query retu
 - **Definition.** A word that classifies tasks, such as `invoice`.
 - **Attributes.** `name`, `color`, `description`, and a scope: the workspace or one lane.
 - **Commands.** `create`, `update`, `archive`, `restore`.
-- **Constraints.** The name is unique in its scope. A lane label applies only to tasks of that lane. Labels do not control access. A command that names an unknown label is refused, so a spelling mistake does not become a label.
+- **Constraints.** The name is unique in its scope, and a lane label cannot have the name of a workspace label. See [Unique names](text.md#unique-names-first). A lane label applies only to tasks of that lane. Labels do not control access. A command that names an unknown label is refused, so a spelling mistake does not become a label.
 
 ## Why the model has this form
 
