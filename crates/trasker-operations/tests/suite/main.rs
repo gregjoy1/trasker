@@ -1,0 +1,12 @@
+//! The tests of the operations and of the store.
+//!
+//! They are one program, so the helpers in `common` have no unused parts.
+#![expect(
+    clippy::unwrap_used,
+    reason = "clippy permits it only in a test itself"
+)]
+
+mod access_workspace;
+mod common;
+mod store_contract;
+mod store_sqlite;

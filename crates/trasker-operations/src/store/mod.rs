@@ -1,0 +1,115 @@
+//! The contract of the data store. `docs/design/storage.md` gives its rules.
+
+mod changes;
+pub mod sqlite;
+
+pub use changes::{Change, Changes, NewEvent};
+
+use std::error::Error as StdError;
+
+use thiserror::Error;
+use trasker_domain::{
+    ActorId, HistoryId,
+    access::{Actor, Grant, Handle, Token, Workspace},
+    events::{Event, EventNumber},
+    work::Label,
+};
+
+use crate::access::SecretHash;
+
+/// Holds the state and the events of one workspace. A driver only loads and
+/// saves: the steps of a command are in the operations.
+pub trait Store: Send + Sync {
+    /// Opens a view of one fixed state. Writes do not wait for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store fails.
+    fn reader(&self) -> Result<Box<dyn Reader + '_>, StoreError>;
+
+    /// Starts a write transaction, and waits until no other one is open.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store fails.
+    fn writer(&self) -> Result<Box<dyn Writer + '_>, StoreError>;
+}
+
+/// Loads objects, facts and lists.
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "each method fails only if the store fails"
+)]
+pub trait Reader {
+    /// The place of this state in the event log.
+    fn position(&self) -> Result<Position, StoreError>;
+
+    /// The workspace, if the store has one.
+    fn workspace(&self) -> Result<Option<Workspace>, StoreError>;
+
+    /// The actor with this handle.
+    fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError>;
+
+    /// The grants of an actor.
+    fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError>;
+
+    /// The token with this hash. It can be expired or revoked.
+    fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError>;
+
+    /// The labels of the workspace, from the oldest to the newest.
+    fn workspace_labels(&self) -> Result<Vec<Label>, StoreError>;
+
+    /// The events after a number, in number order.
+    fn events_after(&self, after: EventNumber, limit: u32) -> Result<Vec<Event>, StoreError>;
+}
+
+/// An open write transaction. If the caller drops it without `commit`, it saves
+/// nothing.
+pub trait Writer: Reader {
+    /// Saves everything or nothing. It is the only method that saves a command.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store fails. The store then contains none of the changes.
+    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError>;
+}
+
+/// The result of a saved command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Committed {
+    /// The number of the last event in the log.
+    pub last_event: EventNumber,
+}
+
+/// A place in one event log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    /// The log.
+    pub history: HistoryId,
+    /// The last event before this place.
+    pub event: EventNumber,
+}
+
+/// The reason that a store did not operate.
+#[derive(Debug, Error)]
+pub enum StoreError {
+    /// The file is not a store of trasker.
+    #[error("the file is not a trasker store")]
+    NotAStore,
+    /// A newer program made the store.
+    #[error(
+        "the store has format {found}, and this program knows only {supported}: use a newer trasker-server"
+    )]
+    NewerFormat {
+        /// The format of the store.
+        found: i64,
+        /// The newest format that this program knows.
+        supported: i64,
+    },
+    /// The store contains a value that no version of trasker writes.
+    #[error("the store is damaged: {0}")]
+    Damaged(String),
+    /// The database or the disk failed.
+    #[error("the store failed")]
+    Failed(#[source] Box<dyn StdError + Send + Sync>),
+}

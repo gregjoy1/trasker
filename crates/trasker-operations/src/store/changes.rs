@@ -1,0 +1,75 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use trasker_domain::{
+    Changed, EventId, Timestamp,
+    access::{Actor, Grant, Token, Workspace},
+    events::{Cause, EventData},
+    work::Label,
+};
+
+use crate::{Identifiers, access::SecretHash};
+
+/// Everything that one command saves. All its events have the same time and the
+/// same cause.
+#[derive(Debug)]
+pub struct Changes {
+    pub(super) cause: Cause,
+    pub(super) occurred_at: Timestamp,
+    pub(super) objects: Vec<Change>,
+    pub(super) events: Vec<NewEvent>,
+}
+
+/// A changed object, together with its events.
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "each name is the type of the object")]
+pub enum Change {
+    Workspace(Changed<Workspace>),
+    Actor(Changed<Actor>),
+    Grant(Changed<Grant>),
+    /// The hash is not a part of the token, so no event can contain it.
+    Token(Changed<Token>, SecretHash),
+    Label(Changed<Label>),
+}
+
+/// An event that has no number yet.
+#[derive(Clone, Debug)]
+pub struct NewEvent {
+    pub(super) id: EventId,
+    pub(super) data: EventData,
+}
+
+impl Changes {
+    /// Starts the changes of one command.
+    #[must_use]
+    pub fn new(cause: Cause, occurred_at: Timestamp) -> Self {
+        Self {
+            cause,
+            occurred_at,
+            objects: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    /// Adds a change after the others. The events get their numbers in this
+    /// order.
+    pub fn add(&mut self, ids: &dyn Identifiers, change: Change) {
+        self.events
+            .extend(change.events().iter().map(|data| NewEvent {
+                id: EventId::new(ids.next()),
+                data: data.clone(),
+            }));
+        self.objects.push(change);
+    }
+}
+
+impl Change {
+    fn events(&self) -> &[EventData] {
+        match self {
+            Self::Workspace(changed) => changed.events(),
+            Self::Actor(changed) => changed.events(),
+            Self::Grant(changed) => changed.events(),
+            Self::Token(changed, _) => changed.events(),
+            Self::Label(changed) => changed.events(),
+        }
+    }
+}
