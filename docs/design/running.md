@@ -93,14 +93,14 @@ If the configuration already has an entry for exactly this directory, `init` cha
 - The refusal says that the command needs a token with `admin`. It does not suggest `--as human`, because an agent could follow that suggestion without permission.
 - An agent that helps a human can use `--as human` when that human wants it. The history then shows the kind `human`. For a separate record, an admin can make a token of the kind `agent` for the human, and save it under its own name.
 
-**A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory. The server makes the lane and the grant of the local agent in one command, so a lane from `init` never exists without the grant.
+**A failure.** `init` makes the lane only when the new text of the configuration is on the disk under a temporary name. Thus only a stop of `init`, or an edit at the same time, can leave the lane without its directory. Then run `init` again. It finds the lane and adds the directory. The server makes the lane and the grant of the local agent in one command, so a lane from `init` never exists without the grant.
 
-**The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane and prints the text to add.
+**The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane. It says how to correct the form, and prints the text that it adds then.
 
-- **Two commands at the same time.** A command that writes the file locks its directory, and reads the file again under the lock. Thus no command loses the entry of another one. A command waits a maximum of 10 seconds for the lock, and then refuses.
+- **Two commands at the same time.** A command that writes the file locks its directory, and reads the file again under the lock. Thus no command loses the entry of another one. A command waits a maximum of 10 seconds for the lock, and then refuses. `init` holds the lock while the server makes the lane.
 - **An edit at the same time.** A text editor does not use the lock. If the file changes while `init` prepares the new text, `init` does not write it, and tells the user to run it again. A very short time stays between this last check and the write. `init` can lose an edit that a user saves in that time.
 - **A link.** If the file is a symbolic link, `init` writes the file behind it. If that file does not exist, `init` refuses, and makes no lane.
-- **A read-only file.** `init` refuses to write it, and makes no lane.
+- **A read-only file or directory.** `init` refuses to write there, and makes no lane.
 - **A hard link.** `init` replaces the file, so another hard link to it keeps the old text.
 
 ### Remove a workspace
@@ -345,7 +345,8 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
   The server first removes its socket file. It then gives open connections 10 seconds to end.
 - **How `start` finds the server.** It makes the same comparison, and accepts only an answer from the server of this workspace.
 - **Containers.** A container has its own process numbers. If the server runs in a container, use `start` and `stop` in the same container.
-- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other.
+- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other. It waits a maximum of 10 seconds for this lock, and then refuses. The lock needs read permission on the directory.
+- **A full socket.** On macOS, a process that listens refuses a connection while its queue is full. `run` then sees an old socket file, and replaces it. This needs a different process with the same socket path and very many new connections at the same moment, so the design accepts it.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.

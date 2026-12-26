@@ -154,7 +154,7 @@ impl ClientError {
     }
 }
 
-fn list(title: &str, names: &[String]) -> String {
+pub(crate) fn list(title: &str, names: &[String]) -> String {
     let names = if names.is_empty() {
         "none".to_owned()
     } else {

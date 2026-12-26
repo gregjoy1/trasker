@@ -398,6 +398,25 @@ fn a_caller_that_cannot_read_its_task_gets_only_the_key() {
     }
 }
 
+#[test]
+fn a_task_that_the_client_cannot_read_is_an_error_and_not_a_key() {
+    let (client, _server) = with_lane();
+    let mut task = create(&client, &[]);
+
+    task["priority"] = "a new one".into();
+
+    let (address, request) = capture(&client, http_reply("200 OK", &task.to_string()));
+    let created = finish(
+        client
+            .command(&["task", "create", "A task", "--lane", "ENG"])
+            .env("TRASKER_CONNECTION", address)
+            .env("TRASKER_TOKEN", "secret"),
+    );
+
+    request.join().unwrap();
+    created.assert_error(1, "internal_error");
+}
+
 /// The titles in the JSON of a list.
 fn titles(list: &Value) -> Vec<&str> {
     list["items"]

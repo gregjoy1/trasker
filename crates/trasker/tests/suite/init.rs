@@ -343,12 +343,13 @@ fn init_refuses_a_file_that_it_cannot_extend_before_it_makes_a_lane() {
     let refused = run_in(&client, &shop, &AS_HUMAN);
 
     refused.assert_error(2, "config_invalid");
-    assert!(refused.stderr.contains("[[directories]]"));
+    assert!(refused.stderr.contains("nothing changed"));
+    assert!(refused.stderr.contains("[[directories]]\npath = "));
     assert_eq!(lanes(&client), "No lanes.\n");
 }
 
 #[test]
-fn after_a_failure_that_left_only_the_lane_init_finds_the_lane() {
+fn init_refuses_a_directory_that_it_cannot_write_before_it_makes_a_lane() {
     let client = ClientHome::new();
     let _server = client.serve();
     let shop = directory(&client, "shop");
@@ -363,7 +364,22 @@ fn after_a_failure_that_left_only_the_lane_init_finds_the_lane() {
     stopped.assert_error(2, "config_invalid");
     assert!(stopped.stderr.contains("run trasker init again"));
     assert_eq!(configuration(&client), before);
-    assert_eq!(lanes(&client), "SHOP        shop\n");
+    assert_eq!(lanes(&client), "No lanes.\n");
+}
+
+#[test]
+fn after_a_failure_that_left_only_the_lane_init_finds_the_lane() {
+    let client = ClientHome::new();
+    let server = client.serve();
+    let shop = directory(&client, "shop");
+    let request = json!({"key": "SHOP", "name": "shop", "local_agent_works": true});
+    let created = server.post(
+        "/v1/lanes/create",
+        &client.home.secret("personal", "human"),
+        &request.to_string(),
+    );
+
+    assert_eq!(created.error_code(), None);
 
     // The agent got its access together with the lane.
     let next = run_in(

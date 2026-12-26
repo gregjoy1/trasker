@@ -100,7 +100,7 @@ A state that lasts only until the next start, such as an incomplete redaction, i
 
 **A failed save.** The test adds a trigger to its temporary database. The trigger refuses each insert into the last table that `prepare` writes. Everything that `prepare` wrote before must then disappear.
 
-**A panic.** The test gives the write thread a closure that opens a `Writer` and then panics. The store must not change, and the next command must operate.
+**A panic.** The test gives the write thread a closure that opens a `Writer`, calls `prepare`, and then panics before the commit. The store must not change, and the next command must operate.
 
 **A stop during a redaction.** The steps are a [fixed list](events.md#an-incomplete-redaction-first), and each is safe to repeat. For each number of steps, the test does this:
 1. Run that number of steps, then close the store.

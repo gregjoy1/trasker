@@ -1,4 +1,5 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -95,7 +96,7 @@ impl Call for ShowTask {
 
 /// The reply of a command that can leave the caller without the right to read
 /// the task.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum TaskOrKey {
     /// The caller can read the task.
@@ -105,6 +106,26 @@ pub enum TaskOrKey {
         /// The visible name.
         key: String,
     },
+}
+
+impl<'de> Deserialize<'de> for TaskOrKey {
+    /// Only a task has an `id`. The derived code would take each task that it
+    /// cannot read as a key, and hide the problem.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Key {
+            key: String,
+        }
+
+        let reply = Value::deserialize(deserializer)?;
+
+        if reply.get("id").is_some() {
+            Task::deserialize(reply).map(|task| Self::Task(Box::new(task)))
+        } else {
+            Key::deserialize(reply).map(|Key { key }| Self::Key { key })
+        }
+        .map_err(D::Error::custom)
+    }
 }
 
 /// A task with all its values. Each time is in UTC.

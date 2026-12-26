@@ -1,10 +1,10 @@
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io,
     os::unix::fs::FileTypeExt,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::fs::Mode;
@@ -15,14 +15,17 @@ use tokio::{
     signal::unix::{Signal, SignalKind, signal},
     sync::oneshot,
     task::{JoinError, spawn_blocking},
-    time::timeout,
+    time::{sleep, timeout},
 };
 use trasker_operations::store::{
     StoreError,
     sqlite::{SqliteStore, StoreLock},
 };
 
-use super::client::{ClientError, connect};
+use super::{
+    CHECK_INTERVAL,
+    client::{ClientError, connect},
+};
 use crate::{
     arguments::ServerArguments,
     configuration::{ConfigurationError, ConfiguredWorkspace},
@@ -33,6 +36,10 @@ use crate::{
 
 /// How long a stop waits for the open connections.
 const STOP_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long a server waits for the directory of its socket. A different server
+/// needs it for milliseconds. `start` waits longer, so it shows the error.
+const DIRECTORY_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs the server until a signal stops it.
 pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
@@ -58,7 +65,10 @@ pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
 
 async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
     let mut stop_signals = StopSignals::listen().map_err(RunError::Runtime)?;
-    let listener = bind(socket).await?;
+    let listener = tokio::select! {
+        listener = bind(socket) => listener?,
+        () = stop_signals.next() => return Ok(()),
+    };
     let shared = Arc::new(Shared {
         store: OnceLock::new(),
     });
@@ -119,9 +129,7 @@ async fn bind(socket: &Path) -> Result<UnixListener, RunError> {
     // Two servers with the same socket path have different store locks. Without
     // this lock, one could remove the new socket of the other. It ends with the
     // function.
-    let directory = File::open(socket.parent().unwrap_or(socket)).map_err(socket_error(socket))?;
-
-    directory.lock().map_err(socket_error(socket))?;
+    let _lock = lock_directory(socket, DIRECTORY_LIMIT).await?;
 
     match fs::symlink_metadata(socket) {
         Ok(metadata) if metadata.file_type().is_socket() => {
@@ -137,6 +145,37 @@ async fn bind(socket: &Path) -> Result<UnixListener, RunError> {
     }
 
     UnixListener::bind(socket).map_err(socket_error(socket))
+}
+
+/// Any user who can read a shared directory can lock it, so the wait has a
+/// limit.
+async fn lock_directory(socket: &Path, limit: Duration) -> Result<File, RunError> {
+    let path = socket.parent().unwrap_or(socket);
+    let directory = File::open(path).map_err(socket_error(socket))?;
+    let start = Instant::now();
+    let mut is_first = true;
+
+    loop {
+        match directory.try_lock() {
+            Ok(()) => return Ok(directory),
+            Err(TryLockError::Error(source)) => return Err(socket_error(socket)(source)),
+            Err(TryLockError::WouldBlock) => {}
+        }
+
+        if start.elapsed() > limit {
+            return Err(RunError::DirectoryLocked(path.to_owned()));
+        }
+
+        if is_first {
+            log(&format!(
+                "a different process keeps a lock on {}, so the server waits",
+                path.display()
+            ));
+            is_first = false;
+        }
+
+        sleep(CHECK_INTERVAL).await;
+    }
 }
 
 struct StopSignals {
@@ -189,6 +228,37 @@ pub(crate) enum RunError {
     SocketInUse(PathBuf),
     #[error("{} is not a socket, and the server does not delete it", .0.display())]
     NotASocket(PathBuf),
+    #[error(
+        "a different process keeps a lock on the directory of the socket, {}. \
+         Stop that process, or select a socket path in a private directory",
+        .0.display()
+    )]
+    DirectoryLocked(PathBuf),
     #[error("cannot use the socket {}", path.display())]
     Socket { path: PathBuf, source: io::Error },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_for_the_directory_has_a_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("socket");
+        let runtime = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lock = |limit| runtime.block_on(lock_directory(&socket, limit));
+        let held = lock(Duration::ZERO).unwrap();
+
+        assert!(matches!(
+            lock(Duration::from_millis(20)),
+            Err(RunError::DirectoryLocked(path)) if path == directory.path()
+        ));
+
+        drop(held);
+        lock(Duration::ZERO).unwrap();
+    }
 }

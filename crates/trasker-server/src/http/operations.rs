@@ -14,21 +14,21 @@ use axum::{
 use trasker_domain::Name;
 use trasker_operations::{
     Answer, Context, Credentials, RandomIdentifiers, SystemClock,
-    fields::FromFields,
+    fields::{FromFields, ResponseTo},
     flow::{create_lane, list_lanes},
     store::Store,
     work::{create_task, list_tasks, show_task},
 };
-use trasker_protocol::{
-    Call, CreateLane, CreateTask, GRANTS_HEADER, ListLanes, ListTasks, NO_GRANTS, Operation,
-    POSITION_HEADER, ShowTask,
-};
+use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER};
 
 use super::{Shared, error::ApiError, request, token::secret_hash};
 
-/// The steps of an operation. `Q` is its checked request, and `C` its entry in
-/// the list.
-type Steps<C, Q> = fn(Context<'_>, &Credentials, Q) -> Answer<<C as Call>::Response>;
+/// The steps of an operation. `Q` is its checked request, which also names the
+/// operation.
+type Steps<Q> = fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>;
+
+/// The operation of the steps, and the handler that runs them.
+type Handler = (Operation, MethodRouter<Arc<Shared>>);
 
 /// The values in the path. There are none if the path is not UTF-8.
 pub(super) type PathValues = Result<RawPathParams, RawPathParamsRejection>;
@@ -37,26 +37,29 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
     Operation::ALL
         .into_iter()
         .fold(Router::new(), |router, operation| {
-            router.route(operation.entry().path, handler(operation))
+            // The route of the steps. If `handler` has the wrong steps, two of
+            // them have the same route, and the server does not start.
+            let (operation, handler) = handler(operation);
+
+            router.route(operation.entry().path, handler)
         })
 }
 
-fn handler(operation: Operation) -> MethodRouter<Arc<Shared>> {
+fn handler(operation: Operation) -> Handler {
     match operation {
-        Operation::LaneCreate => command::<CreateLane, _>(create_lane),
-        Operation::LaneList => query::<ListLanes, _>(list_lanes),
-        Operation::TaskCreate => command::<CreateTask, _>(create_task),
-        Operation::TaskList => query::<ListTasks, _>(list_tasks),
-        Operation::TaskShow => query::<ShowTask, _>(show_task),
+        Operation::LaneCreate => command(create_lane),
+        Operation::LaneList => query(list_lanes),
+        Operation::TaskCreate => command(create_task),
+        Operation::TaskList => query(list_tasks),
+        Operation::TaskShow => query(show_task),
     }
 }
 
-fn command<C, Q>(steps: Steps<C, Q>) -> MethodRouter<Arc<Shared>>
+fn command<Q>(steps: Steps<Q>) -> Handler
 where
-    C: Call<Response: Send> + 'static,
-    Q: FromFields + Send + 'static,
+    Q: FromFields<Call: Call<Response: Send>> + Send + 'static,
 {
-    post(
+    let handler = post(
         async move |State(shared): State<Arc<Shared>>,
                     uri: Uri,
                     path: PathValues,
@@ -79,15 +82,16 @@ where
 
             Ok::<_, ApiError>(reply(answer))
         },
-    )
+    );
+
+    (Q::Call::OPERATION, handler)
 }
 
-fn query<C, Q>(steps: Steps<C, Q>) -> MethodRouter<Arc<Shared>>
+fn query<Q>(steps: Steps<Q>) -> Handler
 where
-    C: Call<Response: Send> + 'static,
-    Q: FromFields + Send + 'static,
+    Q: FromFields<Call: Call<Response: Send>> + Send + 'static,
 {
-    get(
+    let handler = get(
         async move |State(shared): State<Arc<Shared>>,
                     uri: Uri,
                     path: PathValues,
@@ -111,7 +115,9 @@ where
 
             Ok::<_, ApiError>(reply(answer))
         },
-    )
+    );
+
+    (Q::Call::OPERATION, handler)
 }
 
 fn context(store: &dyn Store) -> Context<'_> {
@@ -177,7 +183,7 @@ mod tests {
     use trasker_protocol::Lane;
 
     use super::*;
-    use crate::open_store::OpenStore;
+    use crate::open_store::{OpenStore, QUEUE_LIMIT};
 
     /// A route that only the test has.
     const PANIC: &str = "/v1/test/panic";
@@ -225,7 +231,7 @@ mod tests {
         /// Prepares a command to create a lane. It starts at its first poll.
         fn create_lane(&self, path: &str, key: &str) -> Reply {
             let routes = routes()
-                .route(PANIC, command::<CreateLane, _>(prepare_and_panic))
+                .route(PANIC, command(prepare_and_panic).1)
                 .with_state(Arc::clone(&self.shared));
             let request = Request::post(path)
                 .header("Authorization", format!("Bearer {}", self.human.expose()))
@@ -311,6 +317,13 @@ mod tests {
     }
 
     #[test]
+    fn each_operation_has_its_own_steps() {
+        for operation in Operation::ALL {
+            assert_eq!(handler(operation).0, operation);
+        }
+    }
+
+    #[test]
     fn a_command_that_panics_changes_nothing_and_the_next_one_operates() {
         let service = Service::new();
         let before = service.position();
@@ -349,6 +362,25 @@ mod tests {
         assert_eq!(status, 401);
         assert_eq!(body["error"]["code"], "token_invalid");
         assert_eq!(service.position(), before);
+    }
+
+    #[test]
+    fn a_full_queue_refuses_the_next_command() {
+        let service = Service::new();
+        let _release = service.hold_write_thread();
+        let _waiting: Vec<_> = (0..QUEUE_LIMIT)
+            .map(|_| {
+                let mut reply = service.create_lane("/v1/lanes/create", "SHOP");
+
+                put_in_queue(&mut reply);
+                reply
+            })
+            .collect();
+        let (status, body) = service.finish(service.create_lane("/v1/lanes/create", "ENG"));
+
+        assert_eq!(status, 503);
+        assert_eq!(body["error"]["class"], "unavailable");
+        assert_eq!(body["error"]["code"], "server_not_ready");
     }
 
     #[test]

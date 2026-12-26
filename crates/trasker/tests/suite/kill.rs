@@ -56,7 +56,11 @@ fn kill_during_writes(rounds: usize) {
             // different moment.
             let before_kill = 20 + 7 * (round % 5);
 
-            confirmed.extend(confirmations.iter().take(before_kill));
+            let first: Vec<_> = confirmations.iter().take(before_kill).collect();
+
+            // Fewer say that all writers stopped, so the kill would prove nothing.
+            assert_eq!(first.len(), before_kill, "{}", server.log());
+            confirmed.extend(first);
             server.kill();
             confirmed.extend(confirmations);
         });

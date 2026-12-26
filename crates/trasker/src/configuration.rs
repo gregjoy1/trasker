@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::access::WorkspaceName;
 
-use crate::directory::Location;
+use crate::{directory::Location, error::list};
 
 /// The client configuration: the connection and the saved tokens of each
 /// workspace, and the workspace and the lane of each directory.
@@ -236,8 +236,8 @@ pub(crate) enum ConfigurationError {
         source: toml::de::Error,
     },
     #[error(
-        "The client configuration has no workspace {name}. It has: {}.",
-        known.join(", ")
+        "The client configuration has no workspace {name}. {}",
+        list("It has", known)
     )]
     WorkspaceUnknown { name: String, known: Vec<String> },
     #[error(
@@ -262,7 +262,9 @@ pub(crate) enum ConfigurationError {
     #[error("The path of the socket {} is not UTF-8 text.", .0.display())]
     SocketNotText(PathBuf),
     #[error(
-        "Cannot add to the client configuration {} in its current form. Add this yourself:\n\n{text}",
+        "Cannot add to the client configuration {} in its current form, so nothing changed. Write \
+         its workspaces and directories as tables, such as [[directories]], then run trasker init \
+         again. It adds this:\n\n{text}",
         path.display()
     )]
     CannotAdd { path: PathBuf, text: String },

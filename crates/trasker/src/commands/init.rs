@@ -76,7 +76,7 @@ pub(super) fn run(
         lane: Some(lane.key.clone()),
     });
 
-    // Before the lane exists, so that few failures leave only the lane.
+    // Before the questions, so that the person does not answer for nothing.
     file.check(&additions)?;
 
     output.preview(
@@ -101,11 +101,13 @@ pub(super) fn run(
     );
     confirm("Connect the directory?", arguments.yes)?;
 
-    if lane.is_new {
-        create_lane(&selection, &lane)?;
-    }
-
-    file.add(&additions)?;
+    file.add(&additions, || {
+        if lane.is_new {
+            create_lane(&selection, &lane)
+        } else {
+            Ok(())
+        }
+    })?;
 
     let mut text = format!(
         "Connected {} to the lane {} of the workspace {name}.",

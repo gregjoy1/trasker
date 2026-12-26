@@ -69,7 +69,7 @@ trasker-domain/src/
 
 Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and a function that reads the reply, and the shared code saves them. A new operation thus cannot forget the token.
 
-The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
+The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. But the compiler does not know if the scope is correct, so a test of each operation must show it. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
 
 All operations share the type `OperationError`. It gives each error its class, code and message in one place.
 
@@ -92,7 +92,7 @@ Two Rust types hold the list:
   }
   ```
 
-The server does not read JSON into the request type, because that stops at the first mistake. `trasker-operations` has a checked form of each request, with domain types. It reads one field at a time with `Fields`, which collects all mistakes before the operation starts.
+The server does not read JSON into the request type, because that stops at the first mistake. `trasker-operations` has a checked form of each request, with domain types. It reads one field at a time with `Fields`, which collects all mistakes before the operation starts. The checked form names its request type, and so its operation. Thus the route and the necessary level always belong to the same operation, and the steps do not name it.
 
 The server has a `match` on `Operation`. Thus a new case does not compile until the server handles it. For the command line, a test does this check.
 
