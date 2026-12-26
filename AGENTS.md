@@ -11,6 +11,7 @@ When a hook fails, fix the cause and commit again. Never use `--no-verify`.
 
 - `trasker-domain` decides every rule. It takes times, identifiers and facts as arguments. `docs/design/architecture.md` gives the layers and the steps of a command.
 - Return a specific error type. Lints refuse `unwrap`, `expect` and `panic!` outside tests.
+- Run a development build only on a throwaway workspace, with its own configuration files. The `trasker` workspace holds the real work of this project and gets new versions only from a release. A development build could upgrade its store, and the released program then refuses to open it.
 - To silence a lint, use `#[expect(lint, reason = "...")]` on the smallest item.
 - In a module that handles operations, objects or events, add `#![warn(clippy::wildcard_enum_match_arm)]`, so that a new case does not compile until the module handles it.
 

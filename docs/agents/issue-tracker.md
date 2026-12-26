@@ -1,6 +1,6 @@
 # Issue tracker: local Markdown
 
-Issues and specs for this repository are Markdown files in `.scratch/`. Git ignores that directory, because the repository is public. A different worktree does not have it, so read and write the copy in the main checkout: `$(git rev-parse --path-format=absolute --git-common-dir)/../.scratch`. When the first version of `trasker` is complete, its own store replaces them. `docs/design/agent-skills.md` describes that setup.
+Issues and specs for this repository are Markdown files in `.scratch/`. Git ignores that directory, because the repository is public. A different worktree does not have it, so read and write the copy in the main checkout: `$(git rev-parse --path-format=absolute --git-common-dir)/../.scratch`. After build step 6, a `trasker` workspace replaces them. `docs/first-version.md` "Move this project into `trasker`" gives the steps.
 
 ## Conventions
 
