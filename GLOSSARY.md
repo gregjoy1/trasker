@@ -208,8 +208,12 @@ _Avoid_: Event log, write-ahead log
 The number of the last **Event** that changed the content or **Status** of a **Task**. A caller sends it to prove which Task it read.
 _Avoid_: Revision, timestamp, lease
 
+**Position**:
+A place in one **Event Log**: its **History Identifier** and the number of an **Event**. A consumer continues after it.
+_Avoid_: Offset, cursor (that is for the pages of a list)
+
 **Subscription**:
-A named consumer of **Events** with a saved position.
+A named consumer of **Events** with a saved **Position**.
 _Avoid_: Webhook, watcher, listener
 
 **Listener**:

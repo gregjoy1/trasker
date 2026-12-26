@@ -12,6 +12,7 @@ What a caller gets when a command fails, and what it must do next.
 | `details` | Facts for programs, such as the current version or the holder |
 
 - A code never changes its meaning, but new codes can come. A client that does not know a code uses the class.
+- The [HTTP API](api.md#errors-first) gives each class one HTTP status.
 - A rule gets its own code only if the caller must act differently. Thus all size limits share one code, and `details` gives the field and the limit.
 
 ## Classes [first]
@@ -33,6 +34,7 @@ What a caller gets when a command fails, and what it must do next.
 | --- | --- | --- | --- |
 | `invalid` | `invalid_value` | A bad format, a missing or unknown field, or a page size outside the limits | Correct the field. The error gives the permitted values. |
 | | `too_large` | A text or a file above its limit | Shorten it, or use an artifact. The error gives the limit and the actual size. |
+| | `route_unknown` | An unknown path, or a wrong method | Use a route that the message names |
 | | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
 | | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
 | `unauthenticated` | `token_invalid` | A missing, unknown, expired or revoked token, or a deactivated actor | Tell a human |
@@ -43,7 +45,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `task_reserved` | The task is assigned to a different actor | Use `task next` |
 | | `holder_changed` | `release` or `assign` expected a different holder | Read the task again |
 | | `metadata_changed` | The condition of a metadata write is false | Read the key again |
-| | `subscription_in_use` | The subscription has a consumer | Stop the other consumer first |
+| | `subscription_in_use` | A stream of the subscription is open | Stop the other consumer first |
 | | `history_changed` | The store was restored | Read the state again, and select a new position |
 | `refused` | `task_closed` | `take` on a closed task | Use `task next` |
 | | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first |
@@ -56,6 +58,8 @@ What a caller gets when a command fails, and what it must do next.
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
 | | `question_closed` | The question is answered or withdrawn | Ask a new one |
 | | `metadata_full` | More than 100 metadata keys | Remove a key |
+| | `subscription_stopped` | A read of a stopped subscription | Use `start` first |
+| | `protocol_mismatch` | The client uses a different version of the API | Use the same version of both programs, and restart the server. The error gives the version of the server. |
 | `unavailable` | `server_not_ready` | The server starts or stops | Repeat later |
 | | `storage_failed` | The disk is full, or a write failed | Tell a human. Repeat after the correction. |
 | `internal` | `internal_error` | A fault in trasker | Report it, with the identifier from the server log |
@@ -73,7 +77,6 @@ The command line finds these itself. They have the same form.
 | | `version_required` | A change to a title or a description without `--version` |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `confirmation_required` | No terminal, and no `--yes` |
-| | `protocol_mismatch` | The client and the server have different protocol versions |
 | `unavailable` | `server_unreachable` | No server answers |
 | | `connection_blocked` | A sandbox or a file permission blocks the socket |
 | | `outcome_unknown` | The reply was lost two times. See [Lost replies](command-line.md#lost-replies-first). |

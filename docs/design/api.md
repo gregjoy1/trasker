@@ -1,0 +1,176 @@
+# HTTP API
+
+The form of the requests, the replies and the event stream. [Running trasker](running.md#connections) describes the socket and the connections.
+
+## Routes [first]
+
+Each operation has one route. The code makes the routes from the [list of operations](architecture.md#code-structure-first). A read uses `GET`. A write uses `POST`, and its path ends with the name of the operation.
+
+| Form | Example |
+| --- | --- |
+| `GET /v1/<objects>` | `GET /v1/tasks?lane=SHOP` |
+| `GET /v1/<objects>/<id>` | `GET /v1/tasks/ENG-40` |
+| `POST /v1/<objects>/<operation>` | `POST /v1/tasks/create`, `POST /v1/tasks/next` |
+| `POST /v1/<objects>/<id>/<operation>` | `POST /v1/tasks/ENG-40/set-status` |
+
+- An operation has the same name as in the [command line](command-line.md#form-of-a-command-first), with hyphens.
+- Paths are never deeper. To add a comment, use `POST /v1/comments/add` with `"task": "ENG-40"`. To list the comments, use `GET /v1/comments?task=ENG-40`.
+- The server refuses an unknown path or a wrong method with `route_unknown`. The message names the correct routes of that object.
+
+These routes have a different form:
+
+| Route | Function |
+| --- | --- |
+| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md) |
+| `GET /v1/events/stream` | The [event stream](#event-stream-first) |
+| `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |
+| `POST /v1/uploads`, `GET /v1/artifacts/<id>/content` | [Files](#files-first) |
+| `GET /v1/server` | The [state of the server](#state-of-the-server-first) |
+
+**Names of objects**
+
+| Place | Accepts |
+| --- | --- |
+| Path | The `id`. For a task or a lane, also the key. For an actor, also the handle. |
+| Query parameter or JSON field | The same, and also the name of a project, label, status or subscription |
+
+- Free names are not permitted in a path, because they can contain `/` and spaces. The command line finds the `id` when a user gives a name.
+- The server always reads a value in the form of a UUID as an `id`.
+- An old task key operates. The reply contains the current key.
+
+## Versions [first]
+
+The number in the path is the version of the API.
+
+- The number increases only for a change that breaks callers. A new operation, a new optional field, a new field in a reply and a new error code do not increase it. Thus a client must ignore fields that it does not know in a reply.
+- A server serves one version. It refuses a different one with `protocol_mismatch`, and the error gives the version of the server.
+- Each reply has the header `Trasker-Server-Version`, with the version of the program. If an older server refuses a field of a newer client, the client can explain why.
+
+## Requests [first]
+
+- **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it.
+- **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
+- **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". In a `create`, a missing optional field gets its default value.
+- **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
+- **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
+
+## Replies [first]
+
+- **Field names** use `snake_case`.
+- **Empty values.** Each field is always present. An empty one is `null`.
+- **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
+- **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
+
+**Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone.
+
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are three exceptions:
+
+| Case | Reply |
+| --- | --- |
+| The caller can create a task but not read it | Only the key |
+| The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
+| A repeat with a known `request_id` | The object as it is now, with `"repeated": true` |
+
+`next` with nothing to take is a success with `"task": null`.
+
+## Lists [first]
+
+```text
+GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
+
+{"items": [...], "next_cursor": "..."}
+```
+
+- A task must match all filters.
+- A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
+
+## Errors [first]
+
+```json
+{"error": {"class": "conflict", "code": "task_held", "message": "...", "details": {}}}
+```
+
+Each [class](errors.md#classes-first) has one HTTP status. If the server finds many format mistakes, `details` lists all of them.
+
+| Class | HTTP status |
+| --- | --- |
+| `invalid` | 400 |
+| `unauthenticated` | 401 |
+| `denied` | 403 |
+| `not_found` | 404 |
+| `conflict` | 409 |
+| `refused` | 422 |
+| `internal` | 500 |
+| `unavailable` | 503 |
+
+## Event stream [first]
+
+The stream uses [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). The command line prints it as one line of JSON for each event, so scripts do not read this format.
+
+### Positions
+
+A position is `<history identifier>:<event number>`. The server refuses a position from a different history with `history_changed`.
+
+| Route | Without a position | Who keeps the position |
+| --- | --- | --- |
+| `GET /v1/events` | Starts at the oldest event | The client |
+| `GET /v1/events/stream` | Starts now | The client |
+| The two subscription routes | Start after the saved position | The server |
+
+- `position` is a query parameter. The events after it come first, and then the stream sends new events immediately.
+- The stream also accepts the standard header `Last-Event-ID`, which replaces `position`.
+- The two subscription routes refuse both. Only the commands of the [subscription](events.md#subscription-first) move its position.
+- The first two routes accept filters for the lane, the event type and the subject. A subscription has its own filter.
+
+### Which stream to use
+
+| Client | Use |
+| --- | --- |
+| A user interface | `GET /v1/events/stream`, one for each client. Many clients can do this at the same time. |
+| A program that must handle each event, also after a restart | Its own subscription |
+
+A program with many workers follows its subscription in one process. The workers get their work with `next`.
+
+### Messages
+
+```text
+id: 0197...:4207
+data: {"number": 4207, "type": "task.status_changed", ...}
+
+: still here
+
+event: end
+data: {"error": {"class": "unavailable", "code": "server_not_ready", ...}}
+```
+
+| Message | Rule |
+| --- | --- |
+| Event | It has an `id` and one line of JSON. It has no SSE event name, because the JSON contains the type. |
+| Sign of life | The server sends a comment line after 15 seconds without a message. |
+| End | The server sends it before it closes a stream itself, for example after a revoked token. It contains an [error](#errors-first). |
+
+- If a stream stops without an end message, the connection was lost. The client connects again from its last position.
+- If a client accepts no data for 30 seconds, the server closes the stream. The client loses nothing, because it can connect again.
+
+## Files [first]
+
+1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, the size and the hash.
+2. `POST /v1/artifacts/add` names that upload, and gives the title, the file name and the media type.
+3. `GET /v1/artifacts/<id>/content` returns the file.
+
+The server marks each file as a download (`Content-Disposition: attachment`) and tells the browser not to guess its type (`X-Content-Type-Options: nosniff`). Thus a later web UI never runs an HTML page that someone uploaded.
+
+## State of the server [first]
+
+`GET /v1/server` needs no token. It returns the version of the program, the version of the API, and whether the server is ready. It answers also while the server upgrades the store. It does not return the name of the workspace, which needs a token.
+
+No route stops the server.
+
+## Why the API has this form
+
+- **Operations, not usual REST.** `PATCH` with a new status looks like an edit of a field. But a status, a lane, an assignee and metadata each have their own rules, access and events. A separate route for each operation keeps them apart. It also permits one rule for all routes. The cost is that a caller cannot guess `PATCH /v1/tasks/ENG-40`.
+- **One status for each class.** The class already tells the caller what to do. The code gives the exact reason.
+- **No stored replies.** A repeat returns the current state, because an old reply can be wrong now.
+- **Server-Sent Events.** The standard defines a position and a new connection. With lines of JSON, each client must define them itself. The `EventSource` of a browser cannot send the token, but a later web UI can use `fetch`.
+- **No OpenAPI file yet.** The code can make one from the list of operations when someone needs it.

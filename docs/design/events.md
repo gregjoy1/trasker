@@ -53,10 +53,12 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 ## `Subscription` [first]
 
 - **Definition.** A named consumer of events with a saved position.
-- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `delivery`, `position`, `state` (`running` or `stopped`).
+- **Attributes.** `name`, `owner`, `filter` (lanes, event types or subjects), `position`, `state` (`running` or `stopped`).
 - **Commands.** `create`, `update`, `acknowledge` (moves the position forward), `rewind`, `start`, `stop`, `remove`.
 
-| Delivery | Operation | Version |
+A consumer can get the events in these ways:
+
+| Way | Operation | Version |
 | --- | --- | --- |
 | `pull` | The consumer asks for the events after its position. | [first] |
 | `stream` | The server sends saved events first, and then new events immediately. | [first] |
@@ -65,11 +67,14 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 **Constraints**
 - The name is [unique for its owner](text.md#unique-names-first).
 - A new subscription starts at the end of the log, unless the caller selects a position. Thus a new listener does not run its command for all old events.
-- Only one consumer can use a subscription at a time. Thus two copies of a listener do not both run a command.
+- Only one stream of a subscription can be open at a time. Thus two copies of a listener do not both run a command. While it is open, the server also refuses a `pull`. When the consumer stops, its connection closes, and the subscription is free immediately.
+- The server cannot see that two programs both use `pull`, because no connection stays open. Use a stream to prevent this.
+- Different programs use different subscriptions. The number of subscriptions has no limit.
+- A stopped subscription gives no events, and the server closes its stream.
 - Events arrive in order. An event can arrive more than one time, so consumers must ignore repeats.
 - A consumer gets only the events that its owner can read at the time of delivery.
 - If a task moves to a lane that the consumer cannot read, the consumer gets a notice with the old key only.
-- A consumer can also read from an event number without a subscription. Each reply contains the history identifier of the store. The consumer sends it with its next request, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
+- A consumer can also read the events without a subscription, and keep its own [position](api.md#positions). Many consumers can do this at the same time, such as user interfaces. A position contains the history identifier of the store, and the server refuses a different one. See [Snapshots and restore](storage.md#snapshots-and-restore-first).
 
 ## Rules for all changes
 
@@ -86,7 +91,7 @@ The `system` actor causes the calculated events. Their `caused_by` value is the 
 - **R5. No loops.** Parent links and `blocks` relations cannot make loops.
 - **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
 - **R7. Events do not change.** `redact` is the only exception.
-- **R8. Safe retries.** The command line sends a `request_id` with each write. See [Lost replies](command-line.md#lost-replies-first). A command can carry a `request_id`, which is unique for each actor. A repeat with the same content changes nothing, and returns the identifier of the first result. For `take` and `next`, it also returns the current holder, because the task can have a new one. The tracker stores only a hash of the content. A repeat with different content is refused. The tracker forgets a `request_id` after 7 days. `token.create` does not accept one, because the tracker does not keep the secret.
+- **R8. Safe retries.** The command line sends a `request_id` with each write. See [Lost replies](command-line.md#lost-replies-first). A command can carry a `request_id`, which is unique for each actor. A repeat with the same content changes nothing, and [returns the object as it is now](api.md#replies-first). For `take` and `next`, the caller must check the holder, because the task can have a new one. The tracker stores only a hash of the content and the identifier of the result. A repeat with different content is refused. The tracker forgets a `request_id` after 7 days. `token.create` does not accept one, because the tracker does not keep the secret.
 - **R9. All checks are in the transaction.** The tracker starts the write transaction first. Then it checks access, loads the objects, applies the rules and saves. Thus two commands at the same time cannot both pass a check and together break a rule.
 
 ## Remove objects and text

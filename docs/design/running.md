@@ -100,7 +100,7 @@ The two tokens prevent mistakes. They do not stop an agent that has the same use
 
 **HTTP API.** The server has one HTTP API with JSON messages. The body of a file upload or download is the file itself, not JSON. The command line, the listener, scripts and the later user interfaces all use it. There is no second, private protocol.
 
-- Each command and query of the model has one request. For example, `POST /tasks/ENG-40/take` takes a task.
+- Each command and query of the model has one request. For example, `POST /v1/tasks/ENG-40/take` takes a task. [HTTP API](api.md) gives the form of the requests and replies.
 - The event stream uses the same API, as a response that stays open.
 - Locally, the API uses a Unix socket. By default, the server opens no network port.
 - Remote connections come later, as the first work after the first version. Until then, an agent on a different computer, such as a cloud agent, cannot use the tracker. Remote connections use a host and port, and the server configuration must switch them on.
@@ -236,7 +236,7 @@ A skill teaches an agent the commands, and how to start a server that does not a
 
 | Command | Function |
 | --- | --- |
-| `trasker-server start <workspace>` | Starts the server in the background, and returns when the server answers. If the server already runs, the command succeeds and changes nothing. |
+| `trasker-server start <workspace>` | Starts the server in the background, and returns when the server is [ready](api.md#state-of-the-server-first). If the server already runs, the command succeeds and changes nothing. |
 | `trasker-server run <workspace>` | Runs the server in the foreground, for `launchd`, `systemd` or a container |
 | `trasker-server stop <workspace>` | Stops the server |
 | `trasker-server list` | Lists the workspaces that have a server configuration |
@@ -253,7 +253,7 @@ A skill teaches an agent the commands, and how to start a server that does not a
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.
 - The server is independent of the process that started it. It does not stop when an agent stops. But a server that starts inside a sandbox keeps the limits of that sandbox, so start it outside.
 - The socket path must be short, because macOS permits only 104 bytes.
-- The client and the server compare their protocol versions. If they differ, the client explains how to restart the server.
+- The server refuses a client that uses a different [version of the API](api.md#versions-first). The client then explains how to restart the server.
 - The server operates until a user stops it.
 - The data directory must be on a local disk. SQLite cannot use WAL mode on a network disk.
 
