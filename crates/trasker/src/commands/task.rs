@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
+
 use clap::{
     Args, Subcommand, ValueEnum,
     builder::{PossibleValuesParser, TypedValueParser},
 };
+use serde_json::Value;
 use trasker_protocol::{
-    Choice, CreateTask, Edit, LinkedLabel, ListTasks, Page, Priority, SetTaskStatus, ShowTask,
-    StatusType, Task, TaskOrKey, TaskRow, UpdateTask,
+    Choice, CreateTask, Edit, ExternalOrigin, LinkedLabel, ListTasks, Origin, Page, Priority,
+    SetTaskMetadata, SetTaskStatus, ShowTask, StatusType, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
 use super::{PageArguments, call, call_with, exchange, list};
@@ -23,6 +26,8 @@ pub(crate) enum TaskCommand {
     Create(CreateArguments),
     /// List the open tasks that you can read, by priority and then by age
     List(ListArguments),
+    /// Set or remove metadata keys of a task. All changes succeed, or none do
+    SetMetadata(SetMetadataArguments),
     /// Move a task to a different status of its lane
     SetStatus(SetStatusArguments),
     /// Print a task with its description and its version
@@ -65,6 +70,23 @@ pub(crate) struct CreateArguments {
     /// Give the task this label. It can repeat
     #[arg(long, value_name = "NAME")]
     label: Vec<String>,
+
+    /// Mark the text as external, because it came from outside, such as an email
+    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
+    origin: Option<ExternalOrigin>,
+
+    /// The identifier in the system that the task comes from. If a task has it
+    /// already, the command changes nothing and prints that task
+    #[arg(long, value_name = "TEXT")]
+    external_ref: Option<String>,
+
+    /// Set a metadata key to a text. It can repeat
+    #[arg(long, value_name = "KEY=TEXT", value_parser = text_entry)]
+    metadata: Vec<Entry>,
+
+    /// Set a metadata key to a number, or to true or false. It can repeat
+    #[arg(long, value_name = "KEY=JSON", value_parser = json_entry)]
+    metadata_json: Vec<Entry>,
 }
 
 #[derive(Debug, Args)]
@@ -91,6 +113,45 @@ pub(crate) struct ShowArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
 }
+
+#[derive(Debug, Args)]
+pub(crate) struct SetMetadataArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// Set a metadata key to a text. It can repeat
+    #[arg(long, value_name = "KEY=TEXT", value_parser = text_entry)]
+    set: Vec<Entry>,
+
+    /// Set a metadata key to a number, or to true or false. It can repeat
+    #[arg(long, value_name = "KEY=JSON", value_parser = json_entry)]
+    set_json: Vec<Entry>,
+
+    /// Remove a metadata key. It can repeat
+    #[arg(long, value_name = "KEY")]
+    remove: Vec<String>,
+
+    /// Change nothing unless this key is empty. It can repeat
+    #[arg(long, value_name = "KEY")]
+    if_empty: Vec<String>,
+
+    /// Change nothing unless this key has this text. It can repeat
+    #[arg(long, value_name = "KEY=TEXT", value_parser = text_entry)]
+    if_value: Vec<Entry>,
+
+    /// Change nothing unless this key has this number, or true or false. It can
+    /// repeat
+    #[arg(long, value_name = "KEY=JSON", value_parser = json_entry)]
+    if_value_json: Vec<Entry>,
+
+    /// The version that you read. The command is refused if the task changed
+    /// after it. A metadata change does not need it
+    #[arg(long, value_name = "NUMBER")]
+    version: Option<i64>,
+}
+
+/// A metadata key with its value.
+type Entry = (String, Value);
 
 #[derive(Debug, Args)]
 pub(crate) struct SetStatusArguments {
@@ -196,6 +257,9 @@ pub(super) fn run(
                 rows,
             )
         }
+        TaskCommand::SetMetadata(arguments) => {
+            call(common, output, &set_metadata(arguments)?, changed)
+        }
         TaskCommand::SetStatus(arguments) => {
             let selection = Selection::find(common)?;
             let version = arguments.version;
@@ -226,6 +290,10 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         status,
         status_type,
         label,
+        origin,
+        external_ref,
+        metadata,
+        metadata_json,
     } = arguments;
     let lane = lane
         .or_else(|| selection.lane.clone())
@@ -241,6 +309,9 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         status,
         status_type,
         labels: label,
+        origin,
+        external_ref,
+        metadata: entries([metadata, metadata_json].concat())?,
     })
 }
 
@@ -259,6 +330,61 @@ fn show(arguments: &ShowArguments) -> ShowTask {
     ShowTask {
         task: key(&arguments.task),
     }
+}
+
+fn set_metadata(arguments: SetMetadataArguments) -> Result<SetTaskMetadata, ClientError> {
+    let SetMetadataArguments {
+        task,
+        set,
+        set_json,
+        remove,
+        if_empty,
+        if_value,
+        if_value_json,
+        version,
+    } = arguments;
+    let empty =
+        |keys: Vec<String>| -> Vec<_> { keys.into_iter().map(|key| (key, Value::Null)).collect() };
+
+    Ok(SetTaskMetadata {
+        task: key(&task),
+        version,
+        metadata: entries([set, set_json, empty(remove)].concat())?,
+        expected: entries([empty(if_empty), if_value, if_value_json].concat())?,
+    })
+}
+
+/// Refuses a key with two values, because the caller cannot want both.
+fn entries(list: Vec<Entry>) -> Result<BTreeMap<String, Value>, ClientError> {
+    let mut entries = BTreeMap::new();
+
+    for (key, value) in list {
+        if entries.contains_key(&key) {
+            return Err(ClientError::Argument(format!(
+                "The metadata key {key} is in the command two times. Use it only one time."
+            )));
+        }
+
+        entries.insert(key, value);
+    }
+
+    Ok(entries)
+}
+
+fn text_entry(argument: &str) -> Result<Entry, &'static str> {
+    let (key, text) = argument
+        .split_once('=')
+        .ok_or("it needs the form KEY=TEXT")?;
+
+    Ok((key.to_owned(), text.into()))
+}
+
+fn json_entry(argument: &str) -> Result<Entry, &'static str> {
+    argument
+        .split_once('=')
+        .and_then(|(key, json)| Some((key.to_owned(), serde_json::from_str(json).ok()?)))
+        .filter(|(_, value): &Entry| value.is_number() || value.is_boolean())
+        .ok_or("it needs the form KEY=JSON, with a number, true or false")
 }
 
 fn set_status(
@@ -416,6 +542,10 @@ fn row(task: &TaskRow) -> String {
             .map(|due_at| format!("due {}", local_time(due_at))),
     );
 
+    if task.origin == Origin::External {
+        facts.push("external".to_owned());
+    }
+
     if task.has_description {
         facts.push("has a description".to_owned());
     }
@@ -442,10 +572,25 @@ fn label_names(labels: &[LinkedLabel]) -> String {
 }
 
 fn full(task: &Task) -> String {
-    match &task.description {
-        Some(description) => format!("{}\n\n{description}", summary(task)),
-        None => summary(task),
+    let mut lines = vec![summary(task)];
+
+    if !task.metadata.is_empty() {
+        lines.push("  Metadata:".to_owned());
     }
+
+    // JSON shows the type of the value, and keeps a text of many lines on one.
+    lines.extend(
+        task.metadata
+            .iter()
+            .map(|(key, value)| format!("    {key}: {value}")),
+    );
+    lines.extend(
+        task.description
+            .iter()
+            .map(|description| format!("\n{description}")),
+    );
+
+    lines.join("\n")
 }
 
 fn summary(task: &Task) -> String {
@@ -466,6 +611,12 @@ fn summary(task: &Task) -> String {
 
     if let Some(due_at) = &task.due_at {
         lines.push(format!("  Due: {}", local_time(due_at)));
+    }
+
+    lines.push(format!("  Origin: {}", task.origin.name()));
+
+    if let Some(external_ref) = &task.external_ref {
+        lines.push(format!("  External reference: {external_ref}"));
     }
 
     lines.extend([

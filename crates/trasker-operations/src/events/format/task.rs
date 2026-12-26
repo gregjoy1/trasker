@@ -1,20 +1,23 @@
 //! The format of the events of a task.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use trasker_domain::{
     ActorId, LabelId, LaneId, LongText, StatusId, TaskId, Timestamp,
-    events::{EventData, TaskLabelsChanged, TaskStatusChanged, TaskUpdated},
-    work::{StoredTask, Task, TaskKey, Title},
+    events::{
+        EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged, TaskStatusChanged, TaskUpdated,
+    },
+    work::{MetadataKey, StoredTask, Task, TaskKey, Title},
 };
 use uuid::Uuid;
 
 use super::{
-    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, replaced,
-    replaced_optional,
+    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, read_optional_text,
+    replaced, replaced_optional,
 };
-use crate::stored_name::StoredName;
+use crate::{metadata, stored_name::StoredName};
 
 /// It has no `updated_at`, because that is the time of the event, and no version,
 /// because that is the number of the event.
@@ -29,6 +32,9 @@ struct TaskChanges {
     priority: Values<String>,
     labels: Values<Vec<Uuid>>,
     due_at: Values<i64>,
+    origin: Values<String>,
+    external_ref: Values<String>,
+    metadata: Values<Map<String, Value>>,
     created_by: Values<Uuid>,
     created_at: Values<i64>,
 }
@@ -57,6 +63,13 @@ struct TaskLabelsChanges {
     labels: Values<Vec<Uuid>>,
 }
 
+/// It has only the keys that changed. A value is `null` if the key was or is
+/// empty.
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskMetadataChanges {
+    metadata: Values<BTreeMap<String, Value>>,
+}
+
 pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
     serde_json::to_string(&TaskChanges {
         key: Values::created(task.key().to_string()),
@@ -68,6 +81,9 @@ pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
         priority: created_name(task.priority()),
         labels: Values::created(uuids(task.labels())),
         due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
+        origin: created_name(task.origin()),
+        external_ref: Values::created_optional(task.external_ref().map(ToString::to_string)),
+        metadata: Values::created(metadata::to_json(task.metadata())),
         created_by: Values::created(task.created_by().as_uuid()),
         created_at: Values::created(task.created_at().unix_millis()),
     })
@@ -115,6 +131,17 @@ fn labels(ids: Vec<Uuid>) -> BTreeSet<LabelId> {
     ids.into_iter().map(LabelId::new).collect()
 }
 
+pub(super) fn encode_metadata_changed(change: &TaskMetadataChanged) -> serde_json::Result<String> {
+    let Replaced { old, new } = metadata::changes_to_json(&change.changes);
+
+    serde_json::to_string(&TaskMetadataChanges {
+        metadata: Values {
+            old: Some(old),
+            new: Some(new),
+        },
+    })
+}
+
 pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatError> {
     let changes: TaskChanges = parse(stored)?;
     let created_at = changes.created_at.read("created_at", |millis| {
@@ -141,6 +168,9 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
         priority: read_name(changes.priority, "priority")?,
         labels: changes.labels.read("labels", |ids| Some(labels(ids)))?,
         due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
+        origin: read_name(changes.origin, "origin")?,
+        external_ref: read_optional_text(changes.external_ref, "external_ref")?,
+        metadata: changes.metadata.read("metadata", metadata::from_json)?,
         created_by: changes
             .created_by
             .read("created_by", |id| Some(ActorId::new(id)))?,
@@ -202,5 +232,30 @@ pub(super) fn decode_labels_changed(stored: &StoredData) -> Result<EventData, Fo
         labels: changes
             .labels
             .read_both("labels", |ids| Some(labels(ids)))?,
+    }))
+}
+
+pub(super) fn decode_metadata_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    const FIELD: &str = "metadata";
+
+    let changes: TaskMetadataChanges = parse(stored)?;
+    let Replaced { mut old, new } = changes.metadata.read_both(FIELD, Some)?;
+    let changes: Option<BTreeMap<_, _>> = new
+        .into_iter()
+        .map(|(key, new)| {
+            let old = old.remove(&key)?;
+            let values = Replaced {
+                old: metadata::optional_from_json(old)?,
+                new: metadata::optional_from_json(new)?,
+            };
+
+            Some((MetadataKey::new(key).ok()?, values))
+        })
+        .collect();
+
+    Ok(EventData::TaskMetadataChanged(TaskMetadataChanged {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
+        changes: changes.ok_or(FormatError::Field(FIELD))?,
     }))
 }

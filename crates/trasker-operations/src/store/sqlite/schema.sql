@@ -51,6 +51,8 @@ CREATE TABLE tasks (
     -- From 1 (urgent) to 4 (low): stored_name.rs
     priority INTEGER NOT NULL,
     due_at INTEGER,
+    origin TEXT NOT NULL,
+    external_ref TEXT UNIQUE,
     created_by TEXT NOT NULL REFERENCES actors (id),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -63,6 +65,16 @@ CREATE TABLE tasks (
 -- The default order in each status. Most tasks are closed, and a list of the
 -- open ones does not read them.
 CREATE INDEX tasks_by_status ON tasks (status_id, priority, created_at, id);
+
+-- A table of its own, so that a change to a task does not write all its metadata
+-- again.
+CREATE TABLE task_metadata (
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    key TEXT NOT NULL,
+    -- JSON. Equal values always have the same text.
+    value TEXT NOT NULL,
+    PRIMARY KEY (task_id, key)
+) STRICT;
 
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,

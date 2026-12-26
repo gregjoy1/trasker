@@ -13,7 +13,7 @@ use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId}
 use uuid::Uuid;
 
 use super::format::subject_id;
-use crate::{store::StoreError, stored_name::StoredName, work::time_text};
+use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_text};
 
 type Changes = BTreeMap<String, Change>;
 
@@ -108,6 +108,9 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("priority", name(task.priority())),
             ("labels", labels(task.labels())),
             ("due_at", optional_time(task.due_at())?),
+            ("origin", name(task.origin())),
+            ("external_ref", optional(task.external_ref(), text)),
+            ("metadata", metadata::to_json(task.metadata()).into()),
             ("created_by", actor(task.created_by())),
             ("created_at", time(task.created_at())?),
         ]),
@@ -121,6 +124,11 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         ]),
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
+        }
+        EventData::TaskMetadataChanged(change) => {
+            let values = metadata::changes_to_json(&change.changes);
+
+            replaced([("metadata", both(&values, |values| json!(values)))])
         }
     };
 

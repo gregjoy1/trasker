@@ -102,7 +102,7 @@ fn an_agent_creates_a_task_in_the_lane_of_the_directory_and_reads_it() {
     assert_eq!(
         shown,
         format!(
-            "SHOP-1  Fix login\n  Lane: SHOP\n  Status: Todo (todo)\n  Priority: high\n  \
+            "SHOP-1  Fix login\n  Lane: SHOP\n  Status: Todo (todo)\n  Priority: high\n  Origin: internal\n  \
              Created: {created_at}+00:00 by agent\n  Changed: {created_at}+00:00\n  \
              Version: {}\n\nIt fails.\n\n  Look.\n",
             task["version"]

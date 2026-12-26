@@ -19,7 +19,7 @@ use trasker_operations::{
     store::Store,
     work::{
         archive_label, create_label, create_task, list_labels, list_tasks, restore_label,
-        set_task_status, show_task, update_label, update_task,
+        set_task_metadata, set_task_status, show_task, update_label, update_task,
     },
 };
 use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
@@ -60,6 +60,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::LaneList => query(list_lanes),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),
+        Operation::TaskSetMetadata => command(set_task_metadata),
         Operation::TaskSetStatus => command(set_task_status),
         Operation::TaskShow => query(show_task),
         Operation::TaskUpdate => command(update_task),

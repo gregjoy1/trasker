@@ -35,6 +35,9 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
 13. `--due-at` takes a date, which means the end of that day in the time zone of the user, or a time with an offset. If the client cannot find the time zone, it refuses a date.
 14. `label update`, `label archive` and `label restore` take the name of a label of the workspace. For a label of a lane, the caller also gives `--lane`. An identifier needs no lane. These commands and `label create` ignore the lane of the directory, because a label for the workspace and one for a lane are different.
+15. `task set-metadata` takes a text with `--set <key>=<text>`, and a number, true or false with `--set-json <key>=<value>`. `--remove <key>` removes a key. Thus `--set ci.version=1.10` never becomes the number `1.1`.
+16. The conditions of `task set-metadata` are `--if-empty <key>`, `--if-value <key>=<text>` and `--if-value-json <key>=<value>`. A caller can repeat each flag of the command, but it can use a key only one time for a change and one time for a condition.
+17. `task create` takes metadata with `--metadata <key>=<text>` and `--metadata-json <key>=<value>`. `--external-ref` gives the identifier in the other system. `--origin external` marks the text as external.
 
 **Wrong arguments**
 
@@ -82,6 +85,7 @@ trasker task set-status ENG-2 Done --version 4183
 - With `--request-id`, the command also needs `--version`. The version is a part of the content, so a version that the command line reads again would make a different command.
 - The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
 - `task show`, `task next`, `task take` and each command that changes a task print the version.
+- `task set-metadata` accepts `--version`, but it never needs one and never reads one itself.
 
 ## Wait for a reply [first]
 

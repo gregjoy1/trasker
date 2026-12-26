@@ -159,7 +159,7 @@ impl SavedTask {
         Ok(self.task.move_to(status, now))
     }
 
-    fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
+    pub(super) fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
         if expected != self.version {
             return Err(VersionConflict {
                 expected,
@@ -228,9 +228,9 @@ mod tests {
     use super::*;
     use crate::{
         ActorId, LabelId, LaneId, Name, StatusId, TaskId,
-        access::Scope,
+        access::{Origin, Scope},
         flow::{StatusType, StoredStatus},
-        work::{StoredLabel, StoredTask, TaskKey},
+        work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
 
     const LANE: LaneId = LaneId::new(Uuid::from_u128(1));
@@ -271,6 +271,9 @@ mod tests {
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,
+                origin: Origin::Internal,
+                external_ref: None,
+                metadata: Metadata::default(),
                 created_by: ActorId::new(Uuid::from_u128(3)),
                 created_at: CREATED,
                 updated_at: CREATED,

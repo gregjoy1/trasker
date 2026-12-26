@@ -21,6 +21,20 @@ pub enum Origin {
     External,
 }
 
+impl Origin {
+    /// The origin of an object that an actor with this origin creates. `marked`
+    /// is the mark that the actor gives to the object. A mark can only make an
+    /// object external, so an importer cannot hide that a text came from outside.
+    #[must_use]
+    pub fn of_new_object(self, marked: Option<Self>) -> Self {
+        if self == Self::External || marked == Some(Self::External) {
+            Self::External
+        } else {
+            Self::Internal
+        }
+    }
+}
+
 /// Whether the tokens of an actor operate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorState {
@@ -126,6 +140,22 @@ impl Actor {
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn no_mark_makes_the_object_of_an_external_actor_internal() {
+        use Origin::{External, Internal};
+
+        for (actor, marked, expected) in [
+            (Internal, None, Internal),
+            (Internal, Some(Internal), Internal),
+            (Internal, Some(External), External),
+            (External, None, External),
+            (External, Some(Internal), External),
+            (External, Some(External), External),
+        ] {
+            assert_eq!(actor.of_new_object(marked), expected);
+        }
+    }
 
     #[test]
     fn a_handle_has_one_actor() {

@@ -133,7 +133,9 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::LabelRestored(_)
         | EventData::LaneCreated(_)
         | EventData::StatusCreated(_)
-        | EventData::TaskCreated(_) => Vec::new(),
+        | EventData::TaskCreated(_)
+        // It gives no version, so it is never a later change.
+        | EventData::TaskMetadataChanged(_) => Vec::new(),
     }
 }
 

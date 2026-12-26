@@ -12,10 +12,10 @@ use std::fmt;
 use thiserror::Error;
 use trasker_domain::{
     ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::{Actor, Grant, Handle, Readable, Token, Workspace},
+    access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
+    work::{ExternalRef, Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
 };
 
 use uuid::Uuid;
@@ -92,6 +92,12 @@ pub trait Reader {
 
     /// The task with this key.
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError>;
+
+    /// The task with this identifier from another system.
+    fn task_by_external_ref(
+        &self,
+        external_ref: &ExternalRef,
+    ) -> Result<Option<TaskId>, StoreError>;
 
     /// The tasks of a selection, in their default order.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
@@ -175,6 +181,8 @@ pub struct ListedTask {
     /// The labels of the task with their names, in no order.
     pub labels: Vec<(LabelId, Name)>,
     pub due_at: Option<Timestamp>,
+    pub origin: Origin,
+    pub external_ref: Option<ExternalRef>,
     pub created_by: ActorId,
     /// The handle of the actor that created the task.
     pub creator: Handle,

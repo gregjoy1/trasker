@@ -90,12 +90,6 @@ fn row(event: &Event) -> String {
         .changes
         .iter()
         .filter(|(_, change)| change.old != change.new)
-        // A new object has no old values, and can have a list without entries.
-        .filter(|(_, change)| {
-            let is_empty = change.new.as_array().is_some_and(Vec::is_empty);
-
-            !(change.old.is_null() && is_empty)
-        })
         .map(|(field, _)| field.as_str())
         .collect();
     let session = event

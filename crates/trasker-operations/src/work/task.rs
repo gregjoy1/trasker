@@ -1,27 +1,33 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    access::LaneSight,
+    access::{LaneSight, Origin},
     flow::{LaneKey, StatusChoice, StatusType},
     work::{
-        CreateTaskError, LabelChoice, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskKey,
-        TaskPlace, Title,
+        CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey, MetadataValue, NewTask,
+        Priority, SavedTask, StatusUnknown, Task, TaskKey, TaskPlace, Title,
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, Page, TaskOrKey,
-    time_from_text, time_to_text,
+    self as protocol, Choice, ExternalOrigin, LinkedActor, LinkedLane, LinkedStatus, Page,
+    TaskOrKey, time_from_text, time_to_text,
 };
 use uuid::Uuid;
 
-use super::label::{label_choices, label_error, linked_labels, visible_labels};
+use super::{
+    label::{label_choices, label_error, linked_labels, visible_labels},
+    metadata::metadata_values,
+};
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, reply_type, requested_type},
+    metadata,
     page::ListIdentity,
     reply::Reply,
     store::{Change, ListedTask, Reader, StoreError, TaskSelection},
@@ -39,6 +45,9 @@ pub struct CreateTask {
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
     pub labels: Vec<LabelChoice>,
+    pub origin: Option<Origin>,
+    pub external_ref: Option<ExternalRef>,
+    pub metadata: BTreeMap<MetadataKey, MetadataValue>,
 }
 
 impl FromFields for CreateTask {
@@ -54,6 +63,9 @@ impl FromFields for CreateTask {
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
         let labels = label_choices(fields, "labels");
+        let origin = fields.one_of("origin");
+        let external_ref = fields.optional("external_ref", ExternalRef::new);
+        let metadata = metadata_values(fields, "metadata");
 
         Some(Self {
             lane: lane?,
@@ -63,6 +75,13 @@ impl FromFields for CreateTask {
             due_at: due_at?,
             status: status?,
             labels: labels?,
+            origin: origin?.map(requested_origin),
+            external_ref: external_ref?,
+            // In a new task, `null` is the same as an absent key.
+            metadata: metadata?
+                .into_iter()
+                .filter_map(|(key, value)| Some((key, value?)))
+                .collect(),
         })
     }
 }
@@ -94,6 +113,9 @@ pub(super) fn status_choice(fields: &mut Fields) -> Option<Option<StatusChoice>>
 }
 
 /// Makes a task. A caller with only `submit` gets its key and nothing else.
+///
+/// If a task has the same `external_ref`, this changes nothing, and the reply
+/// shows that task (R4).
 pub fn create_task(
     context: Context<'_>,
     credentials: &Credentials,
@@ -101,6 +123,12 @@ pub fn create_task(
 ) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (lane, permit) = caller.lane(reader, &request.lane)?;
+
+        if let Some(external_ref) = &request.external_ref
+            && let Some(first) = reader.task_by_external_ref(external_ref)?
+        {
+            return Ok((permit.changes(), first));
+        }
 
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
@@ -112,6 +140,9 @@ pub fn create_task(
             priority: request.priority.unwrap_or_default(),
             labels: request.labels,
             due_at: request.due_at,
+            origin: caller.origin.of_new_object(request.origin),
+            external_ref: request.external_ref,
+            metadata: Metadata::new(request.metadata)?,
             created_by: caller.actor(),
             created_at: caller.now,
         };
@@ -281,6 +312,8 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         priority: priority(task.priority),
         labels: linked_labels(task.labels.clone()),
         due_at: task.due_at.map(time_text).transpose()?,
+        origin: origin(task.origin),
+        external_ref: task.external_ref.as_ref().map(ToString::to_string),
         has_description: task.has_description,
         created_by: LinkedActor {
             id: task.created_by.as_uuid(),
@@ -360,6 +393,9 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
         description: task.description().map(ToString::to_string),
+        origin: origin(task.origin()),
+        external_ref: task.external_ref().map(ToString::to_string),
+        metadata: metadata::to_json(task.metadata()).into_iter().collect(),
         created_by: creator
             .map(|actor| LinkedActor {
                 id: actor.id().as_uuid(),
@@ -388,6 +424,19 @@ pub(super) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationE
     };
 
     OperationError::NotFound { object, name }
+}
+
+fn origin(origin: Origin) -> protocol::Origin {
+    match origin {
+        Origin::Internal => protocol::Origin::Internal,
+        Origin::External => protocol::Origin::External,
+    }
+}
+
+fn requested_origin(origin: ExternalOrigin) -> Origin {
+    match origin {
+        ExternalOrigin::External => Origin::External,
+    }
 }
 
 fn priority(priority: Priority) -> protocol::Priority {

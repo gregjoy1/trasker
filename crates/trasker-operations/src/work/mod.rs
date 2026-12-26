@@ -2,6 +2,7 @@
 
 mod changed_task;
 mod label;
+mod metadata;
 mod task;
 mod task_change;
 
@@ -10,6 +11,7 @@ pub use label::{
     ArchiveLabel, CreateLabel, ListLabels, RestoreLabel, UpdateLabel, archive_label, create_label,
     list_labels, restore_label, update_label,
 };
+pub use metadata::{ChangedMetadata, SetTaskMetadata, set_task_metadata};
 pub(crate) use task::time_text;
 pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};
 pub use task_change::{SetTaskStatus, UpdateTask, set_task_status, update_task};

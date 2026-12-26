@@ -159,7 +159,7 @@ pub fn set_task_status(
 }
 
 /// The error for a caller that read a different version.
-fn version_conflict(
+pub(super) fn version_conflict(
     reader: &dyn Reader,
     caller: &Caller,
     task: &SavedTask,
