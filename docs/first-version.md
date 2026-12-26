@@ -52,6 +52,11 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - The command line acts as the agent, unless the command, the environment or the configuration selects a different token.
   - An unknown `--as` name is refused, and the default token is not used.
   - A replaced connection never receives a saved token.
+  - A linked worktree outside the main checkout uses the lane of the main checkout.
+  - If the caller selects a different workspace, the client ignores the lane of the directory.
+  - If nothing selects a workspace, the client refuses.
+  - If the named configuration file is missing, only `init` creates it.
+  - If `init` stops before it writes the configuration, the next `init` refuses and deletes nothing.
   - If a sandbox blocks the socket, the client does not start a server.
   - Each event records the kind of the token: `human` or `agent`.
   - If a save fails, the store contains neither the change nor its event.
@@ -74,7 +79,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and the command that adds a lane for a second repository.
+- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for a new lane in an existing workspace.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
@@ -82,6 +87,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A user who can read only one of two tasks finds no sign of a mention between them: not in lists, counts, replies or events.
   - An actor cannot block a task on which it does not have `work`.
   - The last workspace admin cannot be removed.
+  - `trasker init` with the agent token cannot add a lane.
 
 ### Step 4. Humans in the loop
 

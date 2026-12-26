@@ -7,7 +7,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Definition.** The full contents of one store. A server serves one workspace. Later, many servers can serve the same one. See [Many servers](later.md#many-servers-behind-a-load-balancer-later).
 - **Attributes.** `id`, `name`, `settings`.
 - **Commands.** `initialize`, `update`.
-- **Initialize.** `trasker init` starts a new workspace. See [Start a workspace](running.md#start-a-workspace-first).
+- **Initialize.** `trasker init` starts a new workspace, if the named one does not exist. See [Start a workspace](running.md#start-a-workspace-first).
 - **Constraints.** A store has exactly one workspace. To serve two workspaces, run two servers.
 
 ## `Actor` [first]

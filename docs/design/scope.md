@@ -48,5 +48,6 @@ The design tried these ideas first. Read this before you suggest one of them aga
 | Sub-task gate on a status | Kept, to stop execution before planning is complete | Removed | The skills use blockers and the map, not the status of the parent. Build tasks below the same parent would also close the gate. |
 | Default status | Triage | Todo | Agents look for ready work and do not see tasks in Triage. |
 | Default token of the command line | The human token. The settings of the agent tool, and a skill, select the agent token. | The agent token. A human uses `--as human`. | Any program can run an agent, and one missing setting made the agent an admin. A human who forgets the flag only gets less access. |
+| Workspace and lane of a repository | A file in the repository, and a default workspace | Entries for directories in the client configuration. There is no default workspace. | The names are personal, and a public repository must not contain them. A new worktree does not have an uncommitted file. |
 | First version | 13 crates, journal, roles, MCP and access by status | 5 crates, without the other items | A simple tracker does not need them at the start. |
 | Write log | An inbox that is written before the database | A journal that follows the database | Two systems could disagree, and a failure of the log would stop all writes. |

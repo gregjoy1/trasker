@@ -97,7 +97,7 @@ A permanent area of work with its own workflow, such as Email, Finance or one co
 _Avoid_: Team, board, swim lane, queue, project
 
 **Lane Key**:
-The permanent short name of a **Lane**, such as `EMAIL`. It is never used again for another Lane.
+The permanent short name of a **Lane**, one uppercase word such as `EMAIL`. It is never used again for another Lane.
 _Avoid_: Prefix, code
 
 **Status**:
