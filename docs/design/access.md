@@ -81,7 +81,7 @@ A lane can represent a department. Roles then show who can see it:
 
 **Access rules**
 1. An actor gets the sum of its grants. No grant removes access.
-2. An object that the actor cannot read looks as if it does not exist.
+2. An object that the actor cannot read looks as if it does not exist. See [Hidden objects](errors.md#hidden-objects-first).
 3. If a linked task is not readable, the tracker shows only its key and whether it is open. It does not show a `mentions` relation at all. For a project that is not readable, it shows nothing.
 4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient.
 5. A new sub-task needs `work` on the parent and `submit` in the lane of the sub-task. To give a task a different parent, the caller needs `work` on the task and on the new parent.

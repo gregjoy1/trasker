@@ -237,3 +237,13 @@ _Avoid_: Backup, dump, export
 **Restore**:
 To make a new store from a **Snapshot**. It never overwrites a store.
 _Avoid_: Rollback, import
+
+## Errors
+
+**Error Class**:
+One of the fixed groups of errors, such as `conflict`. It tells the caller what kind of action can help.
+_Avoid_: Category, severity, error type
+
+**Error Code**:
+The exact reason of an error, such as `task_held`. It belongs to one **Error Class** and never changes its meaning.
+_Avoid_: Exit code (that is the result of a program), status code

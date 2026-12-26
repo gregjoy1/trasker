@@ -76,12 +76,12 @@ trasker task set-status ENG-2 Done --version 4183
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | The command was refused, or it failed |
-| `2` | The arguments are wrong |
+| `1` | The command was refused, or it failed. This is each [error class](errors.md#classes-first) without its own code. |
+| `2` | The command is wrong. The client or the server can find this. |
 | `3` | `task next` found nothing to take |
-| `4` | The client cannot reach the server. It never starts one. See [Local server](running.md#local-server). |
+| `4` | No usable answer from the server. The client never starts one. See [Local server](running.md#local-server). |
 
-The exit code gives only the class. The error code in the output gives the exact reason.
+The exit code gives only a coarse result. The [error](errors.md) in the output gives the class and the exact code.
 
 **Confirmation.** Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`.
 

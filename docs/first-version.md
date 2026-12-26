@@ -58,7 +58,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
-- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
+- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Errors](design/errors.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
   - If no server answers, the client stops with the exit code `4` and starts nothing.
@@ -77,6 +77,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If a save fails, the store contains neither the change nor its event.
   - If a list has more rows, the command line says so and gives the flag to continue.
   - A page size above 200 is refused.
+  - A command with three format mistakes reports all three.
 
 ### Step 2. Work that agents can share
 
@@ -100,6 +101,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A change to a title or a description without `--version` is refused.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
   - A generated workspace of the [size to support](#size-to-support) meets the time target with 50 parallel agents.
+  - A label that the task already has adds no event and no new version.
   - A repeated command with the same `request_id` changes nothing.
   - Two mentions of one task make one relation. It goes when the last mention goes.
   - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
@@ -110,7 +112,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
-  - An unreadable object gives the same reply as a missing object.
+  - An unreadable object gives the same reply as a missing object, also for `take` on a held task and for an old version.
+  - A loop through a hidden task is refused, and the error does not name that task.
   - A user who can read only one of two tasks finds no sign of a mention between them: not in lists, counts, replies or events.
   - An actor cannot block a task on which it does not have `work`.
   - The last workspace admin cannot be removed.
