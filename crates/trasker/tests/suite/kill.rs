@@ -82,12 +82,26 @@ fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
     client.run(&[arguments, &["--as", "human", "--json"]].concat())
 }
 
-/// A lane has many rows and many events, so a half-saved one is easy to see.
+/// A lane has many rows and many events, and a task has metadata, so a
+/// half-saved one is easy to see.
 fn write(client: &ClientHome, name: &str, is_lane: bool) -> Finished {
     if is_lane {
         as_human(client, &["lane", "create", name, "--key", name])
     } else {
-        as_human(client, &["task", "create", name, "--lane", "ENG"])
+        as_human(
+            client,
+            &[
+                "task",
+                "create",
+                name,
+                "--lane",
+                "ENG",
+                "--external-ref",
+                name,
+                "--metadata",
+                &format!("test.name={name}"),
+            ],
+        )
     }
 }
 
@@ -156,6 +170,13 @@ fn assert_nothing_is_half_saved(store: &Connection) {
             "a task whose version is not its event",
             "SELECT tasks.id FROM tasks JOIN events ON events.number = tasks.version
              WHERE events.subject_id <> tasks.id",
+        ),
+        (
+            "a task without its metadata",
+            "SELECT id FROM tasks WHERE title <> (
+                 SELECT value ->> '$' FROM task_metadata
+                 WHERE task_id = tasks.id AND key = 'test.name'
+             ) OR id NOT IN (SELECT task_id FROM task_metadata)",
         ),
         (
             "a lane without its seven statuses",
