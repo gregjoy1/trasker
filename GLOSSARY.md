@@ -33,7 +33,7 @@ A **Task Key** in the text of a **Task** or **Comment**, such as `#EMAIL-12`. It
 _Avoid_: Reference, backlink
 
 **Actor Mention**:
-An **Actor**'s handle in a **Comment**, such as `@greg`. It gives no access.
+An **Actor**'s **Handle** in a **Comment**, such as `@greg`. It gives no access.
 _Avoid_: Ping, tag
 
 **Label**:
@@ -153,6 +153,10 @@ _Avoid_: Organization, tenant, account
 **Actor**:
 A user of Trasker: a human, an agent or the system. The same rules apply to all.
 _Avoid_: User, member, account, bot
+
+**Handle**:
+The permanent, unique short name of an **Actor**, such as `greg`. It is never used again for another Actor.
+_Avoid_: Username, login, display name
 
 **Actor Kind**:
 The label `human`, `agent` or `system` on an **Actor**. It gives no access.

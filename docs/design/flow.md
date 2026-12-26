@@ -51,7 +51,7 @@ A lane can have a different default status. A program that imports external work
 **Commands.** `create`, `update`, `reorder`, `archive`, `restore`.
 
 **Constraints**
-- The name is unique in the lane. The type cannot change after creation.
+- The name is unique in the lane. See [Unique names](text.md#unique-names-first). The type cannot change after creation.
 - A status with open tasks cannot be archived. Move the tasks first.
 
 **Review.** The tracker does not enforce a review. Each team decides who reviews a task and what proof it needs.

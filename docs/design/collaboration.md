@@ -16,7 +16,7 @@ The rules for comments, questions and artifacts.
 - Replies have one level. A reply always belongs to a top-level comment.
 - Only the author can edit a comment. The event keeps the old text.
 - Users cannot delete a comment.
-- A mention of an actor, such as `@greg`, publishes `comment.mentioned`. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions](work.md#relation-first).
+- A mention of an actor, such as `@greg`, publishes `comment.mentioned`. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
 
 **Questions.** A top-level comment can be a question to one actor. This lets an agent interview a human.
 

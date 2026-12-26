@@ -39,7 +39,7 @@ trasker init --as human         # makes the first lane, and connects this direct
 `trasker-server init <workspace>` makes a store. It never changes the client configuration.
 
 - A workspace name has a maximum of 32 characters: lowercase letters, digits and single hyphens. It starts with a letter.
-- `init` asks for the handle of the human, and suggests the user name on the computer. A flag can give it. The handle of the agent is `agent`.
+- `init` asks for the handle of the human, and suggests the user name on the computer. It changes the suggestion to the format of a [handle](text.md#handles-first), so `Greg.Joy` becomes `greg-joy`. A flag can give the handle. The handle of the agent is `agent`.
 - Without a terminal, `init` refuses unless the caller gives `--yes`.
 
 It does these steps:

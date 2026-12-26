@@ -45,7 +45,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
-- **Read:** [Work](design/work.md) `Task`, [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
+- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
   - If no server answers, the client stops with the exit code `4` and starts nothing.
@@ -60,6 +60,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - If `trasker-server init` stops before it writes the configuration, the next one refuses and deletes nothing.
   - If a sandbox blocks the socket, the client says so and does not suggest a start.
   - Each event records the kind of the token: `human` or `agent`.
+  - A text above its limit is refused, and the error gives the limit and the actual size.
   - If a save fails, the store contains neither the change nor its event.
 
 ### Step 2. Work that agents can share
@@ -72,11 +73,13 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `next` does not return a task with open sub-tasks.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
   - An unknown label is refused.
+  - A lane label cannot have the name of a workspace label, in any case.
   - An agent can take a task that a human assigned to it.
   - An old `version` is refused. A metadata change does not increase the version.
   - Parallel commands cannot make a loop, or a `done` parent with an open sub-task.
   - A repeated command with the same `request_id` changes nothing.
   - Two mentions of one task make one relation. It goes when the last mention goes.
+  - Each row of the table in [Mentions in text](design/text.md#mentions-in-text-first) gives the result that it shows.
 
 ### Step 3. Access
 
