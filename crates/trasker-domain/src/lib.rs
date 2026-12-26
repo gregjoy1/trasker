@@ -6,12 +6,15 @@
 pub mod access;
 mod changed;
 pub mod events;
+pub mod flow;
 mod identifier;
 mod text;
 mod time;
 pub mod work;
 
 pub use changed::Changed;
-pub use identifier::{ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, TokenId, WorkspaceId};
+pub use identifier::{
+    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, StatusId, TokenId, WorkspaceId,
+};
 pub use text::{Name, ShortText, Summary, TextError};
 pub use time::Timestamp;

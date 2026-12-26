@@ -1,4 +1,8 @@
-use trasker_domain::access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind};
+use trasker_domain::{
+    LaneId,
+    access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
+    flow::StatusType,
+};
 
 /// Gives each case of a domain type its name in the tables and the events.
 ///
@@ -52,11 +56,37 @@ stored_names! {
         Work = "work",
         Admin = "admin",
     }
-    Scope {
-        Workspace = "workspace",
+    StatusType {
+        Triage = "triage",
+        Backlog = "backlog",
+        Todo = "todo",
+        Active = "active",
+        Review = "review",
+        Done = "done",
+        Canceled = "canceled",
     }
     TokenKind {
         Human = "human",
         Agent = "agent",
+    }
+}
+
+const WORKSPACE_SCOPE: &str = "workspace";
+const LANE_SCOPE: &str = "lane";
+
+/// The name of a scope in stored data. `Scope::lane` gives its other part.
+pub(crate) fn scope_name(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Workspace => WORKSPACE_SCOPE,
+        Scope::Lane(_) => LANE_SCOPE,
+    }
+}
+
+/// Builds a scope from its two stored parts.
+pub(crate) fn stored_scope(name: &str, lane: Option<LaneId>) -> Option<Scope> {
+    match (name, lane) {
+        (WORKSPACE_SCOPE, None) => Some(Scope::Workspace),
+        (LANE_SCOPE, Some(lane)) => Some(Scope::Lane(lane)),
+        _ => None,
     }
 }

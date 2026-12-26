@@ -8,14 +8,15 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LabelId, Name, ShortText, Timestamp, TokenId, WorkspaceId,
+    ActorId, GrantId, LabelId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, Subject},
+    flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
     work::Label,
 };
 use uuid::Uuid;
 
-use crate::stored_name::StoredName;
+use crate::stored_name::{StoredName, scope_name, stored_scope};
 
 /// The version of the format that this program writes.
 pub(crate) const FORMAT_VERSION: i64 = 1;
@@ -86,6 +87,7 @@ struct GrantChanges {
     actor: Values<Uuid>,
     level: Values<String>,
     scope: Values<String>,
+    lane: Values<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,6 +104,23 @@ struct TokenChanges {
 struct LabelChanges {
     name: Values<String>,
     description: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LaneChanges {
+    key: Values<String>,
+    name: Values<String>,
+    description: Values<String>,
+    default_status: Values<Uuid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StatusChanges {
+    lane: Values<Uuid>,
+    name: Values<String>,
+    #[serde(rename = "type")]
+    status_type: Values<String>,
+    position: Values<u32>,
 }
 
 /// Changes an event to its stored form.
@@ -128,7 +147,8 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             serde_json::to_string(&GrantChanges {
                 actor: Values::created(grant.actor().as_uuid()),
                 level: created_name(grant.level()),
-                scope: created_name(grant.scope()),
+                scope: Values::created(scope_name(grant.scope()).to_owned()),
+                lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
             })?,
         ),
         EventData::TokenCreated(token) => (
@@ -151,6 +171,24 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             serde_json::to_string(&LabelChanges {
                 name: Values::created(label.name().to_string()),
                 description: Values::created_optional(label.description().map(ToString::to_string)),
+            })?,
+        ),
+        EventData::LaneCreated(lane) => (
+            "lane.created",
+            serde_json::to_string(&LaneChanges {
+                key: Values::created(lane.key().to_string()),
+                name: Values::created(lane.name().to_string()),
+                description: Values::created_optional(lane.description().map(ToString::to_string)),
+                default_status: Values::created(lane.default_status().as_uuid()),
+            })?,
+        ),
+        EventData::StatusCreated(status) => (
+            "status.created",
+            serde_json::to_string(&StatusChanges {
+                lane: Values::created(status.lane().as_uuid()),
+                name: Values::created(status.name().to_string()),
+                status_type: created_name(status.status_type()),
+                position: Values::created(status.position()),
             })?,
         ),
     };
@@ -199,12 +237,15 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         "grant.given" => {
             let changes: GrantChanges = parse(stored)?;
+            let lane = changes.lane.new.map(LaneId::new);
 
             Ok(EventData::GrantGiven(Grant::from_stored(
                 GrantId::new(subject),
                 changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
                 read_name(changes.level, "level")?,
-                read_name(changes.scope, "scope")?,
+                changes
+                    .scope
+                    .read("scope", |name| stored_scope(&name, lane))?,
             )))
         }
         "token.created" => {
@@ -229,6 +270,32 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 LabelId::new(subject),
                 changes.name.read("name", |name| Name::new(name).ok())?,
                 read_optional_text(changes.description, "description")?,
+            )))
+        }
+        "lane.created" => {
+            let changes: LaneChanges = parse(stored)?;
+
+            Ok(EventData::LaneCreated(Lane::from_stored(StoredLane {
+                id: LaneId::new(subject),
+                key: changes.key.read("key", |key| LaneKey::new(key).ok())?,
+                name: changes.name.read("name", |name| Name::new(name).ok())?,
+                description: read_optional_text(changes.description, "description")?,
+                default_status: changes
+                    .default_status
+                    .read("default_status", |id| Some(StatusId::new(id)))?,
+            })))
+        }
+        "status.created" => {
+            let changes: StatusChanges = parse(stored)?;
+
+            Ok(EventData::StatusCreated(Status::from_stored(
+                StoredStatus {
+                    id: StatusId::new(subject),
+                    lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
+                    name: changes.name.read("name", |name| Name::new(name).ok())?,
+                    status_type: read_name(changes.status_type, "type")?,
+                    position: changes.position.read("position", Some)?,
+                },
             )))
         }
         unknown => Err(FormatError::Type(unknown.to_owned())),
@@ -265,5 +332,7 @@ fn subject_id(subject: Subject) -> Uuid {
         Subject::Grant(id) => id.as_uuid(),
         Subject::Token(id) => id.as_uuid(),
         Subject::Label(id) => id.as_uuid(),
+        Subject::Lane(id) => id.as_uuid(),
+        Subject::Status(id) => id.as_uuid(),
     }
 }

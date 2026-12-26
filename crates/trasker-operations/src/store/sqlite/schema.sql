@@ -20,11 +20,31 @@ CREATE TABLE actors (
     state TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE lanes (
+    id TEXT PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT,
+    -- The commit writes the lane before its statuses.
+    default_status_id TEXT NOT NULL REFERENCES statuses (id) DEFERRABLE INITIALLY DEFERRED
+) STRICT;
+
+CREATE TABLE statuses (
+    id TEXT PRIMARY KEY,
+    lane_id TEXT NOT NULL REFERENCES lanes (id),
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    position INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX statuses_by_lane ON statuses (lane_id, position);
+
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,
     actor_id TEXT NOT NULL REFERENCES actors (id),
     level TEXT NOT NULL,
-    scope TEXT NOT NULL
+    scope TEXT NOT NULL,
+    lane_id TEXT REFERENCES lanes (id)
 ) STRICT;
 
 CREATE INDEX grants_by_actor ON grants (actor_id);

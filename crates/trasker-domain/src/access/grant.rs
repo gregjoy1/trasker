@@ -1,4 +1,4 @@
-use crate::{ActorId, Changed, GrantId, events::EventData};
+use crate::{ActorId, Changed, GrantId, LaneId, events::EventData};
 
 /// How much a grant permits. A later level is higher, but `Submit` is not a
 /// part of `Read` and `Comment`.
@@ -16,11 +16,44 @@ pub enum Level {
     Admin,
 }
 
+impl Level {
+    /// Says if an actor with this level can do what the other one permits.
+    #[must_use]
+    pub fn includes(self, needed: Self) -> bool {
+        match self {
+            Self::Submit => needed == Self::Submit,
+            Self::Read => needed == Self::Read,
+            Self::Comment => matches!(needed, Self::Read | Self::Comment),
+            Self::Work => needed != Self::Admin,
+            Self::Admin => true,
+        }
+    }
+}
+
 /// The part of the workspace that a grant covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     /// Everything.
     Workspace,
+    /// One lane and its tasks.
+    Lane(LaneId),
+}
+
+impl Scope {
+    /// The lane, if the scope is a lane.
+    #[must_use]
+    pub fn lane(self) -> Option<LaneId> {
+        match self {
+            Self::Workspace => None,
+            Self::Lane(lane) => Some(lane),
+        }
+    }
+
+    /// Says if a grant in this scope applies in the other one.
+    #[must_use]
+    pub fn covers(self, other: Self) -> bool {
+        self == Self::Workspace || self == other
+    }
 }
 
 /// A permission level of one actor in one scope.

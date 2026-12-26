@@ -1,8 +1,9 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use crate::{
-    ActorId, EventId, GrantId, LabelId, LaneId, Name, Timestamp, TokenId, WorkspaceId,
+    ActorId, EventId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
+    flow::{Lane, Status},
     work::Label,
 };
 
@@ -84,6 +85,8 @@ pub enum EventData {
     GrantGiven(Grant),
     TokenCreated(Token),
     LabelCreated(Label),
+    LaneCreated(Lane),
+    StatusCreated(Status),
 }
 
 /// The object that an event changed.
@@ -95,6 +98,8 @@ pub enum Subject {
     Grant(GrantId),
     Token(TokenId),
     Label(LabelId),
+    Lane(LaneId),
+    Status(StatusId),
 }
 
 impl EventData {
@@ -107,6 +112,8 @@ impl EventData {
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::LabelCreated(label) => Subject::Label(label.id()),
+            Self::LaneCreated(lane) => Subject::Lane(lane.id()),
+            Self::StatusCreated(status) => Subject::Status(status.id()),
         }
     }
 
@@ -115,9 +122,11 @@ impl EventData {
     #[must_use]
     pub fn lanes(&self) -> Vec<LaneId> {
         match self {
+            Self::LaneCreated(lane) => vec![lane.id()],
+            Self::StatusCreated(status) => vec![status.lane()],
+            Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
-            | Self::GrantGiven(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_) => Vec::new(),
         }
