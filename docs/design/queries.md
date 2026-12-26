@@ -20,7 +20,7 @@ A caller can list tasks with these filters, and can combine them:
 - **Access.** The result contains only tasks that the caller can read.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
 - **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions for an actor.
-- **Summary.** One query returns the open questions for the caller, the held tasks with their age, and the recent changes.
+- **Summary.** One query returns the open questions for the caller, the held tasks with their age, and the recent changes. Each part has a maximum of 20 rows. If there are more, it names the command that lists them.
 
 ## Order [first]
 
@@ -35,6 +35,44 @@ A caller can select the order of a task list, and can reverse it:
 
 If two tasks are equal, the older one is first. If they have the same age, the `id` decides.
 
+The other lists have a fixed order. Equal rows also use the `id`.
+
+| List | Order |
+| --- | --- |
+| Comments, replies, open questions, artifacts, relations | Oldest first |
+| Events | By number, oldest first. A caller can ask for the newest first. |
+| Lanes | By key |
+| Actors | By handle |
+| Labels, projects | By name |
+| Statuses | By position |
+| Search results | Best match first |
+
+In the summary, the questions and the held tasks with the longest wait are first, and the newest changes are first.
+
+## Pages [first]
+
+Each list and each search returns one page. The rules are the same for all of them.
+
+1. A page has 50 rows, unless the caller asks for a different number from 1 to 200. The server refuses other numbers. The limits are fixed.
+2. If there are more rows, the reply contains a cursor. The caller sends it to get the next page. A caller must not read or change the content of a cursor.
+3. The reply does not give the total number of rows.
+4. A cursor belongs to one list, with its filters and order. The server refuses it for a different one.
+5. A cursor does not expire, and the server does not store it. The server checks access again for each page.
+
+**Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this can occur more often, because each change to a text can change the order. A program that must not miss a change follows the [events](events.md#subscription-first).
+
+## Contents of a row [first]
+
+A row of a task list contains the short fields of the task, its labels, its holder and its calculated values. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
+
+The full task contains the number of its comments and artifacts, but not their contents. A caller lists them separately. No count includes an object that the caller cannot read.
+
 ## Search [first]
 
 Text search includes tasks, comments, projects and artifact titles. It does not include the content of files. Metadata has its own exact search. See [Task metadata](work.md#task-first). Results contain only objects that the caller can read.
+
+## Why lists have this form
+
+- **A cursor, not a page number.** If a task closes between two pages, a page number skips a different task, and the caller does not see the loss.
+- **No total.** The server must find all matching rows to count them. It can add a total later, but it cannot easily remove one.
+- **Short rows.** A description can have 64 KB. One page of full tasks could fill the context of an agent.

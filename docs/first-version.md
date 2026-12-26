@@ -45,7 +45,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 ### Step 1. One task from end to end
 
 - **Build:** both binaries and their configurations, `trasker-server init`, `start`, `run`, `stop` and `list`, the store lock, tokens, `trasker init`, one lane with its default statuses, and task `create`, `list` and `show`. Save an event for each change. Put both binaries in the release archive.
-- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
+- **Read:** [Work](design/work.md) `Task`, [Names and text](design/text.md), [Flow](design/flow.md), [Queries and search](design/queries.md) "Pages", [Access](design/access.md), [Running trasker](design/running.md), "Start a workspace" and "Connections", and [Command line](design/command-line.md).
 - **Checks:**
   - Two `trasker-server start` commands at the same time both succeed, and only one server runs.
   - If no server answers, the client stops with the exit code `4` and starts nothing.
@@ -62,6 +62,8 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Each event records the kind of the token: `human` or `agent`.
   - A text above its limit is refused, and the error gives the limit and the actual size.
   - If a save fails, the store contains neither the change nor its event.
+  - If a list has more rows, the command line says so and gives the flag to continue.
+  - A page size above 200 is refused.
 
 ### Step 2. Work that agents can share
 
@@ -73,6 +75,9 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - `next` does not return a task with open sub-tasks.
   - `next` takes the first ready task of the default list order.
   - A task without a priority in its `create` command is `medium`.
+  - A task that closes between two pages does not hide a different task.
+  - A cursor is refused with different filters or a different order.
+  - A row of a task list does not contain the description.
   - Tasks without a due date are last when a caller sorts by `due_at`, in both directions.
   - A canceled parent cancels its sub-tasks in other lanes, at all depths.
   - An unknown label is refused.
@@ -105,6 +110,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Uploads and clean-up at the same time never leave an artifact without its file.
   - The command line removes terminal control characters from text.
   - Search returns only objects that the caller can read.
+  - Each part of the summary has a maximum of 20 rows, and names the command that lists the rest.
 - **Do not wait:** switch on `secure-delete` when you create the search index. Later is too late ([Storage](design/storage.md), "SQLite rules").
 
 ### Step 5. Events for other programs

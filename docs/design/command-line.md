@@ -36,13 +36,26 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 `task list` shows only open tasks. `--closed` adds the closed ones.
 
+**Order and pages**
+
+| Flag | Effect | Commands |
+| --- | --- | --- |
+| `--sort` | Selects the [order](queries.md#order-first) | `task list` |
+| `--reverse` | Reverses the order | `task list` |
+| `--newest-first` | Shows the newest events first | `event list` |
+| `--limit` | Sets the number of rows in a page, from 1 to 200 | Each list, and `search` |
+| `--after` | Continues after a cursor | Each list, and `search` |
+| `--all` | Gets all pages | Each list, and `search` |
+
+A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page.
+
 **Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as` and `--session`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
 - **JSON.** Only `--json` gives JSON. A script must use it, because the text format can change in each version.
-- **Full task.** `task next` and `task take` print the full task, with its description, parent, labels and version. Thus an agent does not need a second command.
+- **Full task.** `task next` and `task take` print the full task, with its description, parent, labels and version, and the number of its comments and artifacts. Thus an agent does not need a second command.
 - **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
 
 **Exit codes**
@@ -63,4 +76,5 @@ The exit code gives only the class. The error code in the output gives the exact
 
 - **One spelling.** Short names, such as `trasker take`, are faster to type. But each one is a second name to learn, document and keep correct.
 - **Text for agents.** An agent reads text as easily as JSON and with fewer tokens. A human can also see exactly what the agent saw.
+- **One page, not all rows.** A long list could fill the context of an agent. The notice makes sure that no caller mistakes one page for the full list.
 - **Few exit codes.** A loop needs to know only if there is work, and if the server answers.
