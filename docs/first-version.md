@@ -23,7 +23,7 @@ The first version must operate well with one workspace of this size. The numbers
 | Tasks | 100,000, of which 10,000 are open |
 | Events | 1 million |
 | Parallel agents | 50 |
-| Time in the server for `task next`, or for one page of `task list` | Less than 100 ms, without the wait for the write thread |
+| Time in the server for `task next`, or for one page of `task list` | Less than 100 ms for 95% of the calls, without the wait for the write thread |
 
 Search has no time target.
 
@@ -53,7 +53,7 @@ Get these correct in steps 1 to 3.
 
 ## Build order
 
-Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next.
+Each step ends with a program or a test suite that operates. Finish the checks of one step before you start the next. [Tests](design/testing.md) says how to write the checks for parallel work, crashes and time limits.
 
 ### Step 1. One task from end to end
 
@@ -75,6 +75,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - Each event records the kind of the token: `human` or `agent`.
   - A text above its limit is refused, and the error gives the limit and the actual size.
   - If a save fails, the store contains neither the change nor its event.
+  - After a kill of the server during writes, each confirmed change exists, and no change is half-saved.
   - If a command panics, the store does not change, the caller gets `internal_error`, and the next command operates.
   - A token that is revoked while a command waits in the queue does not operate.
   - If a list has more rows, the command line says so and gives the flag to continue.
@@ -87,7 +88,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 2. Work that agents can share
 
-- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
+- **Build:** `take`, `next`, `release`, `assign`, `update`, `set_status`, sub-tasks, relations, task mentions in descriptions, labels, metadata, `request_id` and all the task filters. Add `trasker guide`, its parser test and the skill. Add `make check-slow`, run it in CI on each push to `main`, and make a release depend on it. The guide contains only the commands that exist, so it does not mention the summary, comments or questions yet.
 - **Read:** [Guide for agents](design/guide.md), [Work](design/work.md), [Events](design/events.md) "Rules for all changes", [Queries and search](design/queries.md).
 - **Checks:**
   - Many parallel `next` calls never give one task to two sessions.
@@ -184,7 +185,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - A task `version` from before a restore, which the snapshot does not contain, is refused.
   - A restored store has the same tasks, refuses old tokens and runs no listener command.
   - A redacted word is not in the database file, the WAL file or the new snapshot.
-  - If the server stops during a redaction, the next start completes it.
+  - If the server stops between any two steps of a redaction, the next start completes it, and the log has one redaction event.
   - The program upgrades an example store of an older version.
 
 **Do not keep important data in `trasker` before step 6 is complete.** Until then there is no backup.

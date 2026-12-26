@@ -154,7 +154,14 @@ A subscription, the plain event stream and the list of events accept the same fi
 8. It makes a new snapshot and deletes all older snapshots, because they contain the text. It also deletes the removed file from the snapshot directory. Thus older recovery points are lost.
 9. It leaves a visible event with the actor, the time, the object and the field names.
 
-Snapshots and redactions never operate at the same time. Before step 3, the tracker saves a mark that a redaction is not complete. If the server stops too early, it completes the work at the next start, before it accepts requests.
+Snapshots and redactions never operate at the same time.
+
+**If the server stops during a redaction**
+- One transaction removes the text from the database, adds the event of step 9, and saves a mark that the redaction is not complete. If the server stops before this transaction is saved, nothing changed.
+- The mark names the stored file to delete, if there is one. It does not contain the removed text, and it does not record progress.
+- The work outside this transaction is a fixed list of steps: delete the file, clean the database file, make the new snapshot, and delete the old copies. Each step is safe to repeat. The last step removes the mark.
+- A server that starts and finds the mark repeats all these steps before it accepts requests. The event is not added again.
+- The new snapshot also contains the mark. A store that is restored from it repeats the steps, which does no damage.
 
 Redaction cannot remove these copies:
 - Copies of the text in other objects. The user must search for them.

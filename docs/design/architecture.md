@@ -174,7 +174,7 @@ trait Writer: Reader {
 - For a list, only the query decides.
 - The test suite of the driver makes workspaces with random contents. It compares each of these queries with the domain function.
 
-**Tests of operations** use the SQLite driver with a temporary file. A fake store is a second driver, and it can be wrong.
+**Tests of operations** use the SQLite driver with a temporary file. A fake store is a second driver, and it can be wrong. [Tests](testing.md) gives the other rules.
 
 **Why the trait does not have one method for each command.** `store.take_task(...)` is easier to read. But each driver would repeat the steps of each command, and two drivers could then disagree. The functions in `trasker-operations` have these readable names instead.
 
