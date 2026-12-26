@@ -18,6 +18,7 @@ The rules that `trasker` must obey. These files are authoritative for behaviour.
 | [Running trasker](running.md) | The two programs, `init`, connections, tokens, both configurations, the local server, the listener |
 | [HTTP API](api.md) | Routes, versions, requests, replies, the event stream, file transfers |
 | [Command line](command-line.md) | The form of a command, output, exit codes, confirmation |
+| [Guide for agents](guide.md) | What `trasker guide` teaches, the skill that points to it, and how both stay correct |
 | [Storage](storage.md) | SQLite rules, artifact files, snapshots, restore, upgrades |
 | [Walkthrough](walkthrough.md) | One email from start to end, and how humans take part |
 | [Later work](later.md) | The journal, many servers, a move to a different driver |

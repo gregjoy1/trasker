@@ -232,7 +232,7 @@ If a sandbox contains the agent:
 - Otherwise, run `trasker` outside the sandbox, for example as a tool that the program provides. `trasker` then has the full access of the user.
 - Block the file of the human token.
 
-A skill teaches an agent the commands, and how to start a server that does not answer. The identity does not depend on it.
+The [guide](guide.md) teaches an agent how to use the commands, and what to do if no server answers. The identity does not depend on it.
 
 ### Local server
 
