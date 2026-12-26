@@ -1,8 +1,10 @@
 //! The commands. Each one has a struct for its arguments, one function that
 //! makes the request, and one that writes the reply as text.
 
+pub(crate) mod init;
 pub(crate) mod lane;
 
+use serde_json::Value;
 use trasker_protocol::Call;
 
 use crate::{
@@ -17,6 +19,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
     let Arguments { common, command } = arguments;
 
     match command {
+        Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
     }
 }
@@ -30,7 +33,17 @@ fn call<C: Call>(
     text: impl FnOnce(&C::Response) -> String,
 ) -> Result<(), ClientError> {
     let selection = Selection::find(common)?;
-    let reply = connection::send(&selection, request)?;
+
+    output.reply(exchange(&selection, output, request)?, text)
+}
+
+/// Sends one request, and gives the body of the reply.
+fn exchange<C: Call>(
+    selection: &Selection,
+    output: Output,
+    request: &C,
+) -> Result<Value, ClientError> {
+    let reply = connection::send(selection, request)?;
 
     if reply.has_no_grants {
         output.notice(
@@ -39,7 +52,7 @@ fn call<C: Call>(
         );
     }
 
-    output.reply(reply.result.map_err(ClientError::Server)?, text)
+    reply.result.map_err(ClientError::Server)
 }
 
 #[cfg(test)]
@@ -52,7 +65,8 @@ mod tests {
     use super::*;
 
     /// The commands that send no single operation, each with its reason.
-    const WITHOUT_OPERATION: [(&str, &str, &str); 0] = [];
+    const WITHOUT_OPERATION: [(&str, &str, &str); 1] =
+        [("init", "", "it changes the client configuration")];
 
     /// The operations that no command sends, each with its reason.
     const WITHOUT_COMMAND: [(&str, &str, &str); 0] = [];

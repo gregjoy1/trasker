@@ -48,6 +48,11 @@ impl Output {
         );
     }
 
+    /// Prints what a command will do to standard error, before it asks.
+    pub(crate) fn preview(self, code: &str, text: &str) {
+        self.beside(&json!({"notice": {"code": code, "message": text}}), text);
+    }
+
     /// Prints an error to standard error, and gives the exit code of its class.
     pub(crate) fn error(self, error: &ClientError) -> ExitCode {
         let body = error.body();
@@ -75,6 +80,15 @@ impl Output {
 /// Prints a text to standard output.
 pub(crate) fn print_text(text: &str) -> Result<(), ClientError> {
     print(&without_control_characters(text.trim_end()))
+}
+
+/// Asks a person at the terminal. The answer comes on the same line.
+pub(crate) fn print_question(text: &str) -> Result<(), ClientError> {
+    let mut terminal = io::stderr();
+
+    write!(terminal, "{}", without_control_characters(text))
+        .and_then(|()| terminal.flush())
+        .map_err(ClientError::Output)
 }
 
 fn print(line: &str) -> Result<(), ClientError> {

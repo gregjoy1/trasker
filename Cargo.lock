@@ -882,6 +882,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "trasker-domain",
  "trasker-protocol",
 ]
 

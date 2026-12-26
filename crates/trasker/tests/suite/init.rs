@@ -1,0 +1,512 @@
+//! `trasker init`, and the directories of the client configuration.
+
+use std::{
+    fs::{self, Permissions},
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use crate::{
+    client_home::{ClientHome, Finished, finish},
+    home::run_in_terminal,
+};
+
+const CONFIGURATION: &str = "config/trasker/cli/config.toml";
+const AS_HUMAN: [&str; 6] = ["init", "--workspace", "personal", "--yes", "--as", "human"];
+
+/// Runs `trasker` in a directory, without any `TRASKER_` variable.
+fn run_in(client: &ClientHome, directory: &Path, arguments: &[&str]) -> Finished {
+    finish(client.command(arguments).current_dir(directory))
+}
+
+fn type_in(client: &ClientHome, directory: &Path, arguments: &[&str], lines: &str) -> Finished {
+    Finished::new(&run_in_terminal(
+        client.command(arguments).current_dir(directory),
+        lines,
+    ))
+}
+
+fn directory(client: &ClientHome, name: &str) -> PathBuf {
+    let path = client.home.path(name);
+
+    fs::create_dir_all(&path).unwrap();
+    // `/tmp` is a symbolic link on macOS.
+    path.canonicalize().unwrap()
+}
+
+fn git(client: &ClientHome, directory: &Path, arguments: &[&str]) -> String {
+    let output = client
+        .home
+        .command_of(Path::new("git"), arguments)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    let finished = Finished::new(&output);
+
+    finished.success()
+}
+
+/// A real repository with one commit.
+fn repository(client: &ClientHome, name: &str) -> PathBuf {
+    let path = directory(client, name);
+
+    git(client, &path, &["init", "--quiet"]);
+    git(
+        client,
+        &path,
+        &[
+            "-c",
+            "user.name=Greg",
+            "-c",
+            "user.email=greg@example.com",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message=Start",
+        ],
+    );
+
+    path
+}
+
+fn configuration(client: &ClientHome) -> String {
+    fs::read_to_string(client.home.path(CONFIGURATION)).unwrap()
+}
+
+fn lanes(client: &ClientHome) -> String {
+    client.run(&["lane", "list", "--as", "human"]).success()
+}
+
+fn names_of(directory: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+
+    names.sort();
+    names
+}
+
+#[test]
+fn after_init_the_repository_and_its_worktrees_need_no_flags() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = repository(&client, "Sites/shop");
+    let worktree = client.home.path("elsewhere/fix");
+
+    git(
+        &client,
+        &shop,
+        &["worktree", "add", "--quiet", worktree.to_str().unwrap()],
+    );
+
+    // Also in a linked worktree, it connects the main checkout.
+    let connected = run_in(&client, &worktree, &AS_HUMAN);
+
+    for value in [
+        &format!("Directory: {}", shop.display()),
+        "Workspace: personal",
+        "Lane: SHOP (shop), a new lane",
+        CONFIGURATION,
+    ] {
+        assert!(connected.stderr.contains(value), "{connected:?}");
+    }
+
+    connected.success();
+
+    let below = directory(&client, "elsewhere/fix/src");
+
+    for place in [&shop, &worktree, &below] {
+        // The agent sees the lane, so it has a grant on it.
+        let listed = run_in(&client, place, &["lane", "list"]);
+
+        assert_eq!(listed.stderr, "", "{}", place.display());
+        assert_eq!(listed.success(), "SHOP        shop\n");
+    }
+
+    assert_eq!(names_of(&shop), [".git"]);
+    assert_eq!(git(&client, &shop, &["status", "--porcelain"]), "");
+    run_in(&client, &client.home.path("Sites"), &["lane", "list"])
+        .assert_error(2, "workspace_not_selected");
+}
+
+#[test]
+fn without_a_terminal_init_needs_the_workspace_and_yes() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let before = configuration(&client);
+
+    for arguments in [
+        &["init", "--as", "human"][..],
+        &["init", "--yes", "--as", "human"],
+        &["init", "--workspace", "personal", "--as", "human"],
+    ] {
+        let refused = finish(
+            client
+                .command(arguments)
+                // The variable goes away, and the entry stays.
+                .env("TRASKER_WORKSPACE", "personal")
+                .current_dir(&shop),
+        );
+
+        refused.assert_error(1, "confirmation_required");
+        assert!(refused.stderr.contains("--yes"));
+    }
+
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "No lanes.\n");
+}
+
+#[test]
+fn a_directory_with_an_entry_stays_as_it_is() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+
+    run_in(&client, &shop, &AS_HUMAN).success();
+
+    let before = configuration(&client);
+
+    for arguments in [&["init"][..], &[&AS_HUMAN[..], &["--lane", "Web"]].concat()] {
+        let shown = run_in(&client, &shop, arguments).success();
+
+        assert!(shown.contains("nothing changed"), "{shown}");
+        assert!(shown.contains("Workspace: personal"), "{shown}");
+        assert!(shown.contains("Lane: SHOP"), "{shown}");
+    }
+
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "SHOP        shop\n");
+}
+
+#[test]
+fn init_adds_a_workspace_that_is_not_in_the_configuration() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+
+    fs::remove_dir_all(client.home.path("config/trasker/cli")).unwrap();
+
+    let connected = run_in(&client, &shop, &AS_HUMAN);
+
+    assert!(connected.stderr.contains("default token agent"));
+    assert!(connected.success().contains("--as human"));
+    assert!(configuration(&client).contains("default_as = \"agent\""));
+
+    // The default token is the agent, and it cannot make a lane.
+    run_in(&client, &shop, &["lane", "create", "Web", "--key", "WEB"])
+        .assert_error(1, "access_denied");
+
+    let missing = run_in(
+        &client,
+        &directory(&client, "web"),
+        &["init", "--workspace", "work", "--yes"],
+    );
+
+    missing.assert_error(2, "config_invalid");
+    assert!(missing.stderr.contains("trasker-server init work"));
+}
+
+#[test]
+fn init_keeps_the_text_and_the_link_of_the_configuration() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let elsewhere = client.home.path("dotfiles.toml");
+    let text = format!("# My comment\n{}# The end", client.usual_configuration());
+
+    fs::write(&elsewhere, &text).unwrap();
+    fs::set_permissions(&elsewhere, Permissions::from_mode(0o600)).unwrap();
+    fs::remove_file(client.home.path(CONFIGURATION)).unwrap();
+    symlink(&elsewhere, client.home.path(CONFIGURATION)).unwrap();
+
+    run_in(&client, &shop, &AS_HUMAN).success();
+
+    assert!(client.home.path(CONFIGURATION).is_symlink());
+    assert_eq!(
+        fs::read_to_string(&elsewhere).unwrap(),
+        format!(
+            "{text}\n\n[[directories]]\npath = \"{}\"\nworkspace = \"personal\"\nlane = \"SHOP\"\n",
+            shop.display()
+        )
+    );
+    assert_eq!(
+        fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        names_of(&client.home.path("config/trasker/cli")),
+        ["config.toml"]
+    );
+}
+
+#[test]
+fn init_refuses_a_file_that_it_cannot_extend_before_it_makes_a_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+
+    client.configure(&format!(
+        "directories = []\n{}",
+        client.usual_configuration()
+    ));
+
+    let refused = run_in(&client, &shop, &AS_HUMAN);
+
+    refused.assert_error(2, "config_invalid");
+    assert!(refused.stderr.contains("[[directories]]"));
+    assert_eq!(lanes(&client), "No lanes.\n");
+}
+
+#[test]
+fn after_a_failure_that_left_only_the_lane_init_finds_the_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let place = client.home.path("config/trasker/cli");
+    let before = configuration(&client);
+
+    fs::set_permissions(&place, Permissions::from_mode(0o500)).unwrap();
+
+    let stopped = run_in(&client, &shop, &AS_HUMAN);
+
+    fs::set_permissions(&place, Permissions::from_mode(0o700)).unwrap();
+    stopped.assert_error(2, "config_invalid");
+    assert!(stopped.stderr.contains("run trasker init again"));
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "SHOP        shop\n");
+
+    // The agent got its access together with the lane.
+    let next = run_in(
+        &client,
+        &shop,
+        &["init", "--workspace", "personal", "--yes"],
+    );
+
+    assert!(next.stderr.contains("a lane that exists"), "{next:?}");
+    next.success();
+    assert_eq!(lanes(&client), "SHOP        shop\n");
+    run_in(&client, &shop, &["lane", "list"]).success();
+}
+
+#[test]
+fn the_agent_cannot_make_a_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let before = configuration(&client);
+    let refused = run_in(
+        &client,
+        &shop,
+        &["init", "--workspace", "personal", "--yes"],
+    );
+
+    refused.assert_error(1, "access_denied");
+    assert!(refused.stderr.contains("admin"));
+    assert!(!refused.stderr.contains("--as"));
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "No lanes.\n");
+}
+
+#[test]
+fn only_init_creates_a_configuration_that_the_caller_names() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let other = client.home.path("other/client.toml");
+    let named =
+        |command: &mut Command| finish(command.env("TRASKER_CONFIG", &other).current_dir(&shop));
+
+    named(&mut client.command(&["lane", "list"])).assert_error(2, "config_invalid");
+    assert!(!other.exists());
+
+    named(&mut client.command(&AS_HUMAN)).success();
+    named(&mut client.command(&["lane", "list"])).success();
+    assert!(!configuration(&client).contains("directories"));
+}
+
+#[test]
+fn two_directories_can_use_one_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let with = |name: &str, flags: &[&str]| {
+        run_in(
+            &client,
+            &directory(&client, name),
+            &[&AS_HUMAN[..], flags].concat(),
+        )
+    };
+
+    with("api", &["--lane", "Web shop", "--key", "shop"]).success();
+
+    // By its name, by its key, and by its key in the place of a name.
+    for (name, flags) in [
+        ("one", ["--lane", "Web shop"]),
+        ("two", ["--key", "SHOP"]),
+        ("three", ["--lane", "shop"]),
+    ] {
+        with(name, &flags).success();
+    }
+
+    assert_eq!(lanes(&client), "SHOP        Web shop\n");
+    assert_eq!(configuration(&client).matches("lane = \"SHOP\"").count(), 4);
+
+    // Its suggested key belongs to the lane of a different name.
+    with("four", &["--lane", "s hop"]).assert_error(2, "invalid_value");
+    with("four", &["--lane", "Mail", "--key", "SHOP"]).assert_error(2, "invalid_value");
+    // No key comes from this name.
+    with("four", &["--lane", "山田"]).assert_error(2, "invalid_value");
+
+    with("four", &["--lane", "Web shop", "--key", "WEB"]).success();
+
+    let unclear = with("five", &["--lane", "Web shop"]);
+
+    unclear.assert_error(2, "invalid_value");
+    assert!(unclear.stderr.contains("--key"));
+}
+
+#[test]
+fn in_a_terminal_init_asks_for_the_values_and_then_confirms() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let web_shop = directory(&client, "web-shop");
+    let init = |lines: &str| type_in(&client, &web_shop, &["init", "--as", "human"], lines);
+    let before = configuration(&client);
+
+    for lines in ["personal\n\n\n\n", "personal\n\n\nn\n"] {
+        let declined = init(lines);
+
+        assert_eq!(declined.code, Some(1));
+        assert!(declined.stderr.contains("changed nothing"));
+    }
+
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "No lanes.\n");
+
+    let connected = init("\npersonal\nThe shop\nweb\ny\n");
+
+    for text in [
+        "Workspace (personal): ",
+        "Lane name [web-shop]: ",
+        "Lane key [THESHOP]: ",
+        "Lane: WEB (The shop), a new lane",
+    ] {
+        assert!(connected.stderr.contains(text), "{connected:?}");
+    }
+
+    connected.success();
+    assert_eq!(lanes(&client), "WEB         The shop\n");
+
+    // For a lane that exists, there is no question for the key.
+    let other = directory(&client, "other");
+    let connected = type_in(
+        &client,
+        &other,
+        &["init", "--as", "human"],
+        "personal\nWEB\ny\n",
+    );
+
+    assert!(!connected.stderr.contains("Lane key"));
+    connected.success();
+}
+
+#[test]
+fn init_refuses_a_replaced_connection() {
+    let client = ClientHome::new();
+    let shop = directory(&client, "shop");
+    let refused = finish(
+        client
+            .command(&AS_HUMAN)
+            .env("TRASKER_CONNECTION", "unix:///other")
+            .current_dir(shop),
+    );
+
+    refused.assert_error(2, "invalid_value");
+}
+
+#[test]
+fn init_gives_json_on_request() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let init = || run_in(&client, &shop, &[&AS_HUMAN[..], &["--json"]].concat());
+    let first = init();
+    let notice: serde_json::Value = serde_json::from_str(&first.stderr).unwrap();
+    let first = first.json();
+    let second = init().json();
+
+    assert_eq!(notice["notice"]["code"], "init_values");
+    assert_eq!(first["directory"], shop.to_str().unwrap());
+    assert_eq!(first["lane"], "SHOP");
+    assert_eq!(
+        (&first["changed"], &first["lane_created"]),
+        (&true.into(), &true.into())
+    );
+    assert_eq!(second["lane"], "SHOP");
+    assert_eq!(second["changed"], false);
+}
+
+#[test]
+fn the_longest_path_selects_the_entry_after_symbolic_links() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "home/Sites/shop/src");
+    let similar = directory(&client, "home/Sites/shop-web");
+    let link = client.home.path("link");
+
+    symlink(client.home.path("home/Sites/shop"), &link).unwrap();
+
+    // Only `personal` exists, so `other` shows that its entry was selected.
+    client.configure(&format!(
+        "{}[[directories]]\npath = \"{}\"\nworkspace = \"personal\"\n\
+         [[directories]]\npath = \"~/Sites\"\nworkspace = \"other\"\n",
+        client.usual_configuration(),
+        link.display(),
+    ));
+
+    run_in(&client, &shop, &["lane", "list"]).success();
+    run_in(&client, &link.join("src"), &["lane", "list"]).success();
+
+    // A name that only starts in the same way is a different directory.
+    let refused = run_in(&client, &similar, &["lane", "list"]);
+
+    refused.assert_error(2, "config_invalid");
+    assert!(refused.stderr.contains("no workspace other"));
+
+    // The flag replaces the entry, and so does a full connection.
+    run_in(
+        &client,
+        &similar,
+        &["lane", "list", "--workspace", "personal"],
+    )
+    .success();
+    finish(
+        client
+            .command(&["lane", "list"])
+            .env(
+                "TRASKER_CONNECTION",
+                format!("unix://{}", client.home.socket("personal").display()),
+            )
+            .env("TRASKER_TOKEN", client.home.secret("personal", "agent"))
+            .current_dir(&similar),
+    )
+    .success();
+}
+
+#[test]
+fn the_path_of_an_entry_must_be_absolute() {
+    let client = ClientHome::new();
+
+    client.configure(&format!(
+        "{}[[directories]]\npath = \"Sites\"\nworkspace = \"personal\"\n",
+        client.usual_configuration(),
+    ));
+
+    let refused = client.run(&["lane", "list"]);
+
+    refused.assert_error(2, "config_invalid");
+    assert!(refused.stderr.contains("absolute"));
+}
