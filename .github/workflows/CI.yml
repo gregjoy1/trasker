@@ -15,8 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Socket paths and disk syncs differ on macOS, so test both.
-        os: [ubuntu-latest, macos-latest]
+        # Socket paths and disk syncs differ on macOS, so test both. macOS
+        # runners queue for minutes, so pull requests use Linux only.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       # Installs the toolchain and components from rust-toolchain.toml.
