@@ -4,7 +4,7 @@ use std::{
     fs::{self, Permissions},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use crate::{
@@ -242,6 +242,89 @@ fn init_keeps_the_text_and_the_link_of_the_configuration() {
         names_of(&client.home.path("config/trasker/cli")),
         ["config.toml"]
     );
+}
+
+#[test]
+fn init_runs_at_the_same_time_all_keep_their_entries() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+
+    // Each run finds no configuration, so each one wants to add the workspace.
+    fs::remove_dir_all(client.home.path("config/trasker/cli")).unwrap();
+
+    let runs: Vec<_> = (0..20)
+        .map(|number| {
+            let shop = directory(&client, &format!("shop{number}"));
+            let key = format!("SHOP{number}");
+            let process = client
+                .command(&[&AS_HUMAN[..], &["--key", &key]].concat())
+                .current_dir(&shop)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+
+            (shop, process)
+        })
+        .collect();
+
+    let shops: Vec<_> = runs
+        .into_iter()
+        .map(|(shop, process)| {
+            Finished::new(&process.wait_with_output().unwrap()).success();
+            shop
+        })
+        .collect();
+    let configuration = configuration(&client);
+
+    for shop in shops {
+        let entry = format!("path = \"{}\"\n", shop.display());
+
+        assert_eq!(configuration.matches(&entry).count(), 1, "{configuration}");
+    }
+
+    assert_eq!(configuration.matches("[workspaces.personal]").count(), 1);
+}
+
+#[test]
+fn init_refuses_a_link_to_a_missing_file_before_it_makes_a_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let link = client.home.path(CONFIGURATION);
+
+    fs::remove_file(&link).unwrap();
+    symlink(client.home.path("missing.toml"), &link).unwrap();
+
+    let refused = run_in(&client, &shop, &AS_HUMAN);
+
+    refused.assert_error(2, "config_invalid");
+    assert!(refused.stderr.contains("symbolic link"), "{refused:?}");
+    assert!(link.is_symlink());
+    assert!(!client.home.path("missing.toml").exists());
+
+    fs::remove_file(&link).unwrap();
+    client.configure(&client.usual_configuration());
+    assert_eq!(lanes(&client), "No lanes.\n");
+}
+
+#[test]
+fn init_refuses_a_read_only_file_before_it_makes_a_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let before = configuration(&client);
+
+    fs::set_permissions(
+        client.home.path(CONFIGURATION),
+        Permissions::from_mode(0o444),
+    )
+    .unwrap();
+
+    run_in(&client, &shop, &AS_HUMAN).assert_error(2, "config_invalid");
+
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "No lanes.\n");
 }
 
 #[test]

@@ -24,7 +24,7 @@ pub(crate) struct Configuration {
 }
 
 /// What the client knows about one workspace. Its name exists only here.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConfiguredWorkspace {
     pub(crate) connection: String,
@@ -272,6 +272,25 @@ pub(crate) enum ConfigurationError {
         path.display()
     )]
     Write { path: PathBuf, source: io::Error },
+    #[error(
+        "The client configuration {} is a symbolic link to a file that does not exist. Make that \
+         file, or remove the link.",
+        .0.display()
+    )]
+    LinkBroken(PathBuf),
+    #[error(
+        "Cannot write the client configuration {}: another program keeps a lock on the directory \
+         {}. Wait for that program or stop it, then run trasker init again. It uses the lane if \
+         that exists already.",
+        path.display(), directory.display()
+    )]
+    Locked { path: PathBuf, directory: PathBuf },
+    #[error(
+        "The client configuration {} changed during this command, so the command did not write \
+         it. Run trasker init again. It uses the lane if that exists already.",
+        .0.display()
+    )]
+    Changed(PathBuf),
     #[error("The connection {address} of the workspace {workspace} is wrong: {problem}.")]
     Connection {
         workspace: String,

@@ -63,6 +63,8 @@ If the workspace has a directory or a server configuration, `init` refuses and n
 | Exists | Adds the directory |
 | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
+The **local agent** is the actor with the handle `agent`, which `trasker-server init` creates. In the API, `lane create` has the optional field `local_agent_works` for this grant. Its default is `false`, and only `trasker init` sends `true`.
+
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
 **The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory. A worktree of a bare repository has no main checkout, so `init` adds the worktree itself.
@@ -94,6 +96,12 @@ If the configuration already has an entry for exactly this directory, `init` cha
 **A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory. The server makes the lane and the grant of the local agent in one command, so a lane from `init` never exists without the grant.
 
 **The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane and prints the text to add.
+
+- **Two commands at the same time.** A command that writes the file locks its directory, and reads the file again under the lock. Thus no command loses the entry of another one. A command waits a maximum of 10 seconds for the lock, and then refuses.
+- **An edit at the same time.** A text editor does not use the lock. If the file changes while `init` prepares the new text, `init` does not write it, and tells the user to run it again. A very short time stays between this last check and the write. `init` can lose an edit that a user saves in that time.
+- **A link.** If the file is a symbolic link, `init` writes the file behind it. If that file does not exist, `init` refuses, and makes no lane.
+- **A read-only file.** `init` refuses to write it, and makes no lane.
+- **A hard link.** `init` replaces the file, so another hard link to it keeps the old text.
 
 ### Remove a workspace
 
