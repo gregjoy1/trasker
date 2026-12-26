@@ -190,6 +190,85 @@ fn after_two_lost_replies_a_change_names_the_version_that_the_client_read() {
     assert_eq!(done["status"]["name"], "Done");
 }
 
+/// The same for the expected holder. The session name needs quotes in a shell.
+#[test]
+fn after_two_lost_replies_a_release_names_the_holder_that_the_client_read() {
+    let (client, _server) = with_lane();
+    // The first reply gives the holder of the task.
+    let socket = LossySocket::new(&client, "lossy", 1..3);
+    let as_usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    as_usual(&CREATE[..5]);
+
+    let held = as_usual(&["task", "take", "ENG-1", "--session", "build 1"]);
+    let release = ["task", "release", "ENG-1", "--json"];
+    let lost = as_human(&client, &socket.address, &release);
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let message = error["error"]["message"].as_str().unwrap();
+    let details = &error["error"]["details"];
+    let detail = |name: &str| details[name].as_str().unwrap();
+    let request_id = ["--request-id", detail("request_id")];
+
+    assert_eq!(error["error"]["code"], "outcome_unknown");
+    assert_eq!(details["expected_assignee"], held["assignee"]["id"]);
+    assert!(
+        message.contains(&format!(
+            "--request-id {} --expected-assignee={} --expected-session='build 1' \
+             --expected-taken-at={}. ",
+            request_id[1],
+            detail("expected_assignee"),
+            held["taken_at"].as_str().unwrap(),
+        )),
+        "{message}"
+    );
+
+    let refused = as_human(
+        &client,
+        &socket.address,
+        &[&release[..], &request_id].concat(),
+    );
+
+    assert_eq!(refused.code, Some(2));
+    assert!(refused.stderr.contains("holder_required"), "{refused:?}");
+
+    let expected = [
+        "--expected-assignee",
+        detail("expected_assignee"),
+        "--expected-session",
+        detail("expected_assignee_session"),
+        "--expected-taken-at",
+        detail("expected_taken_at"),
+    ];
+    let again = [&release[..], &request_id, &expected].concat();
+    let released = as_human(&client, &socket.address, &again).json();
+
+    assert_eq!(released["repeated"], true);
+    assert_eq!(released["assignee"], Value::Null);
+}
+
+/// Without a session, only the `request_id` shows that it is the same take.
+#[test]
+fn a_take_with_a_lost_reply_gives_the_hold_and_not_a_refusal() {
+    let (client, _server) = with_lane();
+    let socket = LossySocket::new(&client, "lossy", 1..2);
+
+    as_human(&client, &socket.address, &CREATE).json();
+
+    let taken = as_human(
+        &client,
+        &socket.address,
+        &["task", "take", "ENG-1", "--json"],
+    )
+    .json();
+
+    assert_eq!(taken["repeated"], true);
+    assert_eq!(taken["assignee"]["handle"], "greg-joy");
+}
+
 #[test]
 fn the_caller_can_name_a_command_from_the_start() {
     let (client, _server) = with_lane();

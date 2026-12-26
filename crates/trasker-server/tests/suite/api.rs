@@ -443,10 +443,13 @@ fn a_wrong_name_in_the_path_is_a_mistake_of_its_field() {
         assert_eq!(
             reply.body["error"]["details"]["routes"],
             json!([
+                "POST /v1/tasks/{task}/assign",
                 "POST /v1/tasks/create",
                 "GET /v1/tasks",
+                "POST /v1/tasks/{task}/release",
                 "POST /v1/tasks/{task}/set-status",
                 "GET /v1/tasks/{task}",
+                "POST /v1/tasks/{task}/take",
                 "POST /v1/tasks/{task}/update"
             ])
         );

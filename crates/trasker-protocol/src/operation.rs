@@ -11,10 +11,13 @@ pub enum Operation {
     EventList,
     LaneCreate,
     LaneList,
+    TaskAssign,
     TaskCreate,
     TaskList,
+    TaskRelease,
     TaskSetStatus,
     TaskShow,
+    TaskTake,
     TaskUpdate,
 }
 
@@ -58,14 +61,17 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::EventList,
         Self::LaneCreate,
         Self::LaneList,
+        Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
+        Self::TaskRelease,
         Self::TaskSetStatus,
         Self::TaskShow,
+        Self::TaskTake,
         Self::TaskUpdate,
     ];
 
@@ -94,6 +100,13 @@ impl Operation {
                 path: "/v1/lanes",
                 level: None,
             },
+            Self::TaskAssign => Entry {
+                object: "task",
+                name: "assign",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/assign",
+                level: Some(Level::Work),
+            },
             Self::TaskCreate => Entry {
                 object: "task",
                 name: "create",
@@ -108,6 +121,13 @@ impl Operation {
                 path: "/v1/tasks",
                 level: Some(Level::Read),
             },
+            Self::TaskRelease => Entry {
+                object: "task",
+                name: "release",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/release",
+                level: Some(Level::Work),
+            },
             Self::TaskSetStatus => Entry {
                 object: "task",
                 name: "set-status",
@@ -121,6 +141,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks/{task}",
                 level: Some(Level::Read),
+            },
+            Self::TaskTake => Entry {
+                object: "task",
+                name: "take",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/take",
+                level: Some(Level::Work),
             },
             Self::TaskUpdate => Entry {
                 object: "task",

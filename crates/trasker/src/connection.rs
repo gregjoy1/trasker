@@ -56,7 +56,7 @@ pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply,
                 // Nothing here says what became of the first command.
                 Ok(_) | Err(_) => Err(ClientError::OutcomeUnknown {
                     request_id,
-                    read_version: None,
+                    read: Box::default(),
                 }),
             }
         })

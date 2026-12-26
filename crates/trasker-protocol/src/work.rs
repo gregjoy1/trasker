@@ -71,6 +71,13 @@ pub struct TaskRow {
     pub priority: Priority,
     /// When the task must be complete.
     pub due_at: Option<String>,
+    /// The actor that must do the task.
+    pub assignee: Option<LinkedActor>,
+    /// The session of the assignee that holds the task.
+    pub assignee_session: Option<String>,
+    /// The start of the hold. Without it, no one holds the task, and an assignee
+    /// only has it reserved.
+    pub taken_at: Option<String>,
     /// Says that the task has a description. Only the full task contains it.
     pub has_description: bool,
     /// The actor that created the task.
@@ -155,12 +162,80 @@ pub struct SetTaskStatus {
     pub status: Option<String>,
     /// Selects the first status of this type.
     pub status_type: Option<StatusType>,
+    /// Releases the task in the same command.
+    pub release: bool,
+    /// The holder that the caller read. Only a release has it.
+    #[serde(flatten)]
+    pub expected: Option<ExpectedHolder>,
 }
 
 impl Call for SetTaskStatus {
     const OPERATION: Operation = Operation::TaskSetStatus;
 
     type Response = TaskOrKey;
+}
+
+/// Starts a hold of the caller. The session of the command is the session of the
+/// hold.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TakeTask {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+}
+
+impl Call for TakeTask {
+    const OPERATION: Operation = Operation::TaskTake;
+
+    type Response = TaskOrKey;
+}
+
+/// Removes the assignee of a task, and its hold if there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReleaseTask {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The holder that the caller read. The server refuses a different one.
+    #[serde(flatten)]
+    pub expected: ExpectedHolder,
+    /// Why the work stops, in one line.
+    pub reason: Option<String>,
+}
+
+impl Call for ReleaseTask {
+    const OPERATION: Operation = Operation::TaskRelease;
+
+    type Response = TaskOrKey;
+}
+
+/// Reserves a task for one actor. It starts no hold.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AssignTask {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The handle or the identifier of the new assignee.
+    pub assignee: String,
+    /// The holder that the caller read. The server refuses a different one.
+    #[serde(flatten)]
+    pub expected: ExpectedHolder,
+}
+
+impl Call for AssignTask {
+    const OPERATION: Operation = Operation::TaskAssign;
+
+    type Response = TaskOrKey;
+}
+
+/// The values of the holder that a caller read in the task. A late command thus
+/// cannot remove a newer hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ExpectedHolder {
+    /// The handle or the identifier of the assignee. `null` says that the task
+    /// had none. The server refuses a request without this field.
+    pub expected_assignee: Option<String>,
+    /// The session of the hold.
+    pub expected_assignee_session: Option<String>,
+    /// The start of the hold.
+    pub expected_taken_at: Option<String>,
 }
 
 /// The reply of a command that can leave the caller without the right to read
@@ -216,6 +291,13 @@ pub struct Task {
     pub priority: Priority,
     /// When the task must be complete.
     pub due_at: Option<String>,
+    /// The actor that must do the task.
+    pub assignee: Option<LinkedActor>,
+    /// The session of the assignee that holds the task.
+    pub assignee_session: Option<String>,
+    /// The start of the hold. Without it, no one holds the task, and an assignee
+    /// only has it reserved.
+    pub taken_at: Option<String>,
     /// The details, in Markdown.
     pub description: Option<String>,
     /// The actor that created the task.

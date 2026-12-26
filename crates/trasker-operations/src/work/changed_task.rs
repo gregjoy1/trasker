@@ -130,7 +130,10 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::LabelCreated(_)
         | EventData::LaneCreated(_)
         | EventData::StatusCreated(_)
-        | EventData::TaskCreated(_) => Vec::new(),
+        | EventData::TaskCreated(_)
+        | EventData::TaskTaken(_)
+        | EventData::TaskReleased(..)
+        | EventData::TaskAssigned(_) => Vec::new(),
     }
 }
 

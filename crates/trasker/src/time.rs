@@ -2,7 +2,7 @@
 
 use jiff::{Timestamp as Instant, civil::Date, tz::TimeZone};
 use trasker_domain::Timestamp;
-use trasker_protocol::{time_from_text, time_to_text};
+use trasker_protocol::{length_to_text, time_from_text, time_to_text};
 
 const PERMITTED: &str = "it must be a date, such as 2026-12-31, or a time with an offset, such as \
                          2026-12-31T17:00:00+01:00";
@@ -38,6 +38,19 @@ fn end_of_day(date: Date) -> Result<Timestamp, String> {
     Ok(Timestamp::from_unix_millis(
         end.timestamp().as_millisecond(),
     ))
+}
+
+/// Says how much time passed since a time of a reply.
+pub(crate) fn length_since(text: &str) -> String {
+    match time_from_text(text) {
+        Ok(start) => {
+            let now = Timestamp::from_unix_millis(Instant::now().as_millisecond());
+
+            length_to_text(start, now)
+        }
+        // A newer server can send a different form.
+        Err(_) => text.to_owned(),
+    }
 }
 
 /// Writes a time of a reply for a person. `time_argument` can read the result.

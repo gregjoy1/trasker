@@ -15,7 +15,7 @@ use trasker_domain::{
     access::{Actor, Grant, Handle, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
+    work::{Assignment, Label, Priority, SavedTask, TaskKey, TaskNumber, TaskPlace, Title},
 };
 
 use uuid::Uuid;
@@ -169,6 +169,8 @@ pub struct ListedTask {
     pub status_type: StatusType,
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
+    /// Who must do the task, with the handle of the assignee.
+    pub assignment: Option<(Handle, Assignment)>,
     pub created_by: ActorId,
     /// The handle of the actor that created the task.
     pub creator: Handle,

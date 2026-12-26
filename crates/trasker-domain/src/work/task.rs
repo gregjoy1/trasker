@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use thiserror::Error;
 
-use super::{TaskKey, TaskNumber};
+use super::{Assignment, TaskKey, TaskNumber};
 use crate::{
     ActorId, Changed, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
     events::{EventData, EventNumber},
@@ -82,6 +82,7 @@ pub struct StoredTask {
     pub status_type: StatusType,
     pub priority: Priority,
     pub due_at: Option<Timestamp>,
+    pub assignment: Option<Assignment>,
     pub created_by: ActorId,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -154,6 +155,7 @@ impl Task {
             status_type: status.status_type(),
             priority: new.priority,
             due_at: new.due_at,
+            assignment: None,
             created_by: new.created_by,
             created_at: new.created_at,
             updated_at: new.created_at,
@@ -226,6 +228,12 @@ impl Task {
     #[must_use]
     pub fn due_at(&self) -> Option<Timestamp> {
         self.0.due_at
+    }
+
+    /// Who must do the task. A closed task has none.
+    #[must_use]
+    pub fn assignment(&self) -> Option<&Assignment> {
+        self.0.assignment.as_ref()
     }
 
     /// The actor that created the task.

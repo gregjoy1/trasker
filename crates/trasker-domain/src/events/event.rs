@@ -6,7 +6,7 @@ use crate::{
     TokenId, WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status, StatusType},
-    work::{Label, Priority, Task, Title},
+    work::{Assignment, Label, Priority, ReleaseReason, Task, Title},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -92,6 +92,9 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskStatusChanged(TaskStatusChanged),
+    TaskTaken(AssignmentChange),
+    TaskReleased(AssignmentChange, Option<ReleaseReason>),
+    TaskAssigned(AssignmentChange),
 }
 
 /// A value before and after a change.
@@ -128,6 +131,16 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// A new assignee or hold of a task, or the end of one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct AssignmentChange {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub assignment: Replaced<Option<Assignment>>,
+}
+
 /// The object that an event changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "each name is the type of the object")]
@@ -157,6 +170,9 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskTaken(_) => EventType::TaskTaken,
+            Self::TaskReleased(..) => EventType::TaskReleased,
+            Self::TaskAssigned(_) => EventType::TaskAssigned,
         }
     }
 
@@ -174,6 +190,9 @@ impl EventData {
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => Subject::Task(change.task),
         }
     }
 
@@ -187,6 +206,9 @@ impl EventData {
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
+            Self::TaskTaken(change)
+            | Self::TaskReleased(change, _)
+            | Self::TaskAssigned(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
@@ -209,7 +231,10 @@ impl EventData {
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)
             | Self::LaneCreated(_)
-            | Self::StatusCreated(_) => None,
+            | Self::StatusCreated(_)
+            | Self::TaskTaken(_)
+            | Self::TaskReleased(..)
+            | Self::TaskAssigned(_) => None,
         }
     }
 }

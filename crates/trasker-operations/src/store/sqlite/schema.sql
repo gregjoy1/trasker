@@ -51,6 +51,10 @@ CREATE TABLE tasks (
     -- From 1 (urgent) to 4 (low): stored_name.rs
     priority INTEGER NOT NULL,
     due_at INTEGER,
+    -- No assignee, or only an assignee (reserved), or also a `taken_at` (held).
+    assignee_id TEXT REFERENCES actors (id),
+    assignee_session TEXT CHECK (assignee_session IS NULL OR taken_at IS NOT NULL),
+    taken_at INTEGER CHECK (taken_at IS NULL OR assignee_id IS NOT NULL),
     created_by TEXT NOT NULL REFERENCES actors (id),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,

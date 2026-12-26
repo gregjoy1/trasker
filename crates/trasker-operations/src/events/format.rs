@@ -209,6 +209,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
+        EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
+            task::encode_assignment(change)?
+        }
+        EventData::TaskReleased(change, reason) => task::encode_released(change, reason.as_ref())?,
     };
 
     Ok(StoredData {
@@ -323,6 +327,9 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
+        EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
+        EventType::TaskReleased => task::decode_released(stored),
+        EventType::TaskAssigned => Ok(EventData::TaskAssigned(task::decode_assignment(stored)?)),
     }
 }
 

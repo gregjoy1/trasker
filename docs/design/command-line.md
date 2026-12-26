@@ -82,6 +82,19 @@ trasker task set-status ENG-2 Done --version 4183
 - The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
 - `task show`, `task next`, `task take` and each command that changes a task print the version.
 
+## Expected holder [first]
+
+`task release`, `task assign` and `task set-status --release` name the [holder](work.md#task-first) that the caller expects. If the task now has a different one, the server refuses.
+
+```sh
+trasker task release ENG-2 --expected-assignee agent --expected-session build-1 \
+  --expected-taken-at 2026-12-31T16:00:00.000Z
+```
+
+- The values come from `task show --json`. `--expected-unassigned` says that the task had no assignee.
+- The flags are optional. Without them, the command line reads the current holder itself and sends that. This does not protect a newer hold that the caller did not see.
+- With `--request-id`, the flags are necessary, for the same reason as `--version`.
+
 ## Wait for a reply [first]
 
 `trasker question wait <id>` stops when the caller can continue, and prints the question with its replies. It stops when one of these is true:
@@ -183,7 +196,7 @@ If the connection stops after the client sent a write, the command could have su
 
 1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
-3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one.
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags.
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, or if no server answers it, the code is also `outcome_unknown`, because nothing says what became of the first command. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 

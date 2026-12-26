@@ -147,7 +147,7 @@ impl Fields {
         field: &str,
         check: impl FnOnce(String) -> Result<T, E>,
     ) -> Option<Edit<T>> {
-        let is_present = self.values.contains_key(field);
+        let is_present = self.has(field);
 
         Some(match self.optional(field, check)? {
             Some(value) => Edit::Set(value),
@@ -269,6 +269,11 @@ impl Fields {
             .collect();
 
         checked.map_err(|problem| self.refuse(field, problem)).ok()
+    }
+
+    /// Says if the request has the field, also if its value is `null`.
+    pub(crate) fn has(&self, field: &str) -> bool {
+        self.values.contains_key(field)
     }
 
     /// Records a mistake.

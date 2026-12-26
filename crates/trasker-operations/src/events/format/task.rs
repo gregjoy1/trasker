@@ -2,15 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
-    ActorId, LaneId, LongText, StatusId, TaskId, Timestamp,
-    events::{EventData, TaskStatusChanged, TaskUpdated},
-    work::{StoredTask, Task, TaskKey, Title},
+    ActorId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
+    events::{AssignmentChange, EventData, Replaced, TaskStatusChanged, TaskUpdated},
+    work::{Assignment, Hold, ReleaseReason, StoredTask, Task, TaskKey, Title},
 };
 use uuid::Uuid;
 
 use super::{
-    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, replaced,
-    replaced_optional,
+    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, read_optional_text,
+    replaced, replaced_optional,
 };
 use crate::stored_name::StoredName;
 
@@ -47,6 +47,20 @@ struct TaskContentChanges {
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AssignmentChanges {
+    assignee: Values<Uuid>,
+    assignee_session: Values<String>,
+    taken_at: Values<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReleaseChanges {
+    #[serde(flatten)]
+    assignment: AssignmentChanges,
+    reason: Values<String>,
 }
 
 pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
@@ -92,6 +106,45 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
     })
 }
 
+pub(super) fn encode_assignment(change: &AssignmentChange) -> serde_json::Result<String> {
+    serde_json::to_string(&assignment_changes(change))
+}
+
+pub(super) fn encode_released(
+    change: &AssignmentChange,
+    reason: Option<&ReleaseReason>,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&ReleaseChanges {
+        assignment: assignment_changes(change),
+        reason: Values::created_optional(reason.map(ToString::to_string)),
+    })
+}
+
+fn assignment_changes(change: &AssignmentChange) -> AssignmentChanges {
+    let Replaced { old, new } = &change.assignment;
+    let assignee =
+        |value: &Option<Assignment>| value.as_ref().map(|value| value.assignee.as_uuid());
+    let hold = |value: &Option<Assignment>| value.as_ref().and_then(|value| value.hold.clone());
+    let session = |hold: &Option<Hold>| Some(hold.as_ref()?.session.as_ref()?.to_string());
+    let taken_at = |hold: &Option<Hold>| hold.as_ref().map(|hold| hold.taken_at.unix_millis());
+    let (old_hold, new_hold) = (hold(old), hold(new));
+
+    AssignmentChanges {
+        assignee: Values {
+            old: assignee(old),
+            new: assignee(new),
+        },
+        assignee_session: Values {
+            old: session(&old_hold),
+            new: session(&new_hold),
+        },
+        taken_at: Values {
+            old: taken_at(&old_hold),
+            new: taken_at(&new_hold),
+        },
+    }
+}
+
 pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatError> {
     let changes: TaskChanges = parse(stored)?;
     let created_at = changes.created_at.read("created_at", |millis| {
@@ -117,6 +170,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
         status_type: read_name(changes.status_type, "status_type")?,
         priority: read_name(changes.priority, "priority")?,
         due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
+        assignment: None,
         created_by: changes
             .created_by
             .read("created_by", |id| Some(ActorId::new(id)))?,
@@ -166,5 +220,57 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
         status_type: changes
             .status_type
             .read_both("status_type", |name| StoredName::from_stored_name(&name))?,
+    }))
+}
+
+pub(super) fn decode_assignment(stored: &StoredData) -> Result<AssignmentChange, FormatError> {
+    assignment_change(stored, parse(stored)?)
+}
+
+pub(super) fn decode_released(stored: &StoredData) -> Result<EventData, FormatError> {
+    let ReleaseChanges { assignment, reason } = parse(stored)?;
+
+    Ok(EventData::TaskReleased(
+        assignment_change(stored, assignment)?,
+        read_optional_text(reason, "reason")?,
+    ))
+}
+
+fn assignment_change(
+    stored: &StoredData,
+    changes: AssignmentChanges,
+) -> Result<AssignmentChange, FormatError> {
+    let AssignmentChanges {
+        assignee,
+        assignee_session,
+        taken_at,
+    } = changes;
+
+    Ok(AssignmentChange {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
+        assignment: Replaced {
+            old: assignment(assignee.old, assignee_session.old, taken_at.old)?,
+            new: assignment(assignee.new, assignee_session.new, taken_at.new)?,
+        },
+    })
+}
+
+fn assignment(
+    assignee: Option<Uuid>,
+    session: Option<String>,
+    taken_at: Option<i64>,
+) -> Result<Option<Assignment>, FormatError> {
+    let session = session
+        .map(Name::new)
+        .transpose()
+        .map_err(|_| FormatError::Field("assignee_session"))?;
+
+    Ok(assignee.map(|assignee| Assignment {
+        assignee: ActorId::new(assignee),
+        hold: taken_at.map(|taken_at| Hold {
+            session,
+            taken_at: Timestamp::from_unix_millis(taken_at),
+        }),
     }))
 }

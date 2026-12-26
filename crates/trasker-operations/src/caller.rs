@@ -298,6 +298,11 @@ impl Caller {
         self.token.actor()
     }
 
+    /// The session that the request names.
+    pub(crate) fn session(&self) -> Option<&Name> {
+        self.session.as_ref()
+    }
+
     /// Checks that the caller has the level of the operation in this scope.
     ///
     /// For an object that the request names, use a method such as `lane`. This
