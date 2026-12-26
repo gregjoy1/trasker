@@ -1,0 +1,97 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Call, LinkedActor, LinkedLane, LinkedStatus, Operation, StatusType, choice::choices};
+
+/// Makes a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreateTask {
+    /// The key or the identifier of the lane.
+    pub lane: String,
+    /// What the work is, in one line.
+    pub title: String,
+    /// The details, in Markdown.
+    pub description: Option<String>,
+    /// `medium` if it is absent.
+    pub priority: Option<Priority>,
+    /// When the task must be complete: a time with an offset.
+    pub due_at: Option<String>,
+    /// The name or the identifier of a status of the lane. Without this field
+    /// and `status_type`, the task gets the default status.
+    pub status: Option<String>,
+    /// Selects the first status of this type. It cannot come with `status`.
+    pub status_type: Option<StatusType>,
+}
+
+impl Call for CreateTask {
+    const OPERATION: Operation = Operation::TaskCreate;
+
+    type Response = TaskOrKey;
+}
+
+/// Reads one task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShowTask {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+}
+
+impl Call for ShowTask {
+    const OPERATION: Operation = Operation::TaskShow;
+
+    type Response = Task;
+}
+
+/// The reply of a command that can leave the caller without the right to read
+/// the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TaskOrKey {
+    /// The caller can read the task.
+    Task(Box<Task>),
+    /// The caller cannot read it, and gets only its name.
+    Key {
+        /// The visible name.
+        key: String,
+    },
+}
+
+/// A task with all its values. Each time is in UTC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The visible name, such as `ENG-12`.
+    pub key: String,
+    /// What the work is, in one line.
+    pub title: String,
+    /// The lane that the task belongs to.
+    pub lane: LinkedLane,
+    /// The step in the workflow of the lane.
+    pub status: LinkedStatus,
+    /// Proves which state of the task the caller read. Only copy it.
+    pub version: i64,
+    /// How important the task is.
+    pub priority: Priority,
+    /// When the task must be complete.
+    pub due_at: Option<String>,
+    /// The details, in Markdown.
+    pub description: Option<String>,
+    /// The actor that created the task.
+    pub created_by: LinkedActor,
+    /// When the actor created it.
+    pub created_at: String,
+    /// When the task changed last.
+    pub updated_at: String,
+}
+
+choices! {
+    /// How important a task is.
+    #[expect(missing_docs, reason = "each name is the priority")]
+    Priority {
+        Low = "low",
+        Medium = "medium",
+        High = "high",
+        Urgent = "urgent",
+    }
+}

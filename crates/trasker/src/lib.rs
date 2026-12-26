@@ -10,6 +10,8 @@ mod error;
 mod output;
 mod prompt;
 mod selection;
+mod text_argument;
+mod time;
 
 use std::{env, ffi::OsString, process::ExitCode};
 

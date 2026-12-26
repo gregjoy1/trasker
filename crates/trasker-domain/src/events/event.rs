@@ -1,10 +1,11 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use crate::{
-    ActorId, EventId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId, WorkspaceId,
+    ActorId, EventId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
+    WorkspaceId,
     access::{Actor, Grant, Token, TokenKind, Workspace},
     flow::{Lane, Status},
-    work::Label,
+    work::{Label, Task},
 };
 
 /// The place of an event in the log. It always increases, and can have gaps.
@@ -87,6 +88,7 @@ pub enum EventData {
     LabelCreated(Label),
     LaneCreated(Lane),
     StatusCreated(Status),
+    TaskCreated(Task),
 }
 
 /// The object that an event changed.
@@ -100,6 +102,7 @@ pub enum Subject {
     Label(LabelId),
     Lane(LaneId),
     Status(StatusId),
+    Task(TaskId),
 }
 
 impl EventData {
@@ -114,6 +117,7 @@ impl EventData {
             Self::LabelCreated(label) => Subject::Label(label.id()),
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
             Self::StatusCreated(status) => Subject::Status(status.id()),
+            Self::TaskCreated(task) => Subject::Task(task.id()),
         }
     }
 
@@ -124,11 +128,28 @@ impl EventData {
         match self {
             Self::LaneCreated(lane) => vec![lane.id()],
             Self::StatusCreated(status) => vec![status.lane()],
+            Self::TaskCreated(task) => vec![task.lane()],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_) => Vec::new(),
+        }
+    }
+
+    /// The task that gets a new version from this event (R3). A change to the
+    /// holder or the metadata of a task gives none.
+    #[must_use]
+    pub fn versioned_task(&self) -> Option<TaskId> {
+        match self {
+            Self::TaskCreated(task) => Some(task.id()),
+            Self::WorkspaceInitialized(_)
+            | Self::ActorCreated(_)
+            | Self::GrantGiven(_)
+            | Self::TokenCreated(_)
+            | Self::LabelCreated(_)
+            | Self::LaneCreated(_)
+            | Self::StatusCreated(_) => None,
         }
     }
 }

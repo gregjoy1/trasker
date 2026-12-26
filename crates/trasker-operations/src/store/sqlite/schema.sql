@@ -26,7 +26,9 @@ CREATE TABLE lanes (
     name TEXT NOT NULL,
     description TEXT,
     -- The commit writes the lane before its statuses.
-    default_status_id TEXT NOT NULL REFERENCES statuses (id) DEFERRABLE INITIALLY DEFERRED
+    default_status_id TEXT NOT NULL REFERENCES statuses (id) DEFERRABLE INITIALLY DEFERRED,
+    -- It only increases, so that no number is given a second time.
+    next_task_number INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
 CREATE TABLE statuses (
@@ -38,6 +40,24 @@ CREATE TABLE statuses (
 ) STRICT;
 
 CREATE INDEX statuses_by_lane ON statuses (lane_id, position);
+
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    lane_id TEXT NOT NULL REFERENCES lanes (id),
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    status_id TEXT NOT NULL REFERENCES statuses (id),
+    priority TEXT NOT NULL,
+    due_at INTEGER,
+    created_by TEXT NOT NULL REFERENCES actors (id),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    -- The last event that changed the content or the status. The commit writes
+    -- the task before its events.
+    version INTEGER NOT NULL REFERENCES events (number) DEFERRABLE INITIALLY DEFERRED,
+    UNIQUE (lane_id, number)
+) STRICT;
 
 CREATE TABLE grants (
     id TEXT PRIMARY KEY,

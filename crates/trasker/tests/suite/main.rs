@@ -17,6 +17,7 @@ mod client;
 mod client_home;
 mod init;
 mod lane;
+mod task;
 
 /// `home` finds the server with this function. Cargo gives a test only the path
 /// of the programs of its own crate.

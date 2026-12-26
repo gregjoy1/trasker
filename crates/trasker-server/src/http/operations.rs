@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{RawQuery, State},
-    http::{HeaderMap, HeaderName, HeaderValue},
+    extract::{RawPathParams, RawQuery, State, rejection::RawPathParamsRejection},
+    http::{HeaderMap, HeaderName, HeaderValue, Uri},
     response::{IntoResponse, Response},
     routing::{MethodRouter, get, post},
 };
@@ -17,9 +17,11 @@ use trasker_operations::{
     fields::FromFields,
     flow::{create_lane, list_lanes},
     store::Store,
+    work::{create_task, show_task},
 };
 use trasker_protocol::{
-    Call, CreateLane, GRANTS_HEADER, ListLanes, NO_GRANTS, Operation, POSITION_HEADER,
+    Call, CreateLane, CreateTask, GRANTS_HEADER, ListLanes, NO_GRANTS, Operation, POSITION_HEADER,
+    ShowTask,
 };
 
 use super::{Shared, error::ApiError, request, token::secret_hash};
@@ -27,6 +29,9 @@ use super::{Shared, error::ApiError, request, token::secret_hash};
 /// The steps of an operation. `Q` is its checked request, and `C` its entry in
 /// the list.
 type Steps<C, Q> = fn(Context<'_>, &Credentials, Q) -> Answer<<C as Call>::Response>;
+
+/// The values in the path. There are none if the path is not UTF-8.
+pub(super) type PathValues = Result<RawPathParams, RawPathParamsRejection>;
 
 pub(super) fn routes() -> Router<Arc<Shared>> {
     Operation::ALL
@@ -40,6 +45,8 @@ fn handler(operation: Operation) -> MethodRouter<Arc<Shared>> {
     match operation {
         Operation::LaneCreate => command::<CreateLane, _>(create_lane),
         Operation::LaneList => query::<ListLanes, _>(list_lanes),
+        Operation::TaskCreate => command::<CreateTask, _>(create_task),
+        Operation::TaskShow => query::<ShowTask, _>(show_task),
     }
 }
 
@@ -49,9 +56,16 @@ where
     Q: FromFields + Send + 'static,
 {
     post(
-        async move |State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Body| {
+        async move |State(shared): State<Arc<Shared>>,
+                    uri: Uri,
+                    path: PathValues,
+                    headers: HeaderMap,
+                    body: Body| {
             let token = secret_hash(&headers)?;
             let mut fields = request::from_body(&headers, body).await?;
+
+            request::add_path(&mut fields, &uri, path)?;
+
             // The caller of `read` gets a wrong session with the other mistakes.
             let session = fields.optional("session", Name::new).flatten();
             let request = fields.read()?;
@@ -74,10 +88,16 @@ where
 {
     get(
         async move |State(shared): State<Arc<Shared>>,
+                    uri: Uri,
+                    path: PathValues,
                     headers: HeaderMap,
                     RawQuery(query): RawQuery| {
             let token = secret_hash(&headers)?;
-            let request = request::from_query(query.as_deref()).read()?;
+            let mut fields = request::from_query(query.as_deref());
+
+            request::add_path(&mut fields, &uri, path)?;
+
+            let request = fields.read()?;
             let credentials = Credentials {
                 token,
                 session: None,

@@ -337,3 +337,131 @@ fn a_damaged_store_gives_an_error_that_the_log_explains() {
     assert!(message(&reply.body).contains(id));
     assert!(server.log().contains(id));
 }
+
+/// Makes the lane `ENG`.
+fn add_lane(server: &Server, human: &str) {
+    let reply = server.post(
+        "/v1/lanes/create",
+        human,
+        r#"{"key": "ENG", "name": "Engineering"}"#,
+    );
+
+    assert_eq!(reply.status, 200);
+}
+
+#[test]
+fn the_path_names_one_task() {
+    let (_home, server, human, _) = serve();
+
+    add_lane(&server, &human);
+
+    let created = server.post(
+        "/v1/tasks/create",
+        &human,
+        r#"{"lane": "ENG", "title": "Fix login"}"#,
+    );
+    let id = created.body["id"].as_str().unwrap();
+
+    assert_eq!(created.status, 200);
+    assert_eq!(created.body["key"], "ENG-1");
+    assert_eq!(created.body["lane"]["key"], "ENG");
+    assert_eq!(created.body["status"]["type"], "todo");
+    // Each field is always present.
+    assert_eq!(created.body.get("due_at"), Some(&Value::Null));
+
+    for name in ["ENG-1", id, "%45NG-1"] {
+        let shown = get(&server, &format!("/v1/tasks/{name}"), &human);
+
+        assert_eq!(shown.status, 200);
+        assert_eq!(shown.body, created.body);
+        assert!(shown.header("trasker-position").is_some());
+    }
+}
+
+#[test]
+fn a_hidden_task_and_a_missing_one_get_the_same_reply() {
+    let (_home, server, human, agent) = serve();
+
+    add_lane(&server, &human);
+
+    let missing = get(&server, "/v1/tasks/ENG-1", &agent);
+
+    server.post(
+        "/v1/tasks/create",
+        &human,
+        r#"{"lane": "ENG", "title": "Fix login"}"#,
+    );
+
+    let hidden = get(&server, "/v1/tasks/ENG-1", &agent);
+
+    assert_eq!((missing.status, hidden.status), (404, 404));
+    assert_eq!(missing.error_code(), Some("not_found"));
+    assert_eq!(missing.body["error"]["class"], "not_found");
+    assert_eq!(hidden.body, missing.body);
+}
+
+#[test]
+fn a_wrong_name_in_the_path_is_a_mistake_of_its_field() {
+    let (_home, server, human, _) = serve();
+    let mistakes = |path: &str| {
+        let reply = get(&server, path, &human);
+
+        assert_eq!(reply.status, 400, "{path}");
+        assert_eq!(reply.error_code(), Some("invalid_value"));
+
+        reply.body["error"]["details"]["mistakes"].clone()
+    };
+    let wrong = json!({"field": "task", "problem": "must be a task key, such as ENG-12"});
+
+    for name in ["ENG", "eng-1", "ENG-1%2F2", "ENG-0"] {
+        assert_eq!(mistakes(&format!("/v1/tasks/{name}")), json!([wrong]));
+    }
+
+    assert_eq!(
+        mistakes("/v1/tasks/ENG-1?task=ENG-2&open=yes"),
+        json!([
+            {"field": "task", "problem": "is a part of the path, so remove it"},
+            {"field": "open", "problem": "is not known"},
+        ])
+    );
+
+    for path in ["/v1/tasks/%ff", "/v1/tasks/ENG-1/2", "/v1/tasks/create"] {
+        let reply = get(&server, path, &human);
+
+        assert_eq!(reply.error_code(), Some("route_unknown"), "{path}");
+        assert_eq!(
+            reply.body["error"]["details"]["routes"],
+            json!(["POST /v1/tasks/create", "GET /v1/tasks/{task}"])
+        );
+    }
+}
+
+#[test]
+fn a_request_with_three_format_mistakes_reports_all_three() {
+    let (_home, server, human, _) = serve();
+    let reply = server.post(
+        "/v1/tasks/create",
+        &human,
+        &json!({
+            "lane": "ENG",
+            "title": "a".repeat(201),
+            "priority": "highest",
+            "due_at": "2026-12-31T17:00:00",
+        })
+        .to_string(),
+    );
+    let mistakes = &reply.body["error"]["details"]["mistakes"];
+    let fields: Vec<_> = mistakes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mistake| mistake["field"].as_str().unwrap())
+        .collect();
+
+    assert_eq!(reply.status, 400);
+    assert_eq!(fields, ["title", "priority", "due_at"]);
+    assert_eq!(
+        (&mistakes[0]["limit"], &mistakes[0]["actual"]),
+        (&json!(200), &json!(201))
+    );
+}

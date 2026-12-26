@@ -52,9 +52,63 @@ impl<const MAX: usize> ShortText<MAX> {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Says if two names are the same name. The tracker ignores the case.
+    #[must_use]
+    pub fn is_same_name(&self, other: &Self) -> bool {
+        self.0.to_lowercase() == other.0.to_lowercase()
+    }
 }
 
 impl<const MAX: usize> fmt::Display for ShortText<MAX> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+/// A text of many lines, such as a description, with a maximum number of bytes
+/// of UTF-8. It is never empty: use an `Option` for a text that is not required.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LongText(String);
+
+impl LongText {
+    /// The maximum number of bytes.
+    pub const MAX_BYTES: usize = 64 * 1_024;
+
+    /// Accepts a text that obeys the rules, and keeps it exactly as it is.
+    ///
+    /// # Errors
+    ///
+    /// Gives the first rule that the text breaks.
+    pub fn new(text: impl Into<String>) -> Result<Self, TextError> {
+        let text = text.into();
+
+        if text.is_empty() {
+            return Err(TextError::Empty);
+        }
+
+        if text.len() > Self::MAX_BYTES {
+            return Err(TextError::TooManyBytes {
+                limit: Self::MAX_BYTES,
+                actual: text.len(),
+            });
+        }
+
+        if text.contains('\0') {
+            return Err(TextError::Nul);
+        }
+
+        Ok(Self(text))
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for LongText {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }
@@ -79,6 +133,17 @@ pub enum TextError {
         /// The number of characters in the text.
         actual: usize,
     },
+    /// A long text is above its limit.
+    #[error("has {actual} bytes, and the maximum is {limit}")]
+    TooManyBytes {
+        /// The maximum number of bytes.
+        limit: usize,
+        /// The number of bytes in the text.
+        actual: usize,
+    },
+    /// A long text has the NUL character.
+    #[error("must not contain the NUL character")]
+    Nul,
     /// The text has a control character, or more than one line.
     #[error("must be one line without control characters")]
     ControlCharacter,
@@ -116,5 +181,29 @@ mod tests {
         ] {
             assert_eq!(Name::new(text), Err(error), "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_limit_of_a_long_text_counts_bytes() {
+        let longest = "ä".repeat(32 * 1_024);
+
+        assert_eq!(LongText::new(&longest).unwrap().as_str(), longest);
+        assert_eq!(
+            LongText::new(longest + "a"),
+            Err(TextError::TooManyBytes {
+                limit: 65_536,
+                actual: 65_537
+            })
+        );
+    }
+
+    #[test]
+    fn a_long_text_stays_exactly_as_it_is() {
+        for text in ["  a\r\n\n\tb \u{1b}[31m\n", "\n", " "] {
+            assert_eq!(LongText::new(text).unwrap().as_str(), text);
+        }
+
+        assert_eq!(LongText::new(""), Err(TextError::Empty));
+        assert_eq!(LongText::new("a\0b"), Err(TextError::Nul));
     }
 }

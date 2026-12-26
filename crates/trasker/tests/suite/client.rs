@@ -27,7 +27,7 @@ fn is_human(finished: &Finished) -> bool {
 }
 
 /// A full HTTP reply with a JSON body.
-fn http_reply(status: &str, body: &str) -> String {
+pub(crate) fn http_reply(status: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
@@ -35,7 +35,7 @@ fn http_reply(status: &str, body: &str) -> String {
 }
 
 /// Listens on a socket, and gives the first request that arrives there.
-fn capture(client: &ClientHome, reply: String) -> (String, thread::JoinHandle<String>) {
+pub(crate) fn capture(client: &ClientHome, reply: String) -> (String, thread::JoinHandle<String>) {
     let path = client.home.path("other-socket");
     let listener = UnixListener::bind(&path).unwrap();
     let request = thread::spawn(move || {

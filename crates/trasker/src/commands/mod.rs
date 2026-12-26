@@ -3,6 +3,7 @@
 
 pub(crate) mod init;
 pub(crate) mod lane;
+pub(crate) mod task;
 
 use serde_json::Value;
 use trasker_protocol::Call;
@@ -21,6 +22,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
+        Command::Task(command) => task::run(command, &common, output),
     }
 }
 
@@ -32,9 +34,17 @@ fn call<C: Call>(
     request: &C,
     text: impl FnOnce(&C::Response) -> String,
 ) -> Result<(), ClientError> {
-    let selection = Selection::find(common)?;
+    call_with(&Selection::find(common)?, output, request, text)
+}
 
-    output.reply(exchange(&selection, output, request)?, text)
+/// The same for a command that needs the selection to make its request.
+fn call_with<C: Call>(
+    selection: &Selection,
+    output: Output,
+    request: &C,
+    text: impl FnOnce(&C::Response) -> String,
+) -> Result<(), ClientError> {
+    output.reply(exchange(selection, output, request)?, text)
 }
 
 /// Sends one request, and gives the body of the reply.

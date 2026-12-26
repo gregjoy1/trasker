@@ -5,7 +5,7 @@ use trasker_domain::{
     access::{Actor, Grant, Token, Workspace},
     events::{Cause, EventData},
     flow::{Lane, NewLane, Status},
-    work::Label,
+    work::{Label, Task},
 };
 
 use crate::{Identifiers, access::SecretHash};
@@ -32,6 +32,7 @@ pub enum Change {
     Label(Changed<Label>),
     Lane(Changed<Lane>),
     Status(Changed<Status>),
+    Task(Changed<Task>),
 }
 
 /// An event that has no number yet.
@@ -84,6 +85,7 @@ impl Change {
             Self::Label(changed) => changed.events(),
             Self::Lane(changed) => changed.events(),
             Self::Status(changed) => changed.events(),
+            Self::Task(changed) => changed.events(),
         }
     }
 }

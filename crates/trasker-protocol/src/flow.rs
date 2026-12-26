@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, Operation, Page};
+use crate::{Call, Operation, Page, choice::choices};
 
 /// Makes a lane with the default statuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -59,6 +59,18 @@ pub struct LinkedStatus {
     pub id: Uuid,
     /// The name in the words of the lane.
     pub name: String,
+    /// The meaning, which is the same in all lanes.
+    #[serde(rename = "type")]
+    pub status_type: StatusType,
+}
+
+/// A lane in the reply for a different object.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedLane {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The permanent key.
+    pub key: String,
 }
 
 /// A step in the workflow of a lane.
@@ -75,16 +87,16 @@ pub struct Status {
     pub position: u32,
 }
 
-/// The meaning of a status. `docs/design/flow.md` describes each one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[expect(missing_docs, reason = "the design describes the types")]
-pub enum StatusType {
-    Triage,
-    Backlog,
-    Todo,
-    Active,
-    Review,
-    Done,
-    Canceled,
+choices! {
+    /// The meaning of a status. `docs/design/flow.md` describes each one.
+    #[expect(missing_docs, reason = "the design describes the types")]
+    StatusType {
+        Triage = "triage",
+        Backlog = "backlog",
+        Todo = "todo",
+        Active = "active",
+        Review = "review",
+        Done = "done",
+        Canceled = "canceled",
+    }
 }

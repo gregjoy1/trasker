@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, fmt};
 
 use serde_json::{Map, Value, json};
-use trasker_domain::{TextError, flow::LaneKeyError};
+use trasker_domain::{TextError, flow::LaneKeyError, work::TaskKeyError};
+use trasker_protocol::{Choice, TimeError};
 
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
@@ -100,6 +101,26 @@ impl Fields {
         }
     }
 
+    /// One of the values of a fixed list. The mistake names all of them.
+    pub fn one_of<T: Choice>(&mut self, field: &str) -> Option<Option<T>> {
+        self.optional(field, |text| {
+            T::from_name(&text).ok_or_else(|| {
+                let names: Vec<_> = T::ALL.iter().map(|choice| choice.name()).collect();
+
+                Problem::new(format!("must be one of these: {}", names.join(", ")))
+            })
+        })
+    }
+
+    /// Adds a value that the path of the request contains.
+    pub fn add_from_path(&mut self, field: &str, value: String) {
+        let replaced = self.values.insert(field.to_owned(), value.into());
+
+        if replaced.is_some() {
+            self.refuse(field, Problem::new("is a part of the path, so remove it"));
+        }
+    }
+
     /// A choice that is off if the request does not have it.
     pub fn choice(&mut self, field: &str) -> Option<bool> {
         match self.values.remove(field) {
@@ -112,7 +133,8 @@ impl Fields {
         }
     }
 
-    fn refuse(&mut self, field: &str, problem: Problem) {
+    /// Records a mistake.
+    pub(crate) fn refuse(&mut self, field: &str, problem: Problem) {
         self.mistakes.push(Mistake {
             field: field.to_owned(),
             problem,
@@ -170,7 +192,7 @@ impl fmt::Display for Mistakes {
 }
 
 impl Problem {
-    fn new(message: impl Into<String>) -> Self {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             size: None,
@@ -181,8 +203,13 @@ impl Problem {
 impl From<TextError> for Problem {
     fn from(error: TextError) -> Self {
         let size = match error {
-            TextError::TooLong { limit, actual } => Some((limit, actual)),
-            TextError::Empty | TextError::ControlCharacter | TextError::OuterSpace => None,
+            TextError::TooLong { limit, actual } | TextError::TooManyBytes { limit, actual } => {
+                Some((limit, actual))
+            }
+            TextError::Empty
+            | TextError::Nul
+            | TextError::ControlCharacter
+            | TextError::OuterSpace => None,
         };
 
         Self {
@@ -194,6 +221,18 @@ impl From<TextError> for Problem {
 
 impl From<LaneKeyError> for Problem {
     fn from(error: LaneKeyError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<TaskKeyError> for Problem {
+    fn from(error: TaskKeyError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<TimeError> for Problem {
+    fn from(error: TimeError) -> Self {
         Self::new(error.to_string())
     }
 }

@@ -43,6 +43,8 @@ identifiers! {
     LaneId;
     /// Identifies a status.
     StatusId;
+    /// Identifies a task. Its key can change, and this cannot.
+    TaskId;
     /// Identifies an event. Consumers use it to find repeats.
     EventId;
     /// Names one unbroken event log. A restore gives a new one.

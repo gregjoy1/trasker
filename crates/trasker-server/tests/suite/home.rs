@@ -63,6 +63,7 @@ impl Home {
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_DATA_HOME", self.path("data"))
             .env("USER", "Greg.Joy")
+            .env("TZ", "UTC")
             .stdin(Stdio::null());
 
         command

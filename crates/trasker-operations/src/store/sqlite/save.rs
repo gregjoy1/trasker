@@ -2,10 +2,10 @@
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    ShortText, Timestamp,
+    LongText, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     flow::{Lane, Status},
-    work::Label,
+    work::{Label, Task},
 };
 
 use crate::{
@@ -26,6 +26,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Label(changed) => label(connection, changed.object())?,
             Change::Lane(changed) => lane(connection, changed.object())?,
             Change::Status(changed) => status(connection, changed.object())?,
+            Change::Task(changed) => task(connection, changed.object())?,
         }
     }
 
@@ -149,6 +150,40 @@ fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
     Ok(())
 }
 
+fn task(connection: &Connection, task: &Task) -> Result<(), StoreError> {
+    let number = task.key().number().get();
+
+    // The version 0 is not a number of an event. Without a new version from an
+    // event, the commit fails.
+    connection
+        .prepare_cached(
+            "INSERT INTO tasks
+             (id, lane_id, number, title, description, status_id, priority, due_at,
+              created_by, created_at, updated_at, version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)",
+        )?
+        .execute(params![
+            task.id().to_string(),
+            task.lane().to_string(),
+            number,
+            task.title().as_str(),
+            task.description().map(LongText::as_str),
+            task.status().to_string(),
+            task.priority().stored_name(),
+            task.due_at().map(Timestamp::unix_millis),
+            task.created_by().to_string(),
+            task.created_at().unix_millis(),
+            task.updated_at().unix_millis(),
+        ])?;
+    connection
+        .prepare_cached(
+            "UPDATE lanes SET next_task_number = max(next_task_number, ?2 + 1) WHERE id = ?1",
+        )?
+        .execute(params![task.lane().to_string(), number])?;
+
+    Ok(())
+}
+
 fn event(
     connection: &Connection,
     command: &Changes,
@@ -188,6 +223,12 @@ fn event(
             cause.caused_by.map(|id| id.to_string()),
             cause.request_id.as_ref().map(ShortText::as_str),
         ])?;
+
+    if let Some(task) = new_event.data.versioned_task() {
+        connection
+            .prepare_cached("UPDATE tasks SET version = ?2 WHERE id = ?1")?
+            .execute(params![task.to_string(), connection.last_insert_rowid()])?;
+    }
 
     Ok(())
 }

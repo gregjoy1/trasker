@@ -4,15 +4,16 @@
 use std::fmt::Display;
 
 use trasker_domain::{
-    Name, Timestamp,
+    ActorId, Name, Timestamp,
     access::{Access, Guarded, Scope, Token, TokenInvalid},
     events::Cause,
-    flow::{Lane, LaneKey},
+    flow::Lane,
+    work::SavedTask,
 };
 use trasker_protocol::Operation;
 
 use crate::{
-    Clock, Identifiers, OperationError,
+    Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
     access::SecretHash,
     store::{Changes, Position, Reader, Store, StoreError},
 };
@@ -56,7 +57,8 @@ pub(crate) struct Caller {
     pub(crate) access: Access,
     token: Token,
     session: Option<Name>,
-    now: Timestamp,
+    /// The time of the command.
+    pub(crate) now: Timestamp,
 }
 
 /// Proves that the access of the caller was checked. Only a permit starts the
@@ -165,6 +167,11 @@ impl Caller {
         })
     }
 
+    /// The actor that sent the request.
+    pub(crate) fn actor(&self) -> ActorId {
+        self.token.actor()
+    }
+
     /// Checks that the caller has the level of the operation in this scope.
     ///
     /// For an object that the request names, use a method such as `lane`. This
@@ -184,17 +191,33 @@ impl Caller {
 
     /// Loads the lane that a request names, for a caller with the level of the
     /// operation.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the first task operation uses it")
-    )]
     pub(crate) fn lane(
         &self,
         operation: Operation,
         reader: &dyn Reader,
-        key: &LaneKey,
+        lane: &LaneReference,
     ) -> Result<(Lane, Permit<'_>), OperationError> {
-        self.permit_object(operation, "lane", key, reader.lane_by_key(key)?)
+        let loaded = match lane {
+            Reference::Id(id) => reader.lane(*id)?,
+            Reference::Name(key) => reader.lane_by_key(key)?,
+        };
+
+        self.permit_object(operation, "lane", lane, loaded)
+    }
+
+    /// The same for the task that a request names.
+    pub(crate) fn task(
+        &self,
+        operation: Operation,
+        reader: &dyn Reader,
+        task: &TaskReference,
+    ) -> Result<(SavedTask, Permit<'_>), OperationError> {
+        let loaded = match task {
+            Reference::Id(id) => reader.task(*id)?,
+            Reference::Name(key) => reader.task_by_key(key)?,
+        };
+
+        self.permit_object(operation, "task", task, loaded)
     }
 
     /// Gives a loaded object to the caller. `object` is its type, and `name` is
@@ -248,6 +271,7 @@ mod tests {
     use trasker_domain::{
         GrantId, HistoryId, LaneId,
         access::{Grant, Handle, Level, WorkspaceName},
+        flow::LaneKey,
     };
     use trasker_protocol::{ErrorBody, ErrorClass};
     use uuid::Uuid;
@@ -276,10 +300,10 @@ mod tests {
     fn load_lane(context: Context<'_>, agent: &Credentials, key: &str) -> Result<Lane, ErrorBody> {
         context
             .query(agent, |reader, caller| {
-                let key = LaneKey::new(key).unwrap();
+                let lane = Reference::Name(LaneKey::new(key).unwrap());
 
                 caller
-                    .lane(OPERATION, reader, &key)
+                    .lane(OPERATION, reader, &lane)
                     .map(|(lane, _permit)| lane)
             })
             .result

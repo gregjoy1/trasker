@@ -3,7 +3,7 @@ use std::array;
 use trasker_domain::{
     GrantId, LaneId, Name, StatusId, Summary,
     access::{Grant, Handle, LaneSight, Level, Scope},
-    flow::{Lane, LaneKey, StatusType},
+    flow::{Lane, LaneKey, Status, StatusType},
 };
 use trasker_protocol::{self as protocol, LinkedStatus, Operation, Page};
 
@@ -147,10 +147,7 @@ fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol:
     let default_status = statuses
         .iter()
         .find(|status| status.id() == lane.default_status())
-        .map(|status| LinkedStatus {
-            id: status.id().as_uuid(),
-            name: status.name().to_string(),
-        })
+        .map(linked_status)
         .ok_or_else(|| StoreError::Damaged(format!("{} has no default status", lane.key())))?;
     let (description, default_status) = match sight {
         LaneSight::Full => (
@@ -171,14 +168,22 @@ fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol:
             .map(|status| protocol::Status {
                 id: status.id().as_uuid(),
                 name: status.name().to_string(),
-                status_type: status_type(status.status_type()),
+                status_type: reply_type(status.status_type()),
                 position: status.position(),
             })
             .collect(),
     })
 }
 
-fn status_type(status_type: StatusType) -> protocol::StatusType {
+pub(crate) fn linked_status(status: &Status) -> LinkedStatus {
+    LinkedStatus {
+        id: status.id().as_uuid(),
+        name: status.name().to_string(),
+        status_type: reply_type(status.status_type()),
+    }
+}
+
+pub(crate) fn reply_type(status_type: StatusType) -> protocol::StatusType {
     match status_type {
         StatusType::Triage => protocol::StatusType::Triage,
         StatusType::Backlog => protocol::StatusType::Backlog,
@@ -187,5 +192,17 @@ fn status_type(status_type: StatusType) -> protocol::StatusType {
         StatusType::Review => protocol::StatusType::Review,
         StatusType::Done => protocol::StatusType::Done,
         StatusType::Canceled => protocol::StatusType::Canceled,
+    }
+}
+
+pub(crate) fn requested_type(status_type: protocol::StatusType) -> StatusType {
+    match status_type {
+        protocol::StatusType::Triage => StatusType::Triage,
+        protocol::StatusType::Backlog => StatusType::Backlog,
+        protocol::StatusType::Todo => StatusType::Todo,
+        protocol::StatusType::Active => StatusType::Active,
+        protocol::StatusType::Review => StatusType::Review,
+        protocol::StatusType::Done => StatusType::Done,
+        protocol::StatusType::Canceled => StatusType::Canceled,
     }
 }

@@ -1,5 +1,5 @@
 use super::{Grant, Level, Scope};
-use crate::{LaneId, flow::Lane};
+use crate::{LaneId, flow::Lane, work::SavedTask};
 
 /// Everything that one actor can do: the sum of its grants.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,17 @@ impl Guarded for Lane {
 
     fn is_visible(&self, access: &Access) -> bool {
         access.sight_of(self.id()).is_some()
+    }
+}
+
+impl Guarded for SavedTask {
+    fn scope(&self) -> Scope {
+        Scope::Lane(self.task.lane())
+    }
+
+    /// `submit` shows the lane, but no task in it.
+    fn is_visible(&self, access: &Access) -> bool {
+        access.permits(Level::Read, self.scope())
     }
 }
 

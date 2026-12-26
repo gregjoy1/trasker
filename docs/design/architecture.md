@@ -199,7 +199,7 @@ trait Store: Send + Sync {
 }
 
 trait Reader {
-    fn task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+    fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError>;
     // One small method for each object, fact or list.
 }
 
@@ -221,7 +221,7 @@ trait Prepared: Reader {
 - **Erase.** `erase_deleted` removes deleted text from the disk. It succeeds only if no deleted text remains. SQLite uses `VACUUM` and empties the WAL file.
 - **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `prepare` and `commit`.
 - **All facts first.** An operation loads everything before it calls the domain. The domain calculates each further effect in memory, such as `task.unblocked` after many sub-tasks are canceled.
-- **Event numbers.** `prepare` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
+- **Event numbers.** `prepare` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. Thus a `Task` has no version, and a `Reader` gives it together with its version, as a `SavedTask`. `Committed` gives the last number, which the write thread publishes.
 - **Time and identifiers.** An operation gets a clock and a source of identifiers as arguments. It reads the clock one time, after the `Writer` opens. Thus the wait in the queue does not put the times of events in the wrong order. All events of one command have the same time.
 - **Larger loads.** Start with small methods. Add a method that loads many facts together only when a measurement shows the need.
 

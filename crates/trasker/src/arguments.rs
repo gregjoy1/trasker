@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::commands::{init::InitArguments, lane::LaneCommand};
+use crate::commands::{init::InitArguments, lane::LaneCommand, task::TaskCommand};
 
 /// Tracks the work of humans and agents.
 #[derive(Debug, Parser)]
@@ -51,4 +51,7 @@ pub(crate) enum Command {
     /// Permanent areas of work
     #[command(subcommand)]
     Lane(LaneCommand),
+    /// Units of work
+    #[command(subcommand)]
+    Task(TaskCommand),
 }
