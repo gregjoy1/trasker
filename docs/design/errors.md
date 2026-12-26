@@ -93,7 +93,7 @@ The command line finds these itself. They have the same form.
 
 **A command that changes nothing succeeds.** For example, the caller adds a label that the task has, or removes a relation that does not exist. The reply shows the current state. There is no event and no new version. All checks still apply, so an old version is still a conflict.
 
-`task next` with nothing to take is a usual result, not an error. It has its own exit code, `3`.
+`task next` with nothing to take is a usual result, not an error. It has the exit code `3`.
 
 ## Hidden objects [first]
 

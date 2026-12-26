@@ -25,7 +25,7 @@ The rules for comments, questions and artifacts.
 3. The agent gets an event for the reply. It can reply again in the same thread.
 4. The agent or the human marks one reply as the answer. This resolves the thread. The asker can also withdraw the question.
 
-A later session finds the reply in the [attention list](queries.md#attention-list-first).
+The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or stop. A later session finds the reply in the [attention list](queries.md#attention-list-first).
 
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.

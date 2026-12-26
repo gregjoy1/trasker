@@ -67,6 +67,22 @@ trasker task set-status ENG-2 Done --version 4183
 - The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
 - `task show`, `task next`, `task take` and each command that changes a task print the version.
 
+## Wait for a reply [first]
+
+`trasker question wait <id>` stops when the caller can continue, and prints the question with its replies. It stops when one of these is true:
+
+- It is the [turn](collaboration.md#comment-first) of the caller.
+- The question is answered or withdrawn.
+- The task is closed.
+
+A caller that is not the asker or the asked actor waits only for the last two.
+
+1. The command reads the question first. Thus it also finds a reply that came before it started. If a tool stops the command, the agent can run it again and loses nothing.
+2. Then it follows the [event stream](api.md#event-stream-first) from the position of that read. The server has no special operation for this.
+3. If the connection stops, the command connects again and starts at step 1. If no server answers, it stops with the exit code `4`.
+
+It has no time limit. `--for 10m` sets one, and the command then stops with the exit code `3`. `--timeout` is different: it applies only to a server that does not reply.
+
 ## Output [first]
 
 - **One text format.** Humans and agents get the same plain text. A pipe can remove the color, but it never changes the format.
@@ -81,7 +97,7 @@ trasker task set-status ENG-2 Done --version 4183
 | `0` | Success |
 | `1` | The command was refused, or it failed. This is each [error class](errors.md#classes-first) without its own code. |
 | `2` | The command is wrong. The client or the server can find this. |
-| `3` | `task next` found nothing to take |
+| `3` | Nothing yet: `task next` found nothing to take, or the time of `question wait --for` ended |
 | `4` | No usable answer from the server. The client never starts one. See [Local server](running.md#local-server). |
 
 The exit code gives only a coarse result. The [error](errors.md) in the output gives the class and the exact code.
@@ -115,4 +131,5 @@ Some commands need a warning first, such as `task move-lane`. In a terminal, the
 - **One spelling.** Short names, such as `trasker take`, are faster to type. But each one is a second name to learn, document and keep correct.
 - **Text for agents.** An agent reads text as easily as JSON and with fewer tokens. A human can also see exactly what the agent saw.
 - **One page, not all rows.** A long list could fill the context of an agent. The notice makes sure that no caller mistakes one page for the full list.
+- **One way to wait.** `question ask` has no flag to wait. A stopped command could then leave the agent without the identifier of its question.
 - **Few exit codes.** A loop needs to know only if there is work, and if the server answers.

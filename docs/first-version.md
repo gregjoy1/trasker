@@ -146,11 +146,13 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 5. Events for other programs
 
-- **Build:** subscriptions, the live stream and the listener.
-- **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Running trasker](design/running.md), "Listener".
+- **Build:** subscriptions, the live stream, `question wait` and the listener.
+- **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Command line](design/command-line.md) "Wait for a reply", [Running trasker](design/running.md), "Listener".
 - **Checks:**
   - A consumer that reconnects misses no event.
   - A client that loads tasks, then starts a stream from `Trasker-Position`, misses no event.
+  - `question wait` finds a reply that came before it started, and a reply that comes between its read and its stream.
+  - `question wait` stops when the question is withdrawn or its task closes.
   - A second stream of one subscription is refused. After the first consumer is killed, a new one can connect.
   - A quiet stream stays open for longer than the time limit of the client.
   - A client that stops reading does not delay a write or a different stream.
