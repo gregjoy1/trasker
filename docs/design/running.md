@@ -22,25 +22,60 @@ In the first version, one server is the only writer, so agents in many worktrees
 
 ### Offline commands
 
-Three commands open a store without a server: `init`, `restore` and the reset of a lost token. They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands open a store without a server: `init` for a new workspace, `restore`, and the reset of a lost token. They use the same lock as the server. Thus they refuse to operate while a server uses the store.
 
 ## Start a workspace [first]
 
-`trasker init` makes a new workspace. It does these steps:
+`trasker init` connects a directory to a workspace and a lane. It makes the workspace or the lane if it does not exist. It writes nothing in the repository.
 
-1. It creates the data directory. Only the user of the computer can read it.
-2. It creates one human admin, one first lane, and one agent with `work` on that lane.
-3. It saves the two tokens under the names `human` and `agent`, and adds the workspace to the [client configuration](#client-configuration). The default is `agent`. It tells the user to act as the human with `--as human`.
-4. It offers a starter set of labels for the agent skills, such as `ready-for-agent`.
-5. In a repository, it writes a small file that names the workspace and the default lane. The file contains no secret and no path, so the user can commit it.
+| Workspace | Lane | What `init` does |
+| --- | --- | --- |
+| New | New | Makes the workspace and its first lane, then adds the directory |
+| Exists | Exists | Adds the directory |
+| Exists | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
-- **Identity.** The token decides the identity. See [Identity](#identity).
-- **More repositories.** A command adds a lane for a different repository, gives the local agent `work` on it, and writes its file. It needs the token of an admin.
-- **Default lane.** In a repository with this file, commands use its lane, unless the user names a different one.
-- **Many workspaces.** The client configuration gives each workspace its connection, data directory and tokens.
-- **Disposable project.** Use `trasker init` with a new workspace name and its own data directory. To remove such a project, stop its server, and delete that directory and its entry in the configuration. If its snapshots are in a different directory, delete them too.
+If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
-This separation prevents mistakes. It does not stop an agent that has the same user account and looks for the admin token.
+**The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory.
+
+**The values**
+
+| Value | Asked | Suggested value |
+| --- | --- | --- |
+| Workspace | Always | None. The prompt lists the existing workspaces. |
+| Lane name | Always | The name of the directory |
+| Lane key | For a new lane | Made from the lane name |
+| Handle of the human | For a new workspace | The user name on the computer |
+| Handle of the agent | Never | `agent` |
+| Starter labels for the agent skills, such as `ready-for-agent` | Never | Included in a new workspace |
+
+- Each value also has a flag.
+- Before it changes anything, `init` shows all values. It says for the workspace and the lane if it creates them or uses them. Thus the user sees a spelling mistake.
+- Without a terminal, `init` refuses unless the caller gives `--workspace` and `--yes`.
+- A workspace name has a maximum of 32 characters: lowercase letters, digits and single hyphens. It starts with a letter.
+
+**A new workspace.** `init` does these steps:
+
+1. It checks that the path of the socket is short enough. If not, it refuses.
+2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
+3. It creates one human admin, one first lane, and one agent with `work` on that lane.
+4. It saves the two tokens under the names `human` and `agent`.
+5. It adds the workspace and the directory to the [client configuration](#client-configuration). The default token is `agent`. It tells the user to act as the human with `--as human`.
+
+**An existing workspace.** `init` sends its commands to the server with the selected token, as each other command does. The server decides:
+
+- A new lane needs `admin` on the workspace. The default `agent` token does not have it, so a human uses `trasker init --as human`.
+- The refusal says that the command needs a token with `admin`. It does not suggest `--as human`, because an agent could follow that suggestion without permission.
+- An agent that helps a human can use `--as human` when that human wants it. The history then shows the kind `human`. For a separate record, an admin can make a token of the kind `agent` for the human, and save it under its own name.
+
+**A failure.** `init` writes the configuration last.
+
+- If a workspace has a directory but no entry in the configuration, `init` refuses and names the directory. The user deletes it. `init` never deletes or uses it.
+- If only the lane exists, run `init` again. It finds the lane and adds the directory.
+
+**Remove a workspace.** Stop its server. Delete its directory and its entries in the configuration. If its snapshots are in a different directory, delete them too.
+
+The two tokens prevent mistakes. They do not stop an agent that has the same user account and looks for the admin token. In a deployed environment, the token of the human is not present, so the limit is firm.
 
 ## Connections
 
@@ -56,27 +91,36 @@ This separation prevents mistakes. It does not stop an agent that has the same u
 
 ### Client configuration
 
-The client reads one TOML file. It gives each workspace a connection and its saved tokens.
+The client reads one TOML file. It gives each workspace a connection and its saved tokens. It also gives directories their workspace and lane.
 
 ```toml
-default_workspace = "trasker"
-
-[workspaces.trasker]
-connection = "unix:///path/to/socket"
-data_dir = "/path/to/data"     # only where the client can start the server
+[workspaces.personal]
+connection = "unix:///path/to/personal/run/socket"
+data_dir = "/path/to/personal/data"   # only where the client can start the server
 default_as = "agent"
 
-[workspaces.trasker.tokens]    # a name for each token, and the file with its secret
-human = "/path/to/human-token"
-agent = "/path/to/agent-token"
+[workspaces.personal.tokens]          # a name for each token, and the file with its secret
+human = "/path/to/personal/tokens/human"
+agent = "/path/to/personal/tokens/agent"
+
+[[directories]]
+path = "~/Sites/shop-api"
+workspace = "personal"
+lane = "SHOP"
+
+[[directories]]                       # two directories can use the same lane
+path = "~/Sites/shop-web"
+workspace = "personal"
+lane = "SHOP"
 ```
 
-The client finds each value separately, in this order: the flag, the variable, the repository file, the configuration. The repository file can give only the workspace and the lane.
+The client finds each value separately, in this order: the flag, the variable, the configuration.
 
 | Value | Flag | Variable | In the configuration |
 | --- | --- | --- | --- |
 | Configuration file | `--config` | `TRASKER_CONFIG` | |
-| Workspace | `--workspace` | `TRASKER_WORKSPACE` | `default_workspace` |
+| Workspace | `--workspace` | `TRASKER_WORKSPACE` | `workspace` of the [directory](#directories) |
+| Lane | `--lane` | `TRASKER_LANE` | `lane` of the [directory](#directories) |
 | Connection | `--connection` | `TRASKER_CONNECTION` | `connection` |
 | Saved token, by name | `--as` | `TRASKER_AS` | `default_as` |
 | Secret of a token | None, because other processes can read arguments | `TRASKER_TOKEN` | |
@@ -88,7 +132,37 @@ The client finds each value separately, in this order: the flag, the variable, t
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.
 - **Expected values.** The command line reads the task version and the expected holder itself, and sends them. If a command replaces a title or a description, the caller must give the version that it read.
-- By default, the local store and socket are in the user directory, not in a repository. Thus all worktrees use the same server.
+
+### Directories
+
+The current directory selects the workspace and the lane. There is no default workspace.
+
+1. An entry matches its path and everything below it. The client resolves symbolic links first.
+2. The longest path that matches wins. The client does not merge entries.
+3. In a linked worktree, the client first looks for the same location in the main checkout. If no entry matches, it uses the path of the worktree itself. Thus all worktrees of a repository use the same lane.
+4. `lane` is optional. For example, an entry for `~/Sites` can give only a workspace.
+5. If a flag or a variable selects a different workspace or replaces the connection, the client ignores the lane of the entry. That lane belongs to the workspace of the entry.
+6. If nothing selects a workspace, the client refuses and lists the workspaces. It does not need a workspace if the caller gives both a connection and `TRASKER_TOKEN`, because a server has only one.
+7. If the selected workspace is not in the configuration, the client refuses. It never uses a different one instead.
+
+If a user moves a repository, its entry no longer matches. The user must change the path.
+
+In a container, a repository often has a different path. Use `TRASKER_WORKSPACE` and `TRASKER_LANE` there.
+
+### Files
+
+macOS and Linux use the same locations. The client obeys `XDG_CONFIG_HOME` and `XDG_DATA_HOME`.
+
+| Path | Contents |
+| --- | --- |
+| `~/.config/trasker/config.toml` | The client configuration |
+| `~/.local/share/trasker/<workspace>/data/` | The database, the artifacts and the snapshots |
+| `~/.local/share/trasker/<workspace>/tokens/` | One file for each secret, such as `human` and `agent` |
+| `~/.local/share/trasker/<workspace>/run/socket` | The socket |
+
+- **Tokens** are not in `~/.config`, because many users keep that directory in a repository.
+- **The socket** is not in `XDG_RUNTIME_DIR`, because Linux can delete that directory while the server runs. The socket has its own directory, so a container can get it without the data.
+- **One directory for each workspace** makes a workspace easy to remove. All worktrees use the same server.
 
 ### Identity
 

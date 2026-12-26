@@ -27,10 +27,12 @@ trasker server stop
 
 **Lanes and defaults**
 
-| Command | In a repository with a `trasker` file | In other places |
+| Command | In a [directory](running.md#directories) with a lane | In other places |
 | --- | --- | --- |
-| `task list`, `task next` | The lane of the repository. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
-| `task create` | The lane of the repository, unless the caller gives `--lane` | Refused without `--lane` |
+| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
+| `task create` | The lane of the directory, unless the caller gives `--lane` | Refused without `--lane` |
+
+`TRASKER_LANE` replaces the lane of the directory. A flag replaces both.
 
 `task list` shows only open tasks. `--closed` adds the closed ones.
 
