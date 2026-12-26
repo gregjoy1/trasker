@@ -97,7 +97,7 @@ Metadata lets another program keep structured data on a task. For example, a sof
 
 - **Keys.** A key has a prefix that names the program that owns it. The prefix is a convention, and the tracker does not control who uses it.
 - **Values.** A value is text, a number, or true or false.
-- **Limits.** The workspace settings limit the size. The defaults are 100 keys for each task and 4 KB for each value.
+- **Limits.** A task has a maximum of 100 keys, and a value has a maximum of 4 KB. The limits are fixed.
 - **One key at a time.** A change to one key does not affect the other keys. If one command changes many keys, all changes succeed or none do.
 - **Conditional write.** A caller can set a key only if it is empty, or only if it still has an expected value. Thus a program can build its own claim or lock.
 - **Version.** A metadata change does not change the task `version`. Thus a program does not cause the edit of an agent to fail.

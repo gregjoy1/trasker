@@ -5,7 +5,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 ## `Workspace` [first]
 
 - **Definition.** The full contents of one store. A server serves one workspace. Later, many servers can serve the same one. See [Many servers](later.md#many-servers-behind-a-load-balancer-later).
-- **Attributes.** `id`, `name`, `settings`.
+- **Attributes.** `id`, `name`.
 - **Commands.** `initialize`, `update`.
 - **Initialize.** `trasker init` starts a new workspace, if the named one does not exist. See [Start a workspace](running.md#start-a-workspace-first).
 - **Constraints.** A store has exactly one workspace. To serve two workspaces, run two servers.
@@ -77,7 +77,7 @@ A lane can represent a department. Roles then show who can see it:
 - Each other new human gets `work` on the workspace. An admin can replace this with smaller grants.
 - Each other new agent gets no grants. An admin must add them.
 - If an actor has no grants, each reply tells it so. Otherwise an empty list looks like a fault.
-- Later, the workspace settings can name a default role for each kind.
+- Later, the workspace can have settings, such as a default role for each kind.
 
 **Access rules**
 1. An actor gets the sum of its grants. No grant removes access.
