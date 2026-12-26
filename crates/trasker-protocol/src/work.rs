@@ -94,6 +94,75 @@ impl Call for ShowTask {
     type Response = Task;
 }
 
+/// Changes the content of a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UpdateTask {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The version that the caller read. The server refuses an old one.
+    pub version: i64,
+    /// What the work is, in one line. A task always has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The details, in Markdown.
+    #[serde(skip_serializing_if = "Edit::is_keep")]
+    pub description: Edit<String>,
+    /// How important the task is. A task always has a priority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    /// When the task must be complete: a time with an offset.
+    #[serde(skip_serializing_if = "Edit::is_keep")]
+    pub due_at: Edit<String>,
+}
+
+impl Call for UpdateTask {
+    const OPERATION: Operation = Operation::TaskUpdate;
+
+    type Response = Task;
+}
+
+/// What a change does with a value that an object does not need.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Edit<T> {
+    /// Does not change it. The request must leave out the field, because an
+    /// empty one removes the value.
+    #[default]
+    Keep,
+    /// Gives it this value.
+    Set(T),
+    /// Removes it. The field is `null`.
+    Clear,
+}
+
+impl<T> Edit<T> {
+    /// Says if the value does not change.
+    #[must_use]
+    pub fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
+}
+
+/// Moves a task to a different status of its lane. It needs `status` or
+/// `status_type`, and not both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SetTaskStatus {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The version that the caller read. The server refuses an old one.
+    pub version: i64,
+    /// The name or the identifier of a status of the lane.
+    pub status: Option<String>,
+    /// Selects the first status of this type.
+    pub status_type: Option<StatusType>,
+}
+
+impl Call for SetTaskStatus {
+    const OPERATION: Operation = Operation::TaskSetStatus;
+
+    type Response = Task;
+}
+
 /// The reply of a command that can leave the caller without the right to read
 /// the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

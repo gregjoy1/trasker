@@ -12,6 +12,7 @@ use trasker_protocol::{ErrorBody, ErrorClass};
 use crate::{
     fields::Mistakes,
     store::{Reader, StoreError},
+    work::ChangedTask,
 };
 
 /// The reason that an operation did not succeed.
@@ -49,6 +50,9 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The caller read an old version of the task.
+    #[error("{0}")]
+    VersionConflict(Box<ChangedTask>),
     /// The cursor comes from a list with other filters or another order.
     #[error(
         "The cursor belongs to a list with other filters or another order. Start this list again \
@@ -147,6 +151,14 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
+            }
+            Self::VersionConflict(changed) => {
+                let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);
+
+                changed
+                    .details()
+                    .into_iter()
+                    .fold(body, |body, (name, value)| body.with(name, value))
             }
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::Store(StoreError::Failed(_)) => ErrorBody::new(

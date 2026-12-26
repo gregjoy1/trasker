@@ -39,6 +39,11 @@ pub(crate) enum ClientError {
     )]
     LaneNotSelected,
     #[error(
+        "A change to a title or a description needs --version, because it replaces the text that \
+         you read. Read the task first: trasker task show {task}"
+    )]
+    VersionRequired { task: String },
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -124,6 +129,7 @@ impl ClientError {
             Self::SavedTokenUnknown { saved, .. } => {
                 new(Invalid, "saved_token_unknown").with("saved", saved.clone())
             }
+            Self::VersionRequired { .. } => new(Invalid, "version_required"),
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
                 new(Unavailable, "server_unreachable")

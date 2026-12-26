@@ -48,22 +48,7 @@ impl FromFields for CreateTask {
         let description = fields.optional("description", LongText::new);
         let priority = fields.one_of("priority");
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
-        let status = fields.optional("status", |text| {
-            Reference::parse(text, StatusId::new, Name::new)
-        });
-        let status_type = fields.one_of("status_type");
-
-        if let (Some(Some(_)), Some(Some(_))) = (&status, &status_type) {
-            let problem = Problem::new("cannot come with status, so remove one of them");
-
-            fields.refuse("status_type", problem);
-        }
-
-        let status = status?.map(|status| match status {
-            Reference::Id(id) => StatusChoice::Id(id),
-            Reference::Name(name) => StatusChoice::Name(name),
-        });
-        let status_type = status_type?.map(requested_type).map(StatusChoice::Type);
+        let status = status_choice(fields);
 
         Some(Self {
             lane: lane?,
@@ -71,9 +56,35 @@ impl FromFields for CreateTask {
             description: description?,
             priority: priority?.map(requested_priority),
             due_at: due_at?,
-            status: status.or(status_type),
+            status: status?,
         })
     }
+}
+
+/// Reads the status that a request selects, with its name or with its type.
+#[expect(
+    clippy::option_option,
+    reason = "the same meaning as in `Fields::optional`"
+)]
+pub(super) fn status_choice(fields: &mut Fields) -> Option<Option<StatusChoice>> {
+    let status = fields.optional("status", |text| {
+        Reference::parse(text, StatusId::new, Name::new)
+    });
+    let status_type = fields.one_of("status_type");
+
+    if let (Some(Some(_)), Some(Some(_))) = (&status, &status_type) {
+        let problem = Problem::new("cannot come with status, so remove one of them");
+
+        fields.refuse("status_type", problem);
+    }
+
+    let status = status?.map(|status| match status {
+        Reference::Id(id) => StatusChoice::Id(id),
+        Reference::Name(name) => StatusChoice::Name(name),
+    });
+    let status_type = status_type?.map(requested_type).map(StatusChoice::Type);
+
+    Some(status.or(status_type))
 }
 
 /// Makes a task. A caller with only `submit` gets its key and nothing else.
@@ -303,12 +314,17 @@ impl FromFields for ShowTask {
     type Call = protocol::ShowTask;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let task = fields.required("task", |text| {
-            Reference::parse(text, TaskId::new, |key| TaskKey::parse(&key))
-        });
+        let task = task_reference(fields);
 
         Some(Self { task: task? })
     }
+}
+
+/// Reads the task in the path of a request.
+pub(super) fn task_reference(fields: &mut Fields) -> Option<TaskReference> {
+    fields.required("task", |text| {
+        Reference::parse(text, TaskId::new, |key| TaskKey::parse(&key))
+    })
 }
 
 /// Reads one task.
@@ -325,7 +341,7 @@ pub fn show_task(
 }
 
 /// The full task, for a caller that can read it.
-fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, StoreError> {
+pub(super) fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, StoreError> {
     let SavedTask { task, version } = saved;
     let missing =
         |object| StoreError::Damaged(format!("the {object} of {} is missing", task.key()));
@@ -357,13 +373,13 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
     })
 }
 
-fn time_text(time: Timestamp) -> Result<String, StoreError> {
+pub(super) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     time_to_text(time).ok_or_else(|| {
         StoreError::Damaged(format!("no calendar has the time {}", time.unix_millis()))
     })
 }
 
-fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
+pub(super) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
     let (object, name) = match choice {
         Some(StatusChoice::Id(id)) => ("status", id.to_string()),
         Some(StatusChoice::Name(name)) => ("status", name.to_string()),
@@ -385,7 +401,7 @@ fn priority(priority: Priority) -> protocol::Priority {
     }
 }
 
-fn requested_priority(priority: protocol::Priority) -> Priority {
+pub(super) fn requested_priority(priority: protocol::Priority) -> Priority {
     match priority {
         protocol::Priority::Low => Priority::Low,
         protocol::Priority::Medium => Priority::Medium,

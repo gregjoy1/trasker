@@ -3,7 +3,12 @@
 use std::{collections::BTreeSet, fmt, ops::RangeInclusive};
 
 use serde_json::{Map, Value, json};
-use trasker_domain::{TextError, flow::LaneKeyError, work::TaskKeyError};
+use trasker_domain::{
+    TextError,
+    events::EventNumber,
+    flow::LaneKeyError,
+    work::{Edit, TaskKeyError},
+};
 use trasker_protocol::{Call, Choice, TimeError};
 
 /// Builds the checked form of a request.
@@ -119,6 +124,53 @@ impl Fields {
                 None
             }
         }
+    }
+
+    /// What a change does with a text that the object does not need. `null`
+    /// removes it, and an absent field changes nothing.
+    pub fn edit<T, E: Into<Problem>>(
+        &mut self,
+        field: &str,
+        check: impl FnOnce(String) -> Result<T, E>,
+    ) -> Option<Edit<T>> {
+        let is_present = self.values.contains_key(field);
+
+        Some(match self.optional(field, check)? {
+            Some(value) => Edit::Set(value),
+            None if is_present => Edit::Clear,
+            None => Edit::Keep,
+        })
+    }
+
+    /// Refuses `null` in a change, for a value that the object always needs.
+    /// Without this, a caller could think that the value is gone.
+    pub fn refuse_removal(&mut self, field: &str) {
+        if self.values.get(field).is_some_and(Value::is_null) {
+            self.refuse(field, Problem::new("cannot be removed"));
+        }
+    }
+
+    /// The version of a task that the caller read. A change must have it.
+    pub fn version(&mut self) -> Option<EventNumber> {
+        const FIELD: &str = "version";
+
+        let number = match self.values.remove(FIELD) {
+            None | Some(Value::Null) => {
+                self.refuse(FIELD, Problem::new("is missing"));
+
+                return None;
+            }
+            Some(value) => value.as_i64().filter(|number| *number > 0),
+        };
+
+        if number.is_none() {
+            self.refuse(
+                FIELD,
+                Problem::new("must be a number above 0, copied from the task"),
+            );
+        }
+
+        number.map(EventNumber::new)
     }
 
     /// One of the values of a fixed list. The mistake names all of them.

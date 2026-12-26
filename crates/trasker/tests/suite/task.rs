@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// A server with the lane `ENG`.
-fn with_lane() -> (ClientHome, Server) {
+pub(crate) fn with_lane() -> (ClientHome, Server) {
     let client = ClientHome::new();
     let server = client.serve();
 
@@ -26,19 +26,19 @@ fn add_lane(client: &ClientHome, key: &str) {
     as_human(client, &["lane", "create", "A lane", "--key", key]).success();
 }
 
-fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
+pub(crate) fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
     client.run(&[arguments, &["--as", "human"]].concat())
 }
 
 /// Creates a task in `ENG`, and gives its JSON.
-fn create(client: &ClientHome, flags: &[&str]) -> Value {
+pub(crate) fn create(client: &ClientHome, flags: &[&str]) -> Value {
     let arguments = ["task", "create", "Fix login", "--lane", "ENG", "--json"];
 
     as_human(client, &[&arguments[..], flags].concat()).json()
 }
 
 /// Runs `trasker` as the human with a file as its standard input.
-fn with_input(client: &ClientHome, input: &[u8], arguments: &[&str]) -> Finished {
+pub(crate) fn with_input(client: &ClientHome, input: &[u8], arguments: &[&str]) -> Finished {
     let path = client.home.path("input");
 
     fs::write(&path, input).unwrap();

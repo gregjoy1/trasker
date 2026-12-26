@@ -277,6 +277,16 @@ fn each_class_has_its_status() {
         assert!(reply.body["error"]["details"].is_object());
         assert!(!message(&reply.body).contains(secret));
     }
+
+    let task = r#"{"lane": "SHOP", "title": "Fix login"}"#;
+
+    assert_eq!(server.post("/v1/tasks/create", &human, task).status, 200);
+
+    let old = server.post("/v1/tasks/SHOP-1/update", &human, r#"{"version": 1}"#);
+
+    assert_eq!(old.status, 409);
+    assert_eq!(old.body["error"]["class"], "conflict");
+    assert_eq!(old.error_code(), Some("version_conflict"));
 }
 
 #[test]
@@ -434,7 +444,9 @@ fn a_wrong_name_in_the_path_is_a_mistake_of_its_field() {
             json!([
                 "POST /v1/tasks/create",
                 "GET /v1/tasks",
-                "GET /v1/tasks/{task}"
+                "POST /v1/tasks/{task}/set-status",
+                "GET /v1/tasks/{task}",
+                "POST /v1/tasks/{task}/update"
             ])
         );
     }

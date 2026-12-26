@@ -4,7 +4,7 @@ use std::{fs::File, process, thread, time::Duration};
 
 use crate::common::{
     FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
-    lock, open, path,
+    lock, open, path, stored_changes,
 };
 use rusqlite::Connection;
 use trasker_domain::{
@@ -44,18 +44,6 @@ fn the_store_and_each_event_have_a_format_version() {
 
     assert_eq!(store_format, 1);
     assert_eq!(event_formats, (1, 1));
-}
-
-/// The changes in the first event of a type.
-fn stored_changes(workspace: &TestWorkspace, event_type: &str) -> String {
-    Connection::open(path(&workspace.test.directory))
-        .unwrap()
-        .query_row(
-            "SELECT changes FROM events WHERE type = ?1 ORDER BY number LIMIT 1",
-            [event_type],
-            |row| row.get(0),
-        )
-        .unwrap()
 }
 
 /// Programs outside this one can read the events, and old events never change.
