@@ -25,6 +25,7 @@ fn kill_during_writes(rounds: usize) {
     let mut confirmed = Vec::new();
 
     as_human(&client, &["lane", "create", "A lane", "--key", "ENG"]).success();
+    write_task(&client, "FIRST", &[]).success();
 
     for round in 1..=rounds {
         thread::scope(|scope| {
@@ -82,27 +83,31 @@ fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
     client.run(&[arguments, &["--as", "human", "--json"]].concat())
 }
 
-/// A lane has many rows and many events, and a task has metadata, so a
-/// half-saved one is easy to see.
+/// A lane has many rows and many events, and a task has metadata and a
+/// relation, so a half-saved one is easy to see.
 fn write(client: &ClientHome, name: &str, is_lane: bool) -> Finished {
     if is_lane {
         as_human(client, &["lane", "create", name, "--key", name])
     } else {
-        as_human(
-            client,
-            &[
-                "task",
-                "create",
-                name,
-                "--lane",
-                "ENG",
-                "--external-ref",
-                name,
-                "--metadata",
-                &format!("test.name={name}"),
-            ],
-        )
+        write_task(client, name, &["--blocked-by", "ENG-1"])
     }
+}
+
+fn write_task(client: &ClientHome, name: &str, relation: &[&str]) -> Finished {
+    let metadata = format!("test.name={name}");
+    let task = [
+        "task",
+        "create",
+        name,
+        "--lane",
+        "ENG",
+        "--external-ref",
+        name,
+        "--metadata",
+        &metadata,
+    ];
+
+    as_human(client, &[&task, relation].concat())
 }
 
 fn assert_stopped_by_the_kill(finished: &Finished) {
@@ -153,6 +158,8 @@ fn assert_nothing_is_half_saved(store: &Connection) {
                  SELECT id, 'task.created' AS type FROM tasks
                  UNION ALL SELECT id, 'lane.created' FROM lanes
                  UNION ALL SELECT id, 'status.created' FROM statuses
+                 UNION ALL SELECT id, 'relation.added' FROM relations
+                 UNION ALL SELECT target_id, 'task.blocked' FROM relations
              ) AS object
              WHERE (SELECT count(*) FROM events
                     WHERE subject_id = object.id AND type = object.type) <> 1",
@@ -160,10 +167,10 @@ fn assert_nothing_is_half_saved(store: &Connection) {
         (
             "an event without its object",
             "SELECT subject_id FROM events
-             WHERE type IN ('task.created', 'lane.created', 'status.created')
+             WHERE type IN ('task.created', 'lane.created', 'status.created', 'relation.added')
              AND subject_id NOT IN (
                  SELECT id FROM tasks UNION ALL SELECT id FROM lanes
-                 UNION ALL SELECT id FROM statuses
+                 UNION ALL SELECT id FROM statuses UNION ALL SELECT id FROM relations
              )",
         ),
         (
@@ -177,6 +184,11 @@ fn assert_nothing_is_half_saved(store: &Connection) {
                  SELECT value ->> '$' FROM task_metadata
                  WHERE task_id = tasks.id AND key = 'test.name'
              ) OR id NOT IN (SELECT task_id FROM task_metadata)",
+        ),
+        (
+            "a task without its blocker",
+            "SELECT id FROM tasks
+             WHERE title <> 'FIRST' AND id NOT IN (SELECT target_id FROM relations)",
         ),
         (
             "a lane without its seven statuses",
