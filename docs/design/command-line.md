@@ -27,7 +27,8 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
 7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
-8. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
+8. `token create` with `--save` [saves the secret](running.md#identity) and does not print it.
+9. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 
 **Lanes and defaults**
 

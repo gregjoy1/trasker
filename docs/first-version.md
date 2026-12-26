@@ -116,7 +116,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
+- **Build:** more actors, `token create --save`, grants for each scope, all levels, lane administration, `move_lane`, and `trasker init` for each later lane.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
   - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
@@ -126,6 +126,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
   - An actor cannot block a task on which it does not have `work`.
   - The last workspace admin cannot be removed.
   - `trasker init` with the agent token cannot add a lane.
+  - `token create --save` does not print the secret, and refuses a saved name that exists.
 
 ### Step 4. Humans in the loop
 

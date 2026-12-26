@@ -75,6 +75,7 @@ The command line finds these itself. They have the same form.
 | `invalid` | `config_invalid` | The client configuration is missing or wrong |
 | | `workspace_not_selected` | Nothing selects a workspace |
 | | `saved_token_unknown` | `--as` names no saved token |
+| | `saved_token_exists` | `token create --save` with a name that is in use |
 | | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
 | | `version_required` | A change to a title or a description without `--version` |
 | | `session_required` | `--mine` without a session name |
