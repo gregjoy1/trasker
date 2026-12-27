@@ -960,9 +960,41 @@ fn an_event_of_the_mentioned_actor_on_the_task_removes_the_mention() {
     }
 }
 
+#[test]
+fn a_relation_that_the_mentioned_actor_changes_removes_the_mention() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+    let add = |sender: &Sender, relation: &Value| {
+        run(&workspace, sender, add_relation, relation).unwrap();
+    };
+    let remove = |sender: &Sender, relation: &Value| {
+        run(&workspace, sender, remove_relation, relation).unwrap();
+    };
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    for (task, other) in [("ENG-1", "ENG-2"), ("ENG-2", "ENG-1")] {
+        let relation = json!({"task": task, "type": "relates_to", "other": other});
+        let mention = comment(&workspace, &greg, "ENG-1", "@agent, link this");
+
+        add(&greg, &relation);
+        remove(&greg, &relation);
+        assert_eq!(mentions(&workspace, &agent), [mention], "{task}");
+        add(&agent, &relation);
+        assert_eq!(mentions(&workspace, &agent), NONE, "{task}");
+
+        let mention = comment(&workspace, &greg, "ENG-1", "@agent, not this one");
+
+        assert_eq!(mentions(&workspace, &agent), [mention], "{task}");
+        remove(&agent, &relation);
+        assert_eq!(mentions(&workspace, &agent), NONE, "{task}");
+    }
+}
+
 /// Else a text on a different task, such as `#ENG-1`, would remove the row.
 #[test]
-fn a_relation_removes_no_mention() {
+fn a_relation_from_a_text_on_a_different_task_removes_no_mention() {
     let workspace = with_lane();
     let agent = workspace.agent();
 
@@ -970,15 +1002,13 @@ fn a_relation_removes_no_mention() {
     add_task(&workspace, &json!({}));
 
     let mention = comment(&workspace, &workspace.human(), "ENG-1", "@agent");
+    let text = comment(&workspace, &agent, "ENG-2", "See #ENG-1");
 
-    comment(&workspace, &agent, "ENG-2", "See #ENG-1");
-    run(
-        &workspace,
-        &agent,
-        add_relation,
-        &json!({"task": "ENG-1", "type": "relates_to", "other": "ENG-2"}),
-    )
-    .unwrap();
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+
+    let edit = json!({"comment": text, "body": "Nothing"});
+
+    run(&workspace, &agent, edit_comment, &edit).unwrap();
     assert_eq!(mentions(&workspace, &agent), [mention]);
 }
 

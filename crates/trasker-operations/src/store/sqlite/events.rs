@@ -148,13 +148,18 @@ fn tasks(lanes: &[LaneId], projects: &[ProjectId], values: &mut Vec<Value>) -> S
 
 /// Finds the two tasks in the event, because a relation that is gone has no row.
 fn both_tasks_are_in_a_lane() -> String {
-    let [source, target] = [relation::SOURCE, relation::TARGET]
-        .map(|[new, old]| format!("coalesce(changes ->> '{new}', changes ->> '{old}')"));
+    let [source, target] = [relation::SOURCE, relation::TARGET].map(relation_value);
 
     format!(
         "(SELECT count(*) = 2 FROM tasks
           WHERE tasks.id IN ({source}, {target}) AND tasks.lane_id {IN_LIST})"
     )
+}
+
+/// The SQL of a value of a relation in its event. The indexes of the relation
+/// events have the same expression.
+pub(super) fn relation_value([new, old]: [&str; 2]) -> String {
+    format!("coalesce(changes ->> '{new}', changes ->> '{old}')")
 }
 
 /// Stands for the lane of an object that belongs to the workspace. `NULL` is for

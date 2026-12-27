@@ -17,6 +17,8 @@ use crate::stored_name::StoredName;
 pub(crate) const SOURCE: [&str; 2] = ["$.source.new", "$.source.old"];
 /// The same for the other task.
 pub(crate) const TARGET: [&str; 2] = ["$.target.new", "$.target.old"];
+/// The same for the type of the relation.
+pub(crate) const TYPE: [&str; 2] = ["$.type.new", "$.type.old"];
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RelationChanges {

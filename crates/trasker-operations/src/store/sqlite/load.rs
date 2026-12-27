@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::{HasConnection, events, search, tasks};
 use crate::{
     access::SecretHash,
-    events::format::{self, MENTIONED_ACTOR, StoredData},
+    events::format::{self, MENTIONED_ACTOR, StoredData, relation},
     metadata,
     store::{
         ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
@@ -834,6 +834,26 @@ impl<T: HasConnection> Reader for T {
             limit,
         } = *selection;
         let mentioned = EventType::CommentMentioned.name();
+        let relation_events = [EventType::RelationAdded, EventType::RelationRemoved]
+            .map(|event| format!("'{}'", event.name()))
+            .join(", ");
+        let relation_type = events::relation_value(relation::TYPE);
+        let of_text = RelationType::Mentions.stored_name();
+        // A text on a different task can make a relation of the type `mentions`.
+        let [no_event_as_source, no_event_as_target] =
+            [relation::SOURCE, relation::TARGET].map(|side| {
+                let task = events::relation_value(side);
+
+                format!(
+                    "NOT EXISTS (
+                        SELECT 1 FROM events
+                        WHERE events.type IN ({relation_events})
+                            AND {task} = mentions.task_id
+                            AND events.number > mentions.number AND events.actor_id = ?1
+                            AND {relation_type} <> '{of_text}'
+                    )"
+                )
+            });
         let found = many(
             self.connection(),
             // With `max`, `SQLite` takes the other columns from the same row. An
@@ -863,6 +883,8 @@ impl<T: HasConnection> Reader for T {
                         JOIN events ON events.subject_id = objects.id
                         WHERE events.number > mentions.number AND events.actor_id = ?1
                     )
+                    AND {no_event_as_source}
+                    AND {no_event_as_target}
                  ORDER BY number DESC LIMIT ?3"
             ),
             params![actor.to_string(), json_list(readable_lanes), limit],

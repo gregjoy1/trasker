@@ -56,7 +56,7 @@ Other changes, such as a new priority or a different status of the same type, do
 
 **Mentions**
 
-1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. An event of a relation or of a sub-task does not remove it. Otherwise a text on a different task, such as `#ENG-12`, would remove the row.
+1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. A relation of the task that the actor adds or removes counts too, whichever of the two tasks the command names. A `mentions` relation does not count. Otherwise a text on a different task, such as `#ENG-12`, would remove the row. An event of a sub-task is on a different task, so it does not count.
 2. Reading does not remove the row, because the tracker does not record reads.
 3. A task has only one row, for its newest mention. Thus one event removes all earlier mentions on that task.
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
