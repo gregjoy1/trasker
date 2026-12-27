@@ -122,3 +122,83 @@ fn in_a_terminal_a_move_asks_first() {
     answer("y\n").success();
     assert_eq!(show(&client)["key"], "OPS-1");
 }
+
+#[test]
+fn a_move_to_the_same_lane_asks_nothing_and_refuses_a_different_status() {
+    let (client, _server) = with_lane();
+    let before = create(&client, &[]);
+    let version = before["version"].to_string();
+    let lane = before["lane"]["id"].as_str().unwrap();
+
+    for flags in [
+        &["eng"][..],
+        &[lane],
+        &["ENG", "--status", "Todo"],
+        &["ENG", "--type", "todo"],
+        &["ENG", "--version", &version],
+    ] {
+        let moved = move_lane(&client, flags);
+
+        assert_eq!(moved.stderr, "", "{flags:?}");
+        assert!(moved.success().starts_with("ENG-1  Fix login\n"));
+    }
+
+    for flags in [["ENG", "--status", "Backlog"], ["ENG", "--type", "backlog"]] {
+        let refused = move_lane(&client, &flags);
+
+        refused.assert_error(1, "already_in_lane");
+        assert_eq!(refused.stderr.lines().count(), 1, "{refused:?}");
+        assert!(refused.stderr.contains("ENG-1 is already in the lane ENG"));
+        assert!(refused.stderr.contains("trasker task set-status ENG-1"));
+    }
+
+    move_lane(&client, &["ENG", "--status", "Doing"]).assert_error(1, "not_found");
+    move_lane(&client, &["ENG", "--version", "1"]).assert_error(1, "version_conflict");
+    assert_eq!(show(&client), before);
+}
+
+#[test]
+fn a_repeat_of_a_move_gives_the_first_result() {
+    let (client, _server) = with_lane();
+
+    add_ops(&client);
+
+    let version = create(&client, &[])["version"].to_string();
+    let request = ["OPS", "--version", &version, "--request-id", "one"];
+    let first = move_lane(&client, &[&request[..], &["--yes"]].concat()).success();
+    // The task is in `OPS` now, so there is nothing to ask.
+    let repeat = move_lane(&client, &request);
+
+    assert_eq!(repeat.stderr.lines().count(), 1, "{repeat:?}");
+    assert!(
+        repeat
+            .stderr
+            .starts_with("Notice: The server did this command before")
+    );
+    assert_eq!(repeat.success(), first);
+}
+
+#[test]
+fn a_repeat_of_a_move_to_a_hidden_lane_gives_the_first_result() {
+    let (client, _server) = with_lane();
+
+    add_ops(&client);
+
+    for (level, lane) in [("admin", "ENG"), ("submit", "OPS")] {
+        as_human(&client, &["grant", "give", "agent", level, "--lane", lane]).success();
+    }
+
+    let version = create(&client, &[])["version"].to_string();
+    let request = ["task", "move-lane", "ENG-1", "OPS", "--version", &version];
+    let request = [&request[..], &["--request-id", "one", "--yes"]].concat();
+    let first = client.run(&request).success();
+
+    client
+        .run(&["task", "show", "ENG-1"])
+        .assert_error(1, "not_found");
+
+    let repeat = client.run(&request);
+
+    assert_warns(&repeat);
+    assert_eq!(repeat.success(), first);
+}

@@ -431,7 +431,8 @@ pub(crate) struct MoveLaneArguments {
     lane: String,
 
     /// The name of a status of the new lane. Without it, the first status with
-    /// the type that the task has, or the default status of the lane
+    /// the type that the task has, or the default status of the lane. If the task
+    /// is already in the lane, use `trasker task set-status`
     #[arg(long, value_name = "NAME", conflicts_with = "status_type")]
     status: Option<String>,
 
@@ -864,8 +865,10 @@ fn set_status(
     Ok((request, read))
 }
 
-/// Reads the version before the question, so that the person decides about the
-/// task as it is now.
+/// Reads the task before the question, so that the person decides about the task
+/// as it is now. There is no question if the task is already in the lane. If it
+/// moves after this read, it has a new version, and the server refuses the
+/// command.
 fn move_lane(
     arguments: MoveLaneArguments,
     selection: &Selection,
@@ -882,20 +885,22 @@ fn move_lane(
     } = arguments;
     let task = key(&task);
     let lane = key(&lane);
-    let mut read = ReadValues::default();
-    let version = expected_version(version, &task, selection, output, &mut read)?;
+    let (version, read, shown) = task_to_move(version, &task, selection, output)?;
 
-    output.preview(
-        "move_lane",
-        &format!(
-            "Move {task} to the lane {lane}.\n  \
-             All readers of {lane} can then read the full history of the task, also old texts.\n  \
-             The task loses the labels of its old lane.\n  \
-             If its assignee cannot work in {lane}, the task is released.\n  \
-             For private work, make a new task in {lane}, and do not move this one."
-        ),
-    );
-    confirm("Move the task?", yes)?;
+    if !shown.is_some_and(|shown| is_in_lane(&shown, &lane)) {
+        output.preview(
+            "move_lane",
+            &format!(
+                "Move {task} to the lane {lane}.\n  \
+                 All readers of {lane} can then read the full history of the task, also old \
+                 texts.\n  \
+                 The task loses the labels of its old lane.\n  \
+                 If its assignee cannot work in {lane}, the task is released.\n  \
+                 For private work, make a new task in {lane}, and do not move this one."
+            ),
+        );
+        confirm("Move the task?", yes)?;
+    }
 
     let request = MoveTaskLane {
         task,
@@ -907,6 +912,43 @@ fn move_lane(
     };
 
     Ok((request, read))
+}
+
+/// Gives the expected version, and the task if the caller can read it.
+fn task_to_move(
+    version: Option<i64>,
+    task: &str,
+    selection: &Selection,
+    output: Output,
+) -> Result<(i64, ReadValues, Option<Value>), ClientError> {
+    let Some(version) = version else {
+        let (version, shown) = read_version(task, selection, output)?;
+        let read = ReadValues {
+            version: Some(version),
+            ..ReadValues::default()
+        };
+
+        return Ok((version, read, Some(shown)));
+    };
+
+    // The command can be a repeat of a move to a lane that the caller cannot
+    // read. The server then still gives the first result.
+    let shown = match read_task(task, selection, output) {
+        Ok(shown) => Some(shown),
+        Err(ClientError::Server(body)) if body.code == "not_found" => None,
+        Err(error) => return Err(error),
+    };
+
+    Ok((version, ReadValues::default(), shown))
+}
+
+/// `lane` is a key or an identifier.
+fn is_in_lane(task: &Value, lane: &str) -> bool {
+    ["key", "id"].iter().any(|name| {
+        task["lane"][name]
+            .as_str()
+            .is_some_and(|value| value.eq_ignore_ascii_case(lane))
+    })
 }
 
 fn update(
@@ -974,6 +1016,19 @@ fn expected_version(
         return Ok(version);
     }
 
+    let (version, _) = read_version(task, selection, output)?;
+
+    read.version = Some(version);
+
+    Ok(version)
+}
+
+/// Reads the task, and gives its version too.
+fn read_version(
+    task: &str,
+    selection: &Selection,
+    output: Output,
+) -> Result<(i64, Value), ClientError> {
     if selection.request_id.is_some() {
         return Err(ClientError::RepeatNeedsVersion {
             task: task.to_owned(),
@@ -985,9 +1040,7 @@ fn expected_version(
         .as_i64()
         .ok_or(ClientError::ReplyNotKnown)?;
 
-    read.version = Some(version);
-
-    Ok(version)
+    Ok((version, shown))
 }
 
 impl ExpectedArguments {
