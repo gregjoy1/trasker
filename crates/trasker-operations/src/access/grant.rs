@@ -99,13 +99,9 @@ impl FromFields for RevokeGrant {
     type Call = protocol::RevokeGrant;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let grant = fields.required("grant", |text| {
-            Uuid::try_parse(&text)
-                .map(GrantId::new)
-                .map_err(|_| Problem::new("must be the identifier of a grant"))
-        });
-
-        Some(Self { grant: grant? })
+        Some(Self {
+            grant: fields.identifier("grant", GrantId::new)?,
+        })
     }
 }
 

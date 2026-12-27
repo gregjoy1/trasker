@@ -4,7 +4,6 @@ use trasker_domain::{
     flow::{NewStatus, ReorderError, Status, StatusChoice, StatusType, StatusUpdate},
 };
 use trasker_protocol::{self as protocol, LinkedLane, StatusOfLane};
-use uuid::Uuid;
 
 use super::lane::{reply_status, requested_type};
 use crate::{
@@ -261,11 +260,7 @@ pub fn restore_status(
 
 /// Reads the status in the path of a request. A path cannot contain each name.
 fn status_id(fields: &mut Fields) -> Option<StatusId> {
-    fields.required("status", |text| {
-        Uuid::try_parse(&text)
-            .map(StatusId::new)
-            .map_err(|_| Problem::new("must be the identifier of a status"))
-    })
+    fields.identifier("status", StatusId::new)
 }
 
 fn lane_missing(status: &Status) -> StoreError {

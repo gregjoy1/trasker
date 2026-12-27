@@ -6,7 +6,6 @@ use trasker_domain::{
     access::{Actor, NewToken, Readable, Token, TokenKind, WorkspaceAdmins},
 };
 use trasker_protocol::{self as protocol, LinkedActor, NewSecret, Page, time_from_text};
-use uuid::Uuid;
 
 use super::Secret;
 use crate::{
@@ -101,13 +100,9 @@ impl FromFields for RevokeToken {
     type Call = protocol::RevokeToken;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let token = fields.required("token", |text| {
-            Uuid::try_parse(&text)
-                .map(TokenId::new)
-                .map_err(|_| Problem::new("must be the identifier of a token"))
-        });
-
-        Some(Self { token: token? })
+        Some(Self {
+            token: fields.identifier("token", TokenId::new)?,
+        })
     }
 }
 
