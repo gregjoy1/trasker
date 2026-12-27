@@ -41,6 +41,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 17. `task create` takes metadata with `--metadata <key>=<text>` and `--metadata-json <key>=<value>`. `--external-ref` gives the identifier in the other system. `--origin external` marks the text as external.
 18. `relation add` and `relation remove` take one task, and one flag with the other task, such as `relation add ENG-3 --blocked-by ENG-2`. The flags are the names in the [list of links](work.md#relation-first): `--blocks`, `--blocked-by`, `--duplicates`, `--duplicated-by`, `--relates-to`, `--spawned-from` and `--spawned`. `task create` accepts them too, and a caller can repeat them there.
 19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
+20. `workspace show` and `workspace update --name <name>` name no workspace, because a server has only one. `--workspace` selects the server, by its [local name](running.md#client-configuration). After `workspace update`, a notice says that this local name and all files stay as they are.
 
 **Wrong arguments**
 

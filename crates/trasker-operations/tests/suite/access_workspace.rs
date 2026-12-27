@@ -1,14 +1,38 @@
-//! The operation that makes a workspace.
+//! The operations that make, show and rename a workspace.
 
-use crate::common::{FixedClock, FixedIdentifiers, NOW, empty, initialize_store, initialized};
+use serde_json::{Value, json};
 use trasker_domain::{
     access::{ActorKind, Handle, Level, Scope, TokenKind, WorkspaceName},
     events::{EventData, EventNumber},
 };
 use trasker_operations::{
-    access::{InitializeError, SecretHash, initialize},
+    OperationError, Sender,
+    access::{
+        InitializeError, SecretHash, UpdateWorkspace, initialize, show_workspace, update_workspace,
+    },
+    events::list_events,
     store::Store,
 };
+use trasker_protocol::{ErrorBody, ErrorClass, Workspace};
+
+use crate::common::{
+    FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, empty, initialize_store,
+    initialized, read,
+};
+
+fn show(workspace: &TestWorkspace, sender: &Sender) -> Workspace {
+    show_workspace(workspace.context(), sender, read(&json!({})).unwrap())
+        .result
+        .unwrap()
+}
+
+fn rename(workspace: &TestWorkspace, sender: &Sender, name: &str) -> Result<Workspace, ErrorBody> {
+    let request = read(&json!({"name": name})).unwrap();
+
+    update_workspace(workspace.context(), sender, request)
+        .result
+        .map_err(|error| error.body())
+}
 
 fn handle(text: &str) -> Handle {
     Handle::new(text).unwrap()
@@ -197,5 +221,111 @@ fn the_store_does_not_contain_a_secret() {
 
             assert!(!contents.windows(secret.len()).any(|part| part == secret));
         }
+    }
+}
+
+#[test]
+fn an_actor_without_grants_reads_the_name_and_its_events() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+    let shown = show(&workspace, &agent);
+
+    assert_eq!(shown.name, "personal");
+    assert_eq!(shown, show(&workspace, &workspace.human()));
+
+    let renamed = rename(&workspace, &workspace.human(), "work-2").unwrap();
+
+    assert_eq!(
+        renamed,
+        Workspace {
+            name: "work-2".to_owned(),
+            ..shown
+        }
+    );
+    assert_eq!(show(&workspace, &agent), renamed);
+
+    let request = read(&json!({"type": "workspace.updated"})).unwrap();
+    let events = list_events(workspace.context(), &agent, request);
+    let [event] = &events.result.unwrap().items[..] else {
+        panic!("a new name must have one event");
+    };
+
+    assert_eq!(event.subject.id, renamed.id);
+    assert_eq!(event.lanes, []);
+    assert_eq!(
+        serde_json::to_value(&event.changes).unwrap(),
+        json!({"name": {"old": "personal", "new": "work-2"}})
+    );
+}
+
+#[test]
+fn only_a_workspace_admin_changes_the_name() {
+    for (level, in_lane) in [
+        (None, false),
+        (Some(Level::Work), false),
+        (Some(Level::Admin), true),
+    ] {
+        let workspace = TestWorkspace::new();
+        let eng = workspace.add_lane("ENG");
+
+        if let Some(level) = level {
+            workspace.give_agent(level, if in_lane { eng } else { Scope::Workspace });
+        }
+
+        let events = all_events(&workspace);
+
+        // The same name is not an exception.
+        for name in ["work", "personal"] {
+            let error = rename(&workspace, &workspace.agent(), name).unwrap_err();
+
+            assert_eq!(
+                (error.class, error.code.as_str()),
+                (ErrorClass::Denied, "access_denied"),
+                "{level:?}"
+            );
+            assert_eq!(error.details["level"], "admin");
+            assert_eq!(error.details["scope"], json!({"type": "workspace"}));
+        }
+
+        assert_eq!(all_events(&workspace), events);
+    }
+
+    let workspace = TestWorkspace::new();
+
+    workspace.give_agent(Level::Admin, Scope::Workspace);
+
+    assert_eq!(
+        rename(&workspace, &workspace.agent(), "work").unwrap().name,
+        "work"
+    );
+}
+
+#[test]
+fn the_same_name_changes_nothing() {
+    let workspace = TestWorkspace::new();
+    let events = all_events(&workspace);
+    let renamed = rename(&workspace, &workspace.human(), "personal").unwrap();
+
+    assert_eq!(renamed, show(&workspace, &workspace.human()));
+    assert_eq!(all_events(&workspace), events);
+}
+
+#[test]
+fn a_new_name_obeys_the_format() {
+    let assert_code = |request: Value, code: &str| {
+        let mistakes = read::<UpdateWorkspace>(&request).unwrap_err();
+
+        assert!(mistakes.fields().contains("name"), "{request}");
+        assert_eq!(OperationError::from(mistakes).body().code, code);
+    };
+
+    for name in ["", "Personal", "2work", "my work", "a--b", "../etc"] {
+        assert_code(json!({"name": name}), "invalid_value");
+    }
+
+    assert_code(json!({"name": "a".repeat(33)}), "too_large");
+
+    for request in [json!({}), json!({"name": null}), json!({"name": 7})] {
+        assert_code(request, "invalid_value");
     }
 }

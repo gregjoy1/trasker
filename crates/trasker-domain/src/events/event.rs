@@ -6,7 +6,7 @@ use super::EventType;
 use crate::{
     ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId,
     Summary, TaskId, Timestamp, TokenId, WorkspaceId,
-    access::{Actor, Grant, Scope, Token, TokenKind, Workspace},
+    access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
     flow::{Lane, Status, StatusType},
     work::{
         Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
@@ -88,6 +88,7 @@ impl Cause {
 #[expect(missing_docs, reason = "each name is the type of the event")]
 pub enum EventData {
     WorkspaceInitialized(Workspace),
+    WorkspaceUpdated(WorkspaceUpdated),
     ActorCreated(Actor),
     GrantGiven(Grant),
     TokenCreated(Token),
@@ -119,6 +120,17 @@ pub enum EventData {
 pub struct Replaced<T> {
     pub old: T,
     pub new: T,
+}
+
+/// A new name of the workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    missing_docs,
+    reason = "the methods of `Workspace` describe the values"
+)]
+pub struct WorkspaceUpdated {
+    pub workspace: WorkspaceId,
+    pub name: Replaced<WorkspaceName>,
 }
 
 /// New values of a label. A value that did not change is `None`.
@@ -247,6 +259,7 @@ impl EventData {
     pub fn event_type(&self) -> EventType {
         match self {
             Self::WorkspaceInitialized(_) => EventType::WorkspaceInitialized,
+            Self::WorkspaceUpdated(_) => EventType::WorkspaceUpdated,
             Self::ActorCreated(_) => EventType::ActorCreated,
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::TokenCreated(_) => EventType::TokenCreated,
@@ -278,6 +291,7 @@ impl EventData {
     pub fn subject(&self) -> Subject {
         match self {
             Self::WorkspaceInitialized(workspace) => Subject::Workspace(workspace.id()),
+            Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
@@ -340,9 +354,10 @@ impl EventData {
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
                 change.scope.lane().into_iter().collect()
             }
-            Self::WorkspaceInitialized(_) | Self::ActorCreated(_) | Self::TokenCreated(_) => {
-                Vec::new()
-            }
+            Self::WorkspaceInitialized(_)
+            | Self::WorkspaceUpdated(_)
+            | Self::ActorCreated(_)
+            | Self::TokenCreated(_) => Vec::new(),
         }
     }
 
@@ -357,6 +372,7 @@ impl EventData {
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)
+            | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
             | Self::GrantGiven(_)
             | Self::TokenCreated(_)

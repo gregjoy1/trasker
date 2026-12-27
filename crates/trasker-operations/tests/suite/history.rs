@@ -11,7 +11,7 @@ use std::{
 
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
-    access::{Access, ActorState, Grant, Level, Origin, Scope},
+    access::{Access, ActorState, Grant, Level, Origin, Scope, Workspace},
     events::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, Replaced,
         TaskMetadataChanged, TaskUpdated,
@@ -76,6 +76,7 @@ fn effect(event: &EventData) -> Option<(Effect, TaskId)> {
 
 #[derive(Default)]
 struct History {
+    workspace: Option<Workspace>,
     tasks: BTreeMap<TaskId, StoredTask>,
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
@@ -143,8 +144,16 @@ impl History {
         let now = event.occurred_at;
 
         match &event.data {
-            EventData::WorkspaceInitialized(_)
-            | EventData::TokenCreated(_)
+            EventData::WorkspaceInitialized(workspace) => {
+                self.workspace = Some(workspace.clone());
+            }
+            EventData::WorkspaceUpdated(change) => {
+                let mut name = self.workspace.as_ref().unwrap().name().clone();
+
+                replace(&mut name, &change.name);
+                self.workspace = Some(Workspace::from_stored(change.workspace, name));
+            }
+            EventData::TokenCreated(_)
             | EventData::LaneCreated(_)
             | EventData::StatusCreated(_) => {}
             EventData::ActorCreated(actor) => {
@@ -529,6 +538,7 @@ impl History {
             .map(|label| (label.id(), stored_label(label)))
             .collect();
 
+        assert_eq!(reader.workspace().unwrap(), self.workspace);
         assert_eq!(relations, self.relations);
         assert_eq!(labels, self.labels);
     }
