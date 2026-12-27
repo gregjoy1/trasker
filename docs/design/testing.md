@@ -137,7 +137,7 @@ One thread does all writes in the server. Thus a test through a server cannot sh
 | --- | --- |
 | 50 threads, each with its own session, start together. They call `next` on one store until no task is ready. | The transaction |
 | A smaller number of `trasker task next` processes use one real server. | The queue and the replies |
-| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
+| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands change projects, comments, questions and artifacts, give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
 
 After the two tests of `next`:
 - Each ready task was given one time, to one session.
@@ -149,6 +149,8 @@ After the random commands:
 - No `done` parent has an open sub-task.
 - The state of each task agrees with its last events.
 - The events alone give the same grants, statuses, lanes and keys as the store.
+- They also give the same projects, comments, questions, artifacts and task mentions. Each new mention of an actor has exactly one event.
+- The search index agrees with all texts, and each artifact with a file has it.
 - After each event, at least one workspace admin remains that has a usable token.
 - No event changes a task in an archived lane, and no deactivated actor causes an event.
 - After each command, no task is assigned to a deactivated actor.
