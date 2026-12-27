@@ -55,7 +55,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Wrong arguments**
 
-- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules.
+- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules. The client also checks the size of a file, so that it does not send a file that is [too large](errors.md#codes-from-the-command-line-first).
 - The permitted values come from the types that the client and the server share. Thus the help and the server agree.
 - The client stops at the first wrong argument. The server reports [all format mistakes](errors.md#order-of-the-checks-first) together.
 - A wrong argument gives the code `invalid_value` and the exit code `2`. With `--json`, this error is also JSON. The client looks for `--json` in the arguments before `--`, because it could not read them in the usual way.

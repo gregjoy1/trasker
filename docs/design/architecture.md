@@ -44,7 +44,7 @@ trasker-domain/src/
   work/           task.rs  relation.rs  label.rs
   flow/           lane.rs  status.rs
   planning/       project.rs
-  collaboration/  comment.rs  artifact.rs  file.rs
+  collaboration/  comment.rs  question.rs  artifact.rs  file.rs
   access/         workspace.rs  actor.rs  grant.rs  token.rs
   events/         event.rs  subscription.rs
 ```
@@ -129,6 +129,7 @@ These commands do more than send one request:
 | `init`, `guide` | Local work. `guide` contacts no server. |
 | `question wait`, `event follow`, `listener run` | Follow a stream |
 | `artifact add`, `artifact download` | Send or get a file |
+| `task create`, `question ask` | Send the files of the new artifacts first |
 | `token create --save` | Writes the secret and the client configuration |
 | `label update`, `label archive`, `label restore` | Find the label from its name |
 | The commands of `project`, except `create` and `list` | Find the project from its name |
@@ -142,7 +143,7 @@ These commands do more than send one request:
 
 The server uses `axum`, and the client uses `hyper` directly. Both operate on a Unix socket and permit responses that stay open.
 
-- Run database reads and file work in `spawn_blocking`, because they block.
+- In the server, run database reads and file work in `spawn_blocking`, because they block. The client does one command, so it reads and writes a file directly. If the disk does not answer, its time limit cannot stop the command.
 - After a commit, the write thread publishes only the latest event number. Each stream then reads the store from its own position. Thus a slow stream never delays a write.
 - Read an upload as a stream, and count its bytes. The default limit of `axum` does not apply to a stream.
 - At a stop, end the event streams first. The server otherwise waits for them without end.
