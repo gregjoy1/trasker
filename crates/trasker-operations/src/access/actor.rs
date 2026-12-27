@@ -152,7 +152,7 @@ impl FromFields for DeactivateActor {
     }
 }
 
-/// Stops all tokens of an actor, from the next command.
+/// Stops all tokens of an actor, from the next command, and releases its tasks.
 pub fn deactivate_actor(
     context: Context<'_>,
     sender: &Sender,
@@ -161,7 +161,11 @@ pub fn deactivate_actor(
     context.command(sender, request, |reader, caller, request| {
         let (actor, permit) = caller.named_actor(reader, &request.actor)?;
         let deactivated = actor
-            .deactivate(&workspace_admins(reader)?, caller.now)
+            .deactivate(
+                &reader.tasks_assigned_to(actor.id())?,
+                &workspace_admins(reader)?,
+                caller.now,
+            )
             .map_err(|error| match error {
                 DeactivateError::System => {
                     Mistakes::one("actor", Problem::new(error.to_string())).into()
@@ -170,7 +174,7 @@ pub fn deactivate_actor(
             })?;
         let mut changes = permit.changes();
 
-        changes.add(context.ids, Change::Actor(deactivated));
+        changes.add_deactivated(context.ids, deactivated);
 
         Ok((changes, actor.id()))
     })

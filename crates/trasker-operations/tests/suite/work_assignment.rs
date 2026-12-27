@@ -355,29 +355,19 @@ fn a_new_assignee_must_exist_and_have_work_on_the_lane() {
 }
 
 #[test]
-fn a_task_of_a_deactivated_actor_stays_assigned_until_a_lane_admin_releases_it() {
-    let (workspace, _) = with_task();
-    let lane = workspace.lane_scope("ENG");
-    let (boss, sender) = workspace.add_actor("boss", "agent", &json!({}));
-
-    workspace.give(boss, Level::Admin, lane);
-
-    let held = full(take(&workspace, &workspace.agent()));
+fn a_deactivated_actor_gets_no_task() {
+    let (workspace, free) = with_task();
+    let human = workspace.human();
 
     workspace.deactivate("agent");
-    assert_eq!(show(&workspace), held);
 
-    let free = full(release(&workspace, &sender, &held));
-
-    assert_eq!(free.assignee, None);
-
-    let refused = error(assign(&workspace, &sender, &free, "agent"));
+    let refused = error(assign(&workspace, &human, &free, "agent"));
 
     assert_eq!(refused.code, "actor_lacks_access");
     assert!(refused.message.contains("agent is deactivated, or"));
 
     workspace.reactivate("agent");
-    full(assign(&workspace, &sender, &free, "agent"));
+    full(assign(&workspace, &human, &free, "agent"));
 }
 
 /// `greg` has `admin`, and `agent` has only `work`.

@@ -464,6 +464,15 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn tasks_assigned_to(&self, actor: ActorId) -> Result<Vec<Task>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{TASKS} WHERE assignee_id = ?1 ORDER BY created_at, tasks.id"),
+            params![actor.to_string()],
+            |row| Ok(task(row)?.task),
+        )
+    }
+
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError> {
         many(
             self.connection(),

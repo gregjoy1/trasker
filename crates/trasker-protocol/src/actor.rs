@@ -66,7 +66,8 @@ impl Call for UpdateActor {
     type Response = Actor;
 }
 
-/// Stops all tokens of an actor. Its history, grants and tasks stay.
+/// Stops all tokens of an actor, and releases the tasks that are assigned to it.
+/// Its history and grants stay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DeactivateActor {
     /// The handle or the identifier. It is a part of the path.

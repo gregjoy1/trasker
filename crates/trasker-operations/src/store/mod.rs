@@ -18,8 +18,8 @@ use trasker_domain::{
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
         Assignment, CalculatedValues, ExternalRef, Label, Obstacles, Priority, Relation,
-        RelationType, SavedTask, SortValues, TaskFilter, TaskKey, TaskNumber, TaskOrder, TaskPlace,
-        Title,
+        RelationType, SavedTask, SortValues, Task, TaskFilter, TaskKey, TaskNumber, TaskOrder,
+        TaskPlace, Title,
     },
 };
 
@@ -149,6 +149,9 @@ pub trait Reader {
     /// Each parent link on the path from a task upward, as the sub-task and its
     /// parent.
     fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
+
+    /// All tasks that are assigned to an actor, in all lanes.
+    fn tasks_assigned_to(&self, actor: ActorId) -> Result<Vec<Task>, StoreError>;
 
     /// The relations of a task, in both directions.
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;

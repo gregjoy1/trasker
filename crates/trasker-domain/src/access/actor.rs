@@ -4,6 +4,7 @@ use super::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, Name, Timestamp,
     events::{ActorUpdated, EventData, Replaced},
+    work::Task,
 };
 
 /// The label that says what an actor is. It gives no access.
@@ -99,6 +100,17 @@ pub enum DeactivateError {
     LastAdmin(#[from] LastAdmin),
 }
 
+/// The result of a deactivation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deactivated {
+    /// The actor itself.
+    pub actor: Changed<Actor>,
+    /// The tasks that were assigned to it. The tracker releases them, so the
+    /// `system` actor causes their events, and the event of the actor started
+    /// them.
+    pub released: Vec<Changed<Task>>,
+}
+
 impl Actor {
     /// Makes the actor that causes the calculated events and the events of
     /// offline commands. A workspace has only one.
@@ -155,8 +167,9 @@ impl Actor {
         Changed::existing(updated, [event])
     }
 
-    /// Stops all tokens of the actor. It keeps its grants, its tokens and its
-    /// tasks.
+    /// Stops all tokens of the actor, and releases its tasks. It keeps its grants
+    /// and its tokens. `assigned` has all tasks that are assigned to it, in all
+    /// lanes.
     ///
     /// # Errors
     ///
@@ -164,18 +177,32 @@ impl Actor {
     /// token.
     pub fn deactivate(
         &self,
+        assigned: &[Task],
         admins: &WorkspaceAdmins,
         now: Timestamp,
-    ) -> Result<Changed<Self>, DeactivateError> {
+    ) -> Result<Deactivated, DeactivateError> {
         if self.is_system() {
             return Err(DeactivateError::System);
         }
 
-        if self.state() == ActorState::Active {
-            admins.check_without(now, AdminEnd::Actor, |actor, _| actor.id() == self.id())?;
+        let actor = self.with_state(ActorState::Deactivated, EventData::ActorDeactivated);
+
+        if self.state() == ActorState::Deactivated {
+            return Ok(Deactivated {
+                actor,
+                released: Vec::new(),
+            });
         }
 
-        Ok(self.with_state(ActorState::Deactivated, EventData::ActorDeactivated))
+        admins.check_without(now, AdminEnd::Actor, |actor, _| actor.id() == self.id())?;
+
+        Ok(Deactivated {
+            actor,
+            released: assigned
+                .iter()
+                .map(|task| task.without_assignment(None, now))
+                .collect(),
+        })
     }
 
     /// Permits the tokens and the grants of the actor to operate again.
@@ -391,7 +418,7 @@ mod tests {
         let created = Actor::create(new_actor("greg"), false).unwrap();
         let active = created.object();
         let admins = admins_with(2);
-        let deactivated = active.deactivate(&admins, NOW).unwrap();
+        let deactivated = active.deactivate(&[], &admins, NOW).unwrap().actor;
 
         assert_eq!(
             *deactivated.object(),
@@ -405,7 +432,11 @@ mod tests {
             [EventData::ActorDeactivated(active.id())]
         );
 
-        let again = deactivated.object().deactivate(&admins, NOW).unwrap();
+        let again = deactivated
+            .object()
+            .deactivate(&[], &admins, NOW)
+            .unwrap()
+            .actor;
 
         assert_eq!(
             (again.object(), again.events()),
@@ -428,11 +459,11 @@ mod tests {
         let greg = Actor::create(new_actor("greg"), false).unwrap();
 
         assert_eq!(
-            system.object().deactivate(&admins_with(2), NOW),
+            system.object().deactivate(&[], &admins_with(2), NOW),
             Err(DeactivateError::System)
         );
         assert_eq!(
-            greg.object().deactivate(&admins_with(1), NOW),
+            greg.object().deactivate(&[], &admins_with(1), NOW),
             Err(DeactivateError::LastAdmin(LastAdmin(AdminEnd::Actor)))
         );
     }

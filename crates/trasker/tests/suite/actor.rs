@@ -125,6 +125,43 @@ fn the_help_says_that_a_handle_is_permanent() {
 }
 
 #[test]
+fn a_deactivation_releases_the_tasks_and_the_help_says_so() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let help = client.run(&["actor", "deactivate", "--help"]).success();
+
+    assert!(help.contains("release the tasks"), "{help}");
+
+    let human = |arguments: &[&str]| as_human(&client, arguments);
+
+    human(&["lane", "create", "Engineering", "--key", "ENG"]).success();
+    human(&["grant", "give", "agent", "work", "--lane", "ENG"]).success();
+    human(&["task", "create", "Fix login", "--lane", "ENG"]).success();
+    human(&["task", "assign", "ENG-1", "agent"]).success();
+
+    let assignee = || human(&["task", "show", "ENG-1", "--json"]).json()["assignee"].clone();
+
+    assert_eq!(assignee()["handle"], "agent");
+    actor(&client, &["deactivate", "agent"]).success();
+    assert_eq!(assignee(), Value::Null);
+
+    let released = [
+        "event",
+        "list",
+        "--subject",
+        "ENG-1",
+        "--type",
+        "task.released",
+        "--json",
+    ];
+    let cause = human(&released).json()["items"][0]["caused_by"]["id"].clone();
+    let deactivated = human(&["event", "list", "--type", "actor.deactivated", "--json"]).json();
+
+    assert_eq!(cause, deactivated["items"][0]["id"]);
+    assert!(cause.is_string());
+}
+
+#[test]
 fn the_client_refuses_wrong_arguments() {
     let client = ClientHome::new();
 

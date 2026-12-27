@@ -195,7 +195,7 @@ impl Task {
         }
     }
 
-    pub(super) fn without_assignment(
+    pub(crate) fn without_assignment(
         &self,
         reason: Option<ReleaseReason>,
         now: Timestamp,
@@ -235,8 +235,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        GrantId, LaneId, StatusId, TaskId,
-        access::{ActorKind, Grant, Handle, Origin, StoredActor},
+        GrantId, LaneId, StatusId, TaskId, TokenId,
+        access::{ActorKind, Grant, Handle, NewToken, Origin, StoredActor, Token, WorkspaceAdmins},
         events::EventNumber,
         flow::{Status, StatusChoice, StatusType, StoredStatus},
         work::{
@@ -325,6 +325,59 @@ mod tests {
             origin: Origin::Internal,
             state,
         })
+    }
+
+    /// A workspace admin that has a usable token and is not `AGENT`.
+    fn other_admin() -> WorkspaceAdmins {
+        let handle = Handle::new("greg").unwrap();
+        let other = Actor::from_stored(StoredActor {
+            id: OTHER,
+            display_name: handle.to_name(),
+            handle,
+            kind: ActorKind::Human,
+            origin: Origin::Internal,
+            state: ActorState::Active,
+        });
+        let new = NewToken {
+            id: TokenId::new(Uuid::from_u128(6)),
+            name: None,
+            kind: None,
+            created_at: CREATED,
+            expires_at: None,
+        };
+        let token = Token::create(new, &other).unwrap().object().clone();
+
+        WorkspaceAdmins::new(vec![(other, token)])
+    }
+
+    #[test]
+    fn a_deactivation_releases_the_tasks_of_the_actor() {
+        let tasks = [reserved(AGENT), held(AGENT, session("one"))].map(open);
+        let active = actor(ActorState::Active);
+        let deactivated = active.deactivate(&tasks, &other_admin(), LATER).unwrap();
+
+        assert_eq!(deactivated.released.len(), 2);
+
+        for (task, released) in tasks.iter().zip(&deactivated.released) {
+            let after = released.object();
+
+            assert_eq!(after.assignment(), None);
+            assert_eq!(after.status(), task.status());
+            assert_eq!(after.updated_at(), LATER);
+            assert_eq!(
+                released.events(),
+                [EventData::TaskReleased(
+                    AssignmentChange {
+                        of: TaskOfLane::of(task),
+                        assignment: Replaced {
+                            old: task.assignment().cloned(),
+                            new: None,
+                        },
+                    },
+                    None,
+                )]
+            );
+        }
     }
 
     #[test]

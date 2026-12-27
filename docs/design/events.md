@@ -59,6 +59,10 @@ The other events of a move come after `task.lane_changed`, and name only the new
 
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
+`task.released` is a calculated event if a deactivation causes it. After `actor.deactivated`, each task of the actor gets one `task.released`. Its actor is `system`, its `caused_by` is the `actor.deactivated` event, and it has no reason. In all other cases, the caller causes `task.released`.
+
+Only the actor and the workspace admins can read `actor.deactivated`. A different reader of the task sees the release, and only the identifier in `caused_by`.
+
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 
 ## `Subscription` [first]

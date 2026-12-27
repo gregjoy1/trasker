@@ -2,7 +2,7 @@
 
 use trasker_domain::{
     ActorId, Changed, EventId, Timestamp,
-    access::{Actor, Grant, Token, Workspace},
+    access::{Actor, Deactivated, Grant, Token, Workspace},
     events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
     work::{ChangedStatus, Label, Relation, Task},
@@ -77,7 +77,18 @@ impl Changes {
     /// order, and each calculated event comes directly after its cause. A change
     /// without an event changed nothing, so the store does not get it.
     pub fn add(&mut self, ids: &dyn Identifiers, change: Change) {
-        let events = match &change {
+        self.add_events(ids, change, None);
+    }
+
+    /// Does the work of `add`. With `started_by`, the tracker makes the change as
+    /// an effect of that event. Gives the first event of the change.
+    fn add_events(
+        &mut self,
+        ids: &dyn Identifiers,
+        change: Change,
+        started_by: Option<EventId>,
+    ) -> Option<EventId> {
+        let mut events = match &change {
             Change::Workspace(changed) => new_events(ids, changed),
             Change::Actor(changed) => new_events(ids, changed),
             Change::Grant(changed) => new_events(ids, changed),
@@ -91,10 +102,16 @@ impl Changes {
             Change::Relation(changed) => new_events(ids, changed),
         };
 
-        if !events.is_empty() {
-            self.events.extend(events);
-            self.objects.push(change);
+        let first = events.first()?.id;
+
+        for event in &mut events {
+            event.calculated_from = event.calculated_from.or(started_by);
         }
+
+        self.events.extend(events);
+        self.objects.push(change);
+
+        Some(first)
     }
 
     /// Says that the command changes no object.
@@ -136,6 +153,17 @@ impl Changes {
 
         for changed in canceled.into_iter().chain([task]) {
             self.add(ids, Change::Task(changed));
+        }
+    }
+
+    /// Adds a deactivated actor, and then the tasks that the tracker releases
+    /// because of it.
+    pub(crate) fn add_deactivated(&mut self, ids: &dyn Identifiers, deactivated: Deactivated) {
+        let Deactivated { actor, released } = deactivated;
+        let deactivation = self.add_events(ids, Change::Actor(actor), None);
+
+        for task in released {
+            self.add_events(ids, Change::Task(task), deactivation);
         }
     }
 }
