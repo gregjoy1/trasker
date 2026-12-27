@@ -10,8 +10,13 @@ permissions:
   contents: write
 
 jobs:
+  check-slow:
+    name: Check slow
+    uses: ./.github/workflows/CheckSlow.yml
+
   build-and-upload:
     name: Build and upload (${{ matrix.target }})
+    needs: check-slow
     runs-on: ${{ matrix.os }}
 
     strategy:

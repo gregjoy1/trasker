@@ -163,9 +163,11 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 | Test | Passes if |
 | --- | --- |
 | The [size to support](../first-version.md#size-to-support), with 50 simulated agents that read and write | 95% of the calls take less than 100 ms, separately for `task next` and for one page of `task list` |
+| A replay of the events of a small `large`, which has only two copies | Its tasks agree with its events, and each step obeys the rules |
 | Long runs of the random tests and the kill test | The same checks as in `make check` |
 | A quiet stream with the real time limits | It stays open for longer than 30 seconds |
 
 - The time of a call starts when its operation starts, and ends with its reply. The wait in the queue does not count. The test also prints the median and the maximum.
 - Mark each slow test with `#[ignore = "slow: ..."]`. Thus `make check` still compiles it.
-- CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass.
+- The slow tests run one after the other, because a second test would change the times.
+- CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass, so the release workflow runs it again for the commit of the tag.

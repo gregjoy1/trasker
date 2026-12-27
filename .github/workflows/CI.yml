@@ -27,3 +27,8 @@ jobs:
         with:
           tool: cargo-machete
       - run: make check
+
+  check-slow:
+    name: Check slow
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/CheckSlow.yml
