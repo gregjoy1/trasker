@@ -16,6 +16,7 @@ mod project;
 mod question;
 mod relation;
 mod reply;
+mod search;
 mod server;
 mod status;
 mod time;
@@ -61,6 +62,7 @@ pub use relation::{
     RelationType, RemoveRelation, TaskLink,
 };
 pub use reply::Reply;
+pub use search::{FoundObject, Search, SearchRow};
 pub use server::ServerState;
 pub use status::{
     ArchiveStatus, CreateStatus, LinkedStatus, ReorderStatuses, RestoreStatus, Status,

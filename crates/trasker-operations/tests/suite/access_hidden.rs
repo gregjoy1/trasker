@@ -283,6 +283,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         | Operation::LaneList
         // A name in a filter finds nothing, and gives no error.
         | Operation::ProjectList
+        | Operation::Search
         | Operation::TokenCreate
         | Operation::TokenList
         | Operation::WorkspaceShow
@@ -603,6 +604,10 @@ fn views(operation: Operation, project: &str, artifact: &str, question: &Value) 
         Operation::CommentList | Operation::RelationList | Operation::TaskShow => {
             vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
         }
+        // Words that the hidden objects get, and words of the readable ones.
+        Operation::Search => ["1", "Tom", "One", "letter", "new"]
+            .map(|text| json!({"text": text}))
+            .into(),
         other => unreachable!("{other:?} has no view"),
     }
 }
@@ -630,7 +635,7 @@ fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Val
         }
 
         for mut request in views(operation, &project, &artifact, question) {
-            let is_list = operation.entry().name == "list";
+            let is_list = operation == Operation::Search || operation.entry().name == "list";
 
             if is_list {
                 request["limit"] = 1.into();

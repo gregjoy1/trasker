@@ -4,6 +4,7 @@ mod artifact;
 mod comment;
 mod question;
 
+pub(crate) use artifact::reply_parent;
 pub use artifact::{
     AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RestoreArtifact,
     ShowArtifact, add_artifact, archive_artifact, list_artifacts, restore_artifact, show_artifact,

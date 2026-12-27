@@ -22,7 +22,7 @@ use trasker_domain::{
 };
 use uuid::Uuid;
 
-use super::{HasConnection, events, tasks};
+use super::{HasConnection, events, search, tasks};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
@@ -30,7 +30,8 @@ use crate::{
     store::{
         ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
         LinkSelection, ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, QuestionSelection, Reader, StoreError, TaskSelection, TokenSelection,
+        OtherTask, Position, QuestionSelection, Reader, SearchPlace, SearchResult, SearchSelection,
+        SearchedId, StoreError, TaskSelection, TokenSelection,
     },
     stored_name::{StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
@@ -799,6 +800,28 @@ impl<T: HasConnection> Reader for T {
             .query_row(params![task.to_string()], |row| row.get(0))?)
     }
 
+    fn search(&self, selection: &SearchSelection<'_>) -> Result<Vec<SearchResult>, StoreError> {
+        // The index has no form for a search without a word.
+        let Some(words) = search::Words::of(selection.text) else {
+            return Ok(Vec::new());
+        };
+
+        many(
+            self.connection(),
+            search::QUERY,
+            params![
+                words.anywhere,
+                words.in_title,
+                json_list(selection.readable_lanes),
+                json_list(selection.readable_projects),
+                selection.after.map(|place| place.is_in_title),
+                selection.after.map(|place| place.id.to_string()),
+                selection.limit,
+            ],
+            search_result,
+        )
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),
@@ -1140,6 +1163,26 @@ fn listed_artifact(row: &Row<'_>) -> Result<ListedArtifact, StoreError> {
         }),
         creator: checked(row, "handle", |handle| Handle::new(handle).ok())?,
         work,
+    })
+}
+
+fn search_result(row: &Row<'_>) -> Result<SearchResult, StoreError> {
+    let id = uuid(row, "object_id")?;
+    let object: String = row.get("object")?;
+
+    Ok(SearchResult {
+        object: match object.as_str() {
+            "task" => SearchedId::Task(TaskId::new(id)),
+            "comment" => SearchedId::Comment(CommentId::new(id)),
+            "project" => SearchedId::Project(ProjectId::new(id)),
+            "artifact" => SearchedId::Artifact(ArtifactId::new(id)),
+            _ => return Err(damaged("object")),
+        },
+        place: SearchPlace {
+            is_in_title: row.get("is_in_title")?,
+            id,
+        },
+        excerpt: row.get("excerpt")?,
     })
 }
 

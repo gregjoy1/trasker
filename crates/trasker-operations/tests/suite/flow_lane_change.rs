@@ -424,6 +424,7 @@ fn changes_of(
         | Operation::QuestionList
         | Operation::QuestionShow
         | Operation::RelationList
+        | Operation::Search
         | Operation::TaskList
         | Operation::TaskShow
         | Operation::TokenList

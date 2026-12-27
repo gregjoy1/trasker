@@ -4,7 +4,8 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, StatusId, Timestamp,
+    TokenId,
     access::{
         Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Scopes, Token,
         TokenInvalid,
@@ -734,6 +735,19 @@ impl Caller {
     /// The lanes whose contents the caller can read.
     pub(crate) fn readable_lanes(&self, reader: &dyn Reader) -> Result<Vec<LaneId>, StoreError> {
         self.lanes_with(reader, Level::Read)
+    }
+
+    /// The projects that the caller can read, also the archived ones.
+    pub(crate) fn readable_projects(
+        &self,
+        reader: &dyn Reader,
+    ) -> Result<Vec<ProjectId>, StoreError> {
+        Ok(reader
+            .projects()?
+            .iter()
+            .filter(|project| project.is_visible(&self.access))
+            .map(Project::id)
+            .collect())
     }
 
     /// The lanes in which the caller has this level.

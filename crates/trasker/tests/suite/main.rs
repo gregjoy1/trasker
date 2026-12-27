@@ -36,6 +36,7 @@ mod project;
 mod question;
 mod relation;
 mod sample;
+mod search;
 mod shared_repository;
 mod status;
 mod story;

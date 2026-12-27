@@ -91,7 +91,7 @@ Each list and each search returns one page. The rules are the same for all of th
 4. A cursor belongs to one list, with its filters and order. The server refuses it for a different one. The order of repeated values and the case of a name have no effect.
 5. A cursor does not expire, and the server does not store it. The server checks access again for each page.
 
-**Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this can occur more often, because each change to a text can change the order. A program that must not miss a change follows the [events](events.md#subscription-first).
+**Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this occurs only if someone edits the title or the text of the object. A program that must not miss a change follows the [events](events.md#subscription-first).
 
 ## Contents of a row [first]
 
@@ -101,7 +101,23 @@ The full task contains its open questions with their text, and the number of its
 
 ## Search [first]
 
-Text search includes tasks, comments, projects and artifact titles. It does not include the content of files. Metadata has its own exact search. See [Task metadata](work.md#task-first). Results contain only objects that the caller can read.
+Text search finds these objects by their words:
+
+| Object | Its title | Its other text |
+| --- | --- | --- |
+| Task | `title` | `description` |
+| Comment, reply, question | None | `body` |
+| Project | `name` | `description` |
+| Artifact | `title` | None |
+
+It does not include the content of files or the `uri` of an artifact. Metadata has its own exact search. See [Task metadata](work.md#task-first). Results contain only objects that the caller can read.
+
+- **Words.** An object matches if it has all words of the caller, in any order, in its title and its other text together. The search ignores the case and accents, and finds only full words. Thus `shoe` does not find `shoes`.
+- **Any text is a valid search.** A sign has no function, also not a quote or `*`. If a sign is in a word, such as in `git.branch`, its parts must follow each other in the text. The search ignores a sign that stands alone. A text without any letter or digit finds nothing.
+- **Best match.** The objects with all words in the title are first. Then the newest object is first.
+- **Hidden objects have no effect.** The order does not use how often a word is in the store. Otherwise a caller could find out if a hidden object contains a word.
+- **Old work.** The results include closed tasks, archived objects and the contents of archived lanes. A row shows if a project or an artifact is archived.
+- **A row** gives the type of the object and its names, but not its full text. It has an excerpt of a maximum of 200 characters from the other text, and the `origin`. This is `external` if the object or its description [came from outside](external-content.md).
 
 ## Why lists have this form
 

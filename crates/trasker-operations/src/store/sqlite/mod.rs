@@ -6,6 +6,7 @@ mod load;
 mod lock;
 mod save;
 mod schema;
+mod search;
 mod tasks;
 
 pub use lock::{StoreLock, StoreOwner};

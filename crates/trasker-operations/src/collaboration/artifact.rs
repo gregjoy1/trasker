@@ -428,7 +428,10 @@ fn reply(listed: &ListedArtifact) -> Result<protocol::Artifact, StoreError> {
     })
 }
 
-fn reply_parent(comment: Option<CommentId>, work: &ArtifactWork) -> protocol::ArtifactParent {
+pub(crate) fn reply_parent(
+    comment: Option<CommentId>,
+    work: &ArtifactWork,
+) -> protocol::ArtifactParent {
     match work {
         ArtifactWork::Task { id, key, lane: _ } => {
             let task = CommentedTask {

@@ -12,8 +12,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, ArtifactId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, ProjectId, StatusId,
-    TaskId, Timestamp, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, ProjectId,
+    SearchText, StatusId, TaskId, Timestamp, TokenId,
     access::{
         Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, Workspace,
     },
@@ -218,6 +218,9 @@ pub trait Reader {
     /// archived ones.
     fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError>;
 
+    /// The objects that have all words of a selection, with the best match first.
+    fn search(&self, selection: &SearchSelection<'_>) -> Result<Vec<SearchResult>, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
@@ -316,6 +319,57 @@ pub struct ListedArtifact {
     pub creator: Handle,
     /// The work that it belongs to.
     pub work: ArtifactWork,
+}
+
+/// Selects one page of the objects that have all words of a text.
+#[derive(Clone, Copy, Debug)]
+pub struct SearchSelection<'a> {
+    /// The words. Without one, the result is empty.
+    pub text: &'a SearchText,
+    /// The lanes that the caller can read, because the store does not know the
+    /// access.
+    pub readable_lanes: &'a [LaneId],
+    /// The projects that the caller can read.
+    pub readable_projects: &'a [ProjectId],
+    /// Selects only the objects after this place.
+    pub after: Option<SearchPlace>,
+    /// The maximum number of objects.
+    pub limit: u32,
+}
+
+/// The place of an object in the results: the matches in a title come first, and
+/// then the newest object.
+///
+/// The caller can read it in a cursor. It has no value that depends on how often
+/// a word is in the store, because that would tell about hidden objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchPlace {
+    /// Says that all words are in the title or in the name.
+    pub is_in_title: bool,
+    /// The identifier of the object. It starts with the time of its creation.
+    pub id: Uuid,
+}
+
+/// An object that has all words of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchResult {
+    /// The object.
+    pub object: SearchedId,
+    /// Its place in the results.
+    pub place: SearchPlace,
+    /// A few words of the description or of the comment.
+    pub excerpt: Option<String>,
+}
+
+/// The identifier of an object that search can find.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "each name is the type of the object")]
+pub enum SearchedId {
+    Task(TaskId),
+    /// Also a question.
+    Comment(CommentId),
+    Project(ProjectId),
+    Artifact(ArtifactId),
 }
 
 /// The work that an artifact belongs to. It decides the access.

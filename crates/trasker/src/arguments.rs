@@ -6,7 +6,8 @@ use crate::commands::{
     actor::ActorCommand, artifact::ArtifactCommand, comment::CommentCommand, event::EventCommand,
     grant::GrantCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
     project::ProjectCommand, question::QuestionCommand, relation::RelationCommand,
-    status::StatusCommand, task::TaskCommand, token::TokenCommand, workspace::WorkspaceCommand,
+    search::SearchArguments, status::StatusCommand, task::TaskCommand, token::TokenCommand,
+    workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -97,6 +98,10 @@ pub(crate) enum Command {
     /// Links between tasks
     #[command(subcommand)]
     Relation(RelationCommand),
+    /// Find tasks, comments, questions, projects and artifacts by their words. The
+    /// best match is first. It does not find words in files or in metadata. For
+    /// metadata, use `task list --metadata`
+    Search(SearchArguments),
     /// The steps in the workflow of a lane. `lane show` lists them
     #[command(subcommand)]
     Status(StatusCommand),

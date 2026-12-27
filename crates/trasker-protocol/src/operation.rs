@@ -52,6 +52,7 @@ pub enum Operation {
     RelationAdd,
     RelationList,
     RelationRemove,
+    Search,
     StatusArchive,
     StatusCreate,
     StatusReorder,
@@ -115,7 +116,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 66] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -160,6 +161,7 @@ impl Operation {
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
+        Self::Search,
         Self::StatusArchive,
         Self::StatusCreate,
         Self::StatusReorder,
@@ -506,6 +508,13 @@ impl Operation {
                 path: "/v1/relations/remove",
                 level: Some(Level::Work),
             },
+            Self::Search => Entry {
+                object: "search",
+                name: "",
+                method: Method::Get,
+                path: "/v1/search",
+                level: None,
+            },
             Self::StatusArchive => Entry {
                 object: "status",
                 name: "archive",
@@ -711,6 +720,7 @@ impl Operation {
             | Self::RelationAdd
             | Self::RelationList
             | Self::RelationRemove
+            | Self::Search
             | Self::StatusArchive
             | Self::StatusCreate
             | Self::StatusReorder
