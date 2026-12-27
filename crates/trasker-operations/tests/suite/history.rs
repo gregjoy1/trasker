@@ -1,0 +1,602 @@
+//! The state of all tasks from the events alone, and the rules that it obeys
+//! after each event: `docs/design/testing.md`, "Parallel work".
+
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
+};
+
+use trasker_domain::{
+    ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
+    access::{Access, ActorState, Grant, Level, Origin, Scope},
+    events::{
+        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, Replaced,
+        TaskMetadataChanged, TaskUpdated,
+    },
+    flow::StatusType,
+    work::{
+        Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
+        StoredTask, Task,
+    },
+};
+use trasker_operations::store::{Reader, Store};
+
+use crate::work_next::all_tasks;
+
+/// Replays all events of a store. It checks the rules after each event, and at
+/// the end the state of the store. `nexts` has the `request_id` of each command
+/// `next`, and the type of the tasks that it can take.
+pub(crate) fn assert_events_explain(
+    store: &dyn Store,
+    nexts: &BTreeMap<String, StatusType>,
+) -> Vec<Event> {
+    let reader = store.reader().unwrap();
+    let events = reader.events_after(EventNumber::START, u32::MAX).unwrap();
+    let mut history = History::default();
+    let mut rest = events.as_slice();
+
+    while let [event, after @ ..] = rest {
+        let is_effect = |event: &&Event| effect(&event.data).is_some();
+        let effects = after.iter().take_while(is_effect).count();
+        let (effects, next) = after.split_at(effects);
+
+        history.follow(event, effects, nexts);
+        rest = next;
+    }
+
+    history.end_command();
+    history.assert_is_state_of(&*reader);
+
+    events
+}
+
+/// What a calculated event says about a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Effect {
+    Blocked,
+    Unblocked,
+    SubTasksClosed,
+}
+
+fn effect(event: &EventData) -> Option<(Effect, TaskId)> {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "`follow` refuses a new event that no one handles"
+    )]
+    match event {
+        EventData::TaskBlocked(of) => Some((Effect::Blocked, of.task)),
+        EventData::TaskUnblocked(of) => Some((Effect::Unblocked, of.task)),
+        EventData::TaskSubTasksClosed(of) => Some((Effect::SubTasksClosed, of.task)),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct History {
+    tasks: BTreeMap<TaskId, StoredTask>,
+    versions: BTreeMap<TaskId, EventNumber>,
+    relations: BTreeMap<RelationId, Relation>,
+    labels: BTreeMap<LabelId, StoredLabel>,
+    grants: Vec<Grant>,
+    system: Option<ActorId>,
+    /// The tasks that the text of each task named when it was written.
+    mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
+    /// The `request_id` of the command that the last event belongs to.
+    command: Option<Name>,
+    /// All commands that have events.
+    commands: BTreeSet<String>,
+}
+
+impl History {
+    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, StatusType>) {
+        let command = event.cause.request_id.as_ref();
+
+        if command.is_none() || command != self.command.as_ref() {
+            self.end_command();
+            self.command = command.cloned();
+
+            if let Some(command) = command {
+                let is_new = self.commands.insert(command.to_string());
+
+                assert!(is_new, "the events of {command} are not together");
+            }
+        }
+
+        if let EventData::TaskTaken(change) = &event.data {
+            self.assert_can_take(event, change, nexts);
+        }
+
+        let blocked = self.blocked();
+        let parents = self.parents_of_open();
+
+        self.apply(event);
+        self.assert_rules(event);
+
+        // The events that this one must cause.
+        let new_blocked = self.blocked();
+        let new_parents = self.parents_of_open();
+        let with =
+            |effect, tasks: BTreeSet<TaskId>| tasks.into_iter().map(move |task| (effect, task));
+        let expected: Vec<_> = with(Effect::Blocked, &new_blocked - &blocked)
+            .chain(with(Effect::Unblocked, &blocked - &new_blocked))
+            .chain(with(Effect::SubTasksClosed, &parents - &new_parents))
+            .collect();
+        let mut found: Vec<_> = effects
+            .iter()
+            .filter_map(|event| effect(&event.data))
+            .collect();
+
+        found.sort_unstable();
+        assert_eq!(found, expected, "the effects of {event:?}");
+
+        for effect in effects {
+            assert_eq!(effect.cause.caused_by, Some(event.id), "{effect:?}");
+            assert_eq!(Some(effect.cause.actor), self.system, "{effect:?}");
+            assert_eq!(effect.occurred_at, event.occurred_at, "{effect:?}");
+        }
+    }
+
+    fn apply(&mut self, event: &Event) {
+        let now = event.occurred_at;
+
+        match &event.data {
+            EventData::WorkspaceInitialized(_)
+            | EventData::TokenCreated(_)
+            | EventData::LaneCreated(_)
+            | EventData::StatusCreated(_) => {}
+            EventData::ActorCreated(actor) => {
+                assert_eq!(actor.state(), ActorState::Active);
+
+                if actor.handle().as_str() == "system" {
+                    self.system = Some(actor.id());
+                }
+            }
+            EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
+            EventData::LabelCreated(label) => {
+                self.labels.insert(label.id(), stored_label(label));
+                self.assert_name_is_unique(label.id());
+            }
+            EventData::LabelUpdated(change) => self.update_label(change),
+            EventData::LabelArchived(change) => {
+                let label = self.labels.get_mut(&change.label).unwrap();
+
+                assert!(!label.is_archived);
+                label.is_archived = true;
+            }
+            EventData::LabelRestored(change) => {
+                let label = self.labels.get_mut(&change.label).unwrap();
+
+                assert!(label.is_archived);
+                label.is_archived = false;
+            }
+            EventData::TaskCreated(task) => self.create(event, task),
+            EventData::TaskUpdated(change) => self.update(change, now),
+            EventData::TaskParentChanged(change) => {
+                replace(&mut self.changed(change.task, now).parent, &change.parent);
+            }
+            EventData::TaskStatusChanged(change) => {
+                let task = self.changed(change.task, now);
+
+                replace(&mut task.status, &change.status);
+                assert_eq!(task.status_type, change.status_type.old);
+                task.status_type = change.status_type.new;
+            }
+            EventData::TaskLabelsChanged(change) => {
+                let Replaced { old, new } = &change.labels;
+
+                replace(&mut self.changed(change.task, now).labels, &change.labels);
+                self.assert_can_get(change.lane, new - old);
+            }
+            EventData::TaskTaken(change)
+            | EventData::TaskReleased(change, _)
+            | EventData::TaskAssigned(change) => {
+                let task = self.changed(change.task, now);
+
+                replace(&mut task.assignment, &change.assignment);
+            }
+            EventData::TaskMetadataChanged(change) => self.set_metadata(change, now),
+            EventData::RelationAdded(change) => self.relate(change.relation),
+            EventData::RelationRemoved(change) => {
+                let removed = self.relations.remove(&change.relation.id());
+
+                assert_eq!(removed, Some(change.relation));
+            }
+            EventData::TaskBlocked(_)
+            | EventData::TaskUnblocked(_)
+            | EventData::TaskSubTasksClosed(_) => {
+                unreachable!("{event:?} does not come after its cause")
+            }
+        }
+
+        if let Some(task) = event.data.versioned_task() {
+            self.versions.insert(task, event.number);
+        }
+    }
+
+    /// The task that a change belongs to, with its new time.
+    fn changed(&mut self, task: TaskId, now: Timestamp) -> &mut StoredTask {
+        let task = self.tasks.get_mut(&task).unwrap();
+
+        task.updated_at = now;
+
+        task
+    }
+
+    fn create(&mut self, event: &Event, task: &Task) {
+        let is_unique = self.tasks.values().all(|other| {
+            other.id != task.id()
+                && other.key != *task.key()
+                && (task.external_ref().is_none()
+                    || other.external_ref.as_ref() != task.external_ref())
+        });
+
+        assert!(is_unique, "a second {task:?}");
+        assert_eq!(task.created_by(), event.cause.actor);
+        assert_eq!(task.created_at(), event.occurred_at);
+        assert_eq!(task.assignment(), None);
+        self.assert_can_get(task.lane(), task.labels().clone());
+        self.tasks.insert(task.id(), stored_task(task));
+        self.read_mentions(task.id());
+    }
+
+    fn update(&mut self, change: &TaskUpdated, now: Timestamp) {
+        let TaskUpdated {
+            task,
+            lane,
+            title,
+            description,
+            priority,
+            due_at,
+        } = change;
+        let values = self.changed(*task, now);
+
+        assert_eq!(values.lane, *lane);
+        replace_if(&mut values.title, title.as_ref());
+        replace_if(&mut values.description, description.as_ref());
+        replace_if(&mut values.priority, priority.as_ref());
+        replace_if(&mut values.due_at, due_at.as_ref());
+
+        if description.is_some() {
+            self.read_mentions(*task);
+        }
+    }
+
+    fn set_metadata(&mut self, change: &TaskMetadataChanged, now: Timestamp) {
+        let task = self.changed(change.task, now);
+        let mut values: BTreeMap<_, _> = task
+            .metadata
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+
+        for (key, change) in &change.changes {
+            let mut value = values.remove(key);
+
+            replace(&mut value, change);
+            values.extend(value.map(|value| (key.clone(), value)));
+        }
+
+        task.metadata = Metadata::new(values).unwrap();
+    }
+
+    fn update_label(&mut self, change: &LabelUpdated) {
+        let label = self.labels.get_mut(&change.label).unwrap();
+
+        replace_if(&mut label.name, change.name.as_ref());
+        replace_if(&mut label.color, change.color.as_ref());
+        replace_if(&mut label.description, change.description.as_ref());
+        self.assert_name_is_unique(change.label);
+    }
+
+    fn relate(&mut self, new: Relation) {
+        let [source, target] = [new.source(), new.target()];
+        let is_second = self.relations.values().any(|other| {
+            other.relation_type() == new.relation_type()
+                && ((other.source(), other.target()) == (source, target)
+                    || (new.relation_type() != RelationType::Mentions
+                        && (other.source(), other.target()) == (target, source)))
+        });
+
+        assert_ne!(source, target, "{new:?}");
+        assert!(!is_second, "a second {new:?}");
+        assert!(self.tasks.contains_key(&source) && self.tasks.contains_key(&target));
+        self.relations.insert(new.id(), new);
+    }
+
+    /// Reads the text again when it changes. The random texts contain a mention
+    /// only as a word, so this needs no Markdown.
+    fn read_mentions(&mut self, id: TaskId) {
+        let task = &self.tasks[&id];
+        let text = match (task.origin, &task.description) {
+            (Origin::Internal, Some(text)) => text.as_str(),
+            (Origin::Internal, None) | (Origin::External, _) => "",
+        };
+        let keys: BTreeSet<_> = text
+            .split_whitespace()
+            .filter_map(|word| word.strip_prefix('#'))
+            .collect();
+        let named = self
+            .tasks
+            .values()
+            .filter(|other| other.id != id && keys.contains(other.key.to_string().as_str()))
+            .map(|other| other.id)
+            .collect();
+
+        self.mentioned.insert(id, named);
+    }
+
+    fn blockers(&self, task: TaskId) -> Vec<TaskId> {
+        self.relations
+            .values()
+            .filter(|relation| relation.relation_type() == RelationType::Blocks)
+            .filter(|relation| relation.target() == task)
+            .map(Relation::source)
+            .collect()
+    }
+
+    /// All tasks with an open blocker.
+    fn blocked(&self) -> BTreeSet<TaskId> {
+        self.relations
+            .values()
+            .filter(|relation| relation.relation_type() == RelationType::Blocks)
+            .filter(|relation| !self.tasks[&relation.source()].status_type.is_closed())
+            .map(Relation::target)
+            .collect()
+    }
+
+    /// All tasks with a direct open sub-task.
+    fn parents_of_open(&self) -> BTreeSet<TaskId> {
+        self.tasks
+            .values()
+            .filter(|task| !task.status_type.is_closed())
+            .filter_map(|task| task.parent)
+            .collect()
+    }
+
+    fn assert_can_take(
+        &self,
+        event: &Event,
+        change: &AssignmentChange,
+        nexts: &BTreeMap<String, StatusType>,
+    ) {
+        let caller = event.cause.actor;
+        let task = &self.tasks[&change.task];
+        let taken = change.assignment.new.as_ref().unwrap();
+        let hold = taken.hold.as_ref().unwrap();
+
+        assert!(!task.status_type.is_closed(), "{event:?}");
+        assert!(
+            task.assignment
+                .as_ref()
+                .is_none_or(|Assignment { assignee, hold }| *assignee == caller && hold.is_none()),
+            "{event:?} takes {task:?}"
+        );
+        assert_eq!(taken.assignee, caller);
+        assert_eq!(hold.session, event.cause.session);
+        assert_eq!(hold.taken_at, event.occurred_at);
+
+        let next = event
+            .cause
+            .request_id
+            .as_ref()
+            .and_then(|id| nexts.get(id.as_str()));
+
+        if let Some(status_type) = next {
+            assert_eq!(
+                Some(change.task),
+                self.first_free_for(caller, *status_type),
+                "{event:?}"
+            );
+        }
+    }
+
+    fn first_free_for(&self, actor: ActorId, status_type: StatusType) -> Option<TaskId> {
+        let grants = self.grants.iter().filter(|grant| grant.actor() == actor);
+        let access = Access::new(grants.cloned().collect());
+        let blocked = self.blocked();
+        let parents = self.parents_of_open();
+
+        self.tasks
+            .values()
+            .cloned()
+            .map(Task::from_stored)
+            .filter(|task| access.permits(Level::Work, Scope::Lane(task.lane())))
+            .filter(|task| !blocked.contains(&task.id()) && !parents.contains(&task.id()))
+            .filter(|task| task.status_type() == status_type)
+            .filter(|task| task.is_free_for(actor, Obstacles::default()))
+            .min_by_key(|task| (Reverse(task.priority()), task.created_at(), task.id()))
+            .map(|task| task.id())
+    }
+
+    /// New data cannot use an archived label or one of a different lane.
+    fn assert_can_get(&self, lane: LaneId, labels: BTreeSet<LabelId>) {
+        for label in labels {
+            let label = &self.labels[&label];
+
+            assert!(!label.is_archived, "{label:?}");
+            assert!(
+                [Scope::Workspace, Scope::Lane(lane)].contains(&label.scope),
+                "{label:?}"
+            );
+        }
+    }
+
+    /// One name must not mean two labels for one task.
+    fn assert_name_is_unique(&self, label: LabelId) {
+        let label = &self.labels[&label];
+
+        for other in self.labels.values().filter(|other| other.id != label.id) {
+            let share_tasks = other.scope == label.scope
+                || [other.scope, label.scope].contains(&Scope::Workspace);
+
+            assert!(
+                !share_tasks || !other.name.is_same_name(&label.name),
+                "{label:?} and {other:?}"
+            );
+        }
+    }
+
+    /// The rules that no event can break, not even in the middle of a command.
+    fn assert_rules(&self, event: &Event) {
+        for task in self.tasks.values() {
+            let parent = task.parent.map(|parent| &self.tasks[&parent]);
+
+            assert!(
+                task.status_type.is_closed()
+                    || parent.is_none_or(|parent| !parent.status_type.is_closed()),
+                "{} is open below a closed task after {event:?}",
+                task.key
+            );
+        }
+
+        assert_no_loop("parents", &self.tasks, |task| {
+            self.tasks[&task].parent.into_iter().collect()
+        });
+        assert_no_loop("blockers", &self.tasks, |task| self.blockers(task));
+    }
+
+    /// The rules that a command obeys at its end.
+    fn end_command(&self) {
+        for task in self.tasks.values() {
+            assert!(
+                !task.status_type.is_closed() || task.assignment.is_none(),
+                "{} is closed and assigned after the command {:?}",
+                task.key,
+                self.command
+            );
+        }
+
+        let mut mentions: BTreeMap<_, BTreeSet<_>> = self
+            .tasks
+            .keys()
+            .map(|task| (*task, BTreeSet::new()))
+            .collect();
+
+        for relation in self.relations.values() {
+            if relation.relation_type() == RelationType::Mentions {
+                mentions
+                    .get_mut(&relation.source())
+                    .unwrap()
+                    .insert(relation.target());
+            }
+        }
+
+        assert_eq!(
+            mentions, self.mentioned,
+            "after the command {:?}",
+            self.command
+        );
+    }
+
+    fn assert_is_state_of(self, reader: &dyn Reader) {
+        let tasks: BTreeMap<_, _> = all_tasks(reader)
+            .into_iter()
+            .map(|task| (task.id(), task))
+            .collect();
+
+        assert_eq!(
+            tasks.keys().collect::<Vec<_>>(),
+            self.tasks.keys().collect::<Vec<_>>()
+        );
+
+        let mut relations = BTreeMap::new();
+
+        for (id, task) in self.tasks {
+            let expected = SavedTask {
+                task: Task::from_stored(task),
+                version: self.versions[&id],
+            };
+
+            assert_eq!(reader.task(id).unwrap(), Some(expected));
+
+            for relation in reader.relations(id).unwrap() {
+                relations.insert(relation.id(), relation);
+            }
+        }
+
+        let labels: BTreeMap<_, _> = reader
+            .labels()
+            .unwrap()
+            .iter()
+            .map(|label| (label.id(), stored_label(label)))
+            .collect();
+
+        assert_eq!(relations, self.relations);
+        assert_eq!(labels, self.labels);
+    }
+}
+
+/// Checks that no path of links comes back to its start.
+fn assert_no_loop(
+    name: &str,
+    tasks: &BTreeMap<TaskId, StoredTask>,
+    next: impl Fn(TaskId) -> Vec<TaskId>,
+) {
+    // Remove the tasks without a link to a remaining task, until none is left.
+    let mut links: BTreeMap<_, _> = tasks.keys().map(|task| (*task, next(*task))).collect();
+
+    while !links.is_empty() {
+        let before = links.len();
+        let remaining: BTreeSet<_> = links.keys().copied().collect();
+
+        links.retain(|_, links| links.iter().any(|link| remaining.contains(link)));
+
+        let keys: Vec<_> = links
+            .keys()
+            .map(|task| tasks[task].key.to_string())
+            .collect();
+
+        assert!(links.len() < before, "a loop of {name} in {keys:?}");
+    }
+}
+
+/// Follows a change, and checks its old value.
+fn replace<T: Clone + Debug + PartialEq>(value: &mut T, change: &Replaced<T>) {
+    assert_eq!(*value, change.old, "the old value of {change:?}");
+    assert_ne!(change.old, change.new, "a change that changes nothing");
+
+    value.clone_from(&change.new);
+}
+
+fn replace_if<T: Clone + Debug + PartialEq>(value: &mut T, change: Option<&Replaced<T>>) {
+    if let Some(change) = change {
+        replace(value, change);
+    }
+}
+
+fn stored_task(task: &Task) -> StoredTask {
+    StoredTask {
+        id: task.id(),
+        key: task.key().clone(),
+        title: task.title().clone(),
+        description: task.description().cloned(),
+        lane: task.lane(),
+        status: task.status(),
+        status_type: task.status_type(),
+        parent: task.parent(),
+        priority: task.priority(),
+        labels: task.labels().clone(),
+        due_at: task.due_at(),
+        assignment: task.assignment().cloned(),
+        origin: task.origin(),
+        external_ref: task.external_ref().cloned(),
+        metadata: task.metadata().clone(),
+        created_by: task.created_by(),
+        created_at: task.created_at(),
+        updated_at: task.updated_at(),
+    }
+}
+
+fn stored_label(label: &Label) -> StoredLabel {
+    StoredLabel {
+        id: label.id(),
+        scope: label.scope(),
+        name: label.name().clone(),
+        color: label.color().cloned(),
+        description: label.description().cloned(),
+        is_archived: label.is_archived(),
+    }
+}

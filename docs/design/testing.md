@@ -144,6 +144,7 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 
 - `make check` uses a fixed seed and few cases. Thus a new random case never stops a change that did not cause it.
 - `make check-slow` uses a new seed each time, and prints it.
+- To repeat a slow run, give its seed in the variable `RANDOM_SEED`.
 - When a random case fails, add it as a normal test with its own name, together with the correction.
 - A test with threads cannot repeat a failure exactly, because the operating system selects the order. It prints its seed and its commands.
 
