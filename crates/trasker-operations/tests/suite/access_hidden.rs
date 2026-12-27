@@ -92,7 +92,8 @@ fn add_tasks(workspace: &TestWorkspace) -> String {
 }
 
 /// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
-/// and the project `Dismissals`, which it cannot see. Gives the names in `HR`, and then the same names as identifiers.
+/// and the project `Dismissals`, which it cannot see. Gives the names in `HR`, and
+/// then the same names as identifiers.
 fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
     let workspace = TestWorkspace::new();
     let human = |operation, request| human(&workspace, operation, &request);
