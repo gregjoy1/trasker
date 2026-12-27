@@ -13,6 +13,7 @@ mod access_last_admin;
 mod access_table;
 mod access_token;
 mod access_workspace;
+mod artifact_store_contract;
 mod collaboration_artifact;
 mod collaboration_comment;
 mod collaboration_mention;

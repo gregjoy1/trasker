@@ -1,7 +1,5 @@
 //! The operations for tokens.
 
-use std::fs;
-
 use serde_json::{Value, json};
 use trasker_domain::{
     Timestamp,
@@ -18,7 +16,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{CreatedToken, ErrorBody, ErrorClass, Operation, Token, TokenKind};
 
-use crate::common::{NOW, TestWorkspace, all_events, read, run, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, database_files, read, run, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
@@ -98,9 +96,7 @@ fn only_the_reply_to_the_command_contains_the_secret() {
         "2027-02-01T08:00:00.000Z"
     );
 
-    for file in fs::read_dir(workspace.test.directory.path()).unwrap() {
-        let contents = fs::read(file.unwrap().path()).unwrap();
-
+    for contents in database_files(&workspace.test.directory) {
         assert!(!contains(&contents, secret.expose()));
     }
 }

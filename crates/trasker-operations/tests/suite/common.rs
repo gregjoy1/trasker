@@ -24,6 +24,7 @@ use trasker_operations::{
         create_token, deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant,
         revoke_token,
     },
+    artifact_store::LocalArtifactStore,
     fields::{Fields, FromFields, Mistakes, ResponseTo},
     flow::{CreateLane, create_lane},
     store::{
@@ -67,6 +68,7 @@ impl Identifiers for FixedIdentifiers {
 /// A store in a directory that goes when the test ends.
 pub(crate) struct TestStore {
     pub(crate) store: SqliteStore,
+    pub(crate) artifacts: LocalArtifactStore,
     pub(crate) directory: TempDir,
 }
 
@@ -83,7 +85,25 @@ pub(crate) fn empty() -> TestStore {
     let history = HistoryId::new(Uuid::from_u128(1));
     let store = SqliteStore::create(lock(&path(&directory)), history).unwrap();
 
-    TestStore { store, directory }
+    TestStore {
+        store,
+        artifacts: artifacts(&directory),
+        directory,
+    }
+}
+
+/// The contents of the database files.
+pub(crate) fn database_files(directory: &TempDir) -> Vec<Vec<u8>> {
+    std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read(path).unwrap())
+        .collect()
+}
+
+pub(crate) fn artifacts(directory: &TempDir) -> LocalArtifactStore {
+    LocalArtifactStore::open(&path(directory)).unwrap()
 }
 
 pub(crate) fn open(directory: &TempDir) -> SqliteStore {

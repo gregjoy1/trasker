@@ -2,6 +2,7 @@
 
 mod artifact;
 mod comment;
+mod file;
 mod question;
 
 pub use artifact::{
@@ -9,4 +10,5 @@ pub use artifact::{
     StoredArtifact, Uri,
 };
 pub use comment::{Comment, NewComment, NotAuthor, StoredComment};
+pub use file::{ArtifactFile, FileHash, FileLimit, FileName, FileTooLarge, MediaType};
 pub use question::{AskError, LastReply, NewQuestion, Question, QuestionState};

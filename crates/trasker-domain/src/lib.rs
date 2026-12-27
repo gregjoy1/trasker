@@ -22,7 +22,7 @@ pub use color::{Color, ColorError};
 pub use edit::Edit;
 pub use identifier::{
     ActorId, ArtifactId, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, ProjectId,
-    RelationId, StatusId, TaskId, TokenId, WorkspaceId,
+    RelationId, StatusId, TaskId, TokenId, UploadId, WorkspaceId,
 };
 pub use mentions::Mentions;
 pub use text::{LongText, Name, ShortText, Summary, TextError};
