@@ -40,7 +40,7 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
    - an upload that was complete for one day, and that no command used.
    - an upload that is not complete, if this server does not receive it. A server that was killed leaves such files. An upload in progress stays, however long it takes.
 
-   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files.
+   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files. If the write thread refuses a deletion, because too many commands wait, the server writes that too, and tries the others at the next clean-up.
 6. The driver checks the hash when it writes and when it copies. To check a write, it reads the full temporary file again, before the write thread has any work.
 7. Only a redaction deletes a file that an artifact uses.
 8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.
