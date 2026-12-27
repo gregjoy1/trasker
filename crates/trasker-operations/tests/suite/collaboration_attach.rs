@@ -88,7 +88,7 @@ fn a_new_task_comes_with_its_links_and_files() {
     assert_eq!(artifacts[0].uri.as_deref(), Some("https://example.com/7"));
     assert_eq!(artifacts[1].kind.as_deref(), Some("report"));
     assert_eq!(
-        download(&workspace, &workspace.agent(), &artifacts[1]).unwrap(),
+        download(&workspace, &workspace.agent(), artifacts[1].id).unwrap(),
         HTML
     );
     assert_eq!(count(&workspace, "uploads"), 0);
@@ -284,7 +284,7 @@ fn a_question_comes_with_its_links_and_files() {
 
     assert_eq!(titles(&artifacts), ["Prototype", "Report"]);
     assert_eq!(
-        download(&workspace, &workspace.agent(), &artifacts[1]).unwrap(),
+        download(&workspace, &workspace.agent(), artifacts[1].id).unwrap(),
         HTML
     );
     assert_eq!(

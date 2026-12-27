@@ -15,6 +15,7 @@ use trasker_operations::{
     work::create_task,
 };
 use trasker_protocol::{Artifact, ErrorBody, ErrorClass, Operation, Upload};
+use uuid::Uuid;
 
 use crate::{
     common::{TestWorkspace, all_events, change_store, human, read, refused, run, stored_changes},
@@ -87,10 +88,10 @@ pub(crate) fn add(workspace: &TestWorkspace, contents: &str) -> Artifact {
 pub(crate) fn download(
     workspace: &TestWorkspace,
     sender: &Sender,
-    artifact: &Artifact,
+    artifact: Uuid,
 ) -> Result<String, ErrorBody> {
     let request = ShowArtifact {
-        artifact: ArtifactId::new(artifact.id),
+        artifact: ArtifactId::new(artifact),
     };
     let mut found = read_artifact_file(workspace.context(), sender, request)
         .result
@@ -101,6 +102,21 @@ pub(crate) fn download(
     assert_eq!(found.file.size, contents.len() as u64);
 
     Ok(contents)
+}
+
+/// Adds the file `HTML` as the agent. `parent` has the field that names the parent.
+pub(crate) fn add_file(workspace: &TestWorkspace, parent: &Value) -> Uuid {
+    let mut request = new(&upload(workspace, HTML));
+
+    request.as_object_mut().unwrap().remove("task");
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(parent.as_object().unwrap().clone());
+
+    run(workspace, &workspace.agent(), add_artifact, &request)
+        .unwrap()
+        .id
 }
 
 /// The number of files with this place in the artifact store.
@@ -129,7 +145,7 @@ fn an_artifact_has_the_attributes_and_the_contents_of_its_file() {
 
     assert_eq!(human(&workspace, show_artifact, &request), added);
     assert_eq!(
-        download(&workspace, &workspace.agent(), &added).unwrap(),
+        download(&workspace, &workspace.agent(), added.id).unwrap(),
         HTML
     );
     assert_eq!(count(&workspace, "uploads"), 0);
@@ -137,7 +153,7 @@ fn an_artifact_has_the_attributes_and_the_contents_of_its_file() {
     // An archived artifact keeps its file.
     human(&workspace, archive_artifact, &request);
     assert_eq!(
-        download(&workspace, &workspace.agent(), &added).unwrap(),
+        download(&workspace, &workspace.agent(), added.id).unwrap(),
         HTML
     );
     assert_events_explain(&workspace.test.store, &[].into());
@@ -284,7 +300,7 @@ fn the_same_contents_are_stored_one_time() {
 
     for artifact in [&first, &second] {
         assert_eq!(
-            download(&workspace, &workspace.agent(), artifact).unwrap(),
+            download(&workspace, &workspace.agent(), artifact.id).unwrap(),
             HTML
         );
     }
@@ -367,18 +383,21 @@ fn a_download_needs_read_on_the_parent() {
             workspace.give(reader, level, workspace.lane_scope("ENG"));
         }
 
-        let hidden = refused(download(&workspace, &reader_sender, &added), "not_found");
+        let hidden = refused(download(&workspace, &reader_sender, added.id), "not_found");
 
         assert_eq!(hidden, show(&reader_sender, &json!(added.id)));
     }
 
     workspace.give(reader, Level::Read, workspace.lane_scope("ENG"));
-    assert_eq!(download(&workspace, &reader_sender, &added).unwrap(), HTML);
+    assert_eq!(
+        download(&workspace, &reader_sender, added.id).unwrap(),
+        HTML
+    );
 
     // After a move, the new lane decides.
     workspace.add_lane("OPS");
     workspace.move_task("ENG-1", "OPS");
-    refused(download(&workspace, &reader_sender, &added), "not_found");
+    refused(download(&workspace, &reader_sender, added.id), "not_found");
 }
 
 #[test]
@@ -389,7 +408,7 @@ fn a_link_has_no_file_to_download() {
     });
     let link = human(&workspace, add_artifact, &link);
     let error = refused(
-        download(&workspace, &workspace.agent(), &link),
+        download(&workspace, &workspace.agent(), link.id),
         "invalid_value",
     );
 

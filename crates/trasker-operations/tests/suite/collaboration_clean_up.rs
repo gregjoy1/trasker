@@ -132,7 +132,7 @@ fn a_file_without_an_artifact_goes_and_all_others_stay() {
 
     for (artifact, contents) in [(visible, "visible"), (archived, "archived")] {
         assert_eq!(
-            download(&workspace, &workspace.agent(), &artifact).unwrap(),
+            download(&workspace, &workspace.agent(), artifact.id).unwrap(),
             contents
         );
     }
@@ -160,7 +160,7 @@ fn an_upload_with_the_contents_of_an_unused_file_keeps_its_file() {
 
         remove(&workspace, &unused);
         assert_eq!(
-            download(&workspace, &workspace.agent(), &added).unwrap(),
+            download(&workspace, &workspace.agent(), added.id).unwrap(),
             HTML
         );
     }
@@ -178,7 +178,7 @@ fn an_expired_upload_that_a_command_used_keeps_its_file() {
 
     remove(&workspace, &unused);
     assert_eq!(
-        download(&workspace, &workspace.agent(), &added).unwrap(),
+        download(&workspace, &workspace.agent(), added.id).unwrap(),
         HTML
     );
 }
@@ -255,7 +255,7 @@ fn uploads_and_clean_up_at_the_same_time_lose_no_file() {
 
     for (artifact, contents) in &added {
         assert_eq!(
-            &download(&workspace, &workspace.agent(), artifact).unwrap(),
+            &download(&workspace, &workspace.agent(), artifact.id).unwrap(),
             contents
         );
     }
@@ -265,7 +265,7 @@ fn uploads_and_clean_up_at_the_same_time_lose_no_file() {
 
     for (artifact, contents) in &added {
         assert_eq!(
-            &download(&workspace, &workspace.agent(), artifact).unwrap(),
+            &download(&workspace, &workspace.agent(), artifact.id).unwrap(),
             contents
         );
     }

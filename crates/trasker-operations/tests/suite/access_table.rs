@@ -7,6 +7,7 @@ use trasker_operations::Sender;
 use trasker_protocol::{ErrorBody, Operation};
 
 use crate::{
+    collaboration_file::{HTML, add_file, download},
     common::{TestWorkspace, all_events},
     send::send,
 };
@@ -122,6 +123,19 @@ impl Readers {
 
     fn id(&self, operation: Operation, request: &Value) -> Value {
         self.human(operation, request)["id"].clone()
+    }
+
+    /// Runs an operation as one of the actors.
+    fn actor(
+        &self,
+        handle: &str,
+        operation: Operation,
+        request: &Value,
+    ) -> Result<Value, ErrorBody> {
+        let mut actors = self.actors.iter();
+        let (_, sender) = actors.find(|(name, _)| name == handle).unwrap();
+
+        send(&self.workspace, sender, operation, request)
     }
 
     /// The task that a command changes. Each actor gets a new one, so that the
@@ -435,7 +449,10 @@ fn a_project_needs_read_a_change_needs_work_and_no_lane_gives_access() {
         let launch = id(&readers, "Launch");
         let other = id(&readers, "Other");
 
-        for (project, read) in [(&launch, read), (&other, ". ..... .oooo")] {
+        for (project, name, read) in [
+            (&launch, "Launch", read),
+            (&other, "Other", ". ..... .oooo"),
+        ] {
             readers.assert_each(
                 Operation::ProjectShow,
                 read,
@@ -445,6 +462,10 @@ fn a_project_needs_read_a_change_needs_work_and_no_lane_gives_access() {
                 project.clone()
             });
             readers.assert_events("project", read, |_| project.clone());
+
+            readers.assert_lists(Operation::Search, &json!({"text": name}), read, |_| {
+                project.clone()
+            });
         }
 
         for (operation, values) in [
@@ -639,91 +660,132 @@ fn a_relation_needs_read_on_one_task_and_its_events_on_both() {
     }
 }
 
-/// A comment and its events belong to the lane of the task.
+/// `ENG-1` in the project `Launch`, for the actors of its lane and for those of the
+/// project. The second value says which of the two groups can read the task.
+fn readers_of_lane_and_project() -> [(Readers, bool); 2] {
+    let readers = [
+        (Readers::with_access_to(&["ENG"]), true),
+        (Readers::with_access_to_project(), false),
+    ];
+
+    for (readers, _) in &readers {
+        put_in_launch(readers);
+    }
+
+    readers
+}
+
+/// The signs if only the actors with a level on the workspace have access.
+fn only_workspace(signs: &str) -> String {
+    let (_, of_workspace) = signs.rsplit_once(' ').unwrap();
+
+    format!(". ..... {of_workspace}")
+}
+
+/// A comment and its events belong to the lane of the task, and not to its project.
 #[test]
 fn a_comment_needs_read_and_a_new_one_needs_comment() {
-    let readers = Readers::with_access_to(&["ENG"]);
-    let new = json!({"task": "ENG-1", "body": "Text"});
-    let id = readers.id(Operation::CommentAdd, &new);
-    let of_task = json!({"task": "ENG-1", "limit": 200});
+    for (readers, reads_lane) in readers_of_lane_and_project() {
+        let signs = |signs: &str| {
+            if reads_lane {
+                signs.to_owned()
+            } else {
+                only_workspace(signs)
+            }
+        };
+        let read = &signs(". .oooo .oooo");
+        let write = &signs(". .xooo .xooo");
+        let new = json!({"task": "ENG-1", "body": "Text"});
+        let id = readers.id(Operation::CommentAdd, &new);
+        let of_task = json!({"task": "ENG-1", "limit": 200});
 
-    readers.assert_each(Operation::CommentList, ". .oooo .oooo", |_| of_task.clone());
-    readers.assert_lists(Operation::CommentList, &of_task, ". .oooo .oooo", |_| {
-        id.clone()
-    });
-    readers.assert_events("comment", ". .oooo .oooo", |_| id.clone());
-    readers.assert_each(Operation::CommentAdd, ". .xooo .xooo", |_| new.clone());
-    readers.assert_each(
-        Operation::CommentReply,
-        ". .xooo .xooo",
-        |_| json!({"comment": id, "body": "Text"}),
-    );
+        readers.assert_each(Operation::CommentList, read, |_| of_task.clone());
+        readers.assert_lists(Operation::CommentList, &of_task, read, |_| id.clone());
+        readers.assert_lists(Operation::Search, &json!({"text": "text"}), read, |_| {
+            id.clone()
+        });
+        readers.assert_events("comment", read, |_| id.clone());
+        readers.assert_each(Operation::CommentAdd, write, |_| new.clone());
+        readers.assert_each(
+            Operation::CommentReply,
+            write,
+            |_| json!({"comment": id, "body": "Text"}),
+        );
+        // Only the author can edit, so each actor that can write has its own.
+        readers.assert_each(Operation::CommentEdit, write, |handle| {
+            let own = readers.actor(handle, Operation::CommentAdd, &new);
+            let comment = own.map_or_else(|_| id.clone(), |own| own["id"].clone());
+
+            json!({"comment": comment, "body": "Changed"})
+        });
+    }
 }
 
 /// A question has the access of a comment. Its events are a group of their own.
 #[test]
 fn a_question_needs_read_and_a_new_one_needs_comment() {
-    let readers = Readers::with_access_to(&["ENG"]);
-    let new = json!({"task": "ENG-1", "asked_actor": "greg", "body": "Why?"});
-    let id = send(
-        &readers.workspace,
-        &readers.actors[10].1,
-        Operation::QuestionAsk,
-        &new,
-    )
-    .unwrap()["id"]
-        .clone();
+    for (readers, reads_lane) in readers_of_lane_and_project() {
+        let signs = |signs: &str| {
+            if reads_lane {
+                signs.to_owned()
+            } else {
+                only_workspace(signs)
+            }
+        };
+        let read = &signs(". .oooo .oooo");
+        let write = &signs(". .xooo .xooo");
+        let new = json!({"task": "ENG-1", "asked_actor": "greg", "body": "Why?"});
+        let asked = readers.actor("all-admin", Operation::QuestionAsk, &new);
+        let id = &asked.unwrap()["id"];
 
-    readers.assert_each(
-        Operation::QuestionShow,
-        ". .oooo .oooo",
-        |_| json!({"question": id}),
-    );
-    // Only the two sides have it in the list.
-    readers.assert_lists(Operation::QuestionList, &json!({}), ". ..... ....o", |_| {
-        id.clone()
-    });
-    readers.assert_each(
-        Operation::QuestionList,
-        ". .oooo .oooo",
-        |_| json!({"task": "ENG-1"}),
-    );
-    readers.assert_events("question", ". .oooo .oooo", |_| id.clone());
-    readers.assert_each(Operation::QuestionAsk, ". .xooo .xooo", |_| new.clone());
-    readers.assert_each(
-        Operation::QuestionReply,
-        ". .xooo .xooo",
-        |_| json!({"question": id, "body": "Text"}),
-    );
+        readers.assert_each(Operation::QuestionShow, read, |_| json!({"question": id}));
+        // Only the two sides have it in the list.
+        readers.assert_lists(Operation::QuestionList, &json!({}), ". ..... ....o", |_| {
+            id.clone()
+        });
+        readers.assert_each(Operation::QuestionList, read, |_| json!({"task": "ENG-1"}));
+        readers.assert_lists(Operation::Search, &json!({"text": "why"}), read, |_| {
+            id.clone()
+        });
+        readers.assert_events("question", read, |_| id.clone());
+        readers.assert_each(Operation::QuestionAsk, write, |_| new.clone());
+        readers.assert_each(Operation::QuestionAsk, &signs(". .xxoo .xxoo"), |_| {
+            let mut with_artifact = new.clone();
 
-    // Only the two sides can accept, so ask each actor that can reply.
-    let of = |handle: &str| {
-        let can_reply = ["-comment", "-work", "-admin"]
-            .iter()
-            .any(|level| handle.ends_with(level));
+            with_artifact["artifacts"] =
+                json!([{"title": "Report", "uri": "https://example.com", "usage": "input"}]);
 
-        if !can_reply {
-            return json!({"question": id, "reply": id});
-        }
+            with_artifact
+        });
+        readers.assert_each(
+            Operation::QuestionReply,
+            write,
+            |_| json!({"question": id, "body": "Text"}),
+        );
 
-        let new = json!({"task": "ENG-1", "asked_actor": handle, "body": "Why?"});
-        let question = readers.id(Operation::QuestionAsk, &new);
-        let reply = json!({"question": question, "body": "Text"});
-        let replied = readers.human(Operation::QuestionReply, &reply);
+        // Only the two sides can accept, so ask each actor that can reply.
+        readers.assert_each(Operation::QuestionAccept, write, |handle| {
+            let new = json!({"task": "ENG-1", "asked_actor": handle, "body": "Why?"});
+            let human = readers.workspace.human();
+            let asked = send(&readers.workspace, &human, Operation::QuestionAsk, &new);
+            let Ok(question) = asked else {
+                return json!({"question": id, "reply": id});
+            };
+            let reply = json!({"question": question["id"], "body": "Text"});
+            let replied = readers.human(Operation::QuestionReply, &reply);
 
-        json!({"question": question, "reply": replied["replies"][0]["id"]})
-    };
+            json!({"question": question["id"], "reply": replied["replies"][0]["id"]})
+        });
 
-    readers.assert_each(Operation::QuestionAccept, ". .xooo .xooo", of);
+        // `greg` asks, and only an admin withdraws the question of a different actor.
+        let new = json!({"task": "ENG-1", "asked_actor": "all-admin", "body": "Why?"});
 
-    // `greg` asks, and only an admin withdraws the question of a different actor.
-    let new = json!({"task": "ENG-1", "asked_actor": "all-admin", "body": "Why?"});
-
-    readers.assert_each(
-        Operation::QuestionWithdraw,
-        ". .xxxo .xxxo",
-        |_| json!({"question": readers.id(Operation::QuestionAsk, &new)}),
-    );
+        readers.assert_each(
+            Operation::QuestionWithdraw,
+            &signs(". .xxxo .xxxo"),
+            |_| json!({"question": readers.id(Operation::QuestionAsk, &new)}),
+        );
+    }
 }
 
 /// An artifact and its events belong to the lane of the task or to the project.
@@ -767,6 +829,9 @@ fn an_artifact_needs_read_and_a_change_needs_work_on_its_lane_or_project() {
 
             readers.assert_each(Operation::ArtifactShow, read, |_| artifact.clone());
             readers.assert_lists(Operation::ArtifactList, &parent, read, |_| id.clone());
+            readers.assert_lists(Operation::Search, &json!({"text": "report"}), read, |_| {
+                id.clone()
+            });
             readers.assert_events("artifact", read, |_| id.clone());
 
             for (operation, request) in [
@@ -776,6 +841,38 @@ fn an_artifact_needs_read_and_a_change_needs_work_on_its_lane_or_project() {
             ] {
                 readers.assert_each(operation, change, |_| request.clone());
             }
+        }
+    }
+}
+
+#[test]
+fn a_file_needs_read_on_the_lane_or_the_project_of_its_artifact() {
+    const NONE: &str = ". ..... .oooo";
+    const READ: &str = ". .oooo .oooo";
+
+    for (readers, of_lane, of_project) in [
+        (Readers::with_access_to(&["ENG"]), READ, NONE),
+        (Readers::with_access_to_project(), NONE, READ),
+    ] {
+        let workspace = &readers.workspace;
+        let comment = readers.id(
+            Operation::CommentAdd,
+            &json!({"task": "ENG-1", "body": "Text"}),
+        );
+
+        workspace.give_agent(Level::Work, Scope::Workspace);
+
+        for (parent, expected) in [
+            (json!({"task": "ENG-1"}), of_lane),
+            (json!({"comment": comment}), of_lane),
+            (json!({"project": "Launch"}), of_project),
+        ] {
+            let artifact = add_file(workspace, &parent);
+            let found = readers.signs(|_, sender| {
+                sign(download(workspace, sender, artifact).map(|contents| contents == HTML))
+            });
+
+            assert_eq!(found, expected, "{parent}");
         }
     }
 }

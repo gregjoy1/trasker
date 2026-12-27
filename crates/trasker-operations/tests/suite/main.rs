@@ -11,6 +11,7 @@ mod access_grant;
 mod access_hidden;
 mod access_last_admin;
 mod access_table;
+mod access_texts;
 mod access_token;
 mod access_workspace;
 mod artifact_store_contract;
