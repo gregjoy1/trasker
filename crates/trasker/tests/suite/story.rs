@@ -86,6 +86,13 @@ impl Story {
         self.end_with(3, self.client.command(arguments).current_dir(directory));
     }
 
+    /// Runs `trasker` in a directory. The server must refuse the command with
+    /// this code.
+    pub(crate) fn trasker_refuses(&self, code: &str, directory: &Path, arguments: &[&str]) {
+        self.end_with(1, self.client.command(arguments).current_dir(directory))
+            .assert_error(1, code);
+    }
+
     /// The only question that waits for the caller, from its summary.
     pub(crate) fn waiting_question(&self, directory: &Path, flags: &[&str]) -> Value {
         let mut summary = self
