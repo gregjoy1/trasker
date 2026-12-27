@@ -5,14 +5,17 @@ use std::fmt;
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, TaskId, Timestamp,
-    access::Handle,
-    events::{Event, EventData, EventNumber, TaskUpdated},
+    access::{Access, Handle},
+    events::{Event, EventData, EventNumber, Replaced, TaskUpdated},
     work::{SavedTask, TaskKey, VersionConflict},
 };
 use trasker_protocol::length_to_text;
 
 use super::task::time_text;
-use crate::store::{Reader, StoreError};
+use crate::{
+    caller::Caller,
+    store::{Reader, StoreError},
+};
 
 /// What happened to a task after the version that a caller read. It never
 /// contains a value, because the caller must read the task again.
@@ -21,7 +24,9 @@ pub struct ChangedTask {
     id: TaskId,
     key: TaskKey,
     versions: VersionConflict,
-    /// Empty if the task never had the expected version.
+    /// Says that the task had the expected version.
+    had_version: bool,
+    /// Without those that the caller cannot see.
     changes: Vec<LaterChange>,
     /// The time of the refused command.
     now: Timestamp,
@@ -40,9 +45,9 @@ struct LaterChange {
 impl ChangedTask {
     pub(super) fn load(
         reader: &dyn Reader,
+        caller: &Caller,
         task: &SavedTask,
         versions: VersionConflict,
-        now: Timestamp,
     ) -> Result<Self, StoreError> {
         let id = task.task.id();
         let before = EventNumber::new(versions.expected.get().saturating_sub(1));
@@ -51,13 +56,14 @@ impl ChangedTask {
             .into_iter()
             .filter(|event| event.data.versioned_task() == Some(id))
             .collect();
-        let later = match events.split_first() {
-            Some((first, later)) if first.number == versions.expected => later,
+        let (had_version, later) = match events.split_first() {
+            Some((first, later)) if first.number == versions.expected => (true, later),
             // The number belongs to a different object, or to no event.
-            _ => &[],
+            _ => (false, &[][..]),
         };
         let changes: Result<_, StoreError> = later
             .iter()
+            .filter(|event| is_visible(&event.data, &caller.access))
             .map(|event| LaterChange::load(reader, event))
             .collect();
 
@@ -65,8 +71,9 @@ impl ChangedTask {
             id,
             key: task.task.key().clone(),
             versions,
+            had_version,
             changes: changes?,
-            now,
+            now: caller.now,
         })
     }
 
@@ -111,6 +118,23 @@ impl LaterChange {
     }
 }
 
+/// Says if a caller with this access can know about a change to a task that it
+/// can read. The list of events has the same rule.
+fn is_visible(data: &EventData, access: &Access) -> bool {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "only the project can be hidden from a reader of the task"
+    )]
+    match data {
+        EventData::TaskProjectChanged(change) => {
+            let Replaced { old, new } = change.project;
+
+            access.visible_project(old).is_some() || access.visible_project(new).is_some()
+        }
+        _ => true,
+    }
+}
+
 /// The names of the changed fields in the API.
 fn changed_fields(data: &EventData) -> Vec<&'static str> {
     match data {
@@ -130,6 +154,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .filter_map(|(field, is_changed)| is_changed.then_some(field))
         .collect(),
         EventData::TaskParentChanged(_) => vec!["parent"],
+        EventData::TaskProjectChanged(_) => vec!["project"],
         EventData::TaskStatusChanged(_) => vec!["status"],
         EventData::TaskLaneChanged(change) => {
             // Without a status here, `task.status_changed` gives it.
@@ -186,6 +211,7 @@ impl fmt::Display for ChangedTask {
         let Self {
             key,
             versions,
+            had_version,
             changes,
             now,
             ..
@@ -193,10 +219,10 @@ impl fmt::Display for ChangedTask {
         let VersionConflict { expected, current } = versions;
         let expected = expected.get();
 
-        if changes.is_empty() {
-            write!(formatter, "{key} never had the version {expected}.")?;
-        } else {
+        if *had_version {
             write!(formatter, "{key} changed after version {expected}.")?;
+        } else {
+            write!(formatter, "{key} never had the version {expected}.")?;
         }
 
         writeln!(formatter, " The current version is {}.", current.get())?;

@@ -156,6 +156,7 @@ mod tests {
             status: StatusId::new(Uuid::from_u128(10)),
             status_type,
             parent: None,
+            project: None,
             priority: Priority::Medium,
             labels: BTreeSet::new(),
             due_at: None,

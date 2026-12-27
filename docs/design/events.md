@@ -55,6 +55,8 @@ A `reorder` of statuses gives one `status.updated`, with the old and the new `po
 
 The other events of a move come after `task.lane_changed`, and name only the new lane in `lanes`: `task.labels_changed`, `task.status_changed` and `task.released`. The sub-tasks that the command cancels come before all of these.
 
+`task.project_changed` has the old and the new project, or `null`. A reader that [cannot read a project](access.md#grant-first) sees `null` in its place. If only `null` remains on both sides, the reader does not get the event.
+
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.

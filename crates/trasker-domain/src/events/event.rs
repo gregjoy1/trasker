@@ -119,6 +119,7 @@ pub enum EventData {
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
+    TaskProjectChanged(TaskProjectChanged),
     TaskStatusChanged(TaskStatusChanged),
     TaskLaneChanged(TaskLaneChanged),
     TaskBlocked(TaskOfLane),
@@ -254,6 +255,14 @@ pub struct TaskUpdated {
 pub struct TaskParentChanged {
     pub of: TaskOfLane,
     pub parent: Replaced<Option<TaskId>>,
+}
+
+/// A task that came into a project, or went out of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskProjectChanged {
+    pub of: TaskOfLane,
+    pub project: Replaced<Option<ProjectId>>,
 }
 
 /// The move of a task to a different status of its lane.
@@ -415,6 +424,7 @@ impl EventData {
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
+            Self::TaskProjectChanged(_) => EventType::TaskProjectChanged,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
             Self::TaskLaneChanged(_) => EventType::TaskLaneChanged,
             Self::TaskBlocked(_) => EventType::TaskBlocked,
@@ -467,6 +477,7 @@ impl EventData {
             Self::TaskLaneChanged(change) => Subject::Task(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
             | Self::TaskTaken(AssignmentChange { of, .. })
@@ -499,6 +510,7 @@ impl EventData {
             Self::TaskLaneChanged(change) => vec![change.lane.old, change.lane.new],
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
             | Self::TaskTaken(AssignmentChange { of, .. })
@@ -552,6 +564,7 @@ impl EventData {
             Self::TaskLaneChanged(change) => Some(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)

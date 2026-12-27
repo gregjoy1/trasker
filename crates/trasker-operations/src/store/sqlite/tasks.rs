@@ -48,8 +48,8 @@ pub(super) fn query(selection: &TaskSelection<'_>) -> (String, Vec<Value>) {
          )
          SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
             tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
-            statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
-            assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
+            statuses.name AS status_name, statuses.type AS status_type, project_id,
+            projects.name AS project_name, priority, due_at, assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
             tasks.origin, external_ref, created_by, actors.handle AS creator, created_at,
             updated_at, version,
             {is_blocked} AS is_blocked, {has_open_sub_tasks} AS has_open_sub_tasks,
@@ -62,6 +62,7 @@ pub(super) fn query(selection: &TaskSelection<'_>) -> (String, Vec<Value>) {
          JOIN statuses ON statuses.id = tasks.status_id
          JOIN actors ON actors.id = tasks.created_by
          LEFT JOIN actors AS assignees ON assignees.id = tasks.assignee_id
+         LEFT JOIN projects ON projects.id = tasks.project_id
          ORDER BY page.rank, created_at, tasks.id"
     );
 
@@ -186,6 +187,7 @@ fn add_filter(
     let TaskFilter {
         status_types: _,
         statuses: _,
+        projects,
         parents,
         ancestors,
         labels,
@@ -203,6 +205,7 @@ fn add_filter(
         waits_for_review,
     } = filter;
 
+    parameters.add_one_of(conditions, "project_id", projects);
     parameters.add_one_of(conditions, "parent_id", parents);
 
     if !ancestors.is_empty() {

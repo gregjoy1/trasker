@@ -32,6 +32,10 @@ pub(crate) const FORMAT_VERSION: i64 = 1;
 /// filter reads it there.
 pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
 
+/// The places of the two projects in the changes of `task.project_changed`. The
+/// access to the event depends on them.
+pub(crate) const TASK_PROJECTS: [&str; 2] = ["$.project.old", "$.project.new"];
+
 /// The change of `actor.deactivated`.
 pub(crate) const DEACTIVATED: Replaced<ActorState> = Replaced {
     old: ActorState::Active,
@@ -258,6 +262,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
+        EventData::TaskProjectChanged(change) => task::encode_project_changed(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
         EventData::TaskLaneChanged(change) => task::encode_lane_changed(change)?,
         EventData::TaskBlocked(_) => task::encode_blocked(true)?,
@@ -367,6 +372,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskParentChanged => task::decode_parent_changed(stored),
+        EventType::TaskProjectChanged => task::decode_project_changed(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
         EventType::TaskLaneChanged => task::decode_lane_changed(stored),
         EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),

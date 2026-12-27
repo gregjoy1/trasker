@@ -162,6 +162,7 @@ mod tests {
             status: status(number, position),
             status_type,
             parent: parent.map(id),
+            project: None,
             priority: Priority::Medium,
             labels: BTreeSet::new(),
             due_at: None,

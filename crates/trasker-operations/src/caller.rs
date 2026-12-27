@@ -583,6 +583,28 @@ impl Caller {
         self.permit_object(reader, "project", project, loaded)
     }
 
+    /// Loads the project that gets a task. It needs `work` on the project (access
+    /// rule 8).
+    pub(crate) fn project_for_task(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<Project, OperationError> {
+        let found = self.visible("project", project, find_project(reader, project)?)?;
+        let _permit = self.check_level(reader, Level::Work, found.scope())?;
+
+        Ok(found)
+    }
+
+    /// Loads a project that a request names, for a caller that can read it.
+    pub(crate) fn readable_project(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<Project, OperationError> {
+        self.visible("project", project, find_project(reader, project)?)
+    }
+
     /// Loads the actor that a request names, for a caller with the level of the
     /// operation on the workspace. Each caller can see all actors.
     pub(crate) fn named_actor(

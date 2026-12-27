@@ -5,8 +5,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Call, LinkedActor, LinkedLabel, LinkedLane, LinkedStatus, LinkedTask, Operation, Page,
-    PageRequest, StatusType, choice::choices,
+    Call, LinkedActor, LinkedLabel, LinkedLane, LinkedProject, LinkedStatus, LinkedTask, Operation,
+    Page, PageRequest, StatusType, choice::choices,
 };
 
 /// Makes a task.
@@ -30,6 +30,8 @@ pub struct CreateTask {
     /// The key or the identifier of the task that this one is a part of. It can
     /// be in any lane.
     pub parent: Option<String>,
+    /// The name or the identifier of the project. It needs `work` on it.
+    pub project: Option<String>,
     /// The keys or the identifiers of the tasks to link. Each name of a
     /// `RelationType` is a field with a list, such as `blocked_by`.
     #[serde(flatten)]
@@ -66,6 +68,8 @@ pub struct ListTasks {
     /// The filters that `next` has too.
     #[serde(flatten)]
     pub filter: TaskFilter,
+    /// The names or the identifiers of projects.
+    pub project: Vec<String>,
     /// The handles or the identifiers of actors that hold the task, or for which
     /// it is reserved.
     pub assignee: Vec<String>,
@@ -160,6 +164,9 @@ pub struct TaskRow {
     pub status: LinkedStatus,
     /// Proves which state of the task the caller read. Only copy it.
     pub version: i64,
+    /// The project of the task. It is also empty if the caller cannot read the
+    /// project.
+    pub project: Option<LinkedProject>,
     /// How important the task is.
     pub priority: Priority,
     /// The labels, by name.
@@ -236,6 +243,9 @@ pub struct UpdateTask {
     /// The key or the identifier of the task that this one is a part of.
     #[serde(skip_serializing_if = "Edit::is_keep")]
     pub parent: Edit<String>,
+    /// The name or the identifier of the project. It needs `work` on it.
+    #[serde(skip_serializing_if = "Edit::is_keep")]
+    pub project: Edit<String>,
     /// The names or the identifiers of labels that the task gets.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub add_labels: Vec<String>,
@@ -489,6 +499,9 @@ pub struct Task {
     pub version: i64,
     /// The task that this one is a part of.
     pub parent: Option<LinkedTask>,
+    /// The project of the task. It is also empty if the caller cannot read the
+    /// project.
+    pub project: Option<LinkedProject>,
     /// How important the task is.
     pub priority: Priority,
     /// The labels, by name.

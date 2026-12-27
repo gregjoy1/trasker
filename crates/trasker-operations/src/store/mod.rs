@@ -392,6 +392,8 @@ pub struct ListedTask {
     pub status: StatusId,
     pub status_name: Name,
     pub status_type: StatusType,
+    /// The project of the task with its name, also if the caller cannot read it.
+    pub project: Option<(ProjectId, Name)>,
     pub priority: Priority,
     /// The labels of the task with their names, in no order.
     pub labels: Vec<(LabelId, Name)>,

@@ -42,7 +42,7 @@ use trasker_protocol::{Call, Operation, TaskOrKey, time_to_text};
 
 use crate::{
     history::{Next, assert_events_explain},
-    random::{Contents, LANES, check, contents},
+    random::{Contents, LANES, PROJECTS, check, contents},
     work_next::{all_tasks, ready_in_domain, ready_in_store},
 };
 
@@ -231,6 +231,7 @@ fn content() -> impl Strategy<Value = (&'static str, Value)> {
         maybe(description()).prop_map(|text| ("description", text)),
         priority().prop_map(|priority| ("priority", priority)),
         maybe(one_of(&["2027-01-01T12:00:00Z"])).prop_map(|due_at| ("due_at", due_at)),
+        maybe(one_of(&PROJECTS)).prop_map(|project| ("project", project)),
         Just(("add_labels", json!(["LABEL"]))),
         Just(("remove_labels", json!(["LABEL"]))),
     ]
@@ -811,7 +812,7 @@ fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
 /// example that repeats.
 #[test]
 fn random_commands_of_one_worker_break_no_rule_and_cause_each_event() {
-    let trial = Trial::new(56);
+    let trial = Trial::new(64);
 
     trial.run(6, 1, 100);
 

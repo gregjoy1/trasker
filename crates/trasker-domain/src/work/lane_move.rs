@@ -63,7 +63,8 @@ impl LaneMove {
 }
 
 impl SavedTask {
-    /// Moves the task to a different lane, where it gets a new key. `expected`
+    /// Moves the task to a different lane, where it gets a new key. It keeps its
+    /// project, also if the project is archived. `expected`
     /// is the version that the caller read. A move to the lane that the task has
     /// changes nothing.
     ///

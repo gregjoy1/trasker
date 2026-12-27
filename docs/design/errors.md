@@ -127,7 +127,7 @@ An agent follows a message exactly, so a message never suggests a way around a l
 - `version_conflict` never says "repeat with the new version". It says to read the task again.
 - A message never contains text from a task, a comment or an artifact, because the text can come from [outside](external-content.md). It uses keys and identifiers.
 
-`version_conflict` lists the changes after the expected version: the fields, the actor and the time, but not the new text.
+`version_conflict` lists the changes after the expected version: the fields, the actor and the time, but not the new text. It leaves out a change that the caller cannot see, such as a [hidden project](access.md#grant-first). The list can then be empty.
 
 ```text
 version_conflict: ENG-2 changed after version 4183. The current version is 4207.

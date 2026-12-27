@@ -9,7 +9,7 @@ pub use event::{
     EventNumber, LabelArchiving, LabelUpdated, LaneUpdated, ProjectStatusChanged, ProjectUpdated,
     RelationChanged, Replaced, SameTypeStatus, StatusArchiving, StatusUpdated, Subject,
     TaskLabelsChanged, TaskLaneChanged, TaskMetadataChanged, TaskOfLane, TaskParentChanged,
-    TaskStatusChanged, TaskUpdated, TokenRevoked, WorkspaceUpdated,
+    TaskProjectChanged, TaskStatusChanged, TaskUpdated, TokenRevoked, WorkspaceUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};
