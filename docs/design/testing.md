@@ -123,7 +123,7 @@ A second test removes the snapshot directory before the redaction. The command m
 - Each change must have its events.
 - A command without a reply can be saved or not saved, but never half-saved.
 
-The processes make lanes, grants and tasks, and move the tasks to a different lane.
+The processes make lanes, grants and tasks, and move the tasks to a different lane. They also write comments, and ask questions and answer them.
 
 A second test does the same while the processes send files. After the start, each artifact must have its file with the correct hash, and the clean-up must remove all other files.
 
