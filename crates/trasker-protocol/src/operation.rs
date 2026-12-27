@@ -482,7 +482,55 @@ impl Operation {
     /// again. A client must never repeat such a command.
     #[must_use]
     pub const fn accepts_request_id(self) -> bool {
-        !matches!(self, Self::TokenCreate)
+        match self {
+            // For a second such command, `trasker` also needs a different text of its
+            // errors `NotRepeatable` and `TokenOutcomeUnknown`.
+            Self::TokenCreate => false,
+            Self::ActorCreate
+            | Self::ActorDeactivate
+            | Self::ActorList
+            | Self::ActorReactivate
+            | Self::ActorShow
+            | Self::ActorUpdate
+            | Self::EventList
+            | Self::GrantGive
+            | Self::GrantList
+            | Self::GrantRevoke
+            | Self::LabelArchive
+            | Self::LabelCreate
+            | Self::LabelList
+            | Self::LabelRestore
+            | Self::LabelUpdate
+            | Self::LaneArchive
+            | Self::LaneCreate
+            | Self::LaneList
+            | Self::LaneRestore
+            | Self::LaneShow
+            | Self::LaneUpdate
+            | Self::RelationAdd
+            | Self::RelationList
+            | Self::RelationRemove
+            | Self::StatusArchive
+            | Self::StatusCreate
+            | Self::StatusReorder
+            | Self::StatusRestore
+            | Self::StatusUpdate
+            | Self::TaskAssign
+            | Self::TaskCreate
+            | Self::TaskList
+            | Self::TaskMoveLane
+            | Self::TaskNext
+            | Self::TaskRelease
+            | Self::TaskSetMetadata
+            | Self::TaskSetStatus
+            | Self::TaskShow
+            | Self::TaskTake
+            | Self::TaskUpdate
+            | Self::TokenList
+            | Self::TokenRevoke
+            | Self::WorkspaceShow
+            | Self::WorkspaceUpdate => true,
+        }
     }
 }
 
