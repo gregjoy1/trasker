@@ -14,7 +14,9 @@ use trasker_operations::{
     events::list_events,
     work::{create_task, next_task, set_task_status, show_task, take_task},
 };
-use trasker_protocol::{ErrorClass, Origin, Page, Question, QuestionRow, QuestionState, TaskOrKey};
+use trasker_protocol::{
+    ErrorBody, ErrorClass, Origin, Page, Question, QuestionRow, QuestionState, TaskOrKey,
+};
 
 use crate::{
     common::{
@@ -645,4 +647,65 @@ fn a_question_and_its_reply_mention_tasks_and_actors() {
     );
     assert_eq!(events[1].subject.id, question.row.id);
     explain(&workspace);
+}
+
+fn reply_by_key(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    task: &str,
+) -> Result<Question, ErrorBody> {
+    let request = json!({"question": task, "body": "30"});
+
+    run(workspace, sender, reply_to_question, &request)
+}
+
+#[test]
+fn a_task_key_names_the_only_open_question_to_or_from_the_caller() {
+    let workspace = with_task();
+    let anna = add_third(&workspace);
+    let [agent, greg] = [workspace.agent(), workspace.human()];
+    let ambiguous = |sender: &Sender| {
+        let error = refused(
+            reply_by_key(&workspace, sender, "ENG-1"),
+            "question_ambiguous",
+        );
+
+        assert_eq!(error.class, ErrorClass::Invalid);
+        assert_eq!(error.details["task"], "ENG-1");
+
+        error.details["questions"].clone()
+    };
+
+    assert_eq!(ambiguous(&greg), json!([]));
+
+    let first = ask(&workspace);
+
+    for sender in [&greg, &agent] {
+        let replied = reply_by_key(&workspace, sender, "ENG-1").unwrap();
+
+        assert_eq!(replied.row.id, first.row.id);
+    }
+
+    // The question of others is not the one of the caller.
+    assert_eq!(ambiguous(&anna), json!([]));
+
+    let second = ask_on(&workspace, &agent, "ENG-1", "anna");
+
+    assert_eq!(
+        reply_by_key(&workspace, &anna, "ENG-1").unwrap().row.id,
+        second.row.id
+    );
+
+    let events = all_events(&workspace).len();
+    let both = ambiguous(&agent);
+
+    assert_eq!(both[0]["id"], json!(first.row.id));
+    assert_eq!(both[0]["asked_actor"]["handle"], "greg");
+    assert_eq!(both[0]["body"], "7 or 30 days?");
+    assert_eq!(both[1]["id"], json!(second.row.id));
+    assert_eq!(all_events(&workspace).len(), events);
+
+    close(&workspace, "ENG-1");
+    assert_eq!(ambiguous(&greg), json!([]));
+    refused(reply_by_key(&workspace, &greg, "ENG-9"), "not_found");
 }

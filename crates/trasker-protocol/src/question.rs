@@ -31,7 +31,8 @@ impl Call for AskQuestion {
 /// Adds a comment below a question.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReplyToQuestion {
-    /// The identifier of the question. It is a part of the path.
+    /// The identifier of the question, or the key of a task with exactly one open
+    /// question to or from the caller. It is a part of the path.
     pub question: String,
     /// The message, in Markdown.
     pub body: String,

@@ -1,8 +1,10 @@
 //! The commands and queries for comments and questions.
 
+mod ambiguous;
 mod comment;
 mod question;
 
+pub use ambiguous::AmbiguousQuestions;
 pub(crate) use comment::keys_in_comments;
 pub use comment::{
     AddComment, EditComment, ListComments, ReplyToComment, add_comment, edit_comment,

@@ -3,12 +3,17 @@ use trasker_domain::{
     CommentId, LongText, Name, TaskId, Timestamp,
     access::{Access, Level, Origin},
     collaboration::{AskError, Comment, LastReply, NewQuestion, QuestionState},
+    work::TaskKey,
 };
 use trasker_protocol::{self as protocol, LinkedActor, Page, QuestionRow};
 
-use super::comment::{Message, add, commented_task, reply as comment_reply, with_mentions};
+use super::{
+    ambiguous::AmbiguousQuestions,
+    comment::{Message, add, commented_task, reply as comment_reply, with_mentions},
+};
 use crate::{
-    ActorReference, Answer, Context, OperationError, PageRequest, Sender, TaskReference,
+    ActorReference, Answer, Context, OperationError, PageRequest, QuestionReference, Sender,
+    TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
     fields::{Fields, FromFields},
@@ -89,7 +94,7 @@ pub fn ask_question(
 #[derive(Clone, Debug)]
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct ReplyToQuestion {
-    pub question: CommentId,
+    pub question: QuestionReference,
     pub body: LongText,
     pub origin: Option<Origin>,
 }
@@ -98,7 +103,7 @@ impl FromFields for ReplyToQuestion {
     type Call = protocol::ReplyToQuestion;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let question = question_id(fields);
+        let question = fields.required("question", QuestionReference::of_question);
         let body = fields.required("body", LongText::new);
         let origin = fields.one_of("origin");
 
@@ -122,6 +127,10 @@ pub fn reply_to_question(
             body,
             origin,
         } = request;
+        let question = match question {
+            QuestionReference::Id(id) => id,
+            QuestionReference::Name(task) => only_question(reader, caller, task)?,
+        };
         let (question, task, permit) = caller.question(reader, question)?;
         let message = Message {
             reply_to: Some(&question),
@@ -132,6 +141,33 @@ pub fn reply_to_question(
 
         Ok((changes, question.id()))
     })
+}
+
+/// Finds the only open question to or from the caller on a task. It never selects
+/// between two, because a reply to the wrong one would look correct.
+fn only_question(
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: TaskKey,
+) -> Result<CommentId, OperationError> {
+    let (saved, _permit) = caller.task(reader, &TaskReference::Name(task))?;
+    let questions = reader.questions(&QuestionSelection {
+        actor: caller.actor(),
+        readable_lanes: &caller.readable_lanes(reader)?,
+        task: Some(saved.task.id()),
+        my_turn: false,
+        session: None,
+        after: None,
+        limit: u32::MAX,
+    })?;
+
+    if let [only] = questions.as_slice() {
+        return Ok(only.comment.id());
+    }
+
+    let ambiguous = AmbiguousQuestions::new(saved.task.key().clone(), &questions);
+
+    Err(OperationError::QuestionAmbiguous(Box::new(ambiguous)))
 }
 
 /// The checked form of [`protocol::ShowQuestion`].

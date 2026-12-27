@@ -3,9 +3,8 @@ use trasker_protocol::{
     AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question, QuestionRow,
     ReplyToQuestion, ShowQuestion,
 };
-use uuid::Uuid;
 
-use super::{PageArguments, all_rows, call, call_with, choices, comment, indented, key, list};
+use super::{PageArguments, call, choices, comment, indented, key, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments, time::local_time,
@@ -128,45 +127,17 @@ pub(super) fn run(
             body,
             origin,
         }) => {
-            let selection = Selection::find(common)?;
             let request = ReplyToQuestion {
+                question: key(&question),
                 body: texts.exact(body)?,
-                question: identifier(question, &selection, output)?,
                 origin,
             };
 
-            call_with(&selection, output, &request, |question| {
-                heading(&question.row)
-            })
+            call(common, output, &request, |question| heading(&question.row))
         }
         QuestionCommand::Show(ShowArguments { question }) => {
             call(common, output, &ShowQuestion { question }, full)
         }
-    }
-}
-
-/// Finds the question if the caller gave the key of its task. It never selects
-/// between two questions, because a reply to the wrong one would look correct.
-fn identifier(
-    question: String,
-    selection: &Selection,
-    output: Output,
-) -> Result<String, ClientError> {
-    if Uuid::try_parse(&question).is_ok() {
-        return Ok(question);
-    }
-
-    let task = key(&question);
-    let questions = all_rows(selection, output, |page| ListQuestions {
-        task: Some(task.clone()),
-        my_turn: false,
-        session: None,
-        page,
-    })?;
-
-    match questions.as_slice() {
-        [only] => Ok(only.id.to_string()),
-        _ => Err(ClientError::QuestionAmbiguous { task, questions }),
     }
 }
 

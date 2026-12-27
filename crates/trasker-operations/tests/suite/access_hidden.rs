@@ -265,10 +265,13 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         Operation::QuestionAsk => vec![of_task(
             json!({"task": task, "asked_actor": "greg", "body": "New"}),
         )],
-        Operation::QuestionReply => vec![(
-            json!({"question": question, "body": "New"}),
-            question.clone(),
-        )],
+        Operation::QuestionReply => vec![
+            (
+                json!({"question": question, "body": "New"}),
+                question.clone(),
+            ),
+            of_task(json!({"question": task, "body": "New"})),
+        ],
         Operation::QuestionShow => vec![(json!({"question": question}), question.clone())],
         Operation::EventList => subjects
             .iter()

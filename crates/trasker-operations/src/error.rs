@@ -14,6 +14,7 @@ use trasker_protocol::{Choice, ErrorBody, ErrorClass};
 
 use crate::{
     access::SecretError,
+    collaboration::AmbiguousQuestions,
     fields::Mistakes,
     flow::reply_type,
     store::{Reader, StoreError},
@@ -171,6 +172,9 @@ pub enum OperationError {
     /// The asked actor is the caller.
     #[error("You cannot ask yourself a question. Ask a different actor.")]
     QuestionToSelf,
+    /// The key of a task names no question, or more than one.
+    #[error("{0}")]
+    QuestionAmbiguous(Box<AmbiguousQuestions>),
     /// The task closes, but its sub-tasks are open.
     #[error("{0}")]
     SubTasksOpen(Box<OpenWork>),
@@ -471,6 +475,11 @@ impl OperationError {
                 .with("level", level_name(*level)),
             Self::QuestionToSelf => {
                 ErrorBody::new(ErrorClass::Refused, "question_to_self", message)
+            }
+            Self::QuestionAmbiguous(ambiguous) => {
+                let body = ErrorBody::new(ErrorClass::Invalid, "question_ambiguous", message);
+
+                with_details(body, ambiguous.details())
             }
             Self::SubTasksOpen(open) => {
                 let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
