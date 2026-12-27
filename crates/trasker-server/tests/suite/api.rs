@@ -580,7 +580,8 @@ fn each_query_gives_its_position() {
                 .replace("{question}", "01900000-0000-7000-8000-000000000000")
                 .replace("{task}", "ENG-999")
                 .replace("{actor}", "nobody")
-                .replace("{lane}", "NONE"),
+                .replace("{lane}", "NONE")
+                .replace("{project}", "00000000-0000-0000-0000-000000000999"),
         };
         let reply = get(&server, &path, &human);
 

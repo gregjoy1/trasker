@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId,
-    StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name, ProjectId,
+    RelationId, StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
     collaboration::Comment,
     flow::{Lane, Status, StatusType},
+    planning::{Project, ProjectStatus},
     work::{
         Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
         ReleaseReason, Task, TaskKey, Title,
@@ -110,6 +111,11 @@ pub enum EventData {
     StatusUpdated(StatusUpdated),
     StatusArchived(StatusArchiving),
     StatusRestored(StatusArchiving),
+    ProjectCreated(Project),
+    ProjectUpdated(ProjectUpdated),
+    ProjectStatusChanged(ProjectStatusChanged),
+    ProjectArchived(ProjectId),
+    ProjectRestored(ProjectId),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
@@ -193,6 +199,24 @@ pub struct LaneUpdated {
     pub name: Option<Replaced<Name>>,
     pub description: Option<Replaced<Option<Summary>>>,
     pub default_status: Option<Replaced<StatusId>>,
+}
+
+/// New values of a project. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Project` describe the values")]
+pub struct ProjectUpdated {
+    pub project: ProjectId,
+    pub name: Option<Replaced<Name>>,
+    pub description: Option<Replaced<Option<LongText>>>,
+    pub target_at: Option<Replaced<Option<Timestamp>>>,
+}
+
+/// A new status of a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Project` describe the values")]
+pub struct ProjectStatusChanged {
+    pub project: ProjectId,
+    pub status: Replaced<ProjectStatus>,
 }
 
 /// New values of a status. A value that did not change is `None`.
@@ -371,6 +395,7 @@ pub enum Subject {
     Label(LabelId),
     Lane(LaneId),
     Status(StatusId),
+    Project(ProjectId),
     Task(TaskId),
     Relation(RelationId),
     Comment(CommentId),
@@ -404,6 +429,11 @@ impl EventData {
             Self::StatusUpdated(_) => EventType::StatusUpdated,
             Self::StatusArchived(_) => EventType::StatusArchived,
             Self::StatusRestored(_) => EventType::StatusRestored,
+            Self::ProjectCreated(_) => EventType::ProjectCreated,
+            Self::ProjectUpdated(_) => EventType::ProjectUpdated,
+            Self::ProjectStatusChanged(_) => EventType::ProjectStatusChanged,
+            Self::ProjectArchived(_) => EventType::ProjectArchived,
+            Self::ProjectRestored(_) => EventType::ProjectRestored,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
@@ -450,6 +480,12 @@ impl EventData {
             Self::StatusUpdated(change) => Subject::Status(change.status),
             Self::StatusArchived(change) | Self::StatusRestored(change) => {
                 Subject::Status(change.status)
+            }
+            Self::ProjectCreated(project) => Subject::Project(project.id()),
+            Self::ProjectUpdated(change) => Subject::Project(change.project),
+            Self::ProjectStatusChanged(change) => Subject::Project(change.project),
+            Self::ProjectArchived(project) | Self::ProjectRestored(project) => {
+                Subject::Project(*project)
             }
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskLaneChanged(change) => Subject::Task(change.task),
@@ -526,7 +562,12 @@ impl EventData {
             | Self::ActorDeactivated(_)
             | Self::ActorReactivated(_)
             | Self::TokenCreated(_)
-            | Self::TokenRevoked(_) => Vec::new(),
+            | Self::TokenRevoked(_)
+            | Self::ProjectCreated(_)
+            | Self::ProjectUpdated(_)
+            | Self::ProjectStatusChanged(_)
+            | Self::ProjectArchived(_)
+            | Self::ProjectRestored(_) => Vec::new(),
         }
     }
 
@@ -563,6 +604,11 @@ impl EventData {
             | Self::StatusUpdated(_)
             | Self::StatusArchived(_)
             | Self::StatusRestored(_)
+            | Self::ProjectCreated(_)
+            | Self::ProjectUpdated(_)
+            | Self::ProjectStatusChanged(_)
+            | Self::ProjectArchived(_)
+            | Self::ProjectRestored(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)
             | Self::TaskSubTasksClosed(_)

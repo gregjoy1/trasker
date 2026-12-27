@@ -20,8 +20,8 @@ const LEVELS: [(&str, Level); 5] = [
 ];
 
 /// The actors of a test. The first one has no grants. Then come five with one
-/// level each on the lanes of the test, from `submit` to `admin`, and five with
-/// the same levels on the workspace.
+/// level each on the lanes or on the project of the test, from `submit` to
+/// `admin`, and five with the same levels on the workspace.
 ///
 /// A text such as `. xoooo xoooo` has what each of them gets, in this order:
 ///
@@ -36,9 +36,27 @@ struct Readers {
 }
 
 impl Readers {
-    /// Makes `ENG` and `OPS`. Each one has a task and a label. The actors with a
-    /// level on a lane have it on these lanes.
+    /// The actors with a level on a lane have it on these lanes.
     fn with_access_to(lanes: &[&str]) -> Self {
+        Self::with_scopes("lane", |workspace| {
+            lanes
+                .iter()
+                .map(|lane| workspace.lane_scope(lane))
+                .collect()
+        })
+    }
+
+    /// The same for the project `Launch`.
+    fn with_access_to_project() -> Self {
+        Self::with_scopes("project", |workspace| {
+            vec![workspace.project_scope("Launch")]
+        })
+    }
+
+    /// Makes `ENG` and `OPS`, each with a task and a label, and the projects
+    /// `Launch` and `Other`. The actors `<kind>-<level>` have the level in each of
+    /// the scopes.
+    fn with_scopes(kind: &str, scopes: impl Fn(&TestWorkspace) -> Vec<Scope>) -> Self {
         let workspace = TestWorkspace::new();
         let mut actors = Vec::new();
         let mut add = |handle: String, grants: &[(Level, Scope)]| {
@@ -55,15 +73,26 @@ impl Readers {
             workspace.add_lane(lane);
         }
 
+        for name in ["Launch", "Other"] {
+            let request = json!({"name": name});
+
+            send(
+                &workspace,
+                &workspace.human(),
+                Operation::ProjectCreate,
+                &request,
+            )
+            .unwrap();
+        }
+
+        let scopes = scopes(&workspace);
+
         add("none".to_owned(), &[]);
 
         for (name, level) in LEVELS {
-            let grants: Vec<_> = lanes
-                .iter()
-                .map(|lane| (level, workspace.lane_scope(lane)))
-                .collect();
+            let grants: Vec<_> = scopes.iter().map(|scope| (level, *scope)).collect();
 
-            add(format!("lane-{name}"), &grants);
+            add(format!("{kind}-{name}"), &grants);
         }
 
         for (name, level) in LEVELS {
@@ -383,6 +412,87 @@ fn a_lane_with_its_statuses_and_labels_needs_read_and_a_change_needs_admin() {
     );
 }
 
+#[test]
+fn a_project_needs_read_a_change_needs_work_and_no_lane_gives_access() {
+    let id = |readers: &Readers, name: &str| {
+        let page = readers.human(Operation::ProjectList, &json!({"name": name}));
+
+        page["items"][0]["id"].clone()
+    };
+
+    for (readers, read, change) in [
+        (
+            Readers::with_access_to_project(),
+            ". .oooo .oooo",
+            ". .xxoo .xxoo",
+        ),
+        (
+            Readers::with_access_to(&["ENG", "OPS"]),
+            ". ..... .oooo",
+            ". ..... .xxoo",
+        ),
+    ] {
+        let launch = id(&readers, "Launch");
+        let other = id(&readers, "Other");
+
+        for (project, read) in [(&launch, read), (&other, ". ..... .oooo")] {
+            readers.assert_each(
+                Operation::ProjectShow,
+                read,
+                |_| json!({"project": project}),
+            );
+            readers.assert_lists(Operation::ProjectList, &json!({}), read, |_| {
+                project.clone()
+            });
+            readers.assert_events("project", read, |_| project.clone());
+        }
+
+        for (operation, values) in [
+            (Operation::ProjectUpdate, json!({"description": "New"})),
+            (Operation::ProjectSetStatus, json!({"status": "active"})),
+            (Operation::ProjectArchive, json!({})),
+            (Operation::ProjectRestore, json!({})),
+        ] {
+            let mut request = values;
+
+            request["project"] = launch.clone();
+            readers.assert_each(operation, change, |_| request.clone());
+        }
+
+        readers.assert_each(
+            Operation::ProjectCreate,
+            "x xxxxx xxxoo",
+            |handle| json!({"name": handle}),
+        );
+    }
+}
+
+/// The project is not a way around the lanes of its tasks.
+#[test]
+fn a_grant_on_a_project_gives_no_access_to_a_lane_or_a_task() {
+    let readers = Readers::with_access_to_project();
+    let task = readers.id(Operation::TaskShow, &json!({"task": "ENG-1"}));
+    let lane = readers.id(Operation::LaneShow, &json!({"lane": "ENG"}));
+
+    readers.assert_each(
+        Operation::TaskShow,
+        ". ..... .oooo",
+        |_| json!({"task": "ENG-1"}),
+    );
+    readers.assert_lists(Operation::TaskList, &json!({}), ". ..... .oooo", |_| {
+        task.clone()
+    });
+    readers.assert_events("task", ". ..... .oooo", |_| task.clone());
+    readers.assert_lists(Operation::LaneList, &json!({}), ". ..... ooooo", |_| {
+        lane.clone()
+    });
+    readers.assert_each(
+        Operation::TaskCreate,
+        ". ..... oxxoo",
+        |_| json!({"lane": "ENG", "title": "New"}),
+    );
+}
+
 /// No command names a mention. Each writer of a text can cause one, also without
 /// the right to see it.
 #[test]
@@ -629,6 +739,36 @@ fn the_actor_of_a_grant_and_the_admins_of_its_scope_read_it_and_the_admins_give_
         readers.assert_events("grant", read, |_| grant.clone());
         readers.assert_each(Operation::GrantGive, give, |_| on(lane));
         readers.assert_each(Operation::GrantRevoke, revoke, |_| json!({"grant": grant}));
+    }
+}
+
+#[test]
+fn an_admin_of_a_project_gives_reads_and_revokes_its_grants() {
+    let readers = Readers::with_access_to_project();
+    let all = json!({"limit": 200});
+    let own = |handle: &str| {
+        let grants = readers.human(Operation::GrantList, &all);
+        let mut grants = grants["items"].as_array().unwrap().iter();
+        // The first actor has none, so it looks for the grant of a different one.
+        let handle = handle.replace("none", "project-submit");
+        let own = grants.find(|grant| grant["actor"]["handle"] == handle);
+
+        own.unwrap()["id"].clone()
+    };
+
+    readers.assert_lists(Operation::GrantList, &all, ". ooooo ooooo", own);
+
+    for (project, read, give) in [
+        ("Launch", ". ....o ....o", ". .xxxo .xxxo"),
+        ("Other", ". ..... ....o", ". ..... .xxxo"),
+    ] {
+        let request = json!({"actor": "agent", "level": "read", "project": project});
+        let grant = readers.id(Operation::GrantGive, &request);
+
+        readers.assert_lists(Operation::GrantList, &all, read, |_| grant.clone());
+        readers.assert_events("grant", read, |_| grant.clone());
+        readers.assert_each(Operation::GrantGive, give, |_| request.clone());
+        readers.assert_each(Operation::GrantRevoke, read, |_| json!({"grant": grant}));
     }
 }
 

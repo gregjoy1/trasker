@@ -33,6 +33,13 @@ pub enum Operation {
     LaneRestore,
     LaneShow,
     LaneUpdate,
+    ProjectArchive,
+    ProjectCreate,
+    ProjectList,
+    ProjectRestore,
+    ProjectSetStatus,
+    ProjectShow,
+    ProjectUpdate,
     QuestionAsk,
     QuestionList,
     QuestionReply,
@@ -103,7 +110,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 60] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -129,6 +136,13 @@ impl Operation {
         Self::LaneRestore,
         Self::LaneShow,
         Self::LaneUpdate,
+        Self::ProjectArchive,
+        Self::ProjectCreate,
+        Self::ProjectList,
+        Self::ProjectRestore,
+        Self::ProjectSetStatus,
+        Self::ProjectShow,
+        Self::ProjectUpdate,
         Self::QuestionAsk,
         Self::QuestionList,
         Self::QuestionReply,
@@ -347,6 +361,55 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/lanes/{lane}/update",
                 level: Some(Level::Admin),
+            },
+            Self::ProjectArchive => Entry {
+                object: "project",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/projects/{project}/archive",
+                level: Some(Level::Work),
+            },
+            Self::ProjectCreate => Entry {
+                object: "project",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/projects/create",
+                level: Some(Level::Work),
+            },
+            Self::ProjectList => Entry {
+                object: "project",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/projects",
+                level: None,
+            },
+            Self::ProjectRestore => Entry {
+                object: "project",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/projects/{project}/restore",
+                level: Some(Level::Work),
+            },
+            Self::ProjectSetStatus => Entry {
+                object: "project",
+                name: "set-status",
+                method: Method::Post,
+                path: "/v1/projects/{project}/set-status",
+                level: Some(Level::Work),
+            },
+            Self::ProjectShow => Entry {
+                object: "project",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/projects/{project}",
+                level: Some(Level::Read),
+            },
+            Self::ProjectUpdate => Entry {
+                object: "project",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/projects/{project}/update",
+                level: Some(Level::Work),
             },
             Self::QuestionAsk => Entry {
                 object: "question",
@@ -584,6 +647,13 @@ impl Operation {
             | Self::LaneRestore
             | Self::LaneShow
             | Self::LaneUpdate
+            | Self::ProjectArchive
+            | Self::ProjectCreate
+            | Self::ProjectList
+            | Self::ProjectRestore
+            | Self::ProjectSetStatus
+            | Self::ProjectShow
+            | Self::ProjectUpdate
             | Self::QuestionAsk
             | Self::QuestionList
             | Self::QuestionReply

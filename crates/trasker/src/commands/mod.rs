@@ -9,6 +9,7 @@ pub(crate) mod guide;
 pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
+pub(crate) mod project;
 pub(crate) mod question;
 pub(crate) mod relation;
 pub(crate) mod status;
@@ -63,6 +64,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
+        Command::Project(command) => project::run(command, &common, output),
         Command::Question(command) => question::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
         Command::Status(command) => status::run(command, &common, output),

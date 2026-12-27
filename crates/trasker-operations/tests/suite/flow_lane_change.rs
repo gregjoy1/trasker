@@ -416,6 +416,8 @@ fn changes_of(
         | Operation::LabelList
         | Operation::LaneList
         | Operation::LaneShow
+        | Operation::ProjectList
+        | Operation::ProjectShow
         | Operation::QuestionList
         | Operation::QuestionShow
         | Operation::RelationList
@@ -430,6 +432,12 @@ fn changes_of(
         | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate
+        // A project belongs to no lane.
+        | Operation::ProjectArchive
+        | Operation::ProjectCreate
+        | Operation::ProjectRestore
+        | Operation::ProjectSetStatus
+        | Operation::ProjectUpdate
         | Operation::TokenCreate
         | Operation::TokenRevoke
         | Operation::WorkspaceUpdate

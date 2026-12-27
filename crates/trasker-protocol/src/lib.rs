@@ -11,6 +11,7 @@ mod label;
 mod lane;
 mod operation;
 mod page;
+mod project;
 mod question;
 mod relation;
 mod reply;
@@ -42,6 +43,10 @@ pub use lane::{
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use project::{
+    ArchiveProject, CreateProject, LinkedProject, ListProjects, Project, ProjectRow, ProjectStatus,
+    RestoreProject, SetProjectStatus, ShowProject, UpdateProject,
+};
 pub use question::{
     AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState, ReplyToQuestion,
     ShowQuestion,

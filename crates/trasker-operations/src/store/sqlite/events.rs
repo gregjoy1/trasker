@@ -90,15 +90,19 @@ fn types(group: &EventGroup, values: &mut Vec<Value>) -> String {
 /// Compares the object with the access of the caller. If the store does not
 /// have the object, or does not know the fact, no one can read the event.
 fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
-    let (actor, lanes) = match &group.readable {
+    let (actor, lanes, projects) = match &group.readable {
         Readable::All => return "TRUE".to_owned(),
         Readable::BetweenTasksIn(lanes) => {
             values.push(json_list(lanes).into());
 
             return both_tasks_are_in_a_lane();
         }
-        Readable::Only { actor, lanes } => (actor.as_ref(), lanes),
-        Readable::WorkspaceAnd { lanes } => (None, lanes),
+        Readable::Only {
+            actor,
+            lanes,
+            projects,
+        } => (actor.as_ref(), lanes, projects.as_slice()),
+        Readable::WorkspaceAnd { lanes } => (None, lanes, &[][..]),
     };
     let current = CurrentFacts::of(group.object);
     let mut conditions = vec!["FALSE".to_owned()];
@@ -115,6 +119,11 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
         if matches!(group.readable, Readable::WorkspaceAnd { .. }) {
             conditions.push(format!("{lane} = '{NO_LANE}'"));
         }
+    }
+
+    if let Some(project) = current.project {
+        conditions.push(format!("{project} {IN_LIST}"));
+        values.push(json_list(projects).into());
     }
 
     format!("({})", conditions.join(" OR "))
@@ -145,41 +154,65 @@ struct CurrentFacts {
     actor: Option<&'static str>,
     /// The lane that the object is or belongs to.
     lane: Option<&'static str>,
+    /// The project that the object is or belongs to.
+    project: Option<&'static str>,
 }
 
 impl CurrentFacts {
+    const NONE: Self = Self {
+        actor: None,
+        lane: None,
+        project: None,
+    };
+
     fn of(object: ObjectType) -> Self {
-        let (actor, lane) = match object {
+        match object {
             // A relation belongs to two tasks: `both_tasks_are_in_a_lane`.
-            ObjectType::Workspace | ObjectType::Relation => (None, None),
-            ObjectType::Label => (None, Some(LANE_OF_LABEL)),
-            ObjectType::Actor => (Some("subject_id"), None),
-            ObjectType::Token => (
-                Some("(SELECT tokens.actor_id FROM tokens WHERE tokens.id = subject_id)"),
-                None,
-            ),
-            ObjectType::Grant => (
-                Some("(SELECT grants.actor_id FROM grants WHERE grants.id = subject_id)"),
-                Some("(SELECT grants.lane_id FROM grants WHERE grants.id = subject_id)"),
-            ),
-            ObjectType::Lane => (None, Some("subject_id")),
-            ObjectType::Status => (
-                None,
-                Some("(SELECT statuses.lane_id FROM statuses WHERE statuses.id = subject_id)"),
-            ),
-            ObjectType::Comment | ObjectType::Question => (
-                None,
-                Some(
+            ObjectType::Workspace | ObjectType::Relation => Self::NONE,
+            ObjectType::Label => Self {
+                lane: Some(LANE_OF_LABEL),
+                ..Self::NONE
+            },
+            ObjectType::Actor => Self {
+                actor: Some("subject_id"),
+                ..Self::NONE
+            },
+            ObjectType::Token => Self {
+                actor: Some("(SELECT tokens.actor_id FROM tokens WHERE tokens.id = subject_id)"),
+                ..Self::NONE
+            },
+            ObjectType::Grant => Self {
+                actor: Some("(SELECT grants.actor_id FROM grants WHERE grants.id = subject_id)"),
+                lane: Some("(SELECT grants.lane_id FROM grants WHERE grants.id = subject_id)"),
+                project: Some(
+                    "(SELECT grants.project_id FROM grants WHERE grants.id = subject_id)",
+                ),
+            },
+            ObjectType::Lane => Self {
+                lane: Some("subject_id"),
+                ..Self::NONE
+            },
+            ObjectType::Status => Self {
+                lane: Some(
+                    "(SELECT statuses.lane_id FROM statuses WHERE statuses.id = subject_id)",
+                ),
+                ..Self::NONE
+            },
+            ObjectType::Project => Self {
+                project: Some("subject_id"),
+                ..Self::NONE
+            },
+            ObjectType::Comment | ObjectType::Question => Self {
+                lane: Some(
                     "(SELECT tasks.lane_id FROM comments JOIN tasks ON tasks.id = comments.task_id
                       WHERE comments.id = subject_id)",
                 ),
-            ),
-            ObjectType::Task => (
-                None,
-                Some("(SELECT tasks.lane_id FROM tasks WHERE tasks.id = subject_id)"),
-            ),
-        };
-
-        Self { actor, lane }
+                ..Self::NONE
+            },
+            ObjectType::Task => Self {
+                lane: Some("(SELECT tasks.lane_id FROM tasks WHERE tasks.id = subject_id)"),
+                ..Self::NONE
+            },
+        }
     }
 }

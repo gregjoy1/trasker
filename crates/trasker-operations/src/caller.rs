@@ -6,18 +6,21 @@ use std::{collections::BTreeSet, fmt::Display};
 use trasker_domain::{
     ActorId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
     access::{
-        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, TokenInvalid,
+        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Scopes, Token,
+        TokenInvalid,
     },
     collaboration::Comment,
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
+    planning::Project,
     work::{Label, SavedTask},
 };
 use trasker_protocol::{self as protocol, Call, Operation};
 use uuid::Uuid;
 
 use crate::{
-    ActorReference, Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
+    ActorReference, Clock, Identifiers, LaneReference, OperationError, ProjectReference, Reference,
+    TaskReference,
     access::{SecretHash, find_actor},
     error::DeniedScope,
     fields::{Fields, FromFields, Problem, ResponseTo},
@@ -594,6 +597,17 @@ impl Caller {
         self.permit_object(reader, "status", &id, loaded)
     }
 
+    /// The same for the project that a request names.
+    pub(crate) fn project(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<(Project, Permit<'_>), OperationError> {
+        let loaded = find_project(reader, project)?;
+
+        self.permit_object(reader, "project", project, loaded)
+    }
+
     /// Loads the actor that a request names, for a caller with the level of the
     /// operation on the workspace. Each caller can see all actors.
     pub(crate) fn named_actor(
@@ -626,7 +640,8 @@ impl Caller {
 
     /// The tokens that the caller can read. The same rule applies to their events.
     pub(crate) fn readable_tokens(&self) -> Readable {
-        self.access.readable(ObjectType::Token, self.actor(), &[])
+        self.access
+            .readable(ObjectType::Token, self.actor(), &Scopes::default())
     }
 
     /// The same for the grant that a request names. An archived lane permits a
@@ -737,6 +752,20 @@ fn find_lane(reader: &dyn Reader, lane: &LaneReference) -> Result<Option<Lane>, 
     }
 }
 
+fn find_project(
+    reader: &dyn Reader,
+    project: &ProjectReference,
+) -> Result<Option<Project>, StoreError> {
+    match project {
+        Reference::Id(id) => reader.project(*id),
+        // Only the domain compares names, and a workspace has few projects.
+        Reference::Name(name) => Ok(reader
+            .projects()?
+            .into_iter()
+            .find(|project| project.name().is_same_name(name))),
+    }
+}
+
 /// Loads a task that a request names, also if the caller cannot read it. Use it
 /// only if a rule needs the hidden task, and never show that it exists.
 pub(crate) fn find_task(
@@ -785,7 +814,7 @@ mod tests {
     use super::*;
     use crate::{
         RandomIdentifiers, SystemClock,
-        access::{GiveGrant, Secret, give_grant, initialize},
+        access::{GiveGrant, ScopeReference, Secret, give_grant, initialize},
         flow::{CreateLane, create_lane},
         store::sqlite::{SqliteStore, StoreLock},
     };
@@ -833,7 +862,7 @@ mod tests {
         let request = GiveGrant {
             actor: Reference::Name(Handle::first_agent()),
             level,
-            lane: Some(Reference::Id(lane)),
+            scope: ScopeReference::Lane(Reference::Id(lane)),
         };
 
         give_grant(context, human, request).result.unwrap();

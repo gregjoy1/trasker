@@ -1,8 +1,9 @@
 use trasker_domain::{
-    LaneId,
+    LaneId, ProjectId,
     access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
     collaboration::QuestionState,
     flow::StatusType,
+    planning::ProjectStatus,
     work::{Priority, RelationType},
 };
 
@@ -67,6 +68,12 @@ stored_names! {
         Done = "done",
         Canceled = "canceled",
     }
+    ProjectStatus {
+        Planned = "planned",
+        Active = "active",
+        Done = "done",
+        Canceled = "canceled",
+    }
     Priority {
         Low = "low",
         Medium = "medium",
@@ -91,20 +98,28 @@ stored_names! {
 
 const WORKSPACE_SCOPE: &str = "workspace";
 const LANE_SCOPE: &str = "lane";
+const PROJECT_SCOPE: &str = "project";
 
-/// The name of a scope in stored data. `Scope::lane` gives its other part.
+/// The name of a scope in stored data. `Scope::lane` and
+/// `Scope::project` give its other parts.
 pub(crate) fn scope_name(scope: Scope) -> &'static str {
     match scope {
         Scope::Workspace => WORKSPACE_SCOPE,
         Scope::Lane(_) => LANE_SCOPE,
+        Scope::Project(_) => PROJECT_SCOPE,
     }
 }
 
-/// Builds a scope from its two stored parts.
-pub(crate) fn stored_scope(name: &str, lane: Option<LaneId>) -> Option<Scope> {
-    match (name, lane) {
-        (WORKSPACE_SCOPE, None) => Some(Scope::Workspace),
-        (LANE_SCOPE, Some(lane)) => Some(Scope::Lane(lane)),
+/// Builds a scope from its stored parts.
+pub(crate) fn stored_scope(
+    name: &str,
+    lane: Option<LaneId>,
+    project: Option<ProjectId>,
+) -> Option<Scope> {
+    match (name, lane, project) {
+        (WORKSPACE_SCOPE, None, None) => Some(Scope::Workspace),
+        (LANE_SCOPE, Some(lane), None) => Some(Scope::Lane(lane)),
+        (PROJECT_SCOPE, None, Some(project)) => Some(Scope::Project(project)),
         _ => None,
     }
 }

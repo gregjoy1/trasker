@@ -4,11 +4,12 @@ use std::fmt::Display;
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, Color, Name, ShortText, Timestamp,
+    Changed, Color, LongText, Name, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     collaboration::Comment,
     events::SavedRequest,
     flow::{Lane, Status},
+    planning::Project,
     work::{Label, Relation, Task},
 };
 
@@ -33,6 +34,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed)?,
             Change::Status(changed) => status(connection, changed)?,
+            Change::Project(changed) => project(connection, changed)?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
             Change::Comment(changed) => comment(connection, changed)?,
@@ -122,12 +124,13 @@ fn actor(connection: &Connection, changed: &Changed<Actor>) -> Result<(), StoreE
 }
 
 const NEW_GRANT: &str = "INSERT INTO grants
-     (id, actor_id, level, scope, lane_id, is_revoked)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+     (id, actor_id, level, scope, lane_id, project_id, is_revoked)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 
 /// It has the same values as `NEW_GRANT`.
 const EXISTING_GRANT: &str = "UPDATE grants SET
-     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, is_revoked = ?6
+     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, project_id = ?6,
+     is_revoked = ?7
      WHERE id = ?1";
 
 fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreError> {
@@ -144,6 +147,7 @@ fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreE
         grant.level().stored_name(),
         scope_name(grant.scope()),
         grant.scope().lane().map(|lane| lane.to_string()),
+        grant.scope().project().map(|project| project.to_string()),
         grant.is_revoked(),
     ])?;
 
@@ -279,6 +283,35 @@ fn status(connection: &Connection, changed: &Changed<Status>) -> Result<(), Stor
     ])?;
 
     check_saved(saved, "status", status.id())
+}
+
+const NEW_PROJECT: &str = "INSERT INTO projects
+     (id, name, description, status, target_at, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
+/// It has the same values as `NEW_PROJECT`.
+const EXISTING_PROJECT: &str = "UPDATE projects SET
+     name = ?2, description = ?3, status = ?4, target_at = ?5, is_archived = ?6
+     WHERE id = ?1";
+
+fn project(connection: &Connection, changed: &Changed<Project>) -> Result<(), StoreError> {
+    let project = changed.object();
+    let sql = if changed.is_new() {
+        NEW_PROJECT
+    } else {
+        EXISTING_PROJECT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        project.id().to_string(),
+        project.name().as_str(),
+        project.description().map(LongText::as_str),
+        project.status().stored_name(),
+        project.target_at().map(Timestamp::unix_millis),
+        project.is_archived(),
+    ])?;
+
+    check_saved(saved, "project", project.id())
 }
 
 /// The version 0 is not a number of an event. If no event gives a new task its

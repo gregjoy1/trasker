@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use super::{Actor, AdminEnd, LastAdmin, WorkspaceAdmins};
-use crate::{ActorId, Changed, GrantId, LaneId, Timestamp, events::EventData};
+use crate::{ActorId, Changed, GrantId, LaneId, ProjectId, Timestamp, events::EventData};
 
 /// How much a grant permits. A later level is higher, but `Submit` is not a
 /// part of `Read` and `Comment`.
@@ -40,6 +40,8 @@ pub enum Scope {
     Workspace,
     /// One lane and its tasks.
     Lane(LaneId),
+    /// One project, but not its tasks. Their lanes decide who can use them.
+    Project(ProjectId),
 }
 
 impl Scope {
@@ -47,8 +49,17 @@ impl Scope {
     #[must_use]
     pub fn lane(self) -> Option<LaneId> {
         match self {
-            Self::Workspace => None,
             Self::Lane(lane) => Some(lane),
+            Self::Workspace | Self::Project(_) => None,
+        }
+    }
+
+    /// The project, if the scope is a project.
+    #[must_use]
+    pub fn project(self) -> Option<ProjectId> {
+        match self {
+            Self::Project(project) => Some(project),
+            Self::Workspace | Self::Lane(_) => None,
         }
     }
 

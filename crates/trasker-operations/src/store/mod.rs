@@ -12,12 +12,13 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    TokenId,
+    ActorId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, ProjectId, StatusId, TaskId,
+    Timestamp, TokenId,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     collaboration::Comment,
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
+    planning::Project,
     work::{
         Assignment, CalculatedValues, ExternalRef, Label, Obstacles, Priority, Relation,
         RelationType, SavedTask, SortValues, Task, TaskFilter, TaskKey, TaskNumber, TaskOrder,
@@ -96,6 +97,12 @@ pub trait Reader {
     /// All labels of the workspace and its lanes, also the archived ones, by
     /// identifier.
     fn labels(&self) -> Result<Vec<Label>, StoreError>;
+
+    /// The project with this identifier.
+    fn project(&self, id: ProjectId) -> Result<Option<Project>, StoreError>;
+
+    /// All projects, also the archived ones, by identifier.
+    fn projects(&self) -> Result<Vec<Project>, StoreError>;
 
     /// The lane with this identifier.
     fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError>;
@@ -279,6 +286,8 @@ pub struct ListedGrant {
     pub actor: Handle,
     /// The key of the lane, if the scope is a lane.
     pub lane: Option<LaneKey>,
+    /// The name of the project, if the scope is a project.
+    pub project: Option<Name>,
 }
 
 /// Selects one page of events. An event must match each part.

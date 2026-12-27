@@ -1,8 +1,9 @@
-use super::{Grant, Level, Scope};
+use super::{Grant, Level, Scope, Scopes};
 use crate::{
     ActorId, LaneId,
     events::ObjectType,
     flow::{Lane, Status},
+    planning::Project,
     work::{Label, SavedTask},
 };
 
@@ -61,7 +62,7 @@ impl Guarded for Label {
     fn is_visible(&self, access: &Access) -> bool {
         match self.scope() {
             Scope::Workspace => true,
-            scope @ Scope::Lane(_) => access.permits(Level::Read, scope),
+            scope @ (Scope::Lane(_) | Scope::Project(_)) => access.permits(Level::Read, scope),
         }
     }
 }
@@ -72,6 +73,16 @@ impl Guarded for SavedTask {
     }
 
     /// `submit` shows the lane, but no task in it.
+    fn is_visible(&self, access: &Access) -> bool {
+        access.permits(Level::Read, self.scope())
+    }
+}
+
+impl Guarded for Project {
+    fn scope(&self) -> Scope {
+        Scope::Project(self.id())
+    }
+
     fn is_visible(&self, access: &Access) -> bool {
         access.permits(Level::Read, self.scope())
     }
@@ -99,15 +110,29 @@ impl Access {
     }
 
     /// Says if the actor `reader` can know that a grant exists. An actor that
-    /// lost its access to a lane still reads the events of its grant there. But a
-    /// grant itself shows the key of the lane, so it is then hidden.
+    /// lost its access to a lane or a project still reads the events of its grant
+    /// there. But a grant itself shows the key of the lane or the name of the
+    /// project, so it is then hidden.
     #[must_use]
     pub fn shows_grant(&self, reader: ActorId, grant: &Grant) -> bool {
-        let lane = grant.scope().lane();
+        let scope = grant.scope();
+        let shows_scope = match scope {
+            Scope::Workspace => true,
+            Scope::Lane(lane) => self.sight_of(lane).is_some(),
+            // `submit` shows no other part of a project.
+            Scope::Project(_) => {
+                self.permits(Level::Submit, scope) || self.permits(Level::Read, scope)
+            }
+        };
+        let scopes = Scopes {
+            lanes: scope.lane().into_iter().collect(),
+            projects: scope.project().into_iter().collect(),
+        };
 
-        self.readable(ObjectType::Grant, reader, lane.as_slice())
-            .has_grant(grant)
-            && lane.is_none_or(|lane| self.sight_of(lane).is_some())
+        shows_scope
+            && self
+                .readable(ObjectType::Grant, reader, &scopes)
+                .has_grant(grant)
     }
 
     /// How much of a lane the actor sees. For `None`, the lane must look
@@ -128,10 +153,12 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{GrantId, access::StoredGrant};
+    use crate::{GrantId, ProjectId, access::StoredGrant};
 
     const HERE: LaneId = LaneId::new(Uuid::from_u128(1));
     const ELSEWHERE: LaneId = LaneId::new(Uuid::from_u128(2));
+    const PROJECT: Scope = Scope::Project(ProjectId::new(Uuid::from_u128(1)));
+    const OTHER_PROJECT: Scope = Scope::Project(ProjectId::new(Uuid::from_u128(2)));
 
     fn access(grants: &[(Level, Scope)]) -> Access {
         let id = Uuid::from_u128(9);
@@ -182,6 +209,25 @@ mod tests {
         assert!(lane.permits(Level::Admin, Scope::Lane(HERE)));
         assert!(!lane.permits(Level::Submit, Scope::Lane(ELSEWHERE)));
         assert!(!lane.permits(Level::Submit, Scope::Workspace));
+    }
+
+    /// The identifiers of the lane and the project are equal here.
+    #[test]
+    fn a_grant_of_a_project_covers_no_lane_and_the_reverse() {
+        let workspace = access(&[(Level::Admin, Scope::Workspace)]);
+        let lane = access(&[(Level::Admin, Scope::Lane(HERE))]);
+        let project = access(&[(Level::Admin, PROJECT)]);
+
+        assert!(workspace.permits(Level::Admin, PROJECT));
+        assert!(project.permits(Level::Admin, PROJECT));
+
+        for needed in [Level::Submit, Level::Read] {
+            assert!(!lane.permits(needed, PROJECT));
+
+            for scope in [Scope::Lane(HERE), OTHER_PROJECT, Scope::Workspace] {
+                assert!(!project.permits(needed, scope), "{scope:?}");
+            }
+        }
     }
 
     #[test]
@@ -261,6 +307,13 @@ mod tests {
             ),
             (other, &[(Level::Admin, workspace)], here, true),
             (other, &[(Level::Admin, workspace)], workspace, true),
+            (owner, &[(Level::Read, PROJECT)], PROJECT, true),
+            (owner, &[(Level::Submit, PROJECT)], PROJECT, true),
+            (owner, &[], PROJECT, false),
+            (other, &[(Level::Work, PROJECT)], PROJECT, false),
+            (other, &[(Level::Admin, PROJECT)], PROJECT, true),
+            (other, &[(Level::Admin, OTHER_PROJECT)], PROJECT, false),
+            (other, &[(Level::Admin, here)], PROJECT, false),
         ] {
             assert_eq!(
                 access(grants).shows_grant(reader, &grant(scope)),
