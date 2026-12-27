@@ -7,7 +7,7 @@ pub const USUAL_PAGE_ROWS: u32 = 50;
 pub const MAX_PAGE_ROWS: u32 = 200;
 
 /// The part of a request that each list has.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PageRequest {
     /// The number of rows, from 1 to `MAX_PAGE_ROWS`.
     pub limit: Option<u32>,

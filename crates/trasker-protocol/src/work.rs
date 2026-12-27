@@ -56,7 +56,7 @@ impl Call for CreateTask {
 
 /// Lists the tasks that the caller can read. A task must match all filters. A
 /// filter with many values selects the tasks with one of them, except `label`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListTasks {
     /// The keys or the identifiers of the lanes. Without one, all lanes.
     pub lane: Vec<String>,
@@ -103,7 +103,7 @@ pub struct ListTasks {
 }
 
 /// The filters that `task list` and `task next` share.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskFilter {
     /// The names or the identifiers of statuses.
     pub status: Vec<String>,
@@ -317,7 +317,7 @@ impl Call for TakeTask {
 /// Finds the ready task with the highest priority, and then the oldest one, and
 /// starts a hold of the caller on it. The session of the command is the session
 /// of the hold.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct NextTask {
     /// The keys or the identifiers of the lanes. Without one, all lanes.
     pub lane: Vec<String>,
@@ -399,7 +399,7 @@ impl Call for AssignTask {
 
 /// The values of the holder that a caller read in the task. A late command thus
 /// cannot remove a newer hold.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ExpectedHolder {
     /// The handle or the identifier of the assignee. `null` says that the task
     /// had none. The server refuses a request without this field.

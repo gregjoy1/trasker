@@ -146,7 +146,11 @@ impl SampleWorkspace {
         let request = checked(&AssignTask {
             task: task.to_owned(),
             assignee: "agent".to_owned(),
-            expected: ExpectedHolder::default(),
+            expected: ExpectedHolder {
+                expected_assignee: None,
+                expected_assignee_session: None,
+                expected_taken_at: None,
+            },
         })?;
 
         assign_task(self.context(), &self.credentials(Sender::Human)?, request).result?;

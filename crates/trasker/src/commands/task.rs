@@ -599,16 +599,21 @@ fn list_tasks(
         waits_for_review: waits_for_review.then_some(true),
         sort,
         reverse,
-        page: PageRequest::default(),
+        page: PageRequest {
+            limit: None,
+            after: None,
+        },
     };
 
     list(
         &selection,
         output,
         page,
-        |page| ListTasks {
-            page,
-            ..request.clone()
+        |page| {
+            let mut request = request.clone();
+
+            request.page = page;
+            request
         },
         rows,
     )

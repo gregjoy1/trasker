@@ -24,7 +24,7 @@ impl Call for CreateLabel {
 }
 
 /// Lists the labels that the caller can read, by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListLabels {
     /// Selects the labels that tasks of these lanes can have: those of the lanes
     /// and those of the workspace. Without one, all labels.

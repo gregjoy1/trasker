@@ -24,7 +24,7 @@ impl Call for CreateLane {
 }
 
 /// Lists the lanes that the caller can read, by key.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListLanes {
     /// Selects the page.
     #[serde(flatten)]

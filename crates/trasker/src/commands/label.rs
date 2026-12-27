@@ -215,7 +215,10 @@ fn identifier(
         lane: lane.iter().cloned().collect(),
         name: Some(label.clone()),
         archived: true,
-        page: PageRequest::default(),
+        page: PageRequest {
+            limit: None,
+            after: None,
+        },
     };
     let reply = exchange(selection, output, &request)?;
     let found = Page::<Label>::deserialize(reply).map_err(|_| ClientError::ReplyNotKnown)?;
