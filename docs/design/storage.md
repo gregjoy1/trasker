@@ -33,7 +33,7 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 
 1. The content hash, a SHA-256, is the name of the file. The same content is stored one time.
 2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name. If the content exists, the move replaces it with the same content. This also repairs a damaged file. Next, it saves the `Artifact` and its event.
-3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
+3. The same thread does all deletions of complete uploads and of files in `files/`. It also removes the uploads that a killed server left. Thus no file disappears between the check and the save, and an artifact never points to a missing file. An upload that stops or fails removes its own `.part` file without this thread, because no command can use that file yet.
 4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
 5. A failure can leave an unused file. The server removes such files when it starts, and then each hour:
    - a file that no artifact uses. An archived artifact uses its file.
