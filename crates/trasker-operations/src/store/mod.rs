@@ -12,10 +12,12 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, ProjectId, StatusId, TaskId,
-    Timestamp, TokenId,
-    access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
-    collaboration::Comment,
+    ActorId, ArtifactId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, ProjectId, StatusId,
+    TaskId, Timestamp, TokenId,
+    access::{
+        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, Workspace,
+    },
+    collaboration::{Artifact, ArtifactParent, Comment},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     planning::Project,
@@ -206,6 +208,16 @@ pub trait Reader {
     /// The number of the comments and the replies of a task.
     fn comment_count(&self, task: TaskId) -> Result<u32, StoreError>;
 
+    /// The artifact with this identifier. It can be archived.
+    fn artifact(&self, id: ArtifactId) -> Result<Option<ListedArtifact>, StoreError>;
+
+    /// The artifacts of a selection, from the oldest to the newest.
+    fn artifacts(&self, selection: &ArtifactSelection) -> Result<Vec<ListedArtifact>, StoreError>;
+
+    /// The number of the artifacts of a task and of its comments, without the
+    /// archived ones.
+    fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
@@ -279,6 +291,66 @@ pub struct ListedComment {
     pub asked: Option<Handle>,
     /// The handle of the actor that wrote the newest reply to the question.
     pub last_replier: Option<Handle>,
+}
+
+/// Selects one page of the artifacts of an object.
+#[derive(Clone, Copy, Debug)]
+pub struct ArtifactSelection {
+    /// The object. A task also selects the artifacts of its comments.
+    pub parent: ArtifactParent,
+    /// Also selects the archived artifacts.
+    pub with_archived: bool,
+    /// Selects only the artifacts after this one, which is a time of creation
+    /// and an identifier.
+    pub after: Option<(Timestamp, ArtifactId)>,
+    /// The maximum number of artifacts.
+    pub limit: u32,
+}
+
+/// An artifact with the names of its linked objects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedArtifact {
+    /// The artifact.
+    pub artifact: Artifact,
+    /// The handle of the actor that added it.
+    pub creator: Handle,
+    /// The work that it belongs to.
+    pub work: ArtifactWork,
+}
+
+/// The work that an artifact belongs to. It decides the access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactWork {
+    /// A task, also for an artifact of one of its comments.
+    Task {
+        /// The permanent identifier of the task.
+        id: TaskId,
+        /// The visible name that the task has now.
+        key: TaskKey,
+        /// The lane of the task now.
+        lane: LaneId,
+    },
+    /// A project.
+    Project {
+        /// The permanent identifier of the project.
+        id: ProjectId,
+        /// The name that the project has now.
+        name: Name,
+    },
+}
+
+impl Guarded for ListedArtifact {
+    fn scope(&self) -> Scope {
+        match self.work {
+            ArtifactWork::Task { lane, .. } => Scope::Lane(lane),
+            ArtifactWork::Project { id, .. } => Scope::Project(id),
+        }
+    }
+
+    /// `submit` shows no task and no project.
+    fn is_visible(&self, access: &Access) -> bool {
+        access.permits(Level::Read, self.scope())
+    }
 }
 
 /// A grant with the names of its linked objects.
@@ -435,6 +507,8 @@ pub struct ListedTask {
     pub status: StatusId,
     pub status_name: Name,
     pub status_type: StatusType,
+    /// The project of the task with its name, also if the caller cannot read it.
+    pub project: Option<(ProjectId, Name)>,
     pub priority: Priority,
     /// The labels of the task with their names, in no order.
     pub labels: Vec<(LabelId, Name)>,

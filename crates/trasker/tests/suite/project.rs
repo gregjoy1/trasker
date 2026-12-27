@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     client_home::{ClientHome, Finished},
-    task::{as_human, with_input},
+    task::{as_human, with_input, with_lane},
 };
 
 fn project(client: &ClientHome, arguments: &[&str]) -> Finished {
@@ -109,6 +109,44 @@ fn show_prints_the_description_and_an_update_can_remove_the_values() {
         ],
     )
     .assert_error(2, "invalid_value");
+}
+
+#[test]
+fn a_task_gets_a_project_and_an_update_can_remove_it() {
+    let (client, _server) = with_lane();
+
+    project(&client, &["create", "Launch"]).success();
+
+    let create = [
+        "task",
+        "create",
+        "Fix login",
+        "--lane",
+        "ENG",
+        "--project",
+        "launch",
+    ];
+    let created = as_human(&client, &create).success();
+
+    assert!(created.contains("\n  Project: Launch\n"), "{created}");
+    assert!(
+        as_human(&client, &["task", "list"])
+            .success()
+            .contains("Fix login  (Todo, project Launch)"),
+    );
+
+    let update =
+        |flags: &[&str]| as_human(&client, &[&["task", "update", "ENG-1"], flags].concat());
+    let removed = update(&["--clear", "project"]).success();
+
+    assert!(!removed.contains("Project:"), "{removed}");
+
+    let added = update(&["--project", "LAUNCH"]).success();
+
+    assert!(added.contains("\n  Project: Launch\n"), "{added}");
+    update(&["--project", ""]).assert_error(2, "invalid_value");
+    update(&["--project", "Launch", "--clear", "project"]).assert_error(2, "invalid_value");
+    update(&["--project", "Nothing"]).assert_error(1, "not_found");
 }
 
 /// The agent finds the project through a list, so the client itself makes the

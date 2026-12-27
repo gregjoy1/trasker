@@ -49,8 +49,8 @@ pub(crate) enum TaskCommand {
     Show(ShowArguments),
     /// Take a task, so that no other session can take it, and print it in full
     Take(TakeArguments),
-    /// Change the title, the description, the priority, the due date, the parent or
-    /// the labels of a task
+    /// Change the title, the description, the priority, the due date, the parent,
+    /// the project or the labels of a task
     Update(UpdateArguments),
 }
 
@@ -87,6 +87,10 @@ pub(crate) struct CreateArguments {
     /// Make a sub-task of this task, which can be in a different lane
     #[arg(long, value_name = "TASK")]
     parent: Option<String>,
+
+    /// The name of the project, in any case, or its identifier
+    #[arg(long, value_name = "NAME")]
+    project: Option<String>,
 
     #[command(flatten)]
     relations: RelationArguments,
@@ -131,6 +135,11 @@ pub(crate) struct ListArguments {
 
     #[command(flatten)]
     filter: FilterArguments,
+
+    /// Only tasks of this project, in any case of its name. It can repeat, for one
+    /// of these projects
+    #[arg(long, value_name = "NAME", help_heading = FILTERS)]
+    project: Vec<String>,
 
     /// Only tasks that this actor holds, or that are reserved for it. It can
     /// repeat, for one of these actors
@@ -495,6 +504,10 @@ pub(crate) struct UpdateArguments {
     #[arg(long, value_name = "TASK")]
     parent: Option<String>,
 
+    /// The project that the task is for: its name, in any case, or its identifier
+    #[arg(long, value_name = "NAME")]
+    project: Option<String>,
+
     /// Remove this value. It can repeat
     #[arg(long, value_name = "FIELD")]
     clear: Vec<ClearField>,
@@ -506,6 +519,7 @@ enum ClearField {
     Description,
     DueAt,
     Parent,
+    Project,
 }
 
 pub(super) fn run(
@@ -606,6 +620,7 @@ fn list_tasks(
         all_lanes,
         closed,
         filter,
+        project,
         assignee,
         assignee_session,
         unheld,
@@ -627,6 +642,7 @@ fn list_tasks(
         lane: selected_lanes(lane, all_lanes, &selection),
         closed,
         filter: filter.filter(),
+        project,
         assignee,
         assignee_session,
         held: unheld.then_some(false),
@@ -717,6 +733,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         status,
         status_type,
         parent,
+        project,
         relations,
         label,
         origin,
@@ -738,6 +755,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         status,
         status_type,
         parent: parent.map(|parent| key(&parent)),
+        project,
         relations: relations.by_type(),
         labels: label,
         origin,
@@ -964,6 +982,7 @@ fn update(
         priority,
         due_at,
         parent,
+        project,
         label,
         remove_label,
         clear,
@@ -981,6 +1000,7 @@ fn update(
     let due_at = edit("--due-at", due_at, clears(ClearField::DueAt))?;
     let parent = parent.map(|parent| key(&parent));
     let parent = edit("--parent", parent, clears(ClearField::Parent))?;
+    let project = edit("--project", project, clears(ClearField::Project))?;
 
     if version.is_none() && (title.is_some() || !description.is_keep()) {
         return Err(ClientError::VersionRequired { task });
@@ -995,6 +1015,7 @@ fn update(
         priority,
         due_at,
         parent,
+        project,
         add_labels: label,
         remove_labels: remove_label,
     };
@@ -1174,6 +1195,11 @@ fn row(task: &TaskRow) -> String {
     let mut facts = vec![task.status.name.clone()];
 
     facts.extend(
+        task.project
+            .as_ref()
+            .map(|project| format!("project {}", project.name)),
+    );
+    facts.extend(
         task.due_at
             .as_ref()
             .map(|due_at| format!("due {}", local_time(due_at))),
@@ -1286,6 +1312,10 @@ fn summary(task: &Task) -> String {
         lines.push(format!("  Parent: {} ({title})", parent.key));
     }
 
+    if let Some(project) = &task.project {
+        lines.push(format!("  Project: {}", project.name));
+    }
+
     if let Some(due_at) = &task.due_at {
         lines.push(format!("  Due: {}", local_time(due_at)));
     }
@@ -1323,6 +1353,10 @@ fn summary(task: &Task) -> String {
 
     if task.comment_count > 0 {
         lines.push(format!("  Comments: {}", task.comment_count));
+    }
+
+    if task.artifact_count > 0 {
+        lines.push(format!("  Artifacts: {}", task.artifact_count));
     }
 
     lines.extend([

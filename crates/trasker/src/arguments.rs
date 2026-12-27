@@ -3,10 +3,10 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    actor::ActorCommand, comment::CommentCommand, event::EventCommand, grant::GrantCommand,
-    init::InitArguments, label::LabelCommand, lane::LaneCommand, project::ProjectCommand,
-    question::QuestionCommand, relation::RelationCommand, status::StatusCommand, task::TaskCommand,
-    token::TokenCommand, workspace::WorkspaceCommand,
+    actor::ActorCommand, artifact::ArtifactCommand, comment::CommentCommand, event::EventCommand,
+    grant::GrantCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
+    project::ProjectCommand, question::QuestionCommand, relation::RelationCommand,
+    status::StatusCommand, task::TaskCommand, token::TokenCommand, workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -68,6 +68,9 @@ pub(crate) enum Command {
     /// The users of the tracker: humans, agents and importers
     #[command(subcommand)]
     Actor(ActorCommand),
+    /// Links that work uses or produces, such as pull requests
+    #[command(subcommand)]
+    Artifact(ArtifactCommand),
     /// Messages on tasks
     #[command(subcommand)]
     Comment(CommentCommand),

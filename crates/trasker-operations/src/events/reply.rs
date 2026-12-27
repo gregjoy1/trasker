@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, CommentId, LabelId, LaneId, StatusId, TaskId, Timestamp,
+    ActorId, CommentId, LabelId, LaneId, ProjectId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
-    collaboration::{Comment, QuestionState},
+    collaboration::{Artifact, ArtifactParent, Comment, QuestionState},
     events::{
         AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
         ProjectUpdated, QuestionAnswered, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
@@ -116,11 +116,13 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::LabelArchived(_)
         | EventData::LaneArchived(_)
         | EventData::StatusArchived(_)
-        | EventData::ProjectArchived(_) => archiving(true),
+        | EventData::ProjectArchived(_)
+        | EventData::ArtifactArchived(_) => archiving(true),
         EventData::LabelRestored(_)
         | EventData::LaneRestored(_)
         | EventData::StatusRestored(_)
-        | EventData::ProjectRestored(_) => archiving(false),
+        | EventData::ProjectRestored(_)
+        | EventData::ArtifactRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -142,6 +144,10 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
             both(&change.parent, |parent| {
                 optional(parent.as_ref(), |id| task(*id))
             }),
+        )]),
+        EventData::TaskProjectChanged(change) => replaced([(
+            "project",
+            both(&change.project, |project| task_project(access, *project)),
         )]),
         EventData::TaskStatusChanged(change) => {
             replaced(new_status(&change.status, change.status_type))
@@ -167,6 +173,7 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         }
         EventData::QuestionAnswered(change) => question_answered(change),
         EventData::QuestionWithdrawn(_) => replaced([("state", closing(QuestionState::Withdrawn))]),
+        EventData::ArtifactAdded(change) => artifact_added(&change.artifact)?,
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -247,6 +254,7 @@ fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
             "parent",
             optional(task.parent().as_ref(), |id| self::task(*id)),
         ),
+        ("project", task_project(access, task.project())),
         ("priority", name(task.priority())),
         ("labels", labels(task.labels())),
         ("due_at", optional_time(task.due_at())?),
@@ -293,6 +301,14 @@ fn in_task_lane(access: &Access, lane: LaneId, value: Value) -> Value {
     } else {
         json!(HiddenValue::HIDDEN)
     }
+}
+
+/// A project that the reader cannot read looks like no project. It is not a
+/// `HiddenValue`, because that would say that there is one.
+fn task_project(access: &Access, project: Option<ProjectId>) -> Value {
+    optional(access.visible_project(project).as_ref(), |id| {
+        linked(id.as_uuid())
+    })
 }
 
 fn new_status(
@@ -382,6 +398,31 @@ fn closing(state: QuestionState) -> Change {
         old: name(QuestionState::Open),
         new: name(state),
     }
+}
+
+fn artifact_added(artifact: &Artifact) -> Result<Changes, StoreError> {
+    let parent = match artifact.parent() {
+        ArtifactParent::Task(id) => json!({"type": "task", "id": id.to_string()}),
+        ArtifactParent::Comment { comment, .. } => {
+            json!({"type": "comment", "id": comment.to_string()})
+        }
+        ArtifactParent::Project(id) => json!({"type": "project", "id": id.to_string()}),
+    };
+
+    Ok(created([
+        ("parent", parent),
+        ("title", text(artifact.title())),
+        ("uri", text(artifact.uri())),
+        ("usage", name(artifact.usage())),
+        ("kind", optional(artifact.kind(), text)),
+        ("origin", name(artifact.origin())),
+        (
+            "replaces",
+            optional(artifact.replaces().as_ref(), |id| linked(id.as_uuid())),
+        ),
+        ("created_by", actor(artifact.created_by())),
+        ("created_at", time(artifact.created_at())?),
+    ]))
 }
 
 fn comment_edited(change: &CommentEdited) -> Result<Changes, StoreError> {

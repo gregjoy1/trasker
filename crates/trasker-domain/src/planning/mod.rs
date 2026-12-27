@@ -3,5 +3,6 @@
 mod project;
 
 pub use project::{
-    NewProject, Project, ProjectNameTaken, ProjectStatus, ProjectUpdate, StoredProject,
+    NewProject, Project, ProjectArchived, ProjectNameTaken, ProjectStatus, ProjectUpdate,
+    StoredProject,
 };

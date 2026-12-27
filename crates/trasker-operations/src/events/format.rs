@@ -6,6 +6,7 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 mod actor;
+mod artifact;
 mod comment;
 mod label;
 mod lane;
@@ -31,6 +32,10 @@ pub(crate) const FORMAT_VERSION: i64 = 1;
 /// The place of the new status type in the changes of `task.status_changed`. A
 /// filter reads it there.
 pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
+
+/// The places of the two projects in the changes of `task.project_changed`. The
+/// access to the event depends on them.
+pub(crate) const TASK_PROJECTS: [&str; 2] = ["$.project.old", "$.project.new"];
 
 /// The change of `actor.deactivated`.
 pub(crate) const DEACTIVATED: Replaced<ActorState> = Replaced {
@@ -243,11 +248,13 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::LabelArchived(_)
         | EventData::LaneArchived(_)
         | EventData::StatusArchived(_)
-        | EventData::ProjectArchived(_) => encode_archiving(true)?,
+        | EventData::ProjectArchived(_)
+        | EventData::ArtifactArchived(_) => encode_archiving(true)?,
         EventData::LabelRestored(_)
         | EventData::LaneRestored(_)
         | EventData::StatusRestored(_)
-        | EventData::ProjectRestored(_) => encode_archiving(false)?,
+        | EventData::ProjectRestored(_)
+        | EventData::ArtifactRestored(_) => encode_archiving(false)?,
         EventData::LaneCreated(lane) => lane::encode_created(lane)?,
         EventData::LaneUpdated(change) => lane::encode_updated(change)?,
         EventData::StatusCreated(status) => status::encode_created(status)?,
@@ -258,6 +265,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
+        EventData::TaskProjectChanged(change) => task::encode_project_changed(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
         EventData::TaskLaneChanged(change) => task::encode_lane_changed(change)?,
         EventData::TaskBlocked(_) => task::encode_blocked(true)?,
@@ -272,6 +280,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::QuestionReplied(change) => comment::encode_replied(change)?,
         EventData::QuestionAnswered(change) => comment::encode_answered(change)?,
         EventData::QuestionWithdrawn(_) => comment::encode_withdrawn()?,
+        EventData::ArtifactAdded(change) => artifact::encode_added(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
@@ -289,6 +298,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
 }
 
 /// Reads an event of any known version.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each type of event has one short case here"
+)]
 pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, FormatError> {
     if version != FORMAT_VERSION {
         return Err(FormatError::Version(version));
@@ -372,6 +385,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskParentChanged => task::decode_parent_changed(stored),
+        EventType::TaskProjectChanged => task::decode_project_changed(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
         EventType::TaskLaneChanged => task::decode_lane_changed(stored),
         EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),
@@ -390,6 +404,13 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::QuestionReplied => comment::decode_replied(stored),
         EventType::QuestionAnswered => comment::decode_answered(stored),
         EventType::QuestionWithdrawn => comment::decode_withdrawn(stored),
+        EventType::ArtifactAdded => artifact::decode_added(stored),
+        EventType::ArtifactArchived => {
+            artifact::decode_archiving(stored).map(EventData::ArtifactArchived)
+        }
+        EventType::ArtifactRestored => {
+            artifact::decode_archiving(stored).map(EventData::ArtifactRestored)
+        }
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),
@@ -481,5 +502,6 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Task(id) => id.as_uuid(),
         Subject::Relation(id) => id.as_uuid(),
         Subject::Comment(id) | Subject::Question(id) => id.as_uuid(),
+        Subject::Artifact(id) => id.as_uuid(),
     }
 }

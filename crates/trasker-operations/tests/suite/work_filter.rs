@@ -8,6 +8,7 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, Name, TaskId, Timestamp,
     access::{Access, Handle, Level, Scope},
     flow::{Lane, StatusType},
+    planning::Project,
     work::{
         MetadataKey, MetadataValue, Priority, Task as DomainTask, TaskFacts, TaskFilter, TaskOrder,
         TaskSort, TimeRange,
@@ -16,6 +17,7 @@ use trasker_domain::{
 use trasker_operations::{
     OperationError, Sender,
     flow::create_status,
+    planning::create_project,
     store::{Reader, Store},
     work::{
         ListTasks, assign_task, create_label, create_task, list_tasks, next_task, set_task_status,
@@ -25,8 +27,8 @@ use trasker_operations::{
 use trasker_protocol::{ErrorBody, Page, TaskOrKey, TaskRow};
 
 use crate::{
-    common::{NOW, TestWorkspace, read},
-    random::{LABELS, METADATA_KEY, check, contents, metadata_values, random_time},
+    common::{NOW, TestWorkspace, human, read},
+    random::{LABELS, METADATA_KEY, PROJECTS, check, contents, metadata_values, random_time},
     work_next::{all_tasks, obstacles_of},
 };
 
@@ -712,12 +714,15 @@ fn a_cursor_is_refused_with_different_filters_or_a_different_order() {
 
     workspace.add_lane("OPS");
 
+    human(&workspace, create_project, &json!({"name": "Launch"}));
+
     for number in 0..3 {
         create(
             &workspace,
             "ENG",
             &json!({
                 "parent": (number > 0).then_some("ENG-1"),
+                "project": "Launch",
                 "labels": ["ready-for-agent"],
                 "metadata": {"ci.run": 1},
                 "due_at": random_time(0),
@@ -725,12 +730,12 @@ fn a_cursor_is_refused_with_different_filters_or_a_different_order() {
         );
     }
 
-    let human = workspace.human();
+    let greg = workspace.human();
     let cursor = |request: &Value| {
         let mut request = request.clone();
 
         request["limit"] = 1.into();
-        list(&workspace, &human, &request)
+        list(&workspace, &greg, &request)
             .unwrap()
             .next_cursor
             .unwrap()
@@ -739,7 +744,7 @@ fn a_cursor_is_refused_with_different_filters_or_a_different_order() {
         let mut request = request.clone();
 
         request["after"] = cursor.into();
-        list(&workspace, &human, &request).map_err(|error| error.code)
+        list(&workspace, &greg, &request).map_err(|error| error.code)
     };
     let requests = [
         json!({}),
@@ -751,6 +756,7 @@ fn a_cursor_is_refused_with_different_filters_or_a_different_order() {
         json!({"label": "ready-for-agent"}),
         json!({"without_label": "wayfinder:map"}),
         json!({"metadata_json": "ci.run=1"}),
+        json!({"project": "Launch"}),
         json!({"held": false}),
         json!({"priority": "medium"}),
         json!({"created_after": random_time(-1)}),
@@ -788,6 +794,7 @@ fn a_cursor_is_refused_with_different_filters_or_a_different_order() {
             json!({"label": "ready-for-agent"}),
             json!({"label": "Ready-For-Agent"}),
         ),
+        (json!({"project": "Launch"}), json!({"project": "LAUNCH"})),
         (
             json!({"priority": ["high", "medium"]}),
             json!({"priority": ["medium", "high", "medium"]}),
@@ -826,6 +833,7 @@ struct Shared {
 
 #[derive(Clone, Debug)]
 struct OnlyOfList {
+    projects: Vec<&'static str>,
     assignee: Option<&'static str>,
     session: Option<&'static str>,
     is_held: Option<bool>,
@@ -878,6 +886,8 @@ fn random_filter() -> impl Strategy<Value = RandomFilter> {
         1..=3,
     );
     let only_of_list = (
+        rarely(prop::sample::subsequence(PROJECTS.to_vec(), 1..=2))
+            .prop_map(Option::unwrap_or_default),
         rarely(prop::sample::select(vec!["greg", "agent"])),
         rarely(prop::sample::select(vec!["worker 1", "worker 2"])),
         rarely(any::<bool>()),
@@ -888,8 +898,19 @@ fn random_filter() -> impl Strategy<Value = RandomFilter> {
         rarely(any::<bool>()),
     )
         .prop_map(
-            |(assignee, session, is_held, priorities, times, is_ready, is_blocked, waits)| {
+            |(
+                projects,
+                assignee,
+                session,
+                is_held,
+                priorities,
+                times,
+                is_ready,
+                is_blocked,
+                waits,
+            )| {
                 OnlyOfList {
+                    projects,
                     assignee,
                     session,
                     is_held,
@@ -960,6 +981,20 @@ impl<'a> View<'a> {
             .filter(|label| label.name().as_str() == name)
             .map(trasker_domain::work::Label::id)
             .collect()
+    }
+
+    /// The projects with these names that the actor can read.
+    fn projects(&self, names: &[&str]) -> Vec<Project> {
+        let mut projects = self.reader.projects().unwrap();
+
+        projects.retain(|project| {
+            names.contains(&project.name().as_str())
+                && self
+                    .access
+                    .permits(Level::Read, Scope::Project(project.id()))
+        });
+
+        projects
     }
 
     fn task(&self, id: TaskId) -> &DomainTask {
@@ -1100,7 +1135,16 @@ impl Shared {
 
 impl OnlyOfList {
     fn add(&self, view: &View<'_>, request: &mut Value, filter: &mut TaskFilter) {
+        let projects = view.projects(&self.projects);
+
         for (name, value) in [
+            (
+                "project",
+                projects
+                    .iter()
+                    .map(|project| project.name().as_str())
+                    .collect(),
+            ),
             ("assignee", json!(self.assignee)),
             ("assignee_session", json!(self.session)),
             ("held", json!(self.is_held)),
@@ -1129,6 +1173,7 @@ impl OnlyOfList {
         });
 
         *filter = TaskFilter {
+            projects: projects.iter().map(Project::id).collect(),
             assignees: self
                 .assignee
                 .map(|handle| {
@@ -1224,12 +1269,30 @@ fn in_random_workspaces_the_filters_select_the_tasks_that_the_domain_selects() {
                             let values =
                                 task.calculated_values(view.actor, view.facts(task).obstacles);
 
-                            (task.id().as_uuid(), values.is_ready, values.is_blocked)
+                            let project = view
+                                .projects(&PROJECTS)
+                                .into_iter()
+                                .find(|project| task.project() == Some(project.id()))
+                                .map(|project| project.name().to_string());
+
+                            (
+                                task.id().as_uuid(),
+                                project,
+                                values.is_ready,
+                                values.is_blocked,
+                            )
                         })
                         .collect();
                     let rows: Vec<_> = all_pages(&workspace, &sender, request_of_list.clone())
                         .into_iter()
-                        .map(|row| (row.id, row.calculated.is_ready, row.calculated.is_blocked))
+                        .map(|row| {
+                            (
+                                row.id,
+                                row.project.map(|project| project.name),
+                                row.calculated.is_ready,
+                                row.calculated.is_blocked,
+                            )
+                        })
                         .collect();
 
                     assert_eq!(rows, expected, "{request_of_list}");
@@ -1265,7 +1328,7 @@ fn the_random_filters_often_select_some_of_the_tasks() {
 
     check(
         42,
-        16,
+        32,
         &(contents(10..=20), random_filter()),
         |(contents, filter)| {
             let workspace = contents.make();

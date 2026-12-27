@@ -1,13 +1,16 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, Color, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name,
-    ProjectId, RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, ArtifactId, Color, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText,
+    Name, ProjectId, RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
         Workspace, WorkspaceName,
     },
-    collaboration::{Comment, LastReply, Question, QuestionState, StoredComment},
+    collaboration::{
+        Artifact, ArtifactParent, Comment, LastReply, Question, QuestionState, StoredArtifact,
+        StoredComment, Uri,
+    },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -25,11 +28,11 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        CommentSelection, EventSelection, LinkKind, LinkPlace, LinkSelection, ListedComment,
-        ListedGrant, ListedLink, ListedTask, OtherTask, Position, QuestionSelection, Reader,
-        StoreError, TaskSelection, TokenSelection,
+        ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
+        LinkSelection, ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask,
+        OtherTask, Position, QuestionSelection, Reader, StoreError, TaskSelection, TokenSelection,
     },
-    stored_name::{StoredName, scope_name, stored_scope},
+    stored_name::{StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
 
 /// Selects the values of actors. A `WHERE` can follow it.
@@ -64,6 +67,7 @@ const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, description_origin, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        project_id,
         priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
@@ -87,6 +91,18 @@ const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id
      LEFT JOIN actors AS asked ON asked.id = comments.asked_id
      LEFT JOIN comments AS last ON last.id = comments.last_reply_id
      LEFT JOIN actors AS repliers ON repliers.id = last.author_id";
+
+/// Selects the values of artifacts. A `WHERE` can follow it.
+const ARTIFACTS: &str = "SELECT artifacts.id, artifacts.task_id, artifacts.comment_id,
+        artifacts.project_id, artifacts.title, artifacts.uri, artifacts.usage, artifacts.kind,
+        artifacts.origin, artifacts.replaces_id, artifacts.created_by, artifacts.created_at,
+        artifacts.is_archived, actors.handle, tasks.lane_id, lanes.key AS lane_key, tasks.number,
+        projects.name AS project_name
+     FROM artifacts
+     JOIN actors ON actors.id = artifacts.created_by
+     LEFT JOIN tasks ON tasks.id = artifacts.task_id
+     LEFT JOIN lanes ON lanes.id = tasks.lane_id
+     LEFT JOIN projects ON projects.id = artifacts.project_id";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -736,6 +752,53 @@ impl<T: HasConnection> Reader for T {
             .query_row(params![task.to_string()], |row| row.get(0))?)
     }
 
+    fn artifact(&self, id: ArtifactId) -> Result<Option<ListedArtifact>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{ARTIFACTS} WHERE artifacts.id = ?1"),
+            params![id.to_string()],
+            listed_artifact,
+        )
+    }
+
+    fn artifacts(&self, selection: &ArtifactSelection) -> Result<Vec<ListedArtifact>, StoreError> {
+        let ArtifactSelection {
+            parent,
+            with_archived,
+            after,
+            limit,
+        } = selection;
+        let (column, parent) = match parent {
+            ArtifactParent::Task(task) => ("task_id", task.to_string()),
+            ArtifactParent::Comment { comment, .. } => ("comment_id", comment.to_string()),
+            ArtifactParent::Project(project) => ("project_id", project.to_string()),
+        };
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+
+        many(
+            self.connection(),
+            &format!(
+                "{ARTIFACTS}
+                 WHERE artifacts.{column} = ?1 AND (?2 OR NOT artifacts.is_archived)
+                    AND (artifacts.created_at, artifacts.id) > (?3, ?4)
+                 ORDER BY artifacts.created_at, artifacts.id LIMIT ?5"
+            ),
+            params![parent, with_archived, time, id, limit],
+            listed_artifact,
+        )
+    }
+
+    fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT count(*) FROM artifacts WHERE task_id = ?1 AND NOT is_archived",
+            )?
+            .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),
@@ -920,6 +983,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
             parent: optional_uuid(row, "parent_id")?.map(TaskId::new),
+            project: optional_uuid(row, "project_id")?.map(ProjectId::new),
             priority: priority(row)?,
             labels: checked(row, "labels", |ids| {
                 let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
@@ -955,6 +1019,9 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status: StatusId::new(uuid(row, "status_id")?),
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
         status_type: named(row, "status_type")?,
+        project: optional_uuid(row, "project_id")?
+            .map(ProjectId::new)
+            .zip(optional_text(row, "project_name")?),
         priority: priority(row)?,
         labels: checked(row, "labels", |labels| {
             let labels: Vec<(Uuid, String)> = serde_json::from_str(&labels).ok()?;
@@ -1034,6 +1101,47 @@ fn optional_handle(row: &Row<'_>, column: &'static str) -> Result<Option<Handle>
     handle
         .map(|handle| Handle::new(handle).map_err(|_| damaged(column)))
         .transpose()
+}
+
+fn listed_artifact(row: &Row<'_>) -> Result<ListedArtifact, StoreError> {
+    let task = optional_uuid(row, "task_id")?.map(TaskId::new);
+    let comment = optional_uuid(row, "comment_id")?.map(CommentId::new);
+    let project = optional_uuid(row, "project_id")?.map(ProjectId::new);
+    let parent =
+        stored_artifact_parent(task, comment, project).ok_or_else(|| damaged("task_id"))?;
+    let work = match parent {
+        ArtifactParent::Task(id) | ArtifactParent::Comment { task: id, .. } => {
+            let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+
+            ArtifactWork::Task {
+                id,
+                key: TaskKey::new(lane_key, task_number(row, "number")?),
+                lane: LaneId::new(uuid(row, "lane_id")?),
+            }
+        }
+        ArtifactParent::Project(id) => ArtifactWork::Project {
+            id,
+            name: checked(row, "project_name", |name| Name::new(name).ok())?,
+        },
+    };
+
+    Ok(ListedArtifact {
+        artifact: Artifact::from_stored(StoredArtifact {
+            id: ArtifactId::new(uuid(row, "id")?),
+            parent,
+            title: checked(row, "title", |title| Title::new(title).ok())?,
+            uri: checked(row, "uri", |uri| Uri::new(uri).ok())?,
+            usage: named(row, "usage")?,
+            kind: optional_text(row, "kind")?,
+            origin: named(row, "origin")?,
+            replaces: optional_uuid(row, "replaces_id")?.map(ArtifactId::new),
+            created_by: ActorId::new(uuid(row, "created_by")?),
+            created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+            is_archived: row.get("is_archived")?,
+        }),
+        creator: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        work,
+    })
 }
 
 fn token(row: &Row<'_>) -> Result<Token, StoreError> {

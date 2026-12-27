@@ -1,10 +1,15 @@
 //! The commands and queries for comments and questions.
 
 mod ambiguous;
+mod artifact;
 mod comment;
 mod question;
 
 pub use ambiguous::AmbiguousQuestions;
+pub use artifact::{
+    AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RestoreArtifact,
+    ShowArtifact, add_artifact, archive_artifact, list_artifacts, restore_artifact, show_artifact,
+};
 pub(crate) use comment::keys_in_comments;
 pub use comment::{
     AddComment, EditComment, ListComments, ReplyToComment, add_comment, edit_comment,

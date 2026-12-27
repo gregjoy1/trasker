@@ -63,6 +63,8 @@ identifiers! {
     ProjectId;
     /// Identifies a comment.
     CommentId;
+    /// Identifies an artifact.
+    ArtifactId;
     /// Identifies an event. Consumers use it to find repeats.
     EventId;
     /// Names one unbroken event log. A restore gives a new one.

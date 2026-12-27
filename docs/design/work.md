@@ -22,7 +22,7 @@ The rules for tasks, relations and labels.
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
 | `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
 | `parent` | no | One parent task, in any lane. |
-| `project`, `milestone` | no | One of each. |
+| `project`, `milestone` | no | One of each. Tasks from different lanes can have the same project. |
 | `labels` | no | Many. |
 | `due_at` | no | When the task must be complete. |
 | `external_ref` | no | The identifier in the source system, such as an email message ID. |
@@ -32,7 +32,7 @@ The rules for tasks, relations and labels.
 
 | Command | Effect |
 | --- | --- |
-| `create` | Adds a task in any status of the lane, such as Backlog. The caller names a status, or a type, as in `set_status`. Without them, the task gets the default status. The same command can add labels, relations, a parent, metadata and artifacts, so other actors never see an incomplete task. |
+| `create` | Adds a task in any status of the lane, such as Backlog. The caller names a status, or a type, as in `set_status`. Without them, the task gets the default status. The same command can add labels, relations, a parent, a project, metadata and artifacts, so other actors never see an incomplete task. |
 | `update` | Changes the title, description, priority, `due_at`, parent, project, milestone or labels. |
 | `take` | Assigns the task to the caller, but only if no one holds it. |
 | `next` | Finds the best task that matches a filter, and takes it, in one atomic step. See below. |
@@ -78,11 +78,17 @@ The rules for tasks, relations and labels.
 - When the number of open sub-tasks becomes zero, the tracker publishes `task.sub_tasks_closed` for the parent. The cause can also be a sub-task that got a different parent. The tracker does not move the parent. If a command cancels a parent and its sub-tasks, each of these parents gets the event too.
 - Open sub-tasks do not stop other status changes of the parent. An actor can list them before it moves the parent.
 
+**Project**
+
+- To add a task to a project, the caller needs `work` on the project, and the usual access to the task.
+- To remove a task from its project, access to the task is sufficient. This is also so for a project that the caller cannot read, and for a new project that replaces it.
+- An [archived project](planning.md#project-first) refuses a new task. A command that names the project that the task already has changes nothing, so the tracker does not refuse it.
+
 **Move to a different lane**
 
 1. The task gets a new key. The old key continues to find the task.
 2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. An archived status is never selected. The rules for a new status also apply here: for sub-tasks, a closed parent, blockers and holds. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
-3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks and the relations.
+3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks, the relations and the project. The project stays also if it is archived, or if the readers of the new lane cannot read it.
 4. The tracker releases the task if the assignee cannot work in the new lane. Otherwise a hold or a reservation stays.
 5. The full history moves with the task. Thus readers of the new lane can read the old events. The events do not show them a [lane that they cannot read](access.md#grant-first), or the key that the task had there. The client warns the user before the move.
 6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.

@@ -11,6 +11,7 @@ use trasker_domain::{Timestamp, access::Level};
 use trasker_operations::{
     Answer, Context, Sender,
     fields::{FromFields, ResponseTo},
+    planning::create_project,
     work::{assign_task, create_label, create_task, take_task},
 };
 use trasker_protocol::{TaskOrKey, time_to_text};
@@ -18,6 +19,8 @@ use trasker_protocol::{TaskOrKey, time_to_text};
 use crate::common::{NOW, TestWorkspace, read};
 
 pub(crate) const LANES: [&str; 3] = ["ENG", "OPS", "WEB"];
+
+pub(crate) const PROJECTS: [&str; 2] = ["Launch", "Move"];
 
 /// Runs a test with random values. The same seed always gives the same values,
 /// and a failure prints the smallest ones that fail.
@@ -52,6 +55,8 @@ pub(crate) fn check<S: Strategy>(seed: u64, cases: u32, values: &S, test: impl F
 pub(crate) struct Contents {
     /// What the agent can do in each of `LANES`. The human can do everything.
     pub(crate) agent: [Option<Level>; 3],
+    /// The same for each of `PROJECTS`.
+    agent_on_projects: [Option<Level>; 2],
     tasks: Vec<RandomTask>,
 }
 
@@ -73,6 +78,7 @@ struct RandomTask {
 /// The values that no rule for ready tasks uses, but a filter or an order does.
 #[derive(Clone, Debug)]
 struct Details {
+    project: Option<&'static str>,
     labels: Vec<&'static str>,
     /// The value of `METADATA_KEY`.
     metadata: Option<Value>,
@@ -111,24 +117,33 @@ pub(crate) fn contents(tasks: std::ops::RangeInclusive<usize>) -> impl Strategy<
 
     (
         [level(), level(), level()],
+        [level(), level()],
         prop::collection::vec(random_task(), tasks),
     )
-        .prop_map(|(agent, tasks)| Contents { agent, tasks })
+        .prop_map(|(agent, agent_on_projects, tasks)| Contents {
+            agent,
+            agent_on_projects,
+            tasks,
+        })
 }
 
 fn details() -> impl Strategy<Value = Details> {
     (
+        prop::option::of(prop::sample::select(PROJECTS.to_vec())),
         prop::sample::subsequence(LABELS.to_vec(), 0..=LABELS.len()),
         prop::option::of(prop::sample::select(metadata_values())),
         prop::option::of(0..4_i64),
         0..4_i64,
     )
-        .prop_map(|(labels, metadata, due_after, changed_after)| Details {
-            labels,
-            metadata,
-            due_after,
-            changed_after,
-        })
+        .prop_map(
+            |(project, labels, metadata, due_after, changed_after)| Details {
+                project,
+                labels,
+                metadata,
+                due_after,
+                changed_after,
+            },
+        )
 }
 
 fn random_task() -> impl Strategy<Value = RandomTask> {
@@ -198,6 +213,20 @@ impl Contents {
             .unwrap();
         }
 
+        for (name, level) in PROJECTS.into_iter().zip(self.agent_on_projects) {
+            create_project(
+                workspace.context(),
+                &workspace.human(),
+                read(&json!({"name": name})).unwrap(),
+            )
+            .result
+            .unwrap();
+
+            if let Some(level) = level {
+                workspace.give_agent(level, workspace.project_scope(name));
+            }
+        }
+
         let mut older = Vec::new();
 
         for task in &self.tasks {
@@ -227,6 +256,7 @@ impl RandomTask {
             "status_type": self.status_type,
             "priority": self.priority,
             "parent": self.parent.as_ref().and_then(find),
+            "project": self.details.project,
             "labels": self.details.labels,
             "metadata": {METADATA_KEY: self.details.metadata},
             "due_at": self.details.due_after.map(random_time),
