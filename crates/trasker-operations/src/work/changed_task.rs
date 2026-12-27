@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, TaskId, Timestamp,
     access::Handle,
-    events::{Event, EventData, TaskUpdated},
+    events::{Event, EventData, EventNumber, TaskUpdated},
     work::{SavedTask, TaskKey, VersionConflict},
 };
 use trasker_protocol::length_to_text;
@@ -21,6 +21,7 @@ pub struct ChangedTask {
     id: TaskId,
     key: TaskKey,
     versions: VersionConflict,
+    /// Empty if the task never had the expected version.
     changes: Vec<LaterChange>,
     /// The time of the refused command.
     now: Timestamp,
@@ -44,13 +45,20 @@ impl ChangedTask {
         now: Timestamp,
     ) -> Result<Self, StoreError> {
         let id = task.task.id();
-        let changes: Result<_, StoreError> = reader
-            .task_events_after(id, versions.expected)?
-            .iter()
+        let before = EventNumber::new(versions.expected.get().saturating_sub(1));
+        let events: Vec<_> = reader
+            .task_events_after(id, before)?
+            .into_iter()
             .filter(|event| event.data.versioned_task() == Some(id))
+            .collect();
+        let later = match events.split_first() {
+            Some((first, later)) if first.number == versions.expected => later,
+            // The number belongs to a different object, or to no event.
+            _ => &[],
+        };
+        let changes: Result<_, StoreError> = later
+            .iter()
             .map(|event| LaterChange::load(reader, event))
-            // A number from before the task existed is not one of its versions.
-            .filter(|change| !matches!(change, Ok(change) if change.fields.is_empty()))
             .collect();
 
         Ok(Self {

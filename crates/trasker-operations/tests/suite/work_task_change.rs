@@ -355,9 +355,17 @@ fn an_old_version_is_refused_with_the_later_changes_but_not_their_text() {
 
 #[test]
 fn a_version_that_the_task_never_had_is_a_conflict() {
-    let (workspace, task) = with_task();
+    let (workspace, first) = with_task();
+    let task = full(update(
+        &workspace,
+        &workspace.human(),
+        first.version,
+        &json!({"title": "Fix the login"}),
+    ));
 
-    for version in [1, task.version + 1] {
+    // The task has a change after the first two numbers. Each one belongs to a
+    // different object.
+    for version in [1, first.version - 1, task.version + 1] {
         let error = error(update(
             &workspace,
             &workspace.human(),

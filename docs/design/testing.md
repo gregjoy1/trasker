@@ -75,7 +75,7 @@ Each build step adds its own objects to `busy`.
 
 **By hand.** `make sample NAME=busy` does these steps:
 1. It builds both binaries.
-2. It stops the server of the old sample and deletes its directory, `target/samples/busy/`.
+2. It stops the server of the old sample and deletes its directory, `target/samples/busy/`. In a copied clone, the old configuration names the server of the original clone, and that server stays. If the step cannot read the old configuration, it says which directory to delete.
 3. It makes the sample there, starts its server and connects the client.
 4. It prints a `source` command for the file `env` in that directory.
 

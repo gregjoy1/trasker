@@ -39,16 +39,14 @@ pub(crate) fn directory(client: &ClientHome, name: &str) -> PathBuf {
 }
 
 pub(crate) fn git(client: &ClientHome, directory: &Path, arguments: &[&str]) -> String {
-    let output = client
-        .home
-        .command_of(Path::new("git"), arguments)
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .current_dir(directory)
-        .output()
-        .unwrap();
-    let finished = Finished::new(&output);
-
-    finished.success()
+    finish(
+        client
+            .home
+            .command_of(Path::new("git"), arguments)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .current_dir(directory),
+    )
+    .success()
 }
 
 /// A real repository with one commit.

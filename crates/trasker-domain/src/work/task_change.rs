@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, mem};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 use thiserror::Error;
 
@@ -87,6 +90,19 @@ pub enum SubTaskChoice {
     Cancel,
 }
 
+impl SubTaskChoice {
+    /// The choice that has an effect for a new status of this type. Only a task
+    /// that is canceled can cancel its sub-tasks.
+    #[must_use]
+    pub fn for_status_type(self, new: StatusType) -> Self {
+        if new == StatusType::Canceled {
+            self
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 /// The facts for a new status of a task.
 #[derive(Clone, Debug, Default)]
 pub struct StatusFacts {
@@ -139,8 +155,8 @@ impl SavedTask {
     /// # Errors
     ///
     /// Refuses each version except the current one, also if the command changes
-    /// nothing. Refuses a label that the task cannot get, a loop of parents, and
-    /// an open task below a closed parent.
+    /// nothing. Refuses a label that the task cannot get, one that the update
+    /// also removes, a loop of parents, and an open task below a closed parent.
     pub fn update(
         &self,
         expected: EventNumber,
@@ -173,13 +189,14 @@ impl SavedTask {
 
         let has_new_content = task != self.task;
         let mut new_labels = task.labels().clone();
+        let mut added = BTreeSet::new();
 
         for choice in &add_labels {
-            choice.add_to(&mut new_labels, task.lane(), labels)?;
+            added.insert(choice.add_to(&mut new_labels, task.lane(), labels)?);
         }
 
         for choice in &remove_labels {
-            choice.remove_from(&mut new_labels, task.lane(), labels)?;
+            choice.remove_from(&mut new_labels, &added, task.lane(), labels)?;
         }
 
         let new_labels = replace(&mut task.0.labels, new_labels);
@@ -234,7 +251,7 @@ impl SavedTask {
 
         sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
 
-        let cancels = new_type == StatusType::Canceled && sub_tasks == SubTaskChoice::Cancel;
+        let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
 
         if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
             return Err(SetStatusError::SubTasksOpen);

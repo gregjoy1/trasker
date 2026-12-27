@@ -301,6 +301,18 @@ fn all_format_mistakes_come_together() {
     }
 }
 
+/// JSON gives no other sign that a decimal has too many digits.
+#[test]
+fn a_decimal_with_too_many_digits_is_rounded() {
+    let values = serde_json::from_str(r#"{"long": 0.12345678901234567890, "small": 1e-400}"#);
+    let (_, task) = with_metadata(&values.unwrap());
+
+    assert_eq!(
+        metadata(&task),
+        json!({"long": 0.123_456_789_012_345_68, "small": 0})
+    );
+}
+
 #[test]
 fn a_change_needs_work_and_a_reader_sees_the_metadata() {
     let (workspace, _) = with_metadata(&json!({"ci.run": 1}));
@@ -367,6 +379,40 @@ fn a_second_create_with_the_same_reference_returns_the_first_task() {
     ] {
         assert_ne!(full(create(&workspace, &human, &other)).id, first.id);
     }
+}
+
+/// The tracker does not check the other values of the second request, so its
+/// reply cannot show if they name a hidden task.
+#[test]
+fn a_second_create_does_not_check_its_parent() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+    let eng = workspace.add_lane("ENG");
+
+    workspace.add_lane("HR");
+    workspace.give_agent(Level::Work, eng);
+
+    let human = workspace.human();
+    let import = json!({"external_ref": "mail 7"});
+    let first = full(create(&workspace, &agent, &import));
+
+    // HR-1 is hidden and open, HR-2 is hidden and closed, and HR-3 is missing.
+    full(create(&workspace, &human, &json!({"lane": "HR"})));
+    full(create(
+        &workspace,
+        &human,
+        &json!({"lane": "HR", "status_type": "done"}),
+    ));
+
+    let events = all_events(&workspace);
+
+    for parent in ["HR-1", "HR-2", "HR-3", "ENG-1"] {
+        let again = json!({"external_ref": "mail 7", "parent": parent});
+
+        assert_eq!(full(create(&workspace, &agent, &again)), first, "{parent}");
+    }
+
+    assert_eq!(all_events(&workspace), events);
 }
 
 /// The key names the lane, so the rules are the same as for a repeat.

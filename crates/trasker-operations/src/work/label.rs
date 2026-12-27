@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     caller::Caller,
-    fields::{Fields, FromFields, Problem},
+    fields::{Fields, FromFields, Mistakes, Problem},
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
@@ -240,6 +240,11 @@ pub(super) fn label_error(error: LabelError) -> OperationError {
             object: OBJECT,
             name: name.to_string(),
         },
+        LabelError::AddedAndRemoved(_) => {
+            let problem = Problem::new("has a label that add_labels also has, so select one");
+
+            Mistakes::one("remove_labels", problem).into()
+        }
     }
 }
 

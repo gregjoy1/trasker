@@ -11,9 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
+    client::http_reply,
     client_home::{ClientHome, Finished, finish},
     home::Server,
 };
@@ -148,6 +149,58 @@ fn after_two_lost_replies_the_caller_can_repeat_the_command_with_its_request_id(
     assert_eq!(created["key"], "ENG-1");
     assert_eq!(created["repeated"], true);
     assert_eq!(tasks(&client), ["ENG-1"]);
+}
+
+/// The false server loses the first reply, and answers the repeat with an error.
+/// Only an error that comes after the search for the `request_id` proves that the
+/// first command had no effect.
+#[test]
+fn an_error_for_the_repeat_shows_the_result_only_if_the_server_looked_for_the_command() {
+    let client = ClientHome::new();
+
+    for (class, code, is_known) in [
+        ("unauthenticated", "token_invalid", false),
+        ("internal", "internal_error", false),
+        ("unavailable", "server_not_ready", false),
+        ("denied", "access_denied", true),
+        ("not_found", "not_found", true),
+    ] {
+        let path = client.home.path(code);
+        let listener = UnixListener::bind(&path).unwrap();
+        let body =
+            json!({"error": {"class": class, "code": code, "message": "No.", "details": {}}});
+        let reply = http_reply("400 Bad Request", &body.to_string());
+
+        // The thread ends with the test program.
+        thread::spawn(move || {
+            for reply in ["", &reply] {
+                let (mut stream, _) = listener.accept().unwrap();
+
+                assert!(stream.read(&mut [0; 10_000]).unwrap() > 0);
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+
+        let failed = finish(
+            client
+                .command(&CREATE)
+                .env("TRASKER_CONNECTION", format!("unix://{}", path.display()))
+                .env("TRASKER_TOKEN", client.home.secret("personal", "human")),
+        );
+        let error: Value = serde_json::from_str(&failed.stderr).unwrap();
+        let error = &error["error"];
+
+        if is_known {
+            assert_eq!(error["code"], code);
+        } else {
+            let message = error["message"].as_str().unwrap();
+
+            assert_eq!(error["code"], "outcome_unknown", "{code}");
+            assert_eq!(error["details"]["repeat_error"], code);
+            assert!(message.contains(code), "{message}");
+            assert!(message.contains("--request-id"), "{message}");
+        }
+    }
 }
 
 /// The version is a part of the content of the command, so a repeat with a

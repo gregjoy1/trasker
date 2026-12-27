@@ -23,8 +23,8 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkSelection, ListedLink, ListedTask, OtherTask, Position,
-        Reader, StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
+        Position, Reader, StoreError, TaskSelection,
     },
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
@@ -108,17 +108,23 @@ const LINKS: &str = "WITH links AS (
         UNION ALL
         SELECT id, 'parent_of', NULL, id, created_at
         FROM tasks WHERE parent_id = ?1
+     ), placed AS (
+        SELECT links.type AS link_type, is_source, is_hidden,
+            iif(is_hidden, 0, links.created_at) AS place_time,
+            iif(is_hidden, format('%s-%020d %s', lanes.key, tasks.number, links.type), links.id)
+                AS place_name,
+            tasks.id, lanes.key AS lane_key, tasks.number, title, tasks.lane_id, status_id
+        FROM links
+        JOIN (SELECT *, lane_id NOT IN (SELECT value FROM json_each(?7)) AS is_hidden FROM tasks)
+            AS tasks ON tasks.id = links.other_id
+        JOIN lanes ON lanes.id = tasks.lane_id
      )
-     SELECT links.id AS link_id, links.type AS link_type, is_source,
-        links.created_at AS linked_at, tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.lane_id, status_id, statuses.name AS status_name, statuses.type AS status_type
-     FROM links
-     JOIN tasks ON tasks.id = links.other_id
-     JOIN lanes ON lanes.id = tasks.lane_id
-     JOIN statuses ON statuses.id = tasks.status_id
-     WHERE (links.created_at, links.id) > (?2, ?3)
-        AND (links.type <> ?5 OR tasks.lane_id IN (SELECT value FROM json_each(?6)))
-     ORDER BY links.created_at, links.id LIMIT ?4";
+     SELECT placed.*, statuses.name AS status_name, statuses.type AS status_type
+     FROM placed
+     JOIN statuses ON statuses.id = status_id
+     WHERE (is_hidden, place_time, place_name) > (?2, ?3, ?4)
+        AND NOT (is_hidden AND link_type = ?6)
+     ORDER BY is_hidden, place_time, place_name LIMIT ?5";
 
 /// Finds the open sub-tasks of a task. The second parameter has the types of
 /// closed statuses. `TASKS` can follow it.
@@ -527,8 +533,8 @@ impl<T: HasConnection> Reader for T {
             after,
             limit,
         } = *selection;
-        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
-            (time.unix_millis(), id.to_string())
+        let (is_hidden, time, name) = after.map_or((false, i64::MIN, ""), |place| {
+            (place.is_hidden, place.time, place.name.as_str())
         });
 
         many(
@@ -536,8 +542,9 @@ impl<T: HasConnection> Reader for T {
             LINKS,
             params![
                 task.to_string(),
+                is_hidden,
                 time,
-                id,
+                name,
                 limit,
                 RelationType::Mentions.stored_name(),
                 json_list(readable_lanes),
@@ -747,9 +754,12 @@ fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
     let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
 
     Ok(ListedLink {
-        id: uuid(row, "link_id")?,
+        place: LinkPlace {
+            is_hidden: row.get("is_hidden")?,
+            time: row.get("place_time")?,
+            name: row.get("place_name")?,
+        },
         kind: link_kind(row)?,
-        created_at: Timestamp::from_unix_millis(row.get("linked_at")?),
         other: OtherTask {
             id: TaskId::new(uuid(row, "id")?),
             key: TaskKey::new(lane_key, task_number(row, "number")?),

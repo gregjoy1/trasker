@@ -1,6 +1,7 @@
 //! The relations between tasks, and the events that the tracker calculates from
 //! them.
 
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use trasker_domain::{
     Name,
@@ -21,7 +22,7 @@ use trasker_protocol::{
     Choice, ErrorBody, ErrorClass, Page, RelationType, Task, TaskLink, TaskOrKey,
 };
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, read, stored_changes};
 
 type Links = Result<Page<TaskLink>, ErrorBody>;
 
@@ -666,6 +667,73 @@ fn the_links_come_in_pages_from_the_oldest() {
     let error = list(&workspace, &human, &request).unwrap_err();
 
     assert_eq!(error.code, "cursor_mismatch");
+}
+
+/// A cursor is only encoded, so the caller can read it.
+#[test]
+fn a_cursor_after_a_hidden_task_has_only_the_values_of_its_row() {
+    let workspace = with_lanes();
+    let human = workspace.human();
+    let agent = workspace.agent();
+
+    add_tasks(&workspace, 2);
+
+    // Two relations of one pair, one of an other task, and a sub-task.
+    for _ in 0..2 {
+        create(&workspace, "OPS", &json!({}));
+    }
+
+    create(&workspace, "OPS", &json!({"parent": "ENG-1"}));
+
+    for [kind, other] in [
+        ["blocks", "OPS-1"],
+        ["relates_to", "OPS-1"],
+        ["blocked_by", "OPS-2"],
+        ["relates_to", "ENG-2"],
+    ] {
+        add(&workspace, &human, ["ENG-1", kind, other]).unwrap();
+    }
+
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+
+    let mut request = json!({"task": "ENG-1", "limit": 1});
+    let mut found = Vec::new();
+
+    loop {
+        let page = list(&workspace, &agent, &request).unwrap();
+        let [(kind, key)] = names(&page)[..] else {
+            panic!("the page has one link");
+        };
+
+        found.push(format!("{kind} {key}"));
+
+        let Some(cursor) = page.next_cursor.clone() else {
+            break;
+        };
+
+        if key.starts_with("OPS") {
+            let text = BASE64_URL_SAFE_NO_PAD.decode(&cursor).unwrap();
+            let text = String::from_utf8(text).unwrap();
+
+            // Each identifier of the tests starts with zeros.
+            for hidden in [NOW.unix_millis().to_string().as_str(), "00000000-"] {
+                assert!(!text.contains(hidden), "{text}");
+            }
+        }
+
+        request["after"] = cursor.into();
+    }
+
+    assert_eq!(
+        found,
+        [
+            "relates_to ENG-2",
+            "blocks OPS-1",
+            "relates_to OPS-1",
+            "blocked_by OPS-2",
+            "parent_of OPS-3",
+        ]
+    );
 }
 
 /// A relation that is gone has no row, but its events stay.

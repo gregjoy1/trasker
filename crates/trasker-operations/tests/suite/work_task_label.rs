@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
-    Answer, Credentials, OperationError,
+    Answer, Credentials,
     events::list_events,
     work::{
         CreateTask, UpdateTask, archive_label, create_label, create_task, list_tasks, show_task,
@@ -339,19 +339,25 @@ fn a_caller_with_submit_can_use_only_the_labels_of_the_workspace() {
 
 #[test]
 fn one_request_cannot_add_and_remove_the_same_label() {
-    let mistakes = read::<UpdateTask>(&json!({
-        "task": "ENG-1",
-        "version": 1,
-        "add_labels": ["bug", "ui"],
-        "remove_labels": ["UI"],
-    }))
-    .unwrap_err();
+    let workspace = with_labels();
+    let task = full(create(&workspace, &workspace.human(), &json!(["ui"])));
+    let id = task.labels[0].id.to_string();
+    let events = all_events(&workspace);
 
-    assert_eq!(
-        OperationError::from(mistakes).body().details["mistakes"],
-        json!([{
-            "field": "remove_labels",
-            "problem": "has a label that add_labels also has, so select one",
-        }])
-    );
+    for (add, remove) in [("ui", "UI"), ("ui", &id), (&id, "ui"), (&id, &id)] {
+        let values = json!({"add_labels": ["bug", add], "remove_labels": [remove]});
+        let refused = error(update(&workspace, task.version, values));
+
+        assert_eq!(refused.class, ErrorClass::Invalid);
+        assert_eq!(refused.code, "invalid_value");
+        assert_eq!(
+            refused.details["mistakes"],
+            json!([{
+                "field": "remove_labels",
+                "problem": "has a label that add_labels also has, so select one",
+            }])
+        );
+    }
+
+    assert_eq!(all_events(&workspace), events);
 }
