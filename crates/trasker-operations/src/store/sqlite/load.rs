@@ -93,16 +93,16 @@ const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id
      LEFT JOIN actors AS repliers ON repliers.id = last.author_id";
 
 /// Selects the values of artifacts. A `WHERE` can follow it.
-const ARTIFACTS: &str =
-    "SELECT artifacts.id, task_id, comment_id, project_id, artifacts.title, uri,
-        usage, artifacts.kind, artifacts.origin, replaces_id, artifacts.created_by, artifacts.created_at,
+const ARTIFACTS: &str = "SELECT artifacts.id, artifacts.task_id, artifacts.comment_id,
+        artifacts.project_id, artifacts.title, artifacts.uri, artifacts.usage, artifacts.kind,
+        artifacts.origin, artifacts.replaces_id, artifacts.created_by, artifacts.created_at,
         artifacts.is_archived, actors.handle, tasks.lane_id, lanes.key AS lane_key, tasks.number,
         projects.name AS project_name
      FROM artifacts
      JOIN actors ON actors.id = artifacts.created_by
-     LEFT JOIN tasks ON tasks.id = task_id
+     LEFT JOIN tasks ON tasks.id = artifacts.task_id
      LEFT JOIN lanes ON lanes.id = tasks.lane_id
-     LEFT JOIN projects ON projects.id = project_id";
+     LEFT JOIN projects ON projects.id = artifacts.project_id";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -781,7 +781,7 @@ impl<T: HasConnection> Reader for T {
             self.connection(),
             &format!(
                 "{ARTIFACTS}
-                 WHERE {column} = ?1 AND (?2 OR NOT artifacts.is_archived)
+                 WHERE artifacts.{column} = ?1 AND (?2 OR NOT artifacts.is_archived)
                     AND (artifacts.created_at, artifacts.id) > (?3, ?4)
                  ORDER BY artifacts.created_at, artifacts.id LIMIT ?5"
             ),
