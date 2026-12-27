@@ -3,8 +3,8 @@ use trasker_domain::{
     events::EventNumber,
     flow::StatusChoice,
     work::{
-        ChangedStatus, Edit, LabelChoice, SavedTask, SetStatusError, SubTaskChoice, TaskUpdate,
-        Title, UpdateTaskError, VersionConflict,
+        ChangedStatus, Edit, SavedTask, SetStatusError, SubTaskChoice, TaskUpdate, Title,
+        UpdateTaskError, VersionConflict,
     },
 };
 use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
@@ -54,14 +54,6 @@ impl FromFields for UpdateTask {
         let add_labels = label_choices(fields, "add_labels");
         let remove_labels = label_choices(fields, "remove_labels");
 
-        if let (Some(add), Some(remove)) = (&add_labels, &remove_labels)
-            && remove.iter().any(|label| is_in(label, add))
-        {
-            let problem = Problem::new("has a label that add_labels also has, so select one");
-
-            fields.refuse("remove_labels", problem);
-        }
-
         Some(Self {
             task: task?,
             version: version?,
@@ -77,15 +69,6 @@ impl FromFields for UpdateTask {
             parent: parent?,
         })
     }
-}
-
-/// It cannot compare a name with an identifier. The domain then removes the
-/// label.
-fn is_in(label: &LabelChoice, labels: &[LabelChoice]) -> bool {
-    labels.iter().any(|other| match (label, other) {
-        (LabelChoice::Name(name), LabelChoice::Name(other)) => name.is_same_name(other),
-        _ => label == other,
-    })
 }
 
 /// Changes the content of a task.

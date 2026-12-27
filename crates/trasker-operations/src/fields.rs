@@ -344,6 +344,14 @@ impl Fields {
 pub struct Mistakes(Vec<Mistake>);
 
 impl Mistakes {
+    /// A mistake that only the facts of the store can show.
+    pub(crate) fn one(field: &str, problem: Problem) -> Self {
+        Self(vec![Mistake {
+            field: field.to_owned(),
+            problem,
+        }])
+    }
+
     /// The names of the wrong fields.
     #[must_use]
     pub fn fields(&self) -> BTreeSet<&str> {

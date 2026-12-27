@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, mem};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 use thiserror::Error;
 
@@ -152,8 +155,8 @@ impl SavedTask {
     /// # Errors
     ///
     /// Refuses each version except the current one, also if the command changes
-    /// nothing. Refuses a label that the task cannot get, a loop of parents, and
-    /// an open task below a closed parent.
+    /// nothing. Refuses a label that the task cannot get, one that the update
+    /// also removes, a loop of parents, and an open task below a closed parent.
     pub fn update(
         &self,
         expected: EventNumber,
@@ -186,13 +189,14 @@ impl SavedTask {
 
         let has_new_content = task != self.task;
         let mut new_labels = task.labels().clone();
+        let mut added = BTreeSet::new();
 
         for choice in &add_labels {
-            choice.add_to(&mut new_labels, task.lane(), labels)?;
+            added.insert(choice.add_to(&mut new_labels, task.lane(), labels)?);
         }
 
         for choice in &remove_labels {
-            choice.remove_from(&mut new_labels, task.lane(), labels)?;
+            choice.remove_from(&mut new_labels, &added, task.lane(), labels)?;
         }
 
         let new_labels = replace(&mut task.0.labels, new_labels);
