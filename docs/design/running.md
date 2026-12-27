@@ -205,7 +205,7 @@ workspace = "personal"
 lane = "SHOP"
 ```
 
-The client finds each value separately, in this order: the flag, the variable, the configuration.
+The client finds each value separately, in this order: the flag, the variable, the configuration. Only `trasker init` ignores the variables for the workspace and the lane. See [Connect a directory](#connect-a-directory).
 
 | Value | Flag | Variable | In the configuration |
 | --- | --- | --- | --- |
@@ -259,7 +259,7 @@ keep = 7                                # the default
 ```
 
 - **What belongs here.** This file holds the facts about the computer, such as paths. A rule about the content of the workspace belongs in the store. There, a change needs `admin` and makes an event, and a restore keeps it. The first version has no such setting.
-- **Changes.** A user edits the file and restarts the server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
+- **Changes.** A user stops the server, edits the file, and starts the server again. After an edit of `socket` while the server runs, `stop` still finds the server, and `start` says to stop it first. After an edit of `data_dir`, no command can know which server is the old one. `stop` and `start` then refuse, and name the process on the socket. If both changed, neither command finds the old server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
 - **Paths.** Each path in the file is absolute, because the server does not run in the directory of the user.
 - **Unknown keys.** The server refuses to start, and names the key. Otherwise a spelling mistake in the snapshot settings has no visible effect.
 - **A different file.** Each command that takes a workspace name also accepts `--config` with a path. The server ignores `TRASKER_CONFIG`, which belongs to the client.
@@ -337,15 +337,15 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 - **A store in use.** `run` stops with the exit code `3`. Thus `start` knows that a different server won, and waits for that one.
 - **How `stop` finds the server.** It sends `SIGTERM` only if two sources name the same process:
 
-  1. It connects to the socket, and the operating system names the process that listens.
-  2. It reads the process number in `store.lock`. The owner of the lock writes it there. The number is valid only while the lock is held, because an old number could belong to a different program.
+  1. It connects to the socket, and the operating system names the process that listens. It uses the socket that the server wrote in `store.lock`, and then the one in the configuration.
+  2. It reads the process number in `store.lock`. The owner of the lock writes it there. The two values are valid only while the lock is held, because an old number could belong to a different program.
 
-  If no process holds the lock, no server runs, even if a different program listens on the socket. If the lock is held but the two numbers differ, `stop` waits: the server starts or stops, or an offline command uses the store. After 30 seconds it fails. It sends the signal immediately after the check of the lock. The operating system could give the number to a new process only in that short time.
+  If no process holds the lock, no server uses the store. If a program still listens on the socket in the configuration, `stop` fails and names its process, but sends no signal. It can be the server of a different workspace, or the server of this one before an edit of `data_dir`. If the lock is held but the two numbers differ, `stop` waits: the server starts or stops, or an offline command uses the store. After 30 seconds it fails. It sends the signal immediately after the check of the lock. The operating system could give the number to a new process only in that short time.
 
   The server first removes its socket file. It then gives open connections 10 seconds to end.
 - **How `start` finds the server.** It makes the same comparison, and accepts only an answer from the server of this workspace.
 - **Containers.** A container has its own process numbers. If the server runs in a container, use `start` and `stop` in the same container.
-- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other. It waits a maximum of 10 seconds for this lock, and then refuses. The lock needs read permission on the directory.
+- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket and the process. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other. It waits a maximum of 10 seconds for this lock, and then refuses. The lock needs read permission on the directory.
 - **A full socket.** On macOS, a process that listens refuses a connection while its queue is full. `run` then sees an old socket file, and replaces it. This needs a different process with the same socket path and very many new connections at the same moment, so the design accepts it.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.

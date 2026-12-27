@@ -155,6 +155,10 @@ fn without_a_terminal_init_needs_the_workspace_and_yes() {
 
         refused.assert_error(1, "confirmation_required");
         assert!(refused.stderr.contains("--yes"));
+
+        let names_the_variable = refused.stderr.contains("TRASKER_WORKSPACE");
+
+        assert_eq!(names_the_variable, !arguments.contains(&"--workspace"));
     }
 
     assert_eq!(configuration(&client), before);

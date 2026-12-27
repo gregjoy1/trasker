@@ -144,9 +144,7 @@ pub struct LabelArchiving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskUpdated {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     pub title: Option<Replaced<Title>>,
     pub description: Option<Replaced<Option<LongText>>>,
     pub priority: Option<Replaced<Priority>>,
@@ -157,9 +155,7 @@ pub struct TaskUpdated {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskParentChanged {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     pub parent: Replaced<Option<TaskId>>,
 }
 
@@ -167,22 +163,32 @@ pub struct TaskParentChanged {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskStatusChanged {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     pub status: Replaced<StatusId>,
     /// The two types can be equal, because a lane can have many statuses of one
     /// type.
     pub status_type: Replaced<StatusType>,
 }
 
-/// The task of a calculated event, which has no old or new values of its own.
+/// The task of an event. An event has nothing more if it has no old or new
+/// values of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskOfLane {
     pub task: TaskId,
     /// The lane of the task at the time of the event.
     pub lane: LaneId,
+}
+
+impl TaskOfLane {
+    /// The task with its lane now.
+    #[must_use]
+    pub fn of(task: &Task) -> Self {
+        Self {
+            task: task.id(),
+            lane: task.lane(),
+        }
+    }
 }
 
 /// A relation that came or went.
@@ -198,9 +204,7 @@ pub struct RelationChanged {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskLabelsChanged {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     /// All labels before and after the change.
     pub labels: Replaced<BTreeSet<LabelId>>,
 }
@@ -209,9 +213,7 @@ pub struct TaskLabelsChanged {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct AssignmentChange {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     pub assignment: Replaced<Option<Assignment>>,
 }
 
@@ -219,9 +221,7 @@ pub struct AssignmentChange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskMetadataChanged {
-    pub task: TaskId,
-    /// The lane of the task at the time of the change.
-    pub lane: LaneId,
+    pub of: TaskOfLane,
     /// Only the keys that changed. `None` says that the key was or is empty.
     pub changes: BTreeMap<MetadataKey, Replaced<Option<MetadataValue>>>,
 }
@@ -289,20 +289,20 @@ impl EventData {
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
             Self::StatusCreated(status) => Subject::Status(status.id()),
             Self::TaskCreated(task) => Subject::Task(task.id()),
-            Self::TaskUpdated(change) => Subject::Task(change.task),
-            Self::TaskParentChanged(change) => Subject::Task(change.task),
-            Self::TaskStatusChanged(change) => Subject::Task(change.task),
-            Self::TaskBlocked(of) | Self::TaskUnblocked(of) | Self::TaskSubTasksClosed(of) => {
-                Subject::Task(of.task)
-            }
+            Self::TaskUpdated(TaskUpdated { of, .. })
+            | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
+            | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
+            | Self::TaskTaken(AssignmentChange { of, .. })
+            | Self::TaskReleased(AssignmentChange { of, .. }, _)
+            | Self::TaskAssigned(AssignmentChange { of, .. })
+            | Self::TaskMetadataChanged(TaskMetadataChanged { of, .. })
+            | Self::TaskBlocked(of)
+            | Self::TaskUnblocked(of)
+            | Self::TaskSubTasksClosed(of) => Subject::Task(of.task),
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 Subject::Relation(change.relation.id())
             }
-            Self::TaskLabelsChanged(change) => Subject::Task(change.task),
-            Self::TaskTaken(change)
-            | Self::TaskReleased(change, _)
-            | Self::TaskAssigned(change) => Subject::Task(change.task),
-            Self::TaskMetadataChanged(change) => Subject::Task(change.task),
         }
     }
 
@@ -314,12 +314,17 @@ impl EventData {
             Self::LaneCreated(lane) => vec![lane.id()],
             Self::StatusCreated(status) => vec![status.lane()],
             Self::TaskCreated(task) => vec![task.lane()],
-            Self::TaskUpdated(change) => vec![change.lane],
-            Self::TaskParentChanged(change) => vec![change.lane],
-            Self::TaskStatusChanged(change) => vec![change.lane],
-            Self::TaskBlocked(of) | Self::TaskUnblocked(of) | Self::TaskSubTasksClosed(of) => {
-                vec![of.lane]
-            }
+            Self::TaskUpdated(TaskUpdated { of, .. })
+            | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
+            | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
+            | Self::TaskTaken(AssignmentChange { of, .. })
+            | Self::TaskReleased(AssignmentChange { of, .. }, _)
+            | Self::TaskAssigned(AssignmentChange { of, .. })
+            | Self::TaskMetadataChanged(TaskMetadataChanged { of, .. })
+            | Self::TaskBlocked(of)
+            | Self::TaskUnblocked(of)
+            | Self::TaskSubTasksClosed(of) => vec![of.lane],
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 let [source, target] = change.lanes;
 
@@ -329,11 +334,6 @@ impl EventData {
                     vec![source, target]
                 }
             }
-            Self::TaskLabelsChanged(change) => vec![change.lane],
-            Self::TaskTaken(change)
-            | Self::TaskReleased(change, _)
-            | Self::TaskAssigned(change) => vec![change.lane],
-            Self::TaskMetadataChanged(change) => vec![change.lane],
             Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
             Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
             Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
@@ -352,10 +352,10 @@ impl EventData {
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
             Self::TaskCreated(task) => Some(task.id()),
-            Self::TaskUpdated(change) => Some(change.task),
-            Self::TaskParentChanged(change) => Some(change.task),
-            Self::TaskStatusChanged(change) => Some(change.task),
-            Self::TaskLabelsChanged(change) => Some(change.task),
+            Self::TaskUpdated(TaskUpdated { of, .. })
+            | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
+            | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
             | Self::GrantGiven(_)

@@ -74,7 +74,7 @@ impl ServerConfiguration {
             }
         }
 
-        check_socket_path(&configuration.socket)?;
+        check_socket_path(&configuration.socket).map_err(ConfigurationError::SocketPathTooLong)?;
 
         Ok(configuration)
     }
@@ -93,7 +93,8 @@ impl ConfiguredWorkspace {
     /// Finds the configuration with the flag or the usual place only. The
     /// variable `TRASKER_CONFIG` belongs to the client.
     pub(crate) fn find(arguments: ServerArguments) -> Result<Self, ConfigurationError> {
-        let name = WorkspaceName::new(arguments.workspace)?;
+        let name =
+            WorkspaceName::new(arguments.workspace).map_err(ConfigurationError::WorkspaceName)?;
         let path = if let Some(path) = arguments.config {
             path::absolute(&path).map_err(|source| ConfigurationError::File { path, source })?
         } else {
@@ -119,7 +120,7 @@ impl ConfiguredWorkspace {
 #[derive(Debug, Error)]
 pub(crate) enum ConfigurationError {
     #[error("the workspace name {0}")]
-    WorkspaceName(#[from] FormatError),
+    WorkspaceName(FormatError),
     #[error(transparent)]
     HomeMissing(#[from] HomeMissing),
     #[error(
@@ -138,5 +139,5 @@ pub(crate) enum ConfigurationError {
     #[error("the server configuration {} is wrong: {key} must be an absolute path", path.display())]
     RelativePath { path: PathBuf, key: &'static str },
     #[error("{0}. Change the socket in the server configuration")]
-    SocketPathTooLong(#[from] SocketPathTooLong),
+    SocketPathTooLong(SocketPathTooLong),
 }

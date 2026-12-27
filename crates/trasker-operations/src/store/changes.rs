@@ -60,8 +60,7 @@ impl Changes {
 
     /// Starts the changes of a command that an actor sent. `system` is the
     /// `system` actor, which causes the calculated events.
-    #[must_use]
-    pub fn of_caller(cause: Cause, system: ActorId, occurred_at: Timestamp) -> Self {
+    pub(crate) fn of_caller(cause: Cause, system: ActorId, occurred_at: Timestamp) -> Self {
         Self {
             cause,
             system,

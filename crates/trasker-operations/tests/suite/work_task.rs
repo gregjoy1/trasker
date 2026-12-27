@@ -9,7 +9,7 @@ use trasker_domain::{
     work::TaskKey,
 };
 use trasker_operations::{
-    Answer, Credentials, OperationError,
+    Answer, OperationError, Sender,
     fields::{Fields, Mistakes},
     store::Store,
     work::{CreateTask, ShowTask, create_task, show_task},
@@ -22,12 +22,8 @@ fn read(request: &Value) -> Result<CreateTask, Mistakes> {
     Fields::new(request.as_object().unwrap().clone()).read()
 }
 
-fn create(
-    workspace: &TestWorkspace,
-    credentials: &Credentials,
-    request: &Value,
-) -> Answer<TaskOrKey> {
-    create_task(workspace.context(), credentials, read(request).unwrap())
+fn create(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer<TaskOrKey> {
+    create_task(workspace.context(), sender, read(request).unwrap())
 }
 
 /// Creates a task as the human, who can read it.
@@ -40,12 +36,12 @@ fn created(workspace: &TestWorkspace, request: &Value) -> Task {
     *task
 }
 
-fn show(workspace: &TestWorkspace, credentials: &Credentials, task: &str) -> Answer<Task> {
+fn show(workspace: &TestWorkspace, sender: &Sender, task: &str) -> Answer<Task> {
     let fields = Fields::new(json!({"task": task}).as_object().unwrap().clone());
 
     show_task(
         workspace.context(),
-        credentials,
+        sender,
         fields.read::<ShowTask>().unwrap(),
     )
 }

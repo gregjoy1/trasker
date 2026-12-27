@@ -26,7 +26,8 @@ pub(crate) struct CommonArguments {
     #[arg(long, global = true, value_name = "FILE")]
     pub(crate) config: Option<PathBuf>,
 
-    /// Use this workspace of the client configuration [variable: `TRASKER_WORKSPACE`]
+    /// Use this workspace of the client configuration [variable: `TRASKER_WORKSPACE`, except for
+    /// `init`]
     #[arg(long, global = true, value_name = "NAME")]
     pub(crate) workspace: Option<String>,
 
@@ -58,7 +59,9 @@ pub(crate) struct CommonArguments {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Connect this directory to a workspace and a lane
+    /// Connect this directory to a workspace and a lane. It ignores the variables
+    /// `TRASKER_WORKSPACE` and `TRASKER_LANE`, because the connection stays after a
+    /// variable is gone
     Init(InitArguments),
     /// The history: a permanent record of each change
     #[command(subcommand)]

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Map;
 use trasker_domain::{
-    LabelId, LaneId, Name, StatusId, TaskId,
+    LabelId, LaneId, StatusId, TaskId,
     access::{Level, Scope},
     flow::{Status, StatusChoice, StatusType},
     work::{
@@ -16,10 +16,10 @@ use trasker_domain::{
 use super::{
     label::{label_choices, label_error, visible_labels},
     sub_tasks::stored_parent,
-    task::status_unknown,
+    task::{named_status, status_unknown},
 };
 use crate::{
-    OperationError, Reference, TaskReference,
+    OperationError, TaskReference,
     caller::Caller,
     fields::{Fields, Problem},
     flow::requested_type,
@@ -45,9 +45,7 @@ pub struct RequestedFilter {
 
 impl RequestedFilter {
     pub(super) fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let statuses = fields.list("status", |text| {
-            Reference::parse(text, StatusId::new, Name::new)
-        });
+        let statuses = fields.list("status", named_status);
         let status_types = fields.some_of("status_type");
         let parents = fields.list("parent", TaskReference::of_task);
         let below = fields.list("below", TaskReference::of_task);
@@ -73,13 +71,7 @@ impl RequestedFilter {
         }
 
         Some(Self {
-            statuses: statuses?
-                .into_iter()
-                .map(|status| match status {
-                    Reference::Id(id) => StatusChoice::Id(id),
-                    Reference::Name(name) => StatusChoice::Name(name),
-                })
-                .collect(),
+            statuses: statuses?,
             status_types: status_types?.into_iter().map(requested_type).collect(),
             parents: parents?,
             below: below?,

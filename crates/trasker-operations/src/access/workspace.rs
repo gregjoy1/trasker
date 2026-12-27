@@ -51,7 +51,7 @@ pub fn initialize(
 
         Actor::create(ActorId::new(ids.next()), handle, display_name, kind, false)
     };
-    let system = create_actor(Handle::system(), ActorKind::System)?;
+    let system = Actor::system(ActorId::new(ids.next()));
     let human = create_actor(human_handle, ActorKind::Human)?;
     let agent = create_actor(Handle::first_agent(), ActorKind::Agent)?;
 

@@ -56,7 +56,7 @@ impl Scope {
     }
 }
 
-/// A permission level of one actor in one scope.
+/// A level of one actor in one scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     id: GrantId,

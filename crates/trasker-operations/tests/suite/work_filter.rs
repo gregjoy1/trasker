@@ -14,11 +14,11 @@ use trasker_domain::{
     },
 };
 use trasker_operations::{
-    Credentials,
+    OperationError, Sender,
     store::{Reader, Store},
     work::{
-        assign_task, create_label, create_task, list_tasks, next_task, set_task_status, show_task,
-        take_task, update_task,
+        ListTasks, assign_task, create_label, create_task, list_tasks, next_task, set_task_status,
+        show_task, take_task, update_task,
     },
 };
 use trasker_protocol::{ErrorBody, Page, TaskOrKey, TaskRow};
@@ -31,7 +31,7 @@ use crate::{
 
 fn list(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Page<TaskRow>, ErrorBody> {
     list_tasks(workspace.context(), sender, read(request).unwrap())
@@ -50,7 +50,7 @@ fn listed(workspace: &TestWorkspace, request: &Value) -> String {
 
 fn next(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Option<String>, ErrorBody> {
     next_task(workspace.context(), sender, read(request).unwrap())
@@ -266,7 +266,7 @@ fn a_task_is_found_by_its_metadata_with_the_exact_value() {
         ("metadata_json", "ci.run=one"),
         ("metadata_json", "ci.run=null"),
     ] {
-        let refused = read::<trasker_operations::work::ListTasks>(&json!({field: entry}));
+        let refused = read::<ListTasks>(&json!({field: entry}));
 
         assert_eq!(
             Vec::from_iter(refused.unwrap_err().fields()),
@@ -483,6 +483,49 @@ fn below_follows_no_link_between_two_hidden_tasks() {
     assert_eq!(
         next(&workspace, &agent, &json!({})).unwrap().as_deref(),
         Some("ENG-3")
+    );
+}
+
+/// The conditions of too many values make a query that the store cannot run.
+#[test]
+fn a_filter_has_a_maximum_number_of_values_and_the_store_accepts_it() {
+    let workspace = with_lane();
+
+    add_label(&workspace, "ui", None);
+
+    let filter = |values: usize| {
+        let entries = |name: &str| -> Vec<_> {
+            (0..values)
+                .map(|number| format!("{name}.{number}=1"))
+                .collect()
+        };
+
+        json!({
+            "label": vec!["ui"; values],
+            "without_label": vec!["ui"; values],
+            "metadata": entries("text"),
+            "metadata_json": entries("number"),
+        })
+    };
+
+    assert_eq!(listed(&workspace, &filter(200)), "");
+    assert_eq!(
+        next(&workspace, &workspace.agent(), &filter(200)).unwrap(),
+        None
+    );
+
+    let refused = read::<ListTasks>(&filter(201)).unwrap_err();
+    let error = OperationError::from(refused).body();
+
+    assert_eq!(error.code, "too_large");
+    assert_eq!(
+        error.details["mistakes"][0],
+        json!({
+            "field": "label",
+            "problem": "has 201 values, and the maximum is 200",
+            "limit": 200,
+            "actual": 201,
+        })
     );
 }
 
@@ -881,7 +924,7 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn new(reader: &'a dyn Reader, sender: &Credentials) -> Self {
+    fn new(reader: &'a dyn Reader, sender: &Sender) -> Self {
         let token = reader.token_by_hash(&sender.token).unwrap().unwrap();
 
         Self {
@@ -1111,7 +1154,7 @@ impl OnlyOfList {
 }
 
 /// All pages, with three rows in each.
-fn all_pages(workspace: &TestWorkspace, sender: &Credentials, mut request: Value) -> Vec<TaskRow> {
+fn all_pages(workspace: &TestWorkspace, sender: &Sender, mut request: Value) -> Vec<TaskRow> {
     let mut rows = Vec::new();
 
     request["limit"] = 3.into();

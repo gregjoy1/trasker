@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
-    Answer, Credentials,
+    Answer, Sender,
     events::list_events,
     work::{
         CreateTask, UpdateTask, archive_label, create_label, create_task, list_tasks, show_task,
@@ -46,15 +46,11 @@ fn archive(workspace: &TestWorkspace, label: &Label) {
         .unwrap();
 }
 
-fn create(
-    workspace: &TestWorkspace,
-    credentials: &Credentials,
-    labels: &Value,
-) -> Answer<TaskOrKey> {
+fn create(workspace: &TestWorkspace, sender: &Sender, labels: &Value) -> Answer<TaskOrKey> {
     let request: CreateTask =
         read(&json!({"lane": "ENG", "title": "Fix login", "labels": labels})).unwrap();
 
-    create_task(workspace.context(), credentials, request)
+    create_task(workspace.context(), sender, request)
 }
 
 /// Changes the labels of `ENG-1` as the human.

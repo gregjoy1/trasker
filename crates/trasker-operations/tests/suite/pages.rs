@@ -10,7 +10,7 @@ use trasker_domain::{
     work::{Task, TaskFilter, TaskOrder, TaskSort},
 };
 use trasker_operations::{
-    Credentials, OperationError,
+    OperationError, Sender,
     flow::list_lanes,
     store::{Reader, Store, TaskSelection},
     work::{create_task, list_tasks},
@@ -21,10 +21,10 @@ use crate::common::{TestWorkspace, change_store, read};
 
 fn tasks(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Page<TaskRow>, ErrorBody> {
-    list_tasks(workspace.context(), credentials, read(request).unwrap())
+    list_tasks(workspace.context(), sender, read(request).unwrap())
         .result
         .map_err(|error| error.body())
 }

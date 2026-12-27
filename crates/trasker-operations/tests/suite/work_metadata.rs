@@ -7,7 +7,7 @@ use trasker_domain::{
     access::{Level, Scope},
 };
 use trasker_operations::{
-    Answer, Credentials,
+    Answer, Sender,
     events::{ListEvents, list_events},
     fields::{Fields, FromFields},
     work::{
@@ -19,7 +19,7 @@ use trasker_protocol::{Call, ErrorBody, ErrorClass, Origin, Task, TaskOrKey};
 
 use crate::common::{NOW, TestWorkspace, all_events, change_store, read};
 
-fn create(workspace: &TestWorkspace, sender: &Credentials, values: &Value) -> Answer<TaskOrKey> {
+fn create(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<TaskOrKey> {
     let mut request = json!({"lane": "ENG", "title": "Fix login"});
 
     for (field, value) in values.as_object().unwrap() {
@@ -27,7 +27,7 @@ fn create(workspace: &TestWorkspace, sender: &Credentials, values: &Value) -> An
     }
 
     let mut fields = Fields::new(request.as_object().unwrap().clone());
-    let sender = Credentials::of_command(
+    let sender = Sender::of_command(
         sender.token,
         <CreateTask as FromFields>::Call::OPERATION,
         &mut fields,
@@ -36,7 +36,7 @@ fn create(workspace: &TestWorkspace, sender: &Credentials, values: &Value) -> An
     create_task(workspace.context(), &sender, fields.read().unwrap())
 }
 
-fn set(workspace: &TestWorkspace, sender: &Credentials, values: &Value) -> Answer<TaskOrKey> {
+fn set(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<TaskOrKey> {
     let mut request = values.clone();
 
     request["task"] = "ENG-1".into();

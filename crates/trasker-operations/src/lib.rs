@@ -16,7 +16,7 @@ pub mod store;
 mod stored_name;
 pub mod work;
 
-pub use caller::{Answer, Context, Credentials};
+pub use caller::{Answer, Context, Sender};
 pub use environment::{Clock, Identifiers, RandomIdentifiers, SystemClock};
 pub use error::{DeniedScope, OperationError};
 pub use page::PageRequest;

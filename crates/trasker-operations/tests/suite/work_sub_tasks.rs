@@ -7,7 +7,7 @@ use trasker_domain::{
     events::{Event, EventNumber},
 };
 use trasker_operations::{
-    Credentials,
+    Sender,
     events::list_events,
     store::Store,
     work::{
@@ -31,12 +31,7 @@ fn with_lanes() -> TestWorkspace {
     workspace
 }
 
-fn try_create(
-    workspace: &TestWorkspace,
-    by: &Credentials,
-    lane: &str,
-    parent: Option<&str>,
-) -> Reply {
+fn try_create(workspace: &TestWorkspace, by: &Sender, lane: &str, parent: Option<&str>) -> Reply {
     let request = json!({"lane": lane, "title": format!("Work in {lane}"), "parent": parent});
 
     create_task(workspace.context(), by, read(&request).unwrap())
@@ -63,7 +58,7 @@ fn full(reply: Reply) -> Task {
     }
 }
 
-fn show(workspace: &TestWorkspace, by: &Credentials, task: &str) -> Task {
+fn show(workspace: &TestWorkspace, by: &Sender, task: &str) -> Task {
     show_task(
         workspace.context(),
         by,
@@ -85,12 +80,7 @@ fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Va
     request
 }
 
-fn set_parent(
-    workspace: &TestWorkspace,
-    by: &Credentials,
-    task: &str,
-    parent: Option<&str>,
-) -> Reply {
+fn set_parent(workspace: &TestWorkspace, by: &Sender, task: &str, parent: Option<&str>) -> Reply {
     let request = with_version(workspace, task, json!({"parent": parent}));
 
     update_task(workspace.context(), by, read(&request).unwrap())
@@ -98,7 +88,7 @@ fn set_parent(
         .map_err(|error| error.body())
 }
 
-fn set_status(workspace: &TestWorkspace, by: &Credentials, task: &str, status: &Value) -> Reply {
+fn set_status(workspace: &TestWorkspace, by: &Sender, task: &str, status: &Value) -> Reply {
     let request = with_version(workspace, task, status.clone());
 
     set_task_status(workspace.context(), by, read(&request).unwrap())
@@ -263,11 +253,14 @@ fn a_parent_waits_for_its_open_sub_tasks() {
     add_chain(&workspace);
 
     let events = events_of(&workspace, || {
-        for status in [
-            json!({"status_type": "done"}),
-            json!({"status_type": "done", "cancel_sub_tasks": true}),
+        for (status, can_cancel) in [
+            (json!({"status_type": "done"}), false),
+            (
+                json!({"status_type": "done", "cancel_sub_tasks": true}),
+                false,
+            ),
             // To cancel the task is not a choice to cancel its sub-tasks.
-            json!({"status_type": "canceled"}),
+            (json!({"status_type": "canceled"}), true),
         ] {
             let error = set_status(&workspace, &workspace.human(), "ENG-1", &status).unwrap_err();
 
@@ -275,6 +268,7 @@ fn a_parent_waits_for_its_open_sub_tasks() {
             assert_eq!(error.code, "sub_tasks_open");
             assert_eq!(error.details["sub_tasks"][0]["key"], "OPS-1");
             assert_eq!(error.details["sub_tasks"][1]["key"], "ENG-2");
+            assert_eq!(error.message.contains("--cancel-sub-tasks"), can_cancel);
         }
     });
 
@@ -574,7 +568,7 @@ fn the_parent_learns_when_its_last_open_sub_task_is_gone() {
     assert_eq!(types(&leaves), ["task.parent_changed"]);
 }
 
-fn links(workspace: &TestWorkspace, by: &Credentials, task: &str) -> Page<TaskLink> {
+fn links(workspace: &TestWorkspace, by: &Sender, task: &str) -> Page<TaskLink> {
     list_relations(
         workspace.context(),
         by,
@@ -709,7 +703,6 @@ fn the_error_for_open_sub_tasks_says_what_to_do() {
 
     assert_eq!(
         close(&workspace, "ENG-1").unwrap_err().message,
-        "ENG-1 has open sub-tasks: OPS-1, ENG-2. Close the sub-tasks first. Only a command that \
-         cancels the task can also cancel them: --cancel-sub-tasks"
+        "ENG-1 has open sub-tasks: OPS-1, ENG-2. Close the sub-tasks first."
     );
 }

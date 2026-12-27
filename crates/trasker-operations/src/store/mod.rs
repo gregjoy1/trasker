@@ -137,7 +137,8 @@ pub trait Reader {
     /// types of their statuses.
     fn blockers(&self, task: TaskId) -> Result<Vec<(TaskId, StatusType)>, StoreError>;
 
-    /// The links of a task, from the oldest to the newest.
+    /// The links of a task, from the oldest to the newest. Those to tasks that
+    /// the caller cannot read are last.
     fn links(&self, selection: &LinkSelection<'_>) -> Result<Vec<ListedLink>, StoreError>;
 
     /// The command of an actor with this `request_id`. It can be one that the
@@ -277,7 +278,6 @@ pub struct OtherTask {
     pub id: TaskId,
     pub key: TaskKey,
     pub title: Title,
-    pub lane: LaneId,
     pub status: StatusId,
     pub status_name: Name,
     pub status_type: StatusType,

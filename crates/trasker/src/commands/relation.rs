@@ -5,14 +5,15 @@ use trasker_protocol::{
     AddRelation, Choice, LinkedTask, ListRelations, Page, RelationType, RemoveRelation, TaskLink,
 };
 
-use super::{PageArguments, call, list, task::key};
+use super::{PageArguments, call, key, list};
 use crate::{arguments::CommonArguments, error::ClientError, output::Output, selection::Selection};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum RelationCommand {
     /// Link two tasks, such as `relation add ENG-2 --blocked-by ENG-1`
     Add(LinkArguments),
-    /// List the direct links of a task, from the oldest to the newest
+    /// List the direct links of a task, from the oldest to the newest. Those to
+    /// tasks that you cannot read are last
     List(ListArguments),
     /// End a relation, such as `relation remove ENG-2 --blocked-by ENG-1`
     Remove(LinkArguments),

@@ -24,7 +24,7 @@ use crate::{
         EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
         Position, Reader, StoreError, TaskSelection,
     },
-    stored_name::{StoredName, priority_from_number, stored_scope},
+    stored_name::{StoredName, stored_scope},
 };
 
 /// Selects the values of tasks. A `WHERE` can follow it.
@@ -58,7 +58,7 @@ const LINKS: &str = "WITH links AS (
             iif(is_hidden, 0, links.created_at) AS place_time,
             iif(is_hidden, format('%s-%020d %s', lanes.key, tasks.number, links.type), links.id)
                 AS place_name,
-            tasks.id, lanes.key AS lane_key, tasks.number, title, tasks.lane_id, status_id
+            tasks.id, lanes.key AS lane_key, tasks.number, title, status_id
         FROM links
         JOIN (SELECT *, lane_id NOT IN (SELECT value FROM json_each(?7)) AS is_hidden FROM tasks)
             AS tasks ON tasks.id = links.other_id
@@ -70,18 +70,6 @@ const LINKS: &str = "WITH links AS (
      WHERE (is_hidden, place_time, place_name) > (?2, ?3, ?4)
         AND NOT (is_hidden AND link_type = ?6)
      ORDER BY is_hidden, place_time, place_name LIMIT ?5";
-
-/// Finds the open sub-tasks of a task. The second parameter has the types of
-/// closed statuses. `TASKS` can follow it.
-const OPEN_BELOW: &str = "WITH RECURSIVE below (id, depth) AS (
-        SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
-        WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
-        UNION ALL
-        SELECT tasks.id, depth + 1 FROM below
-        JOIN tasks ON parent_id = below.id
-        JOIN statuses ON statuses.id = status_id
-        WHERE type NOT IN (SELECT value FROM json_each(?2))
-     )";
 
 /// Selects the values of events. A `WHERE` can follow it.
 pub(super) const EVENTS: &str =
@@ -333,24 +321,39 @@ impl<T: HasConnection> Reader for T {
     }
 
     fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
+        let closed = tasks::closed_types();
+
         many(
             self.connection(),
             &format!(
-                "{OPEN_BELOW} {TASKS} JOIN below ON below.id = tasks.id
+                "WITH RECURSIVE below (id, depth) AS (
+                    SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
+                    WHERE parent_id = ?1 AND type NOT IN {closed}
+                    UNION ALL
+                    SELECT tasks.id, depth + 1 FROM below
+                    JOIN tasks ON parent_id = below.id
+                    JOIN statuses ON statuses.id = status_id
+                    WHERE type NOT IN {closed}
+                 )
+                 {TASKS} JOIN below ON below.id = tasks.id
                  ORDER BY depth, created_at, tasks.id"
             ),
-            params![task.to_string(), closed_types()],
+            params![task.to_string()],
             self::task,
         )
     }
 
     fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError> {
+        let closed = tasks::closed_types();
+
         many(
             self.connection(),
-            "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
-             WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
-             ORDER BY tasks.id",
-            params![task.to_string(), closed_types()],
+            &format!(
+                "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
+                 WHERE parent_id = ?1 AND type NOT IN {closed}
+                 ORDER BY tasks.id"
+            ),
+            params![task.to_string()],
             |row| Ok(TaskId::new(uuid(row, "id")?)),
         )
     }
@@ -651,14 +654,6 @@ fn link_kind(row: &Row<'_>) -> Result<LinkKind, StoreError> {
     })
 }
 
-fn closed_types() -> String {
-    let closed = StatusType::ALL
-        .into_iter()
-        .filter(|status_type| status_type.is_closed());
-
-    json_list(closed.map(StoredName::stored_name))
-}
-
 fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
     let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
 
@@ -673,7 +668,6 @@ fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
             id: TaskId::new(uuid(row, "id")?),
             key: TaskKey::new(lane_key, task_number(row, "number")?),
             title: checked(row, "title", |title| Title::new(title).ok())?,
-            lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
             status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
             status_type: named(row, "status_type")?,
@@ -698,7 +692,7 @@ fn assignment(row: &Row<'_>) -> Result<Option<Assignment>, StoreError> {
 }
 
 fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {
-    priority_from_number(row.get("priority")?).ok_or_else(|| damaged("priority"))
+    Priority::from_rank(row.get("priority")?).ok_or_else(|| damaged("priority"))
 }
 
 /// A list of texts as one value of a query, for `json_each`.

@@ -2,14 +2,14 @@ use serde_json::Map;
 use trasker_domain::{
     Color, LabelId, LaneId, Name, Summary,
     access::{Guarded, Scope},
-    flow::{Lane, LaneKey},
+    flow::Lane,
     work::{Label, LabelChoice, LabelError, LabelUpdate, NewLabel},
 };
 use trasker_protocol::{self as protocol, LinkedLabel, LinkedLane, Page};
 use uuid::Uuid;
 
 use crate::{
-    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
+    Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
     caller::Caller,
     fields::{Fields, FromFields, Mistakes, Problem},
     page::ListIdentity,
@@ -32,9 +32,7 @@ impl FromFields for CreateLabel {
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let name = fields.required("name", Name::new);
-        let lane = fields.optional("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lane = fields.optional("lane", LaneReference::of_lane);
         let color = fields.optional("color", Color::new);
         let description = fields.optional("description", Summary::new);
 
@@ -50,10 +48,10 @@ impl FromFields for CreateLabel {
 /// Makes a label for the workspace or for one lane.
 pub fn create_label(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: CreateLabel,
 ) -> Answer<protocol::Label> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (scope, permit) = match &request.lane {
             Some(lane) => {
                 let (lane, permit) = caller.lane(reader, lane)?;
@@ -114,10 +112,10 @@ impl FromFields for UpdateLabel {
 /// Changes the values of a label.
 pub fn update_label(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: UpdateLabel,
 ) -> Answer<protocol::Label> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (label, permit) = caller.label(reader, request.label)?;
         let new_state = label.update(request.values, &reader.labels()?)?;
 
@@ -149,10 +147,10 @@ impl FromFields for ArchiveLabel {
 /// Stops new uses of a label.
 pub fn archive_label(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ArchiveLabel,
 ) -> Answer<protocol::Label> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (label, permit) = caller.label(reader, request.label)?;
         let mut changes = permit.changes();
 
@@ -182,10 +180,10 @@ impl FromFields for RestoreLabel {
 /// Permits new uses of an archived label again.
 pub fn restore_label(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: RestoreLabel,
 ) -> Answer<protocol::Label> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (label, permit) = caller.label(reader, request.label)?;
         let mut changes = permit.changes();
 
@@ -299,9 +297,7 @@ impl FromFields for ListLabels {
     type Call = protocol::ListLabels;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let name = fields.optional("name", Name::new);
         let archived = fields.choice("archived");
         let page = PageRequest::from_fields(fields);
@@ -318,10 +314,10 @@ impl FromFields for ListLabels {
 /// Lists the labels that the caller can read, by name.
 pub fn list_labels(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListLabels,
 ) -> Answer<Page<protocol::Label>> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let ListLabels {
             lanes,
             name,

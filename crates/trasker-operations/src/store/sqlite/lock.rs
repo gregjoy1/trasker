@@ -1,7 +1,8 @@
 use std::{
+    ffi::OsStr,
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
     process,
     sync::Arc,
@@ -23,7 +24,16 @@ const CHECK_LIMIT: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug)]
 pub struct StoreLock {
     store: PathBuf,
-    _file: Arc<LockedFile>,
+    file: Arc<LockedFile>,
+}
+
+/// What the owner of a store wrote about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreOwner {
+    /// The number of its process.
+    pub process: u32,
+    /// The socket on which it listens. Only a server has one.
+    pub socket: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -55,7 +65,7 @@ impl StoreLock {
             .open(lock_path(store))
             .map_err(failed)?;
 
-        lock(&file)?;
+        lock(&file, CHECK_LIMIT)?;
 
         // Only the owner writes, and the number is valid only during its lock.
         file.set_len(0)
@@ -64,7 +74,7 @@ impl StoreLock {
 
         Ok(Self {
             store: store.to_owned(),
-            _file: Arc::new(LockedFile(file)),
+            file: Arc::new(LockedFile(file)),
         })
     }
 
@@ -77,8 +87,22 @@ impl StoreLock {
         Ok(open_held(store)?.is_some())
     }
 
-    /// Gives the number of the process that uses the store. There is none if no
-    /// process uses it, or if the owner did not write its number yet.
+    /// Writes the socket of a server next to its process number. Call it one
+    /// time, when the server listens.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the lock file cannot be written.
+    pub fn set_socket(&self, socket: &Path) -> Result<(), StoreError> {
+        let mut line = socket.as_os_str().as_bytes().to_vec();
+
+        line.push(b'\n');
+
+        (&self.file.0).write_all(&line).map_err(failed)
+    }
+
+    /// Gives the process that uses the store. There is none if no process uses
+    /// it, or if the owner did not write its number yet.
     ///
     /// An owner that ended without its last steps leaves its number, and the
     /// next owner replaces it immediately after it gets the lock. So compare the
@@ -87,15 +111,15 @@ impl StoreLock {
     /// # Errors
     ///
     /// Fails if the lock file cannot be read.
-    pub fn owner(store: &Path) -> Result<Option<u32>, StoreError> {
+    pub fn owner(store: &Path) -> Result<Option<StoreOwner>, StoreError> {
         let Some(mut file) = open_held(store)? else {
             return Ok(None);
         };
-        let mut number = String::new();
+        let mut contents = Vec::new();
 
-        file.read_to_string(&mut number).map_err(failed)?;
+        file.read_to_end(&mut contents).map_err(failed)?;
 
-        Ok(number.trim_end().parse().ok())
+        Ok(owner_in(&contents))
     }
 
     /// The file of the store.
@@ -105,8 +129,21 @@ impl StoreLock {
     }
 }
 
+/// Reads the number of the process, and the socket on the next line.
+fn owner_in(contents: &[u8]) -> Option<StoreOwner> {
+    let line = contents.iter().position(|byte| *byte == b'\n')?;
+    let (number, socket) = contents.split_at(line);
+
+    Some(StoreOwner {
+        process: str::from_utf8(number).ok()?.parse().ok()?,
+        socket: socket[1..]
+            .strip_suffix(b"\n")
+            .map(|path| PathBuf::from(OsStr::from_bytes(path))),
+    })
+}
+
 /// Gets the lock, although a check can have a shared lock for a moment.
-fn lock(file: &File) -> Result<(), StoreError> {
+fn lock(file: &File, limit: Duration) -> Result<(), StoreError> {
     let start = Instant::now();
 
     loop {
@@ -116,7 +153,7 @@ fn lock(file: &File) -> Result<(), StoreError> {
             Err(TryLockError::WouldBlock) => {}
         }
 
-        if has_owner(file)? || start.elapsed() > CHECK_LIMIT {
+        if has_owner(file)? || start.elapsed() > limit {
             return Err(StoreError::InUse);
         }
 
@@ -157,4 +194,45 @@ fn lock_path(store: &Path) -> PathBuf {
 
 fn failed(error: io::Error) -> StoreError {
     StoreError::Failed(error.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gives two handles for one file, as two processes have them.
+    fn two_handles() -> (File, File) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+
+        (file.reopen().unwrap(), file.reopen().unwrap())
+    }
+
+    #[test]
+    fn a_check_of_the_lock_does_not_refuse_an_owner() {
+        let (owner, check) = two_handles();
+
+        // `has_owner` has this shared lock for a moment.
+        check.lock_shared().unwrap();
+
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| lock(&owner, Duration::from_secs(60)));
+
+            check.unlock().unwrap();
+
+            waiting.join().unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn the_wait_for_a_check_has_a_limit() {
+        let (owner, check) = two_handles();
+
+        let limit = Duration::from_millis(5);
+        let start = Instant::now();
+
+        check.lock_shared().unwrap();
+
+        assert!(matches!(lock(&owner, limit), Err(StoreError::InUse)));
+        assert!(start.elapsed() >= limit);
+    }
 }

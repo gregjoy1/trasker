@@ -9,7 +9,7 @@ use trasker_protocol::{self as protocol, TaskOrKey};
 
 use super::{task::task_reference, task_change::version_conflict};
 use crate::{
-    Answer, Context, Credentials, OperationError, TaskReference,
+    Answer, Context, OperationError, Sender, TaskReference,
     fields::{Fields, FromFields, Problem},
     metadata::value_from_json,
     store::Change,
@@ -69,10 +69,10 @@ pub(super) fn metadata_values(
 /// Sets or removes metadata keys. All changes succeed, or none do.
 pub fn set_task_metadata(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: SetTaskMetadata,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let new_state = task
             .set_metadata(request.version, request.update, caller.now)

@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use clap::Args;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::{Call, MAX_PAGE_ROWS, Page, PageRequest};
+use trasker_protocol::{Call, Edit, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
@@ -169,6 +169,27 @@ fn pages<C: Call>(
     }
 
     Ok(reply)
+}
+
+/// The command line accepts a key in each case, and the API only one.
+fn key(text: &str) -> String {
+    text.to_ascii_uppercase()
+}
+
+fn keys(texts: &[String]) -> Vec<String> {
+    texts.iter().map(|text| key(text)).collect()
+}
+
+/// Joins a flag that gives a value with `--clear`, which removes it.
+fn edit(flag: &str, value: Option<String>, clear: bool) -> Result<Edit<String>, ClientError> {
+    match (value, clear) {
+        (Some(_), true) => Err(ClientError::Argument(format!(
+            "{flag} gives a value, and --clear removes it. Use only one of them."
+        ))),
+        (Some(value), false) => Ok(Edit::Set(value)),
+        (None, true) => Ok(Edit::Clear),
+        (None, false) => Ok(Edit::Keep),
+    }
 }
 
 #[cfg(test)]

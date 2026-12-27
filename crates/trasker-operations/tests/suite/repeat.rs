@@ -7,7 +7,7 @@ use trasker_domain::{
     access::{Level, Scope},
 };
 use trasker_operations::{
-    Answer, Context, Credentials, OperationError,
+    Answer, Context, OperationError, Sender,
     fields::{Fields, FromFields, ResponseTo},
     flow::create_lane,
     work::{CreateTask, create_task, set_task_status, update_task},
@@ -21,17 +21,17 @@ const DAY: i64 = 24 * 60 * 60 * 1_000;
 /// Sends the JSON of a command, as the server receives it.
 fn send<Q: FromFields>(
     context: Context<'_>,
-    sender: &Credentials,
-    steps: fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>,
+    sender: &Sender,
+    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
     request: &Value,
 ) -> Answer<ResponseTo<Q>> {
     let mut fields = Fields::new(request.as_object().unwrap().clone());
-    let credentials = Credentials::of_command(sender.token, Q::Call::OPERATION, &mut fields);
+    let sender = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
 
-    steps(context, &credentials, fields.read().unwrap())
+    steps(context, &sender, fields.read().unwrap())
 }
 
-fn create(workspace: &TestWorkspace, sender: &Credentials, request: &Value) -> Answer<TaskOrKey> {
+fn create(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer<TaskOrKey> {
     send(workspace.context(), sender, create_task, request)
 }
 
@@ -347,7 +347,7 @@ fn a_wrong_request_id_comes_with_the_other_mistakes() {
     let request = json!({"title": "Fix login", "request_id": ""});
     let mut fields = Fields::new(request.as_object().unwrap().clone());
 
-    let _credentials = Credentials::of_command(
+    let _sender = Sender::of_command(
         TestWorkspace::new().human().token,
         Operation::TaskCreate,
         &mut fields,

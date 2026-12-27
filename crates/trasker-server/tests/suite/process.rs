@@ -5,7 +5,8 @@ use std::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
-    process::{Command, Stdio},
+    path::Path,
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
@@ -50,7 +51,7 @@ fn signal(name: &str, process: u32) {
 }
 
 fn refuses_the_socket(home: &Home, workspace: &str) {
-    let expected = "a different process listens on the socket";
+    let expected = "listens on the socket";
     let server = home.spawn_server(workspace);
 
     assert_eq!(server.wait(), Some(1));
@@ -253,12 +254,79 @@ fn a_server_of_a_different_workspace_on_the_same_socket_is_not_touched() {
     let personal = home.serve("personal");
     let stop = home.run(&["stop", "work"]);
 
-    assert!(stop.status.success(), "{}", stderr(&stop));
-    assert!(String::from_utf8_lossy(&stop.stdout).contains("No server runs"));
+    // It can also be the server of this workspace with its old `data_dir`.
+    assert_eq!(stop.status.code(), Some(1));
+    assert_names_the_process(&stop, &personal);
     assert!(personal.is_running());
 
     refuses_the_socket(&home, "work");
     assert!(personal.is_ready());
+}
+
+fn assert_names_the_process(output: &Output, server: &Server) {
+    let expected = format!("the process {} ", server.id());
+
+    assert!(stderr(output).contains(&expected), "{}", stderr(output));
+}
+
+/// Gives a workspace a different value in its configuration.
+fn edit_configuration(home: &Home, old: &Path, new: &Path) {
+    let path = home.path(CONFIGURATION);
+    let contents = fs::read_to_string(&path).unwrap();
+    let edited = contents.replace(
+        &format!("\"{}\"", old.display()),
+        &format!("\"{}\"", new.display()),
+    );
+
+    assert_ne!(contents, edited);
+    fs::write(path, edited).unwrap();
+}
+
+#[test]
+fn after_an_edit_of_the_socket_stop_and_start_find_the_old_server() {
+    let home = initialized();
+    let _stop = StopAtEnd(&home, "personal");
+    let old = home.serve("personal");
+    let socket = home.path("data/trasker/personal/run/new");
+
+    edit_configuration(&home, &home.socket("personal"), &socket);
+
+    let start = home.run(&["start", "personal"]);
+
+    assert_eq!(start.status.code(), Some(1));
+    assert_names_the_process(&start, &old);
+    assert!(stderr(&start).contains("changed"), "{}", stderr(&start));
+    assert!(old.is_ready());
+
+    let stop = home.run(&["stop", "personal"]);
+
+    assert!(stop.status.success(), "{}", stderr(&stop));
+    assert_eq!(old.wait(), Some(0));
+    assert!(home.run(&["start", "personal"]).status.success());
+    assert!(is_ready(&socket));
+}
+
+#[test]
+fn after_an_edit_of_the_data_directory_stop_and_start_name_the_process() {
+    let home = initialized();
+    let old = home.serve("personal");
+
+    fs::create_dir(home.path("other")).unwrap();
+    edit_configuration(
+        &home,
+        &home.path("data/trasker/personal/data"),
+        &home.path("other"),
+    );
+
+    for command in ["stop", "start"] {
+        let output = home.run(&[command, "personal"]);
+
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert_names_the_process(&output, &old);
+        assert!(stderr(&output).contains("data_dir"), "{}", stderr(&output));
+    }
+
+    assert!(old.is_ready());
 }
 
 #[test]
@@ -351,6 +419,29 @@ fn the_server_refuses_a_wrong_configuration() {
 
     fs::write(&path, format!("{correct}keep = 3\n")).unwrap();
     assert!(home.serve("personal").is_ready());
+}
+
+#[test]
+fn an_error_gives_its_text_one_time() {
+    let home = initialized();
+    let path = home.path(CONFIGURATION);
+    let correct = fs::read_to_string(&path).unwrap();
+    let long = output(
+        home.command(["init", "work", "--yes"])
+            .env("XDG_DATA_HOME", home.path(&"d".repeat(100))),
+    );
+
+    fs::write(&path, correct.replace("run/socket", &"s".repeat(100))).unwrap();
+
+    for (output, problem) in [
+        (home.run(&["start", "personal"]), "the maximum is"),
+        (home.run(&["start", "Personal"]), "must start with"),
+        (long, "the maximum is"),
+    ] {
+        let error = stderr(&output);
+
+        assert_eq!(error.matches(problem).count(), 1, "{error}");
+    }
 }
 
 #[test]

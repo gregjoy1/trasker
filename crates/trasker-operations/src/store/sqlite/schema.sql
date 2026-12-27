@@ -49,7 +49,7 @@ CREATE TABLE tasks (
     description TEXT,
     status_id TEXT NOT NULL REFERENCES statuses (id),
     parent_id TEXT REFERENCES tasks (id),
-    -- From 1 (urgent) to 4 (low): stored_name.rs
+    -- From 1 (urgent) to 4 (low): `Priority::rank`.
     priority INTEGER NOT NULL,
     due_at INTEGER,
     -- No assignee, or only an assignee (reserved), or also a `taken_at` (held).

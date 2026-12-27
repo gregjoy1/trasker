@@ -9,7 +9,7 @@ use trasker_domain::{
 use trasker_protocol::{self as protocol, LinkedStatus, Page};
 
 use crate::{
-    Answer, Context, Credentials, PageRequest,
+    Answer, Context, PageRequest, Sender,
     caller::Caller,
     fields::{Fields, FromFields},
     page::ListIdentity,
@@ -48,10 +48,10 @@ impl FromFields for CreateLane {
 /// Makes a lane with the default statuses.
 pub fn create_lane(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: CreateLane,
 ) -> Answer<protocol::Lane> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let CreateLane {
             key,
             name,
@@ -135,34 +135,30 @@ impl FromFields for ListLanes {
 /// Lists the lanes that the caller can read, by key.
 pub fn list_lanes(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListLanes,
 ) -> Answer<Page<protocol::Lane>> {
-    context.query(
-        credentials,
-        request,
-        |reader, caller, ListLanes { page }| {
-            let list = ListIdentity::new(caller.operation, &json!({}));
-            let after: Option<String> = page.after(&list)?;
-            // Access needs all lanes, and a workspace has few of them.
-            let lanes = reader.lanes()?;
-            let visible = lanes
-                .iter()
-                .filter(|lane| after.as_deref().is_none_or(|key| lane.key().as_str() > key))
-                .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)));
-            let Page { items, next_cursor } =
-                page.page(list, visible, |(lane, _)| lane.key().to_string());
-            let items: Result<_, StoreError> = items
-                .into_iter()
-                .map(|(lane, sight)| reply(reader, lane, sight))
-                .collect();
+    context.query(sender, request, |reader, caller, ListLanes { page }| {
+        let list = ListIdentity::new(caller.operation, &json!({}));
+        let after: Option<String> = page.after(&list)?;
+        // Access needs all lanes, and a workspace has few of them.
+        let lanes = reader.lanes()?;
+        let visible = lanes
+            .iter()
+            .filter(|lane| after.as_deref().is_none_or(|key| lane.key().as_str() > key))
+            .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)));
+        let Page { items, next_cursor } =
+            page.page(list, visible, |(lane, _)| lane.key().to_string());
+        let items: Result<_, StoreError> = items
+            .into_iter()
+            .map(|(lane, sight)| reply(reader, lane, sight))
+            .collect();
 
-            Ok(Page {
-                items: items?,
-                next_cursor,
-            })
-        },
-    )
+        Ok(Page {
+            items: items?,
+            next_cursor,
+        })
+    })
 }
 
 fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol::Lane, StoreError> {

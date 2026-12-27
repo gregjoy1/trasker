@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::client_home::ClientHome;
+use crate::{client_home::ClientHome, task::with_input};
 
 #[test]
 fn a_human_creates_a_lane_and_lists_it() {
@@ -138,4 +138,53 @@ fn a_list_of_lanes_comes_in_pages() {
 
     assert_eq!(all.stderr, "");
     assert_eq!(all.success().lines().count(), 3);
+}
+
+#[test]
+fn a_text_of_a_lane_or_a_label_can_come_from_standard_input() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let send = |input: &str, arguments: &[&str]| {
+        with_input(
+            &client,
+            input.as_bytes(),
+            &[arguments, &["--json"]].concat(),
+        )
+        .json()
+    };
+    let text = "-- first and second";
+    let lane = send(
+        text,
+        &[
+            "lane",
+            "create",
+            "Shop",
+            "--key",
+            "SHOP",
+            "--description",
+            "-",
+        ],
+    );
+
+    assert_eq!(lane["description"], text);
+
+    for (arguments, field) in [
+        (vec!["lane", "create", "-", "--key", "ENG"], "name"),
+        (vec!["label", "create", "-"], "name"),
+        (vec!["label", "update", "from input", "--name", "-"], "name"),
+        (
+            vec![
+                "task",
+                "create",
+                "One",
+                "--lane",
+                "SHOP",
+                "--external-ref",
+                "-",
+            ],
+            "external_ref",
+        ),
+    ] {
+        assert_eq!(send("from input", &arguments)[field], "from input");
+    }
 }

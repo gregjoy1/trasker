@@ -14,7 +14,7 @@ use trasker_protocol::{
 
 use super::task::task_reference;
 use crate::{
-    Answer, Context, Credentials, OperationError, PageRequest, TaskReference,
+    Answer, Context, OperationError, PageRequest, Sender, TaskReference,
     caller::{Caller, Permit, find_task},
     fields::{Fields, FromFields, Problem},
     flow::reply_type,
@@ -95,10 +95,10 @@ impl FromFields for AddRelation {
 /// Links two tasks.
 pub fn add_relation(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: AddRelation,
 ) -> Answer<Page<TaskLink>> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let relation_type = request.relation.relation_type;
         let task = caller.readable_task(reader, &request.task)?;
         let other = caller.readable_task(reader, &request.relation.other)?;
@@ -150,10 +150,10 @@ impl FromFields for RemoveRelation {
 /// that an old relation never binds a task forever.
 pub fn remove_relation(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: RemoveRelation,
 ) -> Answer<Page<TaskLink>> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let RequestedRelation {
             relation_type,
             other,
@@ -237,10 +237,10 @@ impl FromFields for ListRelations {
 /// hidden tasks come last, by key.
 pub fn list_relations(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListRelations,
 ) -> Answer<Page<TaskLink>> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let (task, _permit) = caller.task(reader, &request.task)?;
 
         let task = task.task.id();

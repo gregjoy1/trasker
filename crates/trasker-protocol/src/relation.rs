@@ -42,7 +42,8 @@ impl Call for RemoveRelation {
     type Response = Page<TaskLink>;
 }
 
-/// Lists the direct links of a task, from the oldest to the newest.
+/// Lists the direct links of a task, from the oldest to the newest. Those to
+/// tasks that the caller cannot read are last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListRelations {
     /// The key or the identifier of the task.

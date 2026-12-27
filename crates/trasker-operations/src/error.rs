@@ -1,6 +1,6 @@
 use std::fmt;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
@@ -268,10 +268,7 @@ impl OperationError {
             Self::VersionConflict(changed) => {
                 let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);
 
-                changed
-                    .details()
-                    .into_iter()
-                    .fold(body, |body, (name, value)| body.with(name, value))
+                with_details(body, changed.details())
             }
             Self::RelationToSelf(key) => {
                 ErrorBody::new(ErrorClass::Refused, "relation_to_self", message)
@@ -309,9 +306,7 @@ impl OperationError {
             Self::SubTasksOpen(open) => {
                 let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
 
-                open.details()
-                    .into_iter()
-                    .fold(body, |body, (name, value)| body.with(name, value))
+                with_details(body, open.details())
             }
             Self::ParentClosed(parent) => {
                 ErrorBody::new(ErrorClass::Refused, "parent_closed", message)
@@ -367,10 +362,14 @@ fn key_list(tasks: &[(TaskId, TaskKey)]) -> String {
 }
 
 fn conflict_of_holder(code: &str, message: String, holder: &TaskHolder) -> ErrorBody {
-    let body = ErrorBody::new(ErrorClass::Conflict, code, message);
+    with_details(
+        ErrorBody::new(ErrorClass::Conflict, code, message),
+        holder.details(),
+    )
+}
 
-    holder
-        .details()
+fn with_details<const N: usize>(body: ErrorBody, details: [(&str, Value); N]) -> ErrorBody {
+    details
         .into_iter()
         .fold(body, |body, (name, value)| body.with(name, value))
 }

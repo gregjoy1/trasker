@@ -172,7 +172,9 @@ fn select_workspace(
     }
 
     if !has_terminal() {
-        return Err(ClientError::ConfirmationRequired("--workspace and --yes"));
+        return Err(ClientError::ConfirmationRequired(
+            "--workspace, also if TRASKER_WORKSPACE is set, and --yes",
+        ));
     }
 
     let known: BTreeSet<String> = configuration
@@ -292,7 +294,7 @@ fn existing(lane: &Lane) -> SelectedLane {
 
 fn new_lane(key: &str, name: String) -> SelectedLane {
     SelectedLane {
-        key: key.to_ascii_uppercase(),
+        key: super::key(key),
         name,
         is_new: true,
     }

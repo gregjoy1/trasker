@@ -36,7 +36,7 @@ pub struct Context<'a> {
 
 /// What a request says about its sender. No one checked it yet.
 #[derive(Clone, Debug)]
-pub struct Credentials {
+pub struct Sender {
     /// The hash of the secret.
     pub token: SecretHash,
     /// The worker that sends the request. It proves nothing.
@@ -45,7 +45,7 @@ pub struct Credentials {
     pub request: Option<SentRequest>,
 }
 
-impl Credentials {
+impl Sender {
     /// Takes the values that each command can have from its fields. Call this
     /// after the fields are complete, because the content of the command is all
     /// that remains. `read` then reports a wrong value.
@@ -139,7 +139,7 @@ impl Context<'_> {
     /// nothing is saved.
     pub(crate) fn command<Q>(
         &self,
-        credentials: &Credentials,
+        sender: &Sender,
         request: Q,
         steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, ResultOf<Q>), OperationError>,
     ) -> Answer<ResponseTo<Q>>
@@ -147,7 +147,7 @@ impl Context<'_> {
         Q: FromFields,
         ResponseTo<Q>: Reply,
     {
-        self.command_or_nothing(credentials, request, |reader, caller, request| {
+        self.command_or_nothing(sender, request, |reader, caller, request| {
             steps(reader, caller, request).map(|(changes, id)| Outcome::Object(changes, id))
         })
     }
@@ -155,7 +155,7 @@ impl Context<'_> {
     /// The same for a command that can find nothing to do.
     pub(crate) fn command_or_nothing<Q>(
         &self,
-        credentials: &Credentials,
+        sender: &Sender,
         request: Q,
         steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<Outcome<ResponseTo<Q>>, OperationError>,
     ) -> Answer<ResponseTo<Q>>
@@ -167,7 +167,7 @@ impl Context<'_> {
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
         let started = opened.and_then(|writer| {
-            let caller = Caller::find(Q::Call::OPERATION, &*writer, credentials, now)?;
+            let caller = Caller::find(Q::Call::OPERATION, &*writer, sender, now)?;
 
             Ok((writer, caller))
         });
@@ -176,7 +176,7 @@ impl Context<'_> {
             Err(error) => return Answer::failed(error),
         };
 
-        let sent = credentials.request.as_ref();
+        let sent = sender.request.as_ref();
         let (result, is_repeat) = match first_result(&*writer, &caller, sent) {
             Ok(Some(id)) => (reply_to_repeat(&*writer, &caller, id), true),
             Ok(None) => {
@@ -198,7 +198,7 @@ impl Context<'_> {
     /// Runs the steps of a query on one fixed state.
     pub(crate) fn query<Q: FromFields>(
         &self,
-        credentials: &Credentials,
+        sender: &Sender,
         request: Q,
         steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<ResponseTo<Q>, OperationError>,
     ) -> Answer<ResponseTo<Q>> {
@@ -208,7 +208,7 @@ impl Context<'_> {
             .map_err(OperationError::from)
             .and_then(|reader| {
                 let now = self.clock.now();
-                let caller = Caller::find(Q::Call::OPERATION, &*reader, credentials, now)?;
+                let caller = Caller::find(Q::Call::OPERATION, &*reader, sender, now)?;
                 let position = reader.position()?;
 
                 Ok((reader, caller, position))
@@ -321,12 +321,10 @@ impl Caller {
     fn find(
         operation: Operation,
         reader: &dyn Reader,
-        credentials: &Credentials,
+        sender: &Sender,
         now: Timestamp,
     ) -> Result<Self, OperationError> {
-        let token = reader
-            .token_by_hash(&credentials.token)?
-            .ok_or(TokenInvalid)?;
+        let token = reader.token_by_hash(&sender.token)?.ok_or(TokenInvalid)?;
         let actor = reader
             .actor(token.actor())?
             .ok_or_else(|| StoreError::Damaged("a token has no actor".to_owned()))?;
@@ -342,7 +340,7 @@ impl Caller {
             access: Access::new(reader.grants(actor.id())?),
             origin: actor.origin(),
             token,
-            session: credentials.session.clone(),
+            session: sender.session.clone(),
             system: system.id(),
             now,
         })
@@ -587,16 +585,12 @@ mod tests {
         type Response = String;
     }
 
-    fn credentials(secret: &Secret) -> Credentials {
-        Credentials::of_query(secret.hash())
+    fn sender(secret: &Secret) -> Sender {
+        Sender::of_query(secret.hash())
     }
 
     /// Gives the key of the lane.
-    fn load_lane(
-        context: Context<'_>,
-        agent: &Credentials,
-        key: &str,
-    ) -> Result<String, ErrorBody> {
+    fn load_lane(context: Context<'_>, agent: &Sender, key: &str) -> Result<String, ErrorBody> {
         let request = LoadLane(Reference::Name(LaneKey::new(key).unwrap()));
 
         context
@@ -642,7 +636,7 @@ mod tests {
             Handle::new("greg").unwrap(),
         )
         .unwrap();
-        let agent = credentials(&secrets.agent);
+        let agent = sender(&secrets.agent);
         let load = |key| load_lane(context, &agent, key);
 
         let missing = load("SHOP").unwrap_err();
@@ -666,7 +660,7 @@ mod tests {
                 description: None,
                 local_agent_works: false,
             };
-            let created = create_lane(context, &credentials(&secrets.human), request);
+            let created = create_lane(context, &sender(&secrets.human), request);
 
             Scope::Lane(LaneId::new(created.result.unwrap().id))
         });

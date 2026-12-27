@@ -12,7 +12,7 @@ use axum::{
     routing::{MethodRouter, get, post},
 };
 use trasker_operations::{
-    Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{create_lane, list_lanes},
@@ -29,7 +29,7 @@ use super::{Shared, error::ApiError, request, token::secret_hash};
 
 /// The steps of an operation. `Q` is its checked request, which also names the
 /// operation.
-type Steps<Q> = fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>;
+type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 /// The operation of the steps, and the handler that runs them.
 type Handler = (Operation, MethodRouter<Arc<Shared>>);
@@ -90,12 +90,12 @@ where
 
             request::add_path(&mut fields, &uri, path)?;
 
-            let credentials = Credentials::of_command(token, Q::Call::OPERATION, &mut fields);
+            let sender = Sender::of_command(token, Q::Call::OPERATION, &mut fields);
             let request = fields.read()?;
 
             let answer = shared
                 .store()?
-                .write(move |store| steps(context(store), &credentials, request))
+                .write(move |store| steps(context(store), &sender, request))
                 .await?;
 
             Ok::<_, ApiError>(reply(answer))
@@ -121,11 +121,11 @@ where
             request::add_path(&mut fields, &uri, path)?;
 
             let request = fields.read()?;
-            let credentials = Credentials::of_query(token);
+            let sender = Sender::of_query(token);
 
             let answer = shared
                 .store()?
-                .read(move |store| steps(context(store), &credentials, request))
+                .read(move |store| steps(context(store), &sender, request))
                 .await?;
 
             Ok::<_, ApiError>(reply(answer))
@@ -312,11 +312,7 @@ mod tests {
 
     /// The steps of a command with a fault, after the last moment before the
     /// commit.
-    fn prepare_and_panic(
-        context: Context<'_>,
-        _: &Credentials,
-        _: flow::CreateLane,
-    ) -> Answer<Lane> {
+    fn prepare_and_panic(context: Context<'_>, _: &Sender, _: flow::CreateLane) -> Answer<Lane> {
         let writer = context.store.writer().unwrap();
         let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
         let mut changes = Changes::new(Cause::system(system.id()), context.clock.now());

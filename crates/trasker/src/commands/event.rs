@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{Event, ListEvents, Page};
 
-use super::{PageArguments, list};
+use super::{PageArguments, keys, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     time::local_time,
@@ -53,8 +53,7 @@ pub(super) fn run(
                 newest_first,
                 page,
             } = arguments;
-            // The command line accepts a key in each case, and the API only one.
-            let lane: Vec<_> = lane.iter().map(|lane| lane.to_ascii_uppercase()).collect();
+            let lane = keys(&lane);
 
             list(
                 &selection,

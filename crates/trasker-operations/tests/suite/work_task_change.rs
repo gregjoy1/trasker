@@ -9,7 +9,7 @@ use trasker_domain::{
     work::Priority,
 };
 use trasker_operations::{
-    Answer, Credentials, OperationError,
+    Answer, OperationError, Sender,
     fields::FromFields,
     work::{
         CreateTask, SetTaskStatus, ShowTask, UpdateTask, create_task, set_task_status, show_task,
@@ -60,24 +60,24 @@ fn request<T: FromFields>(version: i64, values: &Value) -> T {
 
 fn update(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     version: i64,
     values: &Value,
 ) -> Answer<TaskOrKey> {
     let request: UpdateTask = request(version, values);
 
-    update_task(workspace.context(), credentials, request)
+    update_task(workspace.context(), sender, request)
 }
 
 fn set_status(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     version: i64,
     values: &Value,
 ) -> Answer<TaskOrKey> {
     let request: SetTaskStatus = request(version, values);
 
-    set_task_status(workspace.context(), credentials, request)
+    set_task_status(workspace.context(), sender, request)
 }
 
 fn show(workspace: &TestWorkspace) -> Task {
@@ -137,7 +137,7 @@ fn an_update_changes_only_the_fields_of_the_request() {
 
     assert_eq!(change.title.unwrap().old.as_str(), "Fix login");
     assert_eq!(change.priority, None);
-    assert_eq!(change.lane.as_uuid(), before.lane.id);
+    assert_eq!(change.of.lane.as_uuid(), before.lane.id);
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_status_comes_from_its_name_in_any_case_its_id_or_its_type() {
             new: StatusType::Done,
         }
     );
-    assert_eq!(change.lane.as_uuid(), task.lane.id);
+    assert_eq!(change.of.lane.as_uuid(), task.lane.id);
     assert_eq!(
         stored_changes(&workspace, "task.status_changed"),
         concat!(

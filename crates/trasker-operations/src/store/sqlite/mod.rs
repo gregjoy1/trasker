@@ -8,13 +8,14 @@ mod save;
 mod schema;
 mod tasks;
 
-pub use lock::StoreLock;
+pub use lock::{StoreLock, StoreOwner};
 
 use std::{
     fs::OpenOptions,
     os::unix::fs::OpenOptionsExt,
     path::Path,
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use rusqlite::Connection;
@@ -23,6 +24,9 @@ use trasker_domain::HistoryId;
 use super::{Changes, Committed, Prepared, Reader, Store, StoreError, Writer};
 
 const READ_CONNECTIONS: usize = 8;
+
+/// How long a connection waits for a different process, such as `sqlite3`.
+const BUSY_LIMIT: Duration = Duration::from_secs(5);
 
 /// A store in one `SQLite` file.
 #[derive(Debug)]
@@ -52,7 +56,7 @@ impl SqliteStore {
             .open(path)
             .map_err(|error| StoreError::Failed(error.into()))?;
 
-        let mut writer = connection::open_for_writes(path)?;
+        let mut writer = connection::open_for_writes(path, BUSY_LIMIT)?;
 
         connection::configure_for_writes(&writer)?;
         schema::create(&mut writer, history)?;
@@ -67,7 +71,7 @@ impl SqliteStore {
     /// Refuses a file that is not a store, and a store of a newer program. It
     /// then changes nothing in the file.
     pub fn open(lock: StoreLock) -> Result<Self, StoreError> {
-        let writer = connection::open_for_writes(lock.store())?;
+        let writer = connection::open_for_writes(lock.store(), BUSY_LIMIT)?;
 
         schema::check(&writer)?;
         connection::configure_for_writes(&writer)?;
@@ -77,7 +81,7 @@ impl SqliteStore {
 
     fn with_writer(lock: StoreLock, writer: Connection) -> Result<Self, StoreError> {
         Ok(Self {
-            readers: ReadConnections::open(lock.store())?,
+            readers: ReadConnections::open(lock.store(), BUSY_LIMIT)?,
             writer: Mutex::new(writer),
             _lock: lock,
         })
@@ -108,9 +112,9 @@ struct ReadConnections {
 }
 
 impl ReadConnections {
-    fn open(path: &Path) -> Result<Self, StoreError> {
+    fn open(path: &Path, busy_limit: Duration) -> Result<Self, StoreError> {
         let connections = (0..READ_CONNECTIONS)
-            .map(|_| connection::open_for_reads(path).map(Mutex::new))
+            .map(|_| connection::open_for_reads(path, busy_limit).map(Mutex::new))
             .collect::<Result<_, _>>()?;
 
         Ok(Self {

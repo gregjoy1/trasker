@@ -8,7 +8,7 @@ use serde_json::{from_value, json};
 use tempfile::TempDir;
 use trasker_domain::Timestamp;
 use trasker_operations::{
-    Context, Credentials, RandomIdentifiers, SystemClock,
+    Context, RandomIdentifiers, Sender, SystemClock,
     access::Initialized,
     fields::Fields,
     flow::{ListLanes, list_lanes},
@@ -49,7 +49,7 @@ impl MadeSample {
             clock: &SystemClock,
             ids: &RandomIdentifiers,
         };
-        let agent = Credentials::of_query(self.secrets.agent.hash());
+        let agent = Sender::of_query(self.secrets.agent.hash());
         let all_tasks = ListTasks {
             closed: true,
             ..ListTasks::default()

@@ -1,3 +1,5 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
 use std::collections::BTreeSet;
 
 use serde_json::Map;
@@ -5,15 +7,14 @@ use trasker_domain::{
     LaneId,
     access::{Level, Scope},
     events::{EventNumber, EventType, ObjectType},
-    flow::{Lane, LaneKey, StatusType},
+    flow::{Lane, StatusType},
 };
 use trasker_protocol::{self as protocol, Page};
 use uuid::Uuid;
 
 use super::{SubjectReference, TypeFilter, reply::reply};
 use crate::{
-    Answer, Context, Credentials, DeniedScope, LaneReference, OperationError, PageRequest,
-    Reference,
+    Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     page::ListIdentity,
@@ -36,9 +37,7 @@ impl FromFields for ListEvents {
     type Call = protocol::ListEvents;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let types = fields.list("type", |text| TypeFilter::parse(&text));
         let subjects = fields.list("subject", |text| SubjectReference::parse(&text));
         let position = fields.optional("position", |text| {
@@ -63,10 +62,10 @@ impl FromFields for ListEvents {
 /// Lists the events that the caller can read, by number.
 pub fn list_events(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListEvents,
 ) -> Answer<Page<protocol::Event>> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let ListEvents {
             lanes,
             types,
@@ -296,14 +295,13 @@ fn named_subject(
                         name: handle.to_string(),
                     })?;
 
-            // Each actor knows the handles, so the refusal shows nothing.
-            if actor.id() != caller.actor()
-                && !caller.access.permits(Level::Admin, Scope::Workspace)
-            {
-                return Err(OperationError::AccessDenied {
-                    level: Level::Admin,
-                    scope: DeniedScope::Workspace,
-                });
+            let is_readable = readable.iter().any(|group| {
+                group.object == ObjectType::Actor && group.readable.has_actor(actor.id())
+            });
+
+            if !is_readable {
+                // Each actor knows the handles, so the refusal shows nothing.
+                let _permit = caller.check_level(reader, Level::Admin, Scope::Workspace)?;
             }
 
             Ok(actor.id().as_uuid())

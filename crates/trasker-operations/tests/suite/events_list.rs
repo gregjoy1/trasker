@@ -6,7 +6,7 @@ use trasker_domain::{
     events::EventType,
 };
 use trasker_operations::{
-    Credentials,
+    Sender,
     events::list_events,
     store::Store,
     work::{create_label, create_task, set_task_status, update_task},
@@ -17,10 +17,10 @@ use crate::common::{TestWorkspace, all_events, change_store, read};
 
 fn list(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Page<Event>, ErrorBody> {
-    list_events(workspace.context(), credentials, read(request).unwrap())
+    list_events(workspace.context(), sender, read(request).unwrap())
         .result
         .map_err(|error| error.body())
 }
@@ -473,8 +473,8 @@ fn an_admin_reads_the_grants_of_its_scope() {
         .unwrap()
         .unwrap()
         .id();
-    let grants = |credentials: &Credentials| {
-        list(&workspace, credentials, &json!({"type": "grant"}))
+    let grants = |sender: &Sender| {
+        list(&workspace, sender, &json!({"type": "grant"}))
             .unwrap()
             .items
             .len()
@@ -736,7 +736,7 @@ fn a_cursor_gives_no_access() {
     }
 
     let first = json!({"type": "task", "limit": 1});
-    let cursor = |by: &Credentials| list(&workspace, by, &first).unwrap().next_cursor;
+    let cursor = |by: &Sender| list(&workspace, by, &first).unwrap().next_cursor;
     let of_human = cursor(&workspace.human());
 
     workspace.give_agent(Level::Read, eng);

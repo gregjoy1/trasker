@@ -336,13 +336,6 @@ mod tests {
             .collect()
     }
 
-    fn of(task: &Task) -> TaskOfLane {
-        TaskOfLane {
-            task: task.id(),
-            lane: task.lane(),
-        }
-    }
-
     #[test]
     fn a_pair_has_one_relation_of_each_type() {
         use RelationType::{Blocks, Duplicates, Mentions, RelatesTo, SpawnedFrom};
@@ -402,7 +395,7 @@ mod tests {
         let changes = Relation::follow_mentions(
             &source,
             // The text names one task with its old and its new key.
-            &[&source, &new, &kept, &new].map(of),
+            &[&source, &new, &kept, &new].map(TaskOfLane::of),
             &current,
             || RelationId::new(Uuid::from_u128(302)),
             NOW,
@@ -464,7 +457,10 @@ mod tests {
 
         for (blocker, expected) in [
             (&closed, vec![]),
-            (&first, vec![EventData::TaskBlocked(of(&blocked))]),
+            (
+                &first,
+                vec![EventData::TaskBlocked(TaskOfLane::of(&blocked))],
+            ),
             (&second, vec![]),
         ] {
             let added = add(&mut facts, RelationType::Blocks, blocker, &blocked).unwrap();
@@ -476,7 +472,7 @@ mod tests {
         for ((blocker, relation), expected) in relations.into_iter().zip([
             vec![],
             vec![],
-            vec![EventData::TaskUnblocked(of(&blocked))],
+            vec![EventData::TaskUnblocked(TaskOfLane::of(&blocked))],
         ]) {
             let removed = relation.remove(blocker, &blocked, &mut facts.blockers);
 

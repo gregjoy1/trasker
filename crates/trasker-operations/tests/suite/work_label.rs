@@ -8,7 +8,7 @@ use trasker_domain::{
     events::EventData,
 };
 use trasker_operations::{
-    Answer, Context, Credentials, OperationError,
+    Answer, Context, OperationError, Sender,
     events::list_events,
     fields::{FromFields, Mistakes, ResponseTo},
     work::{
@@ -22,15 +22,15 @@ use crate::common::{TestWorkspace, all_events, change_store, read, stored_change
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
-type Steps<Q> = fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>;
+type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 fn run<Q: FromFields>(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     steps: Steps<Q>,
     request: &Value,
 ) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), credentials, read(request).unwrap())
+    steps(workspace.context(), sender, read(request).unwrap())
         .result
         .map_err(|error| error.body())
 }
@@ -45,8 +45,8 @@ fn add_named(workspace: &TestWorkspace, name: &str, lane: Option<&str>) -> Label
     add(workspace, &json!({"name": name, "lane": lane}))
 }
 
-fn names(workspace: &TestWorkspace, credentials: &Credentials, request: &Value) -> Vec<String> {
-    let page = run(workspace, credentials, list_labels, request).unwrap();
+fn names(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Vec<String> {
+    let page = run(workspace, sender, list_labels, request).unwrap();
 
     page.items
         .into_iter()

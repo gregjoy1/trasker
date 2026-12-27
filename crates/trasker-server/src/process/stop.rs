@@ -14,7 +14,7 @@ use trasker_operations::store::{StoreError, sqlite::StoreLock};
 
 use super::{
     CHECK_INTERVAL,
-    client::{ClientError, owns, server_process},
+    client::{ClientError, find_server, owns, refuse_other_process},
 };
 use crate::{
     arguments::ServerArguments,
@@ -27,28 +27,43 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// Stops a server, and waits until it no longer uses the store.
 pub(crate) fn stop(arguments: ServerArguments) -> Result<(), StopError> {
     let workspace = ConfiguredWorkspace::find(arguments)?;
-    let store = workspace.configuration.store();
-    let start = Instant::now();
-
-    let message = loop {
-        if let Some(process) = server_process(&workspace.configuration.socket, &store)? {
-            stop_process(process, &store, start)?;
-
-            break "Stopped the server of";
-        }
-
-        if !StoreLock::is_held(&store)? {
-            break "No server runs for";
-        }
-
-        // A server that starts or stops has the lock and no socket.
-        wait(start)?;
+    let configuration = &workspace.configuration;
+    let message = if stop_server(&configuration.socket, &configuration.store(), LIMIT)? {
+        "Stopped the server of"
+    } else {
+        "No server runs for"
     };
 
     writeln!(io::stdout(), "{message} {}.", workspace.name).map_err(StopError::Terminal)
 }
 
-fn stop_process(process: Pid, store: &Path, start: Instant) -> Result<(), StopError> {
+/// Says if there was a server.
+fn stop_server(socket: &Path, store: &Path, limit: Duration) -> Result<bool, StopError> {
+    let wait = Wait {
+        store,
+        limit,
+        start: Instant::now(),
+    };
+
+    loop {
+        if let Some(server) = find_server(socket, store)? {
+            stop_process(server.process, &wait)?;
+
+            return Ok(true);
+        }
+
+        if !StoreLock::is_held(store)? {
+            refuse_other_process(socket, store)?;
+
+            return Ok(false);
+        }
+
+        // A server that starts or stops has the lock and no socket.
+        wait.next()?;
+    }
+}
+
+fn stop_process(process: Pid, wait: &Wait<'_>) -> Result<(), StopError> {
     match kill_process(process, Signal::TERM) {
         Ok(()) => {}
         Err(Errno::SRCH) => return Ok(()),
@@ -57,21 +72,35 @@ fn stop_process(process: Pid, store: &Path, start: Instant) -> Result<(), StopEr
 
     // A supervisor can start a new server at once, and that one is then the
     // owner.
-    while owns(process, store)? {
-        wait(start)?;
+    while owns(process, wait.store)? {
+        wait.next()?;
     }
 
     Ok(())
 }
 
-fn wait(start: Instant) -> Result<(), StopError> {
-    if start.elapsed() > LIMIT {
-        return Err(StopError::StillRuns);
+/// The wait for the owner of a store.
+struct Wait<'a> {
+    store: &'a Path,
+    limit: Duration,
+    start: Instant,
+}
+
+impl Wait<'_> {
+    fn next(&self) -> Result<(), StopError> {
+        if self.start.elapsed() > self.limit
+            && let Some(owner) = StoreLock::owner(self.store)?
+        {
+            return Err(StopError::StillRuns {
+                process: owner.process,
+                limit: self.limit,
+            });
+        }
+
+        thread::sleep(CHECK_INTERVAL);
+
+        Ok(())
     }
-
-    thread::sleep(CHECK_INTERVAL);
-
-    Ok(())
 }
 
 /// The reason that a server did not stop.
@@ -85,8 +114,26 @@ pub(crate) enum StopError {
     Store(#[from] StoreError),
     #[error("cannot send a signal to the server")]
     Signal(#[source] io::Error),
-    #[error("a process still uses the store after {} seconds", LIMIT.as_secs())]
-    StillRuns,
+    #[error("the process {process} still uses the store after {} seconds", limit.as_secs())]
+    StillRuns { process: u32, limit: Duration },
     #[error("cannot use the terminal")]
     Terminal(#[source] io::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_for_an_owner_that_does_not_listen_has_a_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store.sqlite3");
+        let socket = directory.path().join("socket");
+        let _lock = StoreLock::acquire(&store).unwrap();
+
+        assert!(matches!(
+            stop_server(&socket, &store, Duration::from_millis(5)),
+            Err(StopError::StillRuns { process, .. }) if process == std::process::id()
+        ));
+    }
 }

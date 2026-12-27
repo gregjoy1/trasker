@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    client_home::{ClientHome, Finished},
+    client_home::{ClientHome, Finished, finish},
     init::{AS_HUMAN, repository, run_in},
     takes::{Given, assert_each_was_given_once},
     task::{as_human, create, with_lane},
@@ -87,6 +87,10 @@ fn with_nothing_to_take_next_succeeds_with_the_exit_code_3() {
 #[test]
 fn next_without_a_session_prints_a_warning() {
     let (client, _server) = with_lane();
+    let nothing = as_human(&client, &["task", "next"]);
+
+    // No hold started, so there is nothing to warn about.
+    assert_eq!((nothing.code, nothing.stderr.as_str()), (Some(3), ""));
 
     create(&client, &[]);
 
@@ -152,14 +156,14 @@ fn next_uses_the_lane_of_the_directory_unless_a_flag_selects_others() {
     next(&["--all-lanes", "--lane", "ENG"]).assert_error(2, "invalid_value");
 
     // Without a connected directory, all lanes.
-    let outside = client
-        .command(&["task", "next", "--as", "human", "--session", "one"])
-        .current_dir(&elsewhere)
-        .env("TRASKER_WORKSPACE", "personal")
-        .output()
-        .unwrap();
+    let outside = finish(
+        client
+            .command(&["task", "next", "--as", "human", "--session", "one"])
+            .current_dir(&elsewhere)
+            .env("TRASKER_WORKSPACE", "personal"),
+    );
 
-    assert!(Finished::new(&outside).success().starts_with("ENG-2"));
+    assert!(outside.success().starts_with("ENG-2"));
 }
 
 /// `docs/design/testing.md`, "Parallel work".

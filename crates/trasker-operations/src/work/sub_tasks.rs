@@ -38,6 +38,8 @@ pub struct OpenWork {
 pub(super) enum Refusal {
     /// Close them first.
     MustClose,
+    /// Close them first, or cancel them together with their parent.
+    CanCancel,
     /// It wants to cancel tasks that it cannot see, and cannot change.
     NeedsWork,
 }
@@ -107,9 +109,10 @@ impl fmt::Display for OpenWork {
         }
 
         formatter.write_str(match refusal {
-            Refusal::MustClose => {
-                ". Close the sub-tasks first. Only a command that cancels the task can also \
-                 cancel them: --cancel-sub-tasks"
+            Refusal::MustClose => ". Close the sub-tasks first.",
+            Refusal::CanCancel => {
+                ". Close the sub-tasks first, or cancel them with the same command: \
+                 --cancel-sub-tasks"
             }
             Refusal::NeedsWork => {
                 ". To cancel them, you need the level work on each one. Stop, and ask an admin."

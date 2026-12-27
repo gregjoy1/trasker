@@ -16,6 +16,10 @@ use trasker_domain::{
 };
 use trasker_protocol::{Call, Choice, Operation, TimeError};
 
+/// The maximum number of values in one list. The conditions of a filter are one
+/// expression in `SQLite`, which refuses one that is too deep.
+const MAX_LIST_VALUES: usize = 200;
+
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
     /// The request that a client sends. It gives the operation and the reply, so
@@ -277,6 +281,13 @@ impl Fields {
             Some(Value::Array(values)) => values,
             Some(value) => vec![value],
         };
+
+        if values.len() > MAX_LIST_VALUES {
+            self.refuse(field, Problem::too_many(MAX_LIST_VALUES, values.len()));
+
+            return None;
+        }
+
         let checked: Result<Vec<_>, _> = values
             .into_iter()
             .map(|value| match value {
@@ -414,6 +425,13 @@ impl Problem {
         Self {
             message: message.into(),
             size: None,
+        }
+    }
+
+    fn too_many(limit: usize, actual: usize) -> Self {
+        Self {
+            message: format!("has {actual} values, and the maximum is {limit}"),
+            size: Some((limit, actual)),
         }
     }
 }

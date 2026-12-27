@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
-    Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
     access::Initialized,
     fields::{FromFields, ResponseTo},
     store::sqlite::SqliteStore,
@@ -118,6 +118,15 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         ),
         size * 20
     );
+    assert_eq!(
+        count(
+            "SELECT count(DISTINCT tasks.lane_id) FROM tasks
+             JOIN statuses ON statuses.id = status_id
+             WHERE type NOT IN ('done', 'canceled')"
+        ),
+        5,
+        "each lane has open tasks"
+    );
 
     // The rest is for the workspace, its lanes and its labels.
     let events = count("SELECT count(*) FROM events");
@@ -152,12 +161,12 @@ struct Workspace<'a> {
     turn: Mutex<()>,
 }
 
-type Steps<Q> = fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>;
+type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 impl Workspace<'_> {
     /// Gives the times of each `task list` and of each `task next`.
     fn work(&self, agent: usize) -> (Vec<Duration>, Vec<Duration>) {
-        let agent = Credentials {
+        let agent = Sender {
             token: self.secrets.agent.hash(),
             session: Some(Name::new(format!("agent {agent}")).unwrap()),
             request: None,
@@ -202,7 +211,7 @@ impl Workspace<'_> {
     fn command<Q: FromFields>(
         &self,
         steps: Steps<Q>,
-        agent: &Credentials,
+        agent: &Sender,
         request: &Value,
     ) -> (ResponseTo<Q>, Duration) {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
@@ -213,7 +222,7 @@ impl Workspace<'_> {
     fn call<Q: FromFields>(
         &self,
         steps: Steps<Q>,
-        agent: &Credentials,
+        agent: &Sender,
         request: &Value,
     ) -> (ResponseTo<Q>, Duration) {
         let request = read(request).unwrap();

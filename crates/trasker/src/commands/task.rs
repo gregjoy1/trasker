@@ -6,14 +6,15 @@ use clap::{
 };
 use serde_json::Value;
 use trasker_protocol::{
-    AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
-    ListTasks, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
-    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
-    TaskSort, UpdateTask,
+    AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
+    NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
+    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort,
+    UpdateTask,
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, exchange, list, relation::RelationArguments,
+    Completion, PageArguments, call, call_with, edit, exchange, key, keys, list,
+    relation::RelationArguments,
 };
 use crate::{
     arguments::CommonArguments,
@@ -97,7 +98,8 @@ pub(crate) struct CreateArguments {
     origin: Option<ExternalOrigin>,
 
     /// The identifier in the system that the task comes from. If a task has it
-    /// already, the command changes nothing and prints that task
+    /// already, the command changes nothing and prints that task. `-` reads
+    /// standard input
     #[arg(long, value_name = "TEXT")]
     external_ref: Option<String>,
 
@@ -534,13 +536,13 @@ pub(super) fn run(
         TaskCommand::Take(arguments) => {
             let selection = Selection::find(common)?;
 
-            warn_without_session(&selection, output);
-
             let request = TakeTask {
                 task: key(&arguments.task),
             };
+            let reply = exchange(&selection, output, &request)?;
 
-            call_with(&selection, output, &request, taken)
+            warn_without_session(&selection, output);
+            output.reply(reply, taken)
         }
         TaskCommand::Update(arguments) => {
             let selection = Selection::find(common)?;
@@ -599,16 +601,21 @@ fn list_tasks(
         waits_for_review: waits_for_review.then_some(true),
         sort,
         reverse,
-        page: PageRequest::default(),
+        page: PageRequest {
+            limit: None,
+            after: None,
+        },
     };
 
     list(
         &selection,
         output,
         page,
-        |page| ListTasks {
-            page,
-            ..request.clone()
+        |page| {
+            let mut request = request.clone();
+
+            request.page = page;
+            request
         },
         rows,
     )
@@ -630,12 +637,14 @@ fn next(
         filter: filter.filter(),
     };
 
-    warn_without_session(&selection, output);
-
     let reply = exchange(&selection, output, &request)?;
     let completion = match reply.get("task") {
         Some(Value::Null) => Completion::NothingYet,
-        Some(_) => Completion::Done,
+        Some(_) => {
+            warn_without_session(&selection, output);
+
+            Completion::Done
+        }
         None => return Err(ClientError::ReplyNotKnown),
     };
 
@@ -691,7 +700,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         relations: relations.by_type(),
         labels: label,
         origin,
-        external_ref,
+        external_ref: external_ref.map(|text| texts.read(text)).transpose()?,
         metadata: entries([metadata, metadata_json].concat())?,
     })
 }
@@ -705,10 +714,6 @@ fn selected_lanes(named: Vec<String>, all: bool, selection: &Selection) -> Vec<S
     };
 
     keys(&lanes)
-}
-
-fn keys(texts: &[String]) -> Vec<String> {
-    texts.iter().map(|text| key(text)).collect()
 }
 
 fn show(arguments: &ShowArguments) -> ShowTask {
@@ -870,22 +875,6 @@ fn update(
     Ok((request, read))
 }
 
-/// Joins a flag that gives a value with `--clear`, which removes it.
-pub(super) fn edit(
-    flag: &str,
-    value: Option<String>,
-    clear: bool,
-) -> Result<Edit<String>, ClientError> {
-    match (value, clear) {
-        (Some(_), true) => Err(ClientError::Argument(format!(
-            "{flag} gives a value, and --clear removes it. Use only one of them."
-        ))),
-        (Some(value), false) => Ok(Edit::Set(value)),
-        (None, true) => Ok(Edit::Clear),
-        (None, false) => Ok(Edit::Keep),
-    }
-}
-
 /// Gives the version that the caller read. Without one, it reads the current
 /// version, which does not protect the caller from a change that it did not see.
 /// A command that replaces a text must refuse before this.
@@ -995,11 +984,6 @@ fn send_change<C: Call>(
         },
         other => other,
     })
-}
-
-/// The command line accepts a key in each case, and the API only one.
-pub(super) fn key(text: &str) -> String {
-    text.to_ascii_uppercase()
 }
 
 /// Permits the names of a fixed list, and shows them in the help.

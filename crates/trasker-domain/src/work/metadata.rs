@@ -5,7 +5,7 @@ use thiserror::Error;
 use super::{SavedTask, Task, VersionConflict};
 use crate::{
     Changed, Timestamp,
-    events::{EventData, EventNumber, Replaced, TaskMetadataChanged},
+    events::{EventData, EventNumber, Replaced, TaskMetadataChanged, TaskOfLane},
 };
 
 /// The name of a value that a different program keeps on a task. The case
@@ -323,8 +323,7 @@ impl SavedTask {
         task.0.updated_at = now;
 
         let event = TaskMetadataChanged {
-            task: task.id(),
-            lane: task.lane(),
+            of: TaskOfLane::of(&task),
             changes,
         };
 
@@ -481,8 +480,7 @@ mod tests {
         assert_eq!(
             changed.events(),
             [EventData::TaskMetadataChanged(TaskMetadataChanged {
-                task: task.id(),
-                lane: task.lane(),
+                of: TaskOfLane::of(task),
                 changes: BTreeMap::from([
                     (
                         key("key.0"),
