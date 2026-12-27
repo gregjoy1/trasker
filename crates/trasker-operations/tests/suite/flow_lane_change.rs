@@ -442,9 +442,11 @@ fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
         | Operation::RelationList
         | Operation::TaskList
         | Operation::TaskShow
+        | Operation::WorkspaceShow
         // They do not change a lane that is archived already.
         | Operation::LaneArchive
         | Operation::LaneCreate
+        | Operation::WorkspaceUpdate
         // It ends the archive.
         | Operation::LaneRestore => Vec::new(),
         Operation::LabelArchive | Operation::LabelRestore => vec![json!({"label": label})],

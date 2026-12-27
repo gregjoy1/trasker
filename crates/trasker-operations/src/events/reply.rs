@@ -57,6 +57,7 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
 fn changes(data: &EventData) -> Result<Changes, StoreError> {
     let changes = match data {
         EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
+        EventData::WorkspaceUpdated(change) => replaced([("name", both(&change.name, text))]),
         EventData::ActorCreated(actor) => created([
             ("handle", text(actor.handle())),
             ("display_name", text(actor.display_name())),

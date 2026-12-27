@@ -15,7 +15,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
-    events::{EventData, EventType, Replaced, Subject},
+    events::{EventData, EventType, Replaced, Subject, WorkspaceUpdated},
     flow::{Status, StoredStatus},
 };
 use uuid::Uuid;
@@ -174,6 +174,9 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::WorkspaceInitialized(workspace) => serde_json::to_string(&WorkspaceChanges {
             name: Values::created(workspace.name().to_string()),
         })?,
+        EventData::WorkspaceUpdated(change) => serde_json::to_string(&WorkspaceChanges {
+            name: replaced(&change.name, ToString::to_string),
+        })?,
         EventData::ActorCreated(actor) => serde_json::to_string(&ActorChanges {
             handle: Values::created(actor.handle().to_string()),
             display_name: Values::created(actor.display_name().to_string()),
@@ -253,6 +256,16 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .name
                     .read("name", |name| WorkspaceName::new(name).ok())?,
             )))
+        }
+        EventType::WorkspaceUpdated => {
+            let changes: WorkspaceChanges = parse(stored)?;
+
+            Ok(EventData::WorkspaceUpdated(WorkspaceUpdated {
+                workspace: WorkspaceId::new(subject),
+                name: changes
+                    .name
+                    .read_both("name", |name| WorkspaceName::new(name).ok())?,
+            }))
         }
         EventType::ActorCreated => {
             let changes: ActorChanges = parse(stored)?;
