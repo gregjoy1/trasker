@@ -457,13 +457,14 @@ fn relation(connection: &Connection, changed: &Changed<Relation>) -> Result<(), 
 
 const NEW_COMMENT: &str = "INSERT INTO comments
      (id, task_id, parent_id, body, author_id, origin, created_at, edited_at, asked_id,
-      asked_session, question_state, last_reply_id)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+      asked_session, question_state, last_reply_id, answer_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 
 /// It has the same values as `NEW_COMMENT`.
 const EXISTING_COMMENT: &str = "UPDATE comments SET
      task_id = ?2, parent_id = ?3, body = ?4, author_id = ?5, origin = ?6, created_at = ?7,
-     edited_at = ?8, asked_id = ?9, asked_session = ?10, question_state = ?11, last_reply_id = ?12
+     edited_at = ?8, asked_id = ?9, asked_session = ?10, question_state = ?11, last_reply_id = ?12,
+     answer_id = ?13
      WHERE id = ?1";
 
 fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), StoreError> {
@@ -490,6 +491,7 @@ fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), St
         session.map(Name::as_str),
         question.map(|question| question.state.stored_name()),
         last_reply.map(|reply| reply.id.to_string()),
+        comment.answer().map(|answer| answer.to_string()),
     ])?;
 
     check_saved(saved, "comment", comment.id())

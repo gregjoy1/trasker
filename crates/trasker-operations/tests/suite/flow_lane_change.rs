@@ -399,6 +399,10 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 
 /// The requests of an operation that would change the archived lane `ENG` or its
 /// contents. A new operation does not compile without them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a list with one entry for each operation"
+)]
 fn changes_of(
     operation: Operation,
     label: &str,
@@ -462,6 +466,8 @@ fn changes_of(
         Operation::CommentEdit | Operation::CommentReply => {
             vec![json!({"comment": comment, "body": "Text"})]
         }
+        Operation::QuestionAccept => vec![json!({"question": question, "reply": comment})],
+        Operation::QuestionWithdraw => vec![json!({"question": question})],
         Operation::QuestionAsk => {
             vec![json!({"task": "ENG-1", "asked_actor": "agent", "body": "Text"})]
         }

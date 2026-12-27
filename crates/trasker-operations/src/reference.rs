@@ -1,12 +1,14 @@
 use std::fmt;
 
 use trasker_domain::{
-    ActorId, LaneId, Name, ProjectId, TaskId, TextError,
+    ActorId, CommentId, LaneId, Name, ProjectId, TaskId, TextError,
     access::{FormatError, Handle},
     flow::{LaneKey, LaneKeyError},
     work::{TaskKey, TaskKeyError},
 };
 use uuid::Uuid;
+
+use crate::fields::Problem;
 
 /// How a request names an object: with its permanent identifier, or with its
 /// visible name.
@@ -25,6 +27,10 @@ pub type TaskReference = Reference<TaskId, TaskKey>;
 
 /// Names a project.
 pub type ProjectReference = Reference<ProjectId, Name>;
+
+/// Names a question. The key of its task is sufficient if the task has exactly
+/// one open question to or from the caller.
+pub type QuestionReference = Reference<CommentId, TaskKey>;
 
 /// Names an actor.
 pub type ActorReference = Reference<ActorId, Handle>;
@@ -47,6 +53,17 @@ impl ProjectReference {
     /// Reads the name or the identifier of a project.
     pub(crate) fn of_project(text: String) -> Result<Self, TextError> {
         Self::parse(text, ProjectId::new, Name::new)
+    }
+}
+
+impl QuestionReference {
+    /// Reads the identifier of a question or the key of its task.
+    pub(crate) fn of_question(text: String) -> Result<Self, Problem> {
+        Self::parse(text, CommentId::new, |key| {
+            TaskKey::parse(&key).map_err(|_| {
+                Problem::new("must be the identifier of a question, or the key of its task")
+            })
+        })
     }
 }
 

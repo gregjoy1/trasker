@@ -23,5 +23,7 @@ pub use caller::{Answer, Context, Sender};
 pub use environment::{Clock, Identifiers, RandomIdentifiers, SystemClock};
 pub use error::{DeniedScope, OperationError};
 pub use page::PageRequest;
-pub use reference::{ActorReference, LaneReference, ProjectReference, Reference, TaskReference};
+pub use reference::{
+    ActorReference, LaneReference, ProjectReference, QuestionReference, Reference, TaskReference,
+};
 pub use search::{Search, search};

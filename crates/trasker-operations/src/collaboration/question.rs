@@ -1,20 +1,27 @@
 use serde_json::Map;
 use trasker_domain::{
     CommentId, LongText, Name, TaskId, Timestamp,
-    access::{Access, Level, Origin},
-    collaboration::{AskError, Comment, LastReply, NewQuestion, QuestionState},
+    access::{Access, Guarded, Level, Origin},
+    collaboration::{
+        AnswerError, AskError, Comment, LastReply, NewQuestion, OldAnswer, QuestionState,
+    },
+    work::TaskKey,
 };
-use trasker_protocol::{self as protocol, LinkedActor, Page, QuestionRow};
+use trasker_protocol::{self as protocol, LinkedActor, ObjectId, Page, QuestionRow};
 
-use super::comment::{Message, add, commented_task, reply as comment_reply, with_mentions};
+use super::{
+    ambiguous::AmbiguousQuestions,
+    comment::{Message, add, commented_task, reply as comment_reply, with_mentions},
+};
 use crate::{
-    ActorReference, Answer, Context, OperationError, PageRequest, Sender, TaskReference,
+    ActorReference, Answer, Context, OperationError, PageRequest, QuestionReference, Sender,
+    TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
-    fields::{Fields, FromFields},
+    fields::{Fields, FromFields, Problem},
     page::ListIdentity,
     reply::Reply,
-    store::{ListedComment, QuestionSelection, Reader, StoreError},
+    store::{Change, ListedComment, QuestionSelection, Reader, StoreError},
     work::time_text,
 };
 
@@ -89,28 +96,51 @@ pub fn ask_question(
 #[derive(Clone, Debug)]
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct ReplyToQuestion {
-    pub question: CommentId,
+    pub question: QuestionReference,
     pub body: LongText,
     pub origin: Option<Origin>,
+    /// Makes the reply the answer.
+    pub accept: Option<OldAnswer>,
 }
 
 impl FromFields for ReplyToQuestion {
     type Call = protocol::ReplyToQuestion;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let question = question_id(fields);
+        let question = fields.required("question", QuestionReference::of_question);
         let body = fields.required("body", LongText::new);
         let origin = fields.one_of("origin");
+        let accept = fields.choice("accept");
+        let old_answer = old_answer(fields);
+
+        if accept == Some(false) && old_answer == Some(OldAnswer::Replace) {
+            fields.refuse(
+                "replace",
+                Problem::new("needs accept, because only an accepted reply replaces the answer"),
+            );
+        }
 
         Some(Self {
             question: question?,
             body: body?,
             origin: origin?.map(requested_origin),
+            accept: accept?.then_some(old_answer?),
         })
     }
 }
 
-/// Adds a comment below a question.
+/// What a request with `replace` does with the answer that the question has.
+fn old_answer(fields: &mut Fields) -> Option<OldAnswer> {
+    fields.choice("replace").map(|replace| {
+        if replace {
+            OldAnswer::Replace
+        } else {
+            OldAnswer::Keep
+        }
+    })
+}
+
+/// Adds a comment below a question. It can also become the answer.
 pub fn reply_to_question(
     context: Context<'_>,
     sender: &Sender,
@@ -121,17 +151,166 @@ pub fn reply_to_question(
             question,
             body,
             origin,
+            accept,
         } = request;
+        let question = match question {
+            QuestionReference::Id(id) => id,
+            QuestionReference::Name(task) => only_question(reader, caller, task)?,
+        };
         let (question, task, permit) = caller.question(reader, question)?;
         let message = Message {
             reply_to: Some(&question),
             body,
             origin,
+            accept,
         };
         let (changes, _) = add(context, reader, caller, &permit, &task.task, message)?;
 
         Ok((changes, question.id()))
     })
+}
+
+/// Finds the only open question to or from the caller on a task. It never selects
+/// between two, because a reply to the wrong one would look correct.
+fn only_question(
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: TaskKey,
+) -> Result<CommentId, OperationError> {
+    let (saved, _permit) = caller.task(reader, &TaskReference::Name(task))?;
+    let questions = reader.questions(&QuestionSelection {
+        actor: caller.actor(),
+        readable_lanes: &caller.readable_lanes(reader)?,
+        task: Some(saved.task.id()),
+        my_turn: false,
+        session: None,
+        after: None,
+        limit: u32::MAX,
+    })?;
+
+    if let [only] = questions.as_slice() {
+        return Ok(only.comment.id());
+    }
+
+    let ambiguous = AmbiguousQuestions::new(saved.task.key().clone(), &questions);
+
+    Err(OperationError::QuestionAmbiguous(Box::new(ambiguous)))
+}
+
+/// The checked form of [`protocol::AcceptReply`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct AcceptReply {
+    pub question: CommentId,
+    pub reply: CommentId,
+    pub old_answer: OldAnswer,
+}
+
+impl FromFields for AcceptReply {
+    type Call = protocol::AcceptReply;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let question = question_id(fields);
+        let reply = fields.identifier("reply", CommentId::new);
+        let old_answer = old_answer(fields);
+
+        Some(Self {
+            question: question?,
+            reply: reply?,
+            old_answer: old_answer?,
+        })
+    }
+}
+
+/// Makes a reply the answer of its question.
+pub fn accept_reply(
+    context: Context<'_>,
+    sender: &Sender,
+    request: AcceptReply,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let AcceptReply {
+            question,
+            reply,
+            old_answer,
+        } = request;
+        let (question, task, permit) = caller.question(reader, question)?;
+        let accepted = reader.comment(reply)?.ok_or_else(|| missing_reply(reply))?;
+        let answered = question
+            .accept(
+                &accepted.comment,
+                caller.actor(),
+                old_answer,
+                task.task.lane(),
+            )
+            .map_err(|error| answer_error(error, &question, reply))?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Comment(answered));
+
+        Ok((changes, question.id()))
+    })
+}
+
+/// The checked form of [`protocol::WithdrawQuestion`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct WithdrawQuestion {
+    pub question: CommentId,
+}
+
+impl FromFields for WithdrawQuestion {
+    type Call = protocol::WithdrawQuestion;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            question: question_id(fields)?,
+        })
+    }
+}
+
+/// Ends an open question without an answer.
+pub fn withdraw_question(
+    context: Context<'_>,
+    sender: &Sender,
+    request: WithdrawQuestion,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let (question, task, permit) = caller.question(reader, request.question)?;
+
+        // An admin can end a question whose asker is gone.
+        if question.author() != caller.actor() {
+            let _permit = caller.check_level(reader, Level::Admin, task.scope())?;
+        }
+
+        let withdrawn = question.withdraw(task.task.lane())?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Comment(withdrawn));
+
+        Ok((changes, question.id()))
+    })
+}
+
+pub(super) fn answer_error(
+    error: AnswerError,
+    question: &Comment,
+    reply: CommentId,
+) -> OperationError {
+    match error {
+        AnswerError::OtherActor => OperationError::QuestionOfOthers(question.id()),
+        AnswerError::NotReply => missing_reply(reply),
+        AnswerError::Closed(closed) => closed.into(),
+    }
+}
+
+/// A comment elsewhere gives the same error as a missing one, because the caller
+/// perhaps cannot read it.
+fn missing_reply(reply: CommentId) -> OperationError {
+    OperationError::NotFound {
+        object: "reply",
+        name: reply.to_string(),
+    }
 }
 
 /// The checked form of [`protocol::ShowQuestion`].
@@ -359,6 +538,9 @@ fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, S
             handle: asked.to_string(),
         },
         last_reply,
+        answer: question.answer.map(|answer| ObjectId {
+            id: answer.as_uuid(),
+        }),
         is_my_turn: comment.is_turn_of(caller.actor()),
         origin: reply_origin(comment.origin()),
         created_at: time_text(comment.created_at())?,
@@ -369,5 +551,7 @@ fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, S
 pub(super) fn reply_state(state: QuestionState) -> protocol::QuestionState {
     match state {
         QuestionState::Open => protocol::QuestionState::Open,
+        QuestionState::Answered => protocol::QuestionState::Answered,
+        QuestionState::Withdrawn => protocol::QuestionState::Withdrawn,
     }
 }

@@ -129,6 +129,8 @@ event_types! {
     Question = "question" {
         QuestionAsked = "question.asked",
         QuestionReplied = "question.replied",
+        QuestionAnswered = "question.answered",
+        QuestionWithdrawn = "question.withdrawn",
     }
     Artifact = "artifact" {
         ArtifactAdded = "artifact.added",

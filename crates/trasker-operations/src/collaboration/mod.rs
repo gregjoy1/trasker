@@ -1,9 +1,11 @@
 //! The commands and queries for comments and questions.
 
+mod ambiguous;
 mod artifact;
 mod comment;
 mod question;
 
+pub use ambiguous::AmbiguousQuestions;
 pub(crate) use artifact::reply_parent;
 pub use artifact::{
     AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RestoreArtifact,
@@ -16,6 +18,7 @@ pub use comment::{
 };
 pub(crate) use question::open_questions;
 pub use question::{
-    AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, ask_question, list_questions,
-    reply_to_question, show_question,
+    AcceptReply, AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
+    accept_reply, ask_question, list_questions, reply_to_question, show_question,
+    withdraw_question,
 };
