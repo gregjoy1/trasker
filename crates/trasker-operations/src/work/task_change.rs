@@ -20,6 +20,7 @@ use super::{
 use crate::{
     Answer, Context, OperationError, ProjectReference, Sender, TaskReference,
     caller::Caller,
+    collaboration::keys_in_comments,
     fields::{Fields, FromFields, Problem},
     flow::status_error,
     store::{Change, Reader},
@@ -117,7 +118,15 @@ pub fn update_task(
         changes.add(context.ids, Change::Task(new_state.clone()));
 
         if new_state.object().description() != task.task.description() {
-            follow_mentions(context, reader, caller, new_state.object(), &mut changes)?;
+            follow_mentions(
+                context,
+                reader,
+                caller,
+                new_state.object(),
+                &new_state.object().mentioned_keys(),
+                &keys_in_comments(reader, task.task.id(), None)?,
+                &mut changes,
+            )?;
         }
 
         Ok((changes, task.task.id()))

@@ -59,6 +59,8 @@ The other events of a move come after `task.lane_changed`, and name only the new
 
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
+The subject of `comment.mentioned` is the comment, and `changes` has the mentioned `actor`. It comes directly after the `comment.added` or `comment.edited` that causes it, and has the same actor.
+
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
 `task.released` is a calculated event if a deactivation causes it. After `actor.deactivated`, each task of the actor gets one `task.released`. Its actor is `system`, its `caused_by` is the `actor.deactivated` event, and its reason is `assignee deactivated`. In all other cases, the caller causes `task.released`.

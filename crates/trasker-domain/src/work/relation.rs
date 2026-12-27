@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
@@ -20,7 +20,7 @@ pub enum RelationType {
     /// The source was created because of the target.
     SpawnedFrom,
     /// The text of the source names the target. Only the tracker adds and
-    /// removes this type: `Relation::follow_mentions`.
+    /// removes this type: `Relation::add_mentions` and `Relation::remove_mentions`.
     Mentions,
 }
 
@@ -164,13 +164,13 @@ impl Relation {
         })
     }
 
-    /// Makes the `mentions` relations of a task agree with its texts.
+    /// Adds the `mentions` relations that a new text of a task makes.
     ///
-    /// `mentioned` has the tasks that all its texts together name, and `current`
-    /// has its relations of this type, each with the lane of its target. `new_id`
-    /// gives the identifier of a new relation.
+    /// `mentioned` has the tasks that this text names, and `current` has the
+    /// relations of this type that start at the task. `new_id` gives the
+    /// identifier of a new relation.
     #[must_use]
-    pub fn follow_mentions(
+    pub fn add_mentions(
         source: &Task,
         mentioned: &[TaskOfLane],
         current: &[(Self, LaneId)],
@@ -180,39 +180,60 @@ impl Relation {
         // Two keys can name one task, because an old key stays correct.
         let mut to_add: BTreeMap<_, _> = mentioned
             .iter()
-            .filter(|target| target.task != source.id())
             .map(|target| (target.task, target.lane))
             .collect();
-        let mut changes = Vec::new();
 
-        for (relation, lane) in current {
-            if to_add.remove(&relation.target()).is_none() {
+        to_add.remove(&source.id());
+
+        for (relation, _) in current {
+            to_add.remove(&relation.target());
+        }
+
+        to_add
+            .into_iter()
+            .map(|(target, lane)| {
+                let relation = Self(StoredRelation {
+                    id: new_id(),
+                    relation_type: RelationType::Mentions,
+                    source: source.id(),
+                    target,
+                    created_at: now,
+                });
+                let event = EventData::RelationAdded(RelationChanged {
+                    relation,
+                    lanes: [source.lane(), lane],
+                });
+
+                Changed::new(relation, event)
+            })
+            .collect()
+    }
+
+    /// Removes the `mentions` relations of a task that lost their last mention.
+    ///
+    /// `mentioned` has the tasks that all texts of the task together name, and
+    /// `current` has its relations of this type, each with the lane of its
+    /// target.
+    #[must_use]
+    pub fn remove_mentions(
+        source: &Task,
+        mentioned: &[TaskOfLane],
+        current: &[(Self, LaneId)],
+    ) -> Vec<Changed<Self>> {
+        let mentioned: BTreeSet<_> = mentioned.iter().map(|target| target.task).collect();
+
+        current
+            .iter()
+            .filter(|(relation, _)| !mentioned.contains(&relation.target()))
+            .map(|(relation, lane)| {
                 let event = EventData::RelationRemoved(RelationChanged {
                     relation: *relation,
                     lanes: [source.lane(), *lane],
                 });
 
-                changes.push(Changed::existing(*relation, [event]));
-            }
-        }
-
-        changes.extend(to_add.into_iter().map(|(target, lane)| {
-            let relation = Self(StoredRelation {
-                id: new_id(),
-                relation_type: RelationType::Mentions,
-                source: source.id(),
-                target,
-                created_at: now,
-            });
-            let event = EventData::RelationAdded(RelationChanged {
-                relation,
-                lanes: [source.lane(), lane],
-            });
-
-            Changed::new(relation, event)
-        }));
-
-        changes
+                Changed::existing(*relation, [event])
+            })
+            .collect()
     }
 
     /// Builds a relation that a store already contains.
@@ -393,22 +414,33 @@ mod tests {
             (mention(&kept, 300), kept.lane()),
             (mention(&gone, 301), gone.lane()),
         ];
-        let changes = Relation::follow_mentions(
+        // The text names one task with its old and its new key.
+        let mentioned = [&source, &new, &kept, &new].map(TaskOfLane::of);
+        let removed = Relation::remove_mentions(&source, &mentioned, &current);
+        let added = Relation::add_mentions(
             &source,
-            // The text names one task with its old and its new key.
-            &[&source, &new, &kept, &new].map(TaskOfLane::of),
+            &mentioned,
             &current,
             || RelationId::new(Uuid::from_u128(302)),
             NOW,
         );
-        let events: Vec<_> = changes.iter().flat_map(Changed::events).cloned().collect();
+        let events = |changes: &[Changed<Relation>]| -> Vec<_> {
+            changes.iter().flat_map(Changed::events).cloned().collect()
+        };
 
         assert_eq!(
-            events,
-            [
-                EventData::RelationRemoved(change_of(mention(&gone, 301), &gone)),
-                EventData::RelationAdded(change_of(mention(&new, 302), &new)),
-            ]
+            events(&removed),
+            [EventData::RelationRemoved(change_of(
+                mention(&gone, 301),
+                &gone
+            ))]
+        );
+        assert_eq!(
+            events(&added),
+            [EventData::RelationAdded(change_of(
+                mention(&new, 302),
+                &new
+            ))]
         );
     }
 

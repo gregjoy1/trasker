@@ -123,6 +123,7 @@ event_types! {
     Comment = "comment" {
         CommentAdded = "comment.added",
         CommentEdited = "comment.edited",
+        CommentMentioned = "comment.mentioned",
     }
 }
 

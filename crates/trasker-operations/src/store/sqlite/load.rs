@@ -169,6 +169,24 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn actors_by_handles(&self, handles: &[Handle]) -> Result<Vec<ActorId>, StoreError> {
+        let handles = handles
+            .iter()
+            .map(Handle::as_str)
+            .collect::<Value>()
+            .to_string();
+
+        many(
+            self.connection(),
+            "SELECT actors.id
+             FROM json_each(?1) AS handles
+             JOIN actors ON actors.handle = handles.value
+             ORDER BY handles.key",
+            params![handles],
+            |row| Ok(ActorId::new(uuid(row, "id")?)),
+        )
+    }
+
     fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError> {
         many(
             self.connection(),

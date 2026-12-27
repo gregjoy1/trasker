@@ -4,7 +4,7 @@ use trasker_domain::{
     access::{Guarded, Level},
     work::{
         AddRelationError, Blockers, LinkLoop, NewRelation, Relation, RelationFacts, RelationType,
-        SavedTask, Task,
+        SavedTask, Task, TaskKey,
     },
 };
 use trasker_protocol::{
@@ -396,18 +396,20 @@ impl<'a> NewRelations<'a> {
     }
 }
 
-/// Changes the `mentions` relations of a task whose text is new. The caller needs
-/// no access to the mentioned tasks, and the reply must not say if they exist.
-pub(super) fn follow_mentions(
+/// Adds the `mentions` relations of a new text of a task. `keys` are the ones
+/// that the text mentions. The caller needs no access to the mentioned tasks, and
+/// the reply must not say if they exist.
+pub(crate) fn add_mentions(
     context: Context<'_>,
     reader: &dyn Reader,
     caller: &Caller,
     task: &Task,
+    keys: &[TaskKey],
     changes: &mut Changes,
 ) -> Result<(), StoreError> {
-    let relations = Relation::follow_mentions(
+    let relations = Relation::add_mentions(
         task,
-        &reader.tasks_by_keys(&task.mentioned_keys())?,
+        &reader.tasks_by_keys(keys)?,
         &reader.mentions_of(task.id())?,
         || RelationId::new(context.ids.next()),
         caller.now,
@@ -418,6 +420,31 @@ pub(super) fn follow_mentions(
     }
 
     Ok(())
+}
+
+/// Changes the `mentions` relations of a task after an edit of one text.
+/// `other_keys` are the ones that all its other texts mention.
+pub(crate) fn follow_mentions(
+    context: Context<'_>,
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: &Task,
+    keys: &[TaskKey],
+    other_keys: &[TaskKey],
+    changes: &mut Changes,
+) -> Result<(), StoreError> {
+    let all_keys = [keys, other_keys].concat();
+    let removed = Relation::remove_mentions(
+        task,
+        &reader.tasks_by_keys(&all_keys)?,
+        &reader.mentions_of(task.id())?,
+    );
+
+    for relation in removed {
+        changes.add(context.ids, Change::Relation(relation));
+    }
+
+    add_mentions(context, reader, caller, task, keys, changes)
 }
 
 /// Names only the tasks of the loop that the caller can read. A new task is not

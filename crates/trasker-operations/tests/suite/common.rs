@@ -4,6 +4,7 @@ use std::{
     cell::Cell,
     fmt::Debug,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
 };
 
 use rusqlite::Connection;
@@ -31,7 +32,7 @@ use trasker_operations::{
     },
     work::{move_task_lane, show_task},
 };
-use trasker_protocol::{self as protocol, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
+use trasker_protocol::{self as protocol, Call, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
 use uuid::Uuid;
 
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_millis(1_800_000_000_000);
@@ -328,6 +329,29 @@ pub(crate) fn run<Q: FromFields>(
     request: &Value,
 ) -> Result<ResponseTo<Q>, ErrorBody> {
     steps(workspace.context(), sender, read(request).unwrap())
+        .result
+        .map_err(|error| error.body())
+}
+
+/// Does an operation as [`run`] does. The replay then knows which events belong
+/// to one command.
+pub(crate) fn run_with_request_id<Q: FromFields>(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    steps: Steps<Q>,
+    request: &Value,
+) -> Result<ResponseTo<Q>, ErrorBody> {
+    static SENT: AtomicU32 = AtomicU32::new(0);
+
+    let number = SENT.fetch_add(1, Ordering::Relaxed);
+    let mut request = request.as_object().unwrap().clone();
+
+    request.insert("request_id".to_owned(), format!("command {number}").into());
+
+    let mut fields = Fields::new(request);
+    let sender = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
+
+    steps(workspace.context(), &sender, fields.read().unwrap())
         .result
         .map_err(|error| error.body())
 }
