@@ -27,7 +27,7 @@ The other examples leave out `--session`.
 
    The exit code `3` means "nothing yet". It is not an error. Stop, and report that no task is ready. Do not repeat the command in a loop.
 
-2. **Give `--version` with each change to a task.** Use the version that you read last. Each change prints the new one. Without the flag, you can overwrite a change that you did not see.
+2. **Give `--version` with each `task update` and `task set-status`.** Use the version that you read last. Each change prints the new one. Without the flag, you can overwrite a change that you did not see.
 
    ```sh
    trasker task update ENG-12 --priority high --version 4183
@@ -57,7 +57,7 @@ trasker task release ENG-12 --expected-assignee agent \
 
 ## Create a complete task
 
-Another agent can take a new task immediately. Give its labels and blockers in the same command:
+Another agent can take a new task immediately. Give its labels and blockers in the same command. In a directory without a lane, also give `--lane`:
 
 ```sh
 trasker task create "Send the reset email" --label ready-for-agent --blocked-by ENG-12
@@ -79,7 +79,7 @@ trasker task set-status ENG-14 --type todo --version 4201
 
 ## If no server answers
 
-The exit code is `4`. The code at the start of the message says what to do:
+The exit code is `4`. The message starts with a code. For these two, do what the table says. For each other code, do what the message says.
 
 | Code | What you do |
 | --- | --- |
