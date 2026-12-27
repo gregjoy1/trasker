@@ -209,7 +209,7 @@ impl Reply for protocol::Token {
 /// The actors of a list of tokens. It loads each one only one time.
 struct Actors<'a> {
     reader: &'a dyn Reader,
-    loaded: BTreeMap<Uuid, Actor>,
+    loaded: BTreeMap<ActorId, Actor>,
 }
 
 impl<'a> Actors<'a> {
@@ -221,9 +221,9 @@ impl<'a> Actors<'a> {
     }
 
     fn of(&mut self, token: &Token) -> Result<&Actor, StoreError> {
-        let id: ActorId = token.actor();
+        let id = token.actor();
 
-        match self.loaded.entry(id.as_uuid()) {
+        match self.loaded.entry(id) {
             Entry::Occupied(found) => Ok(found.into_mut()),
             Entry::Vacant(missing) => {
                 let actor = self
