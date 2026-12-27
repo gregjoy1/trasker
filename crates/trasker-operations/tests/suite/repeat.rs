@@ -10,7 +10,7 @@ use trasker_operations::{
     Answer, Context, OperationError, Sender,
     fields::{Fields, FromFields, ResponseTo},
     flow::create_lane,
-    work::{CreateTask, create_task, set_task_status, update_task},
+    work::{CreateTask, create_task, move_task_lane, set_task_status, update_task},
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
 
@@ -335,6 +335,46 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         refused.result,
         Err(OperationError::TokenInvalid(_))
     ));
+}
+
+/// The first command succeeded, but the new lane of the task can be hidden now.
+#[test]
+fn a_repeated_move_never_names_a_lane_that_the_caller_cannot_see() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+
+    for lane in ["ENG", "OPS", "HR"] {
+        workspace.add_lane(lane);
+    }
+
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+    workspace.give_agent(Level::Submit, workspace.lane_scope("OPS"));
+
+    let task = full(create(&workspace, &agent, &task_request("first")));
+    let request = json!({
+        "task": "ENG-1", "version": task.version, "lane": "OPS", "request_id": "move",
+    });
+    let move_task = || send(workspace.context(), &agent, move_task_lane, &request);
+    let key = |answer: Answer<TaskOrKey>| serde_json::to_value(answer.result.unwrap()).unwrap();
+
+    assert_eq!(key(move_task()), json!({"key": "OPS-1"}));
+
+    let again = move_task();
+
+    assert!(again.is_repeat());
+    assert_eq!(key(again), json!({"key": "OPS-1"}));
+
+    workspace.move_task("OPS-1", "HR");
+
+    let hidden = move_task();
+
+    assert!(hidden.is_repeat());
+
+    let error = error(hidden);
+
+    assert_eq!(error.code, "not_found");
+    assert_eq!(error.details["name"], task.id.to_string());
+    assert!(!error.message.contains("HR"));
 }
 
 #[test]

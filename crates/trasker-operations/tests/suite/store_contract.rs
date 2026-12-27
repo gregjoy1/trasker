@@ -6,12 +6,12 @@ use std::thread;
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
-    access::{Handle, NewToken, Origin, Scope, Token, TokenKind, WorkspaceAdmins},
+    access::{Access, Handle, NewToken, Origin, Scope, Token, TokenKind, WorkspaceAdmins},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
-        Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
-        OpenSubTasks, Priority, SavedTask, StatusFacts, SubTaskChoice, Task, TaskNumber,
+        Label, LaneMove, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
+        OpenSubTasks, Priority, SavedTask, StatusFacts, SubTaskChoice, Task, TaskKey, TaskNumber,
         TaskUpdate, Title,
     },
 };
@@ -299,6 +299,77 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
             reader.task_events_after(id, after.version).unwrap(),
             events[2..]
         );
+    });
+}
+
+#[test]
+fn a_task_keeps_all_its_old_keys_and_its_lanes_never_use_them_again() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let system = store.reader().unwrap().actor_by_handle(&Handle::system());
+        let system = system.unwrap().unwrap().id();
+        let [id, other] = add_tasks(&ids, store, system);
+        let new = Lane::create(
+            LaneId::new(ids.next()),
+            LaneKey::new("OPS").unwrap(),
+            Name::new("Operations").unwrap(),
+            None,
+            [(); 7].map(|()| StatusId::new(ids.next())),
+            false,
+        )
+        .unwrap();
+        let eng = store.reader().unwrap().task(id).unwrap().unwrap();
+        let eng = eng.task.lane();
+        let ops = new.lane.object().id();
+        let mut changes = Changes::new(Cause::system(system), NOW);
+
+        changes.add_new_lane(&ids, new);
+        let writer = store.writer().unwrap();
+
+        writer.prepare(changes).unwrap().commit().unwrap();
+
+        for lane in [ops, eng] {
+            let writer = store.writer().unwrap();
+            let before = writer.task(id).unwrap().unwrap();
+            let to = LaneMove {
+                lane: writer.lane(lane).unwrap().unwrap(),
+                statuses: writer.lane_statuses(lane).unwrap(),
+                number: writer.next_task_number(lane).unwrap(),
+                status: None,
+                labels: Vec::new(),
+                assignee: Access::new(Vec::new()),
+            };
+            let facts = StatusFacts::default();
+            let moved = before
+                .move_lane(before.version, &to, SubTaskChoice::Keep, facts, NOW)
+                .unwrap()
+                .task;
+            let mut changes = Changes::new(Cause::system(system), NOW);
+
+            changes.add(&ids, Change::Task(moved.clone()));
+
+            let committed = writer.prepare(changes).unwrap().commit().unwrap();
+            let after = store.reader().unwrap().task(id).unwrap().unwrap();
+
+            assert_eq!(after.task, *moved.object());
+            assert_eq!(after.version, committed.last_event);
+        }
+
+        let reader = store.reader().unwrap();
+        let find = |key: &str| {
+            let task = reader.task_by_key(&TaskKey::parse(key).unwrap()).unwrap();
+
+            task.map(|saved| saved.task.id())
+        };
+
+        for key in ["ENG-1", "OPS-1", "ENG-3"] {
+            assert_eq!(find(key), Some(id), "{key}");
+        }
+
+        assert_eq!(find("ENG-2"), Some(other));
+        assert_eq!(find("OPS-2"), None);
+        assert_eq!(reader.next_task_number(eng).unwrap().get(), 4);
+        assert_eq!(reader.next_task_number(ops).unwrap().get(), 2);
     });
 }
 

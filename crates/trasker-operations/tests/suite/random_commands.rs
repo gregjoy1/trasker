@@ -31,9 +31,9 @@ use trasker_operations::{
     fields::{Fields, FromFields, ResponseTo},
     store::Store,
     work::{
-        add_relation, archive_label, assign_task, create_label, create_task, next_task,
-        release_task, remove_relation, restore_label, set_task_metadata, set_task_status,
-        show_task, take_task, update_label, update_task,
+        add_relation, archive_label, assign_task, create_label, create_task, move_task_lane,
+        next_task, release_task, remove_relation, restore_label, set_task_metadata,
+        set_task_status, show_task, take_task, update_label, update_task,
     },
 };
 use trasker_protocol::{Call, Operation, Task, TaskOrKey};
@@ -91,6 +91,7 @@ fn command() -> impl Strategy<Value = Command> {
         6 => update(parent()),
         1 => update(prop_oneof![content(), parent()]),
         8 => new_status(),
+        2 => new_lane(),
         3 => Just((Operation::TaskTake, json!({"task": "TASK"}))),
         2 => next(),
         2 => prop::option::of(Just("Later")).prop_map(|reason| {
@@ -232,6 +233,21 @@ fn new_status() -> impl Strategy<Value = Request> {
     )
 }
 
+fn new_lane() -> impl Strategy<Value = Request> {
+    (one_of(&LANES), maybe(status_type()), any::<bool>()).prop_map(
+        |(lane, status_type, cancel_sub_tasks)| {
+            let request = json!({
+                "task": "TASK",
+                "lane": lane,
+                "status_type": status_type,
+                "cancel_sub_tasks": cancel_sub_tasks,
+            });
+
+            (Operation::TaskMoveLane, request)
+        },
+    )
+}
+
 fn next() -> impl Strategy<Value = Request> {
     // Without a lane, an actor without grants also gets an answer.
     let requests = vec![
@@ -369,7 +385,11 @@ impl Work<'_> {
             .replace("OTHER", &other)
             .replace("LABEL", &command.label.get(&labels).id().to_string());
         let mut request: Value = serde_json::from_str(&text).unwrap();
-        let has_version = [Operation::TaskUpdate, Operation::TaskSetStatus];
+        let has_version = [
+            Operation::TaskUpdate,
+            Operation::TaskSetStatus,
+            Operation::TaskMoveLane,
+        ];
         let has_holder = [Operation::TaskRelease, Operation::TaskAssign];
 
         if has_version.contains(&command.operation) {
@@ -411,6 +431,7 @@ impl Work<'_> {
             Operation::TaskCreate => self.create(sender, &request),
             Operation::TaskUpdate => self.update(sender, &request),
             Operation::TaskSetStatus => self.run(sender, set_task_status, &request).map(drop),
+            Operation::TaskMoveLane => self.run(sender, move_task_lane, &request).map(drop),
             Operation::TaskTake => self.run(sender, take_task, &request).map(drop),
             Operation::TaskNext => self.run(sender, next_task, &request).map(drop),
             Operation::TaskRelease => self.run(sender, release_task, &request).map(drop),

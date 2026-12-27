@@ -45,6 +45,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`. `actor deactivate` and `actor reactivate` take the handle or the identifier. `actor list` marks a deactivated actor for a workspace admin.
 22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
 23. The commands of `status` need `--lane`, and ignore the lane of the directory and `TRASKER_LANE`, because they change the work of all actors in the lane. `status update`, `status archive` and `status restore` take the name of the status, or its identifier, which needs no lane. `status create` takes the name, and needs `--type`. `status reorder` takes the complete new [order](flow.md#status-first), with one `--status` for each status, such as `status reorder --lane EMAIL --status Triage --status Planning --status Done --status Canceled`. `lane show` lists the statuses.
+24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`.
 
 **Wrong arguments**
 
@@ -240,6 +241,17 @@ Only the flag `--timeout` changes the limit of these two. The variable and the c
 ## Confirmation [first]
 
 Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`. The commands of `trasker-server` do the same.
+
+```text
+Move ENG-2 to the lane OPS.
+  All readers of OPS can then read the full history of the task, also old texts.
+  The task loses the labels of its old lane.
+  If its assignee cannot work in OPS, the task is released.
+  For private work, make a new task in OPS, and do not move this one.
+Move the task? [y/N]
+```
+
+`task move-lane` reads the [version](#expected-version-first) before it asks. Thus the server refuses the move if the task changed while the person read the warning.
 
 ## Why the command line has this form
 

@@ -17,8 +17,9 @@ use trasker_operations::{
     },
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
-        list_relations, list_tasks, next_task, release_task, remove_relation, restore_label,
-        set_task_metadata, set_task_status, show_task, take_task, update_label, update_task,
+        list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
+        restore_label, set_task_metadata, set_task_status, show_task, take_task, update_label,
+        update_task,
     },
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
@@ -495,6 +496,10 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
             json!({"lane": "OPS", "title": "New", "status": "Done", "parent": "ENG-1"}),
             json!({"lane": "OPS", "title": "New", "blocks": ["ENG-1"]}),
         ],
+        Operation::TaskMoveLane => vec![
+            json!({"task": "ENG-1", "version": 1, "lane": "OPS"}),
+            json!({"task": "OPS-2", "version": 1, "lane": "ENG"}),
+        ],
         Operation::TaskNext => vec![json!({"lane": "ENG"}), json!({"lane": ["OPS", "ENG"]})],
         Operation::TaskRelease => vec![json!({"task": "ENG-1", "expected_assignee": null})],
         Operation::TaskSetMetadata => {
@@ -539,6 +544,7 @@ fn send(
         Operation::StatusUpdate => run(workspace, sender, update_status, request).map(drop),
         Operation::TaskAssign => run(workspace, sender, assign_task, request).map(drop),
         Operation::TaskCreate => run(workspace, sender, create_task, request).map(drop),
+        Operation::TaskMoveLane => run(workspace, sender, move_task_lane, request).map(drop),
         Operation::TaskNext => run(workspace, sender, next_task, request).map(drop),
         Operation::TaskRelease => run(workspace, sender, release_task, request).map(drop),
         Operation::TaskSetMetadata => run(workspace, sender, set_task_metadata, request).map(drop),

@@ -131,6 +131,12 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .collect(),
         EventData::TaskParentChanged(_) => vec!["parent"],
         EventData::TaskStatusChanged(_) => vec!["status"],
+        EventData::TaskLaneChanged(change) => {
+            // Without a status here, `task.status_changed` gives it.
+            let status = change.status.map(|_| "status");
+
+            ["lane"].into_iter().chain(status).collect()
+        }
         EventData::TaskLabelsChanged(_) => vec!["labels"],
         EventData::WorkspaceInitialized(_)
         | EventData::WorkspaceUpdated(_)

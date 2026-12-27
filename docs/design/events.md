@@ -48,6 +48,13 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 
 A `reorder` of statuses gives one `status.updated`, with the old and the new `position`, for each status whose position changed. The events of one command can show two statuses with the same position until the last one.
 
+`task.lane_changed` has the old and the new lane and key. The new status is in exactly one event:
+
+- If the status type stays the same, `task.lane_changed` has the old and the new status.
+- If the type changes, `task.status_changed` comes after `task.lane_changed` and has them.
+
+The other events of a move come after `task.lane_changed`, and name only the new lane in `lanes`: `task.labels_changed`, `task.status_changed` and `task.released`. The sub-tasks that the command cancels come before all of these.
+
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.

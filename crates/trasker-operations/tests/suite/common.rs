@@ -13,6 +13,7 @@ use trasker_domain::{
     access::{Handle, Level, Scope, WorkspaceName},
     events::{Event, EventNumber},
     flow::LaneKey,
+    work::TaskKey,
 };
 use trasker_operations::{
     Clock, Context, Identifiers, Reference, Sender,
@@ -26,6 +27,7 @@ use trasker_operations::{
         Store,
         sqlite::{SqliteStore, StoreLock},
     },
+    work::move_task_lane,
 };
 use trasker_protocol::{CreatedToken, Token};
 use uuid::Uuid;
@@ -227,6 +229,19 @@ impl TestWorkspace {
         let request = read(&json!({"actor": actor})).unwrap();
 
         reactivate_actor(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Moves a task to a different lane with `task move-lane`, as the human.
+    pub(crate) fn move_task(&self, task: &str, lane: &str) {
+        let reader = self.test.store.reader().unwrap();
+        let saved = reader.task_by_key(&TaskKey::parse(task).unwrap());
+        let version = saved.unwrap().unwrap().version.get();
+        let request = json!({"task": task, "version": version, "lane": lane});
+
+        drop(reader);
+        move_task_lane(self.context(), &self.human(), read(&request).unwrap())
             .result
             .unwrap();
     }

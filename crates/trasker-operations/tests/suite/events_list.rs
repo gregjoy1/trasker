@@ -12,7 +12,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, change_store, read};
+use crate::common::{TestWorkspace, all_events, read};
 
 fn list(
     workspace: &TestWorkspace,
@@ -499,11 +499,7 @@ fn the_current_lane_of_a_task_decides_who_reads_its_events() {
 
     assert_eq!(subjects(&as_agent(&workspace, &request)), [task]);
 
-    // No operation can move a task yet.
-    change_store(
-        &workspace,
-        "UPDATE tasks SET lane_id = (SELECT id FROM lanes WHERE key = 'OPS')",
-    );
+    workspace.move_task("ENG-1", "OPS");
 
     assert_eq!(as_agent(&workspace, &request), []);
 }

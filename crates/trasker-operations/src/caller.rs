@@ -486,7 +486,20 @@ impl Caller {
         Ok((found, permit))
     }
 
-    /// The same for the task that a request names.
+    /// Loads the lane that gets a task from a different one. It needs `submit`,
+    /// as for a new task.
+    pub(crate) fn new_lane(
+        &self,
+        reader: &dyn Reader,
+        lane: &LaneReference,
+    ) -> Result<Lane, OperationError> {
+        let found = self.visible("lane", lane, find_lane(reader, lane)?)?;
+        let _permit = self.check_level(reader, Level::Submit, found.scope())?;
+
+        Ok(found)
+    }
+
+    /// The same as `lane` for the task that a request names.
     pub(crate) fn task(
         &self,
         reader: &dyn Reader,

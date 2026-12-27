@@ -10,7 +10,7 @@ use crate::{
     flow::{Lane, Status, StatusType},
     work::{
         Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
-        ReleaseReason, Task, Title,
+        ReleaseReason, Task, TaskKey, Title,
     },
 };
 
@@ -113,6 +113,7 @@ pub enum EventData {
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
     TaskStatusChanged(TaskStatusChanged),
+    TaskLaneChanged(TaskLaneChanged),
     TaskBlocked(TaskOfLane),
     TaskUnblocked(TaskOfLane),
     TaskSubTasksClosed(TaskOfLane),
@@ -239,6 +240,26 @@ pub struct TaskStatusChanged {
     pub status_type: Replaced<StatusType>,
 }
 
+/// The move of a task to a different lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskLaneChanged {
+    pub task: TaskId,
+    pub lane: Replaced<LaneId>,
+    pub key: Replaced<TaskKey>,
+    /// `None` if the status also gets a different type. Then a
+    /// `TaskStatusChanged` comes later, and it has the new status.
+    pub status: Option<SameTypeStatus>,
+}
+
+/// A different status with the same type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct SameTypeStatus {
+    pub status: Replaced<StatusId>,
+    pub status_type: StatusType,
+}
+
 /// The task of an event. An event has nothing more if it has no old or new
 /// values of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +362,7 @@ impl EventData {
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskLaneChanged(_) => EventType::TaskLaneChanged,
             Self::TaskBlocked(_) => EventType::TaskBlocked,
             Self::TaskUnblocked(_) => EventType::TaskUnblocked,
             Self::TaskSubTasksClosed(_) => EventType::TaskSubTasksClosed,
@@ -380,6 +402,7 @@ impl EventData {
                 Subject::Status(change.status)
             }
             Self::TaskCreated(task) => Subject::Task(task.id()),
+            Self::TaskLaneChanged(change) => Subject::Task(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
@@ -409,6 +432,7 @@ impl EventData {
             Self::StatusUpdated(change) => vec![change.lane],
             Self::StatusArchived(change) | Self::StatusRestored(change) => vec![change.lane],
             Self::TaskCreated(task) => vec![task.lane()],
+            Self::TaskLaneChanged(change) => vec![change.lane.old, change.lane.new],
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
@@ -454,6 +478,7 @@ impl EventData {
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
             Self::TaskCreated(task) => Some(task.id()),
+            Self::TaskLaneChanged(change) => Some(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })

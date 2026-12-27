@@ -30,6 +30,7 @@ mod work_filter;
 mod work_label;
 mod work_mention;
 mod work_metadata;
+mod work_move_lane;
 mod work_next;
 mod work_relation;
 mod work_sub_tasks;

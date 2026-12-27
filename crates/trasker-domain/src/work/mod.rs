@@ -4,6 +4,7 @@ mod assignment;
 mod blockers;
 mod filter;
 mod label;
+mod lane_move;
 mod link_loop;
 mod metadata;
 mod next;
@@ -22,6 +23,7 @@ pub use filter::{TaskFacts, TaskFilter, TimeRange};
 pub use label::{
     Label, LabelChoice, LabelError, LabelNameTaken, LabelUpdate, NewLabel, StoredLabel,
 };
+pub use lane_move::LaneMove;
 pub use link_loop::LinkLoop;
 pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,
