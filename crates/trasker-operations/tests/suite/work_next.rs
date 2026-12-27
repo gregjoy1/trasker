@@ -310,7 +310,7 @@ fn next_without_a_ready_task_changes_nothing_and_a_repeat_looks_again() {
 /// The tasks that the domain gives to an actor, in the default list order. The
 /// facts come from the tasks and the relations, and not from the queries that
 /// the operation uses.
-fn ready_in_domain(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
+pub(crate) fn ready_in_domain(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
     let reader = workspace.test.store.reader().unwrap();
     let actor = reader
         .token_by_hash(&sender.token)
@@ -353,7 +353,7 @@ fn ready_in_domain(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskI
         .collect()
 }
 
-fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
+pub(crate) fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
     let lanes: Vec<_> = reader.lanes().unwrap().iter().map(Lane::id).collect();
     let all = TaskSelection {
         lanes: &lanes,
@@ -372,7 +372,7 @@ fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
 }
 
 /// The same tasks, from the query of the store.
-fn ready_in_store(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
+pub(crate) fn ready_in_store(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
     let reader = workspace.test.store.reader().unwrap();
     let actor = reader
         .token_by_hash(&sender.token)
