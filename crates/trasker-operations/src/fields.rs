@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
     ColorError, TextError,
+    access::FormatError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
     work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
@@ -487,6 +488,15 @@ impl From<MetadataValueError> for Problem {
         Self {
             message: error.to_string(),
             size,
+        }
+    }
+}
+
+impl From<FormatError> for Problem {
+    fn from(error: FormatError) -> Self {
+        Self {
+            message: error.to_string(),
+            size: error.excess(),
         }
     }
 }
