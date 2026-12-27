@@ -61,13 +61,23 @@ pub struct StoredActor {
 }
 
 impl Actor {
+    /// Makes the actor that causes the calculated events and the events of
+    /// offline commands. A workspace has only one.
+    #[must_use]
+    pub fn system(id: ActorId) -> Changed<Self> {
+        let handle = Handle::system();
+        let display_name = handle.to_name();
+
+        Self::new(id, handle, display_name, ActorKind::System)
+    }
+
     /// Makes an active, internal actor. `handle_exists` says if the store
     /// already has an actor with this handle.
     ///
     /// # Errors
     ///
     /// Refuses a handle of a different actor. The handle `system` always
-    /// belongs to the `system` actor.
+    /// belongs to the actor of [`Actor::system`].
     pub fn create(
         id: ActorId,
         handle: Handle,
@@ -75,12 +85,14 @@ impl Actor {
         kind: ActorKind,
         handle_exists: bool,
     ) -> Result<Changed<Self>, HandleTaken> {
-        let reserved = handle == Handle::system() && kind != ActorKind::System;
-
-        if handle_exists || reserved {
+        if handle_exists || handle == Handle::system() {
             return Err(HandleTaken(handle));
         }
 
+        Ok(Self::new(id, handle, display_name, kind))
+    }
+
+    fn new(id: ActorId, handle: Handle, display_name: Name, kind: ActorKind) -> Changed<Self> {
         let actor = Self(StoredActor {
             id,
             handle,
@@ -90,7 +102,7 @@ impl Actor {
             state: ActorState::Active,
         });
 
-        Ok(Changed::new(actor.clone(), EventData::ActorCreated(actor)))
+        Changed::new(actor.clone(), EventData::ActorCreated(actor))
     }
 
     /// Builds an actor that a store already contains.
@@ -159,22 +171,20 @@ mod tests {
 
     #[test]
     fn a_handle_has_one_actor() {
-        for (handle, kind, handle_exists, permitted) in [
-            ("greg", ActorKind::Human, false, true),
-            ("greg", ActorKind::Human, true, false),
-            ("system", ActorKind::System, false, true),
-            ("system", ActorKind::Human, false, false),
-            ("system", ActorKind::Agent, false, false),
+        for (handle, handle_exists, permitted) in [
+            ("greg", false, true),
+            ("greg", true, false),
+            ("system", false, false),
         ] {
             let created = Actor::create(
                 ActorId::new(Uuid::from_u128(1)),
                 Handle::new(handle).unwrap(),
                 Name::new(handle).unwrap(),
-                kind,
+                ActorKind::Human,
                 handle_exists,
             );
 
-            assert_eq!(created.is_ok(), permitted, "{handle} {kind:?}");
+            assert_eq!(created.is_ok(), permitted, "{handle}");
         }
     }
 }
