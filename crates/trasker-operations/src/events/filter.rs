@@ -1,4 +1,5 @@
 //! The values of the event filters: `docs/design/events.md`, "Filters".
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use std::fmt;
 
