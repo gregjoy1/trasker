@@ -226,12 +226,13 @@ impl Comment {
             return Err(AnswerError::NotReply);
         };
 
-        if ![self.author(), question.asked].contains(&actor) {
-            return Err(AnswerError::OtherActor);
-        }
-
+        // Before the check of the actor, which would show that a hidden comment exists.
         if reply.parent() != Some(self.id()) {
             return Err(AnswerError::NotReply);
+        }
+
+        if ![self.author(), question.asked].contains(&actor) {
+            return Err(AnswerError::OtherActor);
         }
 
         let can_change = match question.state {

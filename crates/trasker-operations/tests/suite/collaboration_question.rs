@@ -952,16 +952,21 @@ fn a_different_answer_needs_replace_and_the_event_has_both() {
 fn only_a_reply_to_the_question_can_be_its_answer() {
     let workspace = with_task();
     let greg = workspace.human();
+    let anna = add_third(&workspace);
     let other = reply(&workspace, &greg, &ask(&workspace), "30");
     let question = ask(&workspace);
     let missing = uuid::Uuid::from_u128(1);
 
     for id in [question.row.id, other.replies[0].id, missing] {
         let request = json!({"question": question.row.id, "reply": id});
-        let error = refused(run(&workspace, &greg, accept_reply, &request), "not_found");
 
-        assert_eq!(error.details["object"], "reply");
-        assert_eq!(error.details["name"], json!(id));
+        // An actor that cannot accept also learns nothing about the comment.
+        for sender in [&greg, &anna] {
+            let error = refused(run(&workspace, sender, accept_reply, &request), "not_found");
+
+            assert_eq!(error.details["object"], "reply");
+            assert_eq!(error.details["name"], json!(id));
+        }
     }
 }
 
