@@ -128,6 +128,7 @@ event_types! {
     Question = "question" {
         QuestionAsked = "question.asked",
         QuestionReplied = "question.replied",
+        QuestionAnswered = "question.answered",
     }
 }
 

@@ -1,15 +1,17 @@
 //! The questions on a task.
 
+use std::{sync::Barrier, thread};
+
 use serde_json::{Value, json};
 use trasker_domain::{
     Name, Timestamp,
-    access::{Level, Scope},
+    access::{Handle, Level, Scope},
 };
 use trasker_operations::{
-    Sender,
+    Context, RandomIdentifiers, Sender, SystemClock,
     collaboration::{
-        add_comment, ask_question, edit_comment, list_comments, list_questions, reply_to_comment,
-        reply_to_question, show_question,
+        ReplyToQuestion, accept_reply, add_comment, ask_question, edit_comment, list_comments,
+        list_questions, reply_to_comment, reply_to_question, show_question,
     },
     events::list_events,
     work::{create_task, next_task, set_task_status, show_task, take_task},
@@ -20,7 +22,7 @@ use trasker_protocol::{
 
 use crate::{
     common::{
-        NOW, TestWorkspace, all_events, full, human, refused, run, run_with_request_id,
+        NOW, TestWorkspace, all_events, full, human, read, refused, run, run_with_request_id,
         stored_changes, types, with_version,
     },
     history::assert_events_explain,
@@ -708,4 +710,360 @@ fn a_task_key_names_the_only_open_question_to_or_from_the_caller() {
     close(&workspace, "ENG-1");
     assert_eq!(ambiguous(&greg), json!([]));
     refused(reply_by_key(&workspace, &greg, "ENG-9"), "not_found");
+}
+
+fn accept(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    question: &Question,
+    reply: usize,
+    replace: bool,
+) -> Result<Question, ErrorBody> {
+    let request = json!({
+        "question": question.row.id,
+        "reply": question.replies[reply].id,
+        "replace": replace,
+    });
+
+    run_with_request_id(workspace, sender, accept_reply, &request)
+}
+
+/// A question of the agent to `greg` with three replies: of `greg`, of the agent
+/// and of `anna`.
+fn with_replies(workspace: &TestWorkspace) -> (Question, Sender) {
+    let anna = add_third(workspace);
+    let question = ask(workspace);
+
+    reply(workspace, &workspace.human(), &question, "30");
+    reply(workspace, &workspace.agent(), &question, "Sure?");
+
+    (reply(workspace, &anna, &question, "7"), anna)
+}
+
+fn answer(question: &Question) -> Option<uuid::Uuid> {
+    question.row.answer.map(|answer| answer.id)
+}
+
+/// The changes of the newest event, which must have this type.
+fn newest_changes(workspace: &TestWorkspace, event_type: &str, question: &Question) -> Value {
+    let events = json!({"newest_first": true, "limit": 1});
+    let event = human(workspace, list_events, &events).items.remove(0);
+
+    assert_eq!(event.event_type, event_type);
+    assert_eq!(event.subject.id, question.row.id);
+
+    json!(event.changes)
+}
+
+#[test]
+fn the_asker_and_the_asked_actor_can_accept_a_reply() {
+    let workspace = with_task();
+    let (question, _) = with_replies(&workspace);
+
+    // Each reply can be the answer, also one of a third actor.
+    for (sender, number) in [(workspace.agent(), 0), (workspace.human(), 2)] {
+        let new = ask(&workspace);
+        let new = (0..3).fold(new, |new, _| {
+            reply(&workspace, &workspace.human(), &new, "Text")
+        });
+        let answered = accept(&workspace, &sender, &new, number, false).unwrap();
+
+        assert_eq!(answered.row.state, QuestionState::Answered);
+        assert_eq!(answer(&answered), Some(new.replies[number].id));
+        assert!(!answered.row.is_my_turn);
+        assert_eq!(
+            newest_changes(&workspace, "question.answered", &new),
+            json!({
+                "answer": {"old": null, "new": {"id": new.replies[number].id}},
+                "state": {"old": "open", "new": "answered"},
+            })
+        );
+    }
+
+    // Only the open question is still in the list and in the task.
+    let shown = human(&workspace, show_task, &json!({"task": "ENG-1"}));
+
+    assert_eq!(ids(&shown.open_questions), [question.row.id]);
+    assert_eq!(
+        ids(&list(&workspace, &workspace.agent(), &json!({})).items),
+        [question.row.id]
+    );
+    explain(&workspace);
+}
+
+#[test]
+fn no_other_actor_can_accept_a_reply_also_not_an_admin() {
+    let workspace = with_task();
+    let anna = add_third(&workspace);
+    let id = workspace.actor(&Handle::new("anna").unwrap());
+    let question = reply(&workspace, &workspace.human(), &ask(&workspace), "30");
+
+    workspace.give(id, Level::Admin, Scope::Workspace);
+
+    let events = all_events(&workspace);
+    let error = refused(
+        accept(&workspace, &anna, &question, 0, false),
+        "question_of_others",
+    );
+
+    assert_eq!(error.class, ErrorClass::Refused);
+    assert_eq!(error.details["question"], json!(question.row.id));
+    refused(
+        run(
+            &workspace,
+            &anna,
+            reply_to_question,
+            &json!({"question": question.row.id, "body": "7", "accept": true}),
+        ),
+        "question_of_others",
+    );
+    assert_eq!(all_events(&workspace), events);
+}
+
+#[test]
+fn a_reply_can_accept_itself_in_one_command() {
+    let workspace = with_task();
+    let question = ask(&workspace);
+    let answered = run_with_request_id(
+        &workspace,
+        &workspace.human(),
+        reply_to_question,
+        &json!({"question": "ENG-1", "body": "30 @agent", "accept": true}),
+    )
+    .unwrap();
+
+    assert_eq!(answered.row.id, question.row.id);
+    assert_eq!(answered.row.state, QuestionState::Answered);
+    assert_eq!(answer(&answered), Some(answered.replies[0].id));
+
+    let events = human(
+        &workspace,
+        list_events,
+        &json!({"type": ["comment", "question"]}),
+    )
+    .items;
+
+    assert_eq!(
+        types(&events)[1..],
+        [
+            "comment.added",
+            "comment.mentioned",
+            "question.replied",
+            "question.answered"
+        ]
+    );
+    assert!(events[1].request_id.is_some());
+    assert!(
+        events[1..]
+            .iter()
+            .all(|event| event.request_id == events[1].request_id)
+    );
+    explain(&workspace);
+}
+
+#[test]
+fn a_reply_that_cannot_become_the_answer_is_not_saved() {
+    let workspace = with_task();
+    let greg = workspace.human();
+    let question = reply(&workspace, &greg, &ask(&workspace), "30");
+
+    accept(&workspace, &greg, &question, 0, false).unwrap();
+
+    let events = all_events(&workspace);
+    let again = |values: Value| {
+        let mut request = json!({"question": question.row.id, "body": "31", "accept": true});
+
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(values.as_object().unwrap().clone());
+
+        run_with_request_id(&workspace, &greg, reply_to_question, &request)
+    };
+
+    refused(again(json!({})), "question_closed");
+    assert_eq!(all_events(&workspace), events);
+
+    let replaced = again(json!({"replace": true})).unwrap();
+
+    assert_eq!(answer(&replaced), Some(replaced.replies[1].id));
+    explain(&workspace);
+}
+
+#[test]
+fn a_reply_replaces_an_answer_only_if_it_becomes_the_answer() {
+    let request = json!({"question": "ENG-1", "body": "30", "replace": true});
+
+    assert_eq!(
+        read::<ReplyToQuestion>(&request).unwrap_err().fields(),
+        ["replace"].into()
+    );
+}
+
+#[test]
+fn a_different_answer_needs_replace_and_the_event_has_both() {
+    let workspace = with_task();
+    let (question, _) = with_replies(&workspace);
+    let [agent, greg] = [workspace.agent(), workspace.human()];
+    let [first, second] = [question.replies[0].id, question.replies[1].id];
+
+    accept(&workspace, &agent, &question, 0, false).unwrap();
+
+    let events = all_events(&workspace);
+
+    // Also for the same reply.
+    for reply in [0, 1] {
+        let error = refused(
+            accept(&workspace, &greg, &question, reply, false),
+            "question_closed",
+        );
+
+        assert_eq!(error.class, ErrorClass::Refused);
+        assert_eq!(error.details["question"], json!(question.row.id));
+        assert_eq!(error.details["state"], "answered");
+        assert_eq!(error.details["answer"], json!({"id": first}));
+        assert!(error.message.contains("--replace"), "{error:?}");
+    }
+
+    let same = accept(&workspace, &greg, &question, 0, true).unwrap();
+
+    assert_eq!(answer(&same), Some(first));
+    assert_eq!(all_events(&workspace), events);
+
+    let replaced = accept(&workspace, &greg, &question, 1, true).unwrap();
+
+    assert_eq!(replaced.row.state, QuestionState::Answered);
+    assert_eq!(answer(&replaced), Some(second));
+    assert_eq!(
+        newest_changes(&workspace, "question.answered", &question),
+        json!({"answer": {"old": {"id": first}, "new": {"id": second}}})
+    );
+
+    // An answered question still accepts replies, and it is the turn of no one.
+    let replied = reply(&workspace, &agent, &question, "Thanks");
+
+    assert_eq!(replied.row.state, QuestionState::Answered);
+    assert_eq!(answer(&replied), Some(second));
+    assert_eq!(list(&workspace, &greg, &json!({})).items, []);
+    explain(&workspace);
+}
+
+#[test]
+fn only_a_reply_to_the_question_can_be_its_answer() {
+    let workspace = with_task();
+    let greg = workspace.human();
+    let other = reply(&workspace, &greg, &ask(&workspace), "30");
+    let question = ask(&workspace);
+    let missing = uuid::Uuid::from_u128(1);
+
+    for id in [question.row.id, other.replies[0].id, missing] {
+        let request = json!({"question": question.row.id, "reply": id});
+        let error = refused(run(&workspace, &greg, accept_reply, &request), "not_found");
+
+        assert_eq!(error.details["object"], "reply");
+        assert_eq!(error.details["name"], json!(id));
+    }
+}
+
+/// Only an answer that is still accepted must keep its text.
+#[test]
+fn the_accepted_answer_cannot_be_edited_until_a_different_one_replaces_it() {
+    let workspace = with_task();
+    let (question, _) = with_replies(&workspace);
+    let greg = workspace.human();
+    let edit = |sender: &Sender, comment: uuid::Uuid, body: &str| {
+        run(
+            &workspace,
+            sender,
+            edit_comment,
+            &json!({"comment": comment, "body": body}),
+        )
+    };
+    let first = question.replies[0].id;
+
+    accept(&workspace, &greg, &question, 0, false).unwrap();
+
+    let events = all_events(&workspace);
+
+    for body in ["31", "30"] {
+        let error = refused(edit(&greg, first, body), "answer_accepted");
+
+        assert_eq!(error.class, ErrorClass::Refused);
+        assert_eq!(error.details["comment"], json!(first));
+        assert_eq!(error.details["question"], json!(question.row.id));
+    }
+
+    refused(edit(&workspace.agent(), first, "31"), "not_author");
+    assert_eq!(all_events(&workspace), events);
+    // The other replies and the question are not the answer.
+    edit(&workspace.agent(), question.replies[1].id, "Really?").unwrap();
+    edit(&workspace.agent(), question.row.id, "7 or 31 days?").unwrap();
+
+    accept(&workspace, &greg, &question, 1, true).unwrap();
+    assert_eq!(edit(&greg, first, "31").unwrap().body, "31");
+    refused(
+        edit(&workspace.agent(), question.replies[1].id, "No"),
+        "answer_accepted",
+    );
+    explain(&workspace);
+}
+
+#[test]
+fn two_parallel_accepts_give_one_answer_and_one_refusal() {
+    let workspace = with_task();
+    let (question, _) = with_replies(&workspace);
+    let store = &workspace.test.store;
+    let start = Barrier::new(2);
+    let results: Vec<_> = thread::scope(|scope| {
+        let workers: Vec<_> = [(workspace.agent(), 0), (workspace.human(), 1)]
+            .into_iter()
+            .map(|(sender, reply)| {
+                let start = &start;
+                let request =
+                    json!({"question": question.row.id, "reply": question.replies[reply].id});
+
+                scope.spawn(move || {
+                    let context = Context {
+                        store,
+                        clock: &SystemClock,
+                        ids: &RandomIdentifiers,
+                    };
+                    let request = read(&request).unwrap();
+
+                    start.wait();
+                    accept_reply(context, &sender, request)
+                        .result
+                        .map(|question| answer(&question))
+                        .map_err(|error| error.body().code)
+                })
+            })
+            .collect();
+
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    let answers: Vec<_> = results
+        .iter()
+        .filter_map(|result| result.as_ref().ok())
+        .collect();
+    let shown = human(
+        &workspace,
+        show_question,
+        &json!({"question": question.row.id}),
+    );
+
+    assert_eq!(answers, [&answer(&shown)]);
+    assert!(
+        results.contains(&Err("question_closed".to_owned())),
+        "{results:?}"
+    );
+    assert_eq!(
+        types(&human(&workspace, list_events, &json!({"type": "question"})).items)
+            .iter()
+            .filter(|event_type| **event_type == "question.answered")
+            .count(),
+        1
+    );
 }

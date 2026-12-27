@@ -5,12 +5,13 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, CommentId, LaneId, Name, ProjectId, TaskId,
     access::{Actor, AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    collaboration::QuestionClosed,
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     planning::ProjectNameTaken,
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
-use trasker_protocol::{Choice, ErrorBody, ErrorClass};
+use trasker_protocol::{self as protocol, Choice, ErrorBody, ErrorClass};
 
 use crate::{
     access::SecretError,
@@ -175,6 +176,27 @@ pub enum OperationError {
     /// The key of a task names no question, or more than one.
     #[error("{0}")]
     QuestionAmbiguous(Box<AmbiguousQuestions>),
+    /// Only the two sides of a question select its answer.
+    #[error(
+        "Only the asker and the asked actor can accept a reply to the question {0}, so nothing \
+         changed. Add a reply without --accept: trasker question reply {0} <text>"
+    )]
+    QuestionOfOthers(CommentId),
+    /// The question has an answer already.
+    #[error("{}", closed_message(.0))]
+    QuestionClosed(#[from] QuestionClosed),
+    /// The comment is the answer, so its text stays.
+    #[error(
+        "The comment {answer} is the accepted answer of the question {question}, so nothing \
+         changed. Reply again. The asker or the asked actor can then replace the answer: trasker \
+         question accept {question} <reply> --replace"
+    )]
+    AnswerAccepted {
+        /// The question.
+        question: CommentId,
+        /// The comment.
+        answer: CommentId,
+    },
     /// The task closes, but its sub-tasks are open.
     #[error("{0}")]
     SubTasksOpen(Box<OpenWork>),
@@ -230,6 +252,15 @@ pub enum OperationError {
 
 /// A different token is sufficient after the end of a token. After the end of a
 /// grant or an actor, there must be a different admin.
+fn closed_message(closed: &QuestionClosed) -> String {
+    let QuestionClosed { question, answer } = closed;
+
+    format!(
+        "The question {question} has the answer {answer} already, so nothing changed. Read it: \
+         trasker question show {question}. To correct a wrong answer, use --replace."
+    )
+}
+
 fn last_admin_message(ended: AdminEnd) -> &'static str {
     match ended {
         AdminEnd::Token => {
@@ -480,6 +511,21 @@ impl OperationError {
                 let body = ErrorBody::new(ErrorClass::Invalid, "question_ambiguous", message);
 
                 with_details(body, ambiguous.details())
+            }
+            Self::QuestionOfOthers(question) => {
+                ErrorBody::new(ErrorClass::Refused, "question_of_others", message)
+                    .with("question", question.to_string())
+            }
+            Self::QuestionClosed(QuestionClosed { question, answer }) => {
+                ErrorBody::new(ErrorClass::Refused, "question_closed", message)
+                    .with("question", question.to_string())
+                    .with("state", protocol::QuestionState::Answered.name())
+                    .with("answer", json!({"id": answer.as_uuid()}))
+            }
+            Self::AnswerAccepted { question, answer } => {
+                ErrorBody::new(ErrorClass::Refused, "answer_accepted", message)
+                    .with("question", question.to_string())
+                    .with("comment", answer.to_string())
             }
             Self::SubTasksOpen(open) => {
                 let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);

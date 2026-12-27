@@ -89,6 +89,7 @@ stored_names! {
     }
     QuestionState {
         Open = "open",
+        Answered = "answered",
     }
     TokenKind {
         Human = "human",

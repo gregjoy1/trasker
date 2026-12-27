@@ -4,7 +4,8 @@ use super::{Comment, StoredComment};
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Name, Timestamp,
     access::{Access, Actor, ActorState, Level, Origin, Scope},
-    events::{EventData, QuestionAsked, QuestionReplied, Replaced},
+    edit::replace,
+    events::{EventData, QuestionAnswered, QuestionAsked, QuestionReplied, Replaced},
     work::Task,
 };
 
@@ -20,6 +21,8 @@ pub struct Question {
     pub state: QuestionState,
     /// The newest comment below the question.
     pub last_reply: Option<LastReply>,
+    /// The accepted reply. Only an answered question has one.
+    pub answer: Option<CommentId>,
 }
 
 /// How far a question is.
@@ -27,6 +30,17 @@ pub struct Question {
 pub enum QuestionState {
     /// It still needs an answer.
     Open,
+    /// One of the two sides accepted a reply.
+    Answered,
+}
+
+/// What a new answer does with an older one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldAnswer {
+    /// The older one stays, so the tracker refuses the new one.
+    Keep,
+    /// The new one replaces it.
+    Replace,
 }
 
 /// The newest reply to a question.
@@ -63,6 +77,30 @@ pub enum AskError {
     /// The actor could not reply.
     #[error("the asked actor cannot comment on the task")]
     ActorLacksAccess,
+}
+
+/// The question has an answer. It gives the question and the answer, so that a
+/// caller can read them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("the question {question} has the answer {answer}")]
+#[expect(missing_docs, reason = "the text of the type describes the values")]
+pub struct QuestionClosed {
+    pub question: CommentId,
+    pub answer: CommentId,
+}
+
+/// The reason that a reply does not become the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum AnswerError {
+    /// Only the two sides know if a reply answers the question.
+    #[error("only the asker and the asked actor can accept a reply")]
+    OtherActor,
+    /// The comment is not below this question.
+    #[error("the comment is not a reply to the question")]
+    NotReply,
+    /// The caller did not say that it wants to replace the answer.
+    #[error(transparent)]
+    Closed(#[from] QuestionClosed),
 }
 
 impl Comment {
@@ -111,6 +149,7 @@ impl Comment {
                 session,
                 state: QuestionState::Open,
                 last_reply: None,
+                answer: None,
             }),
         });
         let event = EventData::QuestionAsked(QuestionAsked {
@@ -142,6 +181,64 @@ impl Comment {
         });
 
         Some(Changed::existing(question, [event]))
+    }
+
+    /// Makes a reply the answer of this question. `lane` is the lane of the task
+    /// now.
+    ///
+    /// The answer that the question has changes nothing with
+    /// [`OldAnswer::Replace`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses each actor except the asker and the asked one, also an admin.
+    /// Refuses a comment that is not below this question, and an answered
+    /// question with [`OldAnswer::Keep`].
+    pub fn accept(
+        &self,
+        reply: &Self,
+        actor: ActorId,
+        old_answer: OldAnswer,
+        lane: LaneId,
+    ) -> Result<Changed<Self>, AnswerError> {
+        let mut answered = self.clone();
+        let Some(question) = answered.0.question.as_mut() else {
+            return Err(AnswerError::NotReply);
+        };
+
+        if ![self.author(), question.asked].contains(&actor) {
+            return Err(AnswerError::OtherActor);
+        }
+
+        if reply.parent() != Some(self.id()) {
+            return Err(AnswerError::NotReply);
+        }
+
+        if let Some(answer) = question.answer
+            && old_answer == OldAnswer::Keep
+        {
+            let question = self.id();
+
+            return Err(QuestionClosed { question, answer }.into());
+        }
+
+        question.state = QuestionState::Answered;
+
+        let event = replace(&mut question.answer, Some(reply.id())).map(|answer| {
+            EventData::QuestionAnswered(QuestionAnswered {
+                question: self.id(),
+                lane,
+                answer,
+            })
+        });
+
+        Ok(Changed::existing(answered, event))
+    }
+
+    /// The accepted reply, if this is an answered question.
+    #[must_use]
+    pub fn answer(&self) -> Option<CommentId> {
+        self.question().and_then(|question| question.answer)
     }
 
     /// Says if an actor must react: it asked or was asked, the question is open,
@@ -192,6 +289,7 @@ mod tests {
             session: None,
             state: QuestionState::Open,
             last_reply: None,
+            answer: None,
         };
 
         comment(10, ASKER, Some(question))

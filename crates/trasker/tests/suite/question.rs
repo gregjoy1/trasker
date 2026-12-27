@@ -230,3 +230,40 @@ fn an_actor_cannot_ask_itself() {
     as_agent(&client, &["ask", "ENG-1", "Why?", "--to", "agent"])
         .assert_error(1, "question_to_self");
 }
+
+#[test]
+fn a_human_answers_with_one_command_and_corrects_the_answer() {
+    let (client, _server) = with_task();
+    let greg = human(&client);
+    let asked = ask(&client, "build-1", "7 or 30 days?");
+    let answered = as_human(
+        &client,
+        &["question", "reply", "ENG-1", "30", "--accept", "--json"],
+    )
+    .json();
+
+    assert_eq!(answered["id"], asked["id"]);
+    assert_eq!(answered["state"], "answered");
+    assert_eq!(answered["answer"]["id"], answered["replies"][0]["id"]);
+
+    let replied = as_agent(&client, &["reply", id(&asked), "Or 31?", "--json"]).json();
+    let second = replied["replies"][1]["id"].as_str().unwrap();
+    let accept = ["question", "accept", id(&asked), second];
+
+    as_human(&client, &accept).assert_error(1, "question_closed");
+
+    let replaced = as_human(&client, &[&accept[..], &["--replace"]].concat()).success();
+
+    assert!(
+        replaced.contains(&format!("\n  To: {greg} (answered)\n")),
+        "{replaced}"
+    );
+    assert!(
+        replaced.contains(&format!("\n  Answer: {second}")),
+        "{replaced}"
+    );
+    as_agent(&client, &["reply", id(&asked), "32", "--replace"]).assert_error(2, "invalid_value");
+    client
+        .run(&["comment", "edit", second, "Or 32?"])
+        .assert_error(1, "answer_accepted");
+}

@@ -13,11 +13,12 @@ use trasker_domain::{
     ActorId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId,
     Timestamp, TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
-    collaboration::{Comment, LastReply, StoredComment},
+    collaboration::{Comment, LastReply, QuestionState, StoredComment},
     events::{
         AssignmentChange, CommentAdded, CommentEdited, CommentMentioned, Event, EventData,
-        EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, QuestionAsked, QuestionReplied,
-        Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, QuestionAnswered, QuestionAsked,
+        QuestionReplied, Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged,
+        TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -352,6 +353,7 @@ impl History {
             EventData::CommentMentioned(change) => self.mention_actor(event, *change),
             EventData::QuestionAsked(change) => self.ask(event, change),
             EventData::QuestionReplied(change) => self.reply_to_question(event, change),
+            EventData::QuestionAnswered(change) => self.answer(event, change),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -656,7 +658,38 @@ impl History {
         self.assert_can_comment(task, change.lane);
     }
 
+    fn answer(&mut self, event: &Event, change: &QuestionAnswered) {
+        let reply = &self.comments[&change.answer.new.unwrap()];
+
+        assert_eq!(reply.parent, Some(change.question), "{event:?}");
+
+        let comment = self.comments.get_mut(&change.question).unwrap();
+        let task = comment.task;
+        let question = comment.question.as_mut().unwrap();
+        let expected = match change.answer.old {
+            Some(_) => QuestionState::Answered,
+            None => QuestionState::Open,
+        };
+
+        assert!([comment.author, question.asked].contains(&event.cause.actor));
+        assert_eq!(question.state, expected, "{event:?}");
+        question.state = QuestionState::Answered;
+        replace(&mut question.answer, &change.answer);
+        self.assert_can_comment(task, change.lane);
+    }
+
     fn edit_comment(&mut self, event: &Event, change: &CommentEdited) {
+        let comment = &self.comments[&change.comment];
+        let question = comment
+            .parent
+            .and_then(|parent| self.comments[&parent].question.as_ref());
+
+        assert_ne!(
+            question.and_then(|question| question.answer),
+            Some(change.comment),
+            "{event:?}"
+        );
+
         let comment = self.comments.get_mut(&change.comment).unwrap();
         let task = comment.task;
 

@@ -450,6 +450,7 @@ fn changes_of(
         Operation::CommentEdit | Operation::CommentReply => {
             vec![json!({"comment": comment, "body": "Text"})]
         }
+        Operation::QuestionAccept => vec![json!({"question": question, "reply": comment})],
         Operation::QuestionAsk => {
             vec![json!({"task": "ENG-1", "asked_actor": "agent", "body": "Text"})]
         }

@@ -15,7 +15,7 @@ The rules for comments, questions and artifacts.
 **Constraints**
 - Replies have one level. A reply always belongs to a top-level comment. A reply to a reply is not an error: it belongs to the same top-level comment, and has it as its parent. Thus a caller can reply to any comment.
 - Only the author can edit a comment, also if a different caller is an admin. The tracker refuses the others with `not_author`. The author also needs `comment` on the current lane of the task.
-- An edit replaces the text and sets `edited_at`. The event keeps the old text. The same text changes nothing. An accepted answer cannot be edited.
+- An edit replaces the text and sets `edited_at`. The event keeps the old text. The same text changes nothing. An accepted answer cannot be edited, also with the same text. The tracker refuses with `answer_accepted`. After a different reply replaces the answer, the old one is a usual reply again, and its author can edit it.
 - A comment does not change its task: the version and `updated_at` stay the same.
 - The `origin` of a reply does not depend on the comment above it. An edit keeps the `origin`, so an actor that puts external text into an internal comment does not mark it. It must add a new comment.
 - An open or a closed task accepts comments. An [archived lane](flow.md#lane-first) refuses a new comment, a reply and an edit.
@@ -34,7 +34,7 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
-- The asker or the asked actor can mark the answer. The asker or a lane admin can withdraw the question.
+- The asker or the asked actor can mark the answer. The tracker refuses each other actor with `question_of_others`, also an admin, because only the two sides know if a reply answers the question. The answer can be any reply below the question, also one of a third actor or of the caller itself. The asker or a lane admin can withdraw the question.
 - The named actor must be active and have `comment` on the task. Otherwise the tracker refuses with `actor_lacks_access`. An actor cannot ask itself.
 - The tracker checks the named actor only when someone asks. If an admin deactivates the actor or removes its access later, its open questions stay open. The asker can withdraw them.
 - Each actor with `comment` on the task can reply. The reply is a usual comment below the question, so `comment reply` does the same as `question reply`. `comment edit` changes the text of a question.
@@ -45,7 +45,7 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 
 **Correct a wrong answer.** An answered question still accepts replies. The asker or the asked actor can accept a different reply, which replaces the answer.
 
-- The caller must say that it wants to replace the answer. Otherwise the tracker refuses with `question_closed`. Thus an agent that accepts a reply does not remove an answer that a human accepted at the same moment.
+- The caller must say that it wants to replace the answer. Otherwise the tracker refuses with `question_closed`, also if the reply is the answer already. With this choice, the same reply changes nothing, and an open question gets its first answer. Thus an agent that accepts a reply does not remove an answer that a human accepted at the same moment.
 - The state stays `answered`. A new `question.answered` event contains the old and the new answer.
 - The replacement does not add a row to an attention list. If the asker must react, mention it in the new reply.
 - A withdrawn question is final. It accepts no replies and no answer.

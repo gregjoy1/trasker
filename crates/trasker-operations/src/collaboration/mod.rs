@@ -12,6 +12,6 @@ pub use comment::{
 };
 pub(crate) use question::open_questions;
 pub use question::{
-    AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, ask_question, list_questions,
-    reply_to_question, show_question,
+    AcceptReply, AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, accept_reply,
+    ask_question, list_questions, reply_to_question, show_question,
 };

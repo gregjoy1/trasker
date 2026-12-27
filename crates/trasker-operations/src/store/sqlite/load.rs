@@ -76,7 +76,7 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
 /// Selects the values of comments. A `WHERE` can follow it.
 const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id, comments.body,
         comments.author_id, comments.origin, comments.created_at, comments.edited_at,
-        comments.asked_id, comments.asked_session, comments.question_state,
+        comments.asked_id, comments.asked_session, comments.question_state, comments.answer_id,
         authors.handle AS author, lanes.key AS lane_key, tasks.number, asked.handle AS asked,
         last.id AS last_id, last.author_id AS last_author_id, last.created_at AS last_created_at,
         repliers.handle AS last_replier
@@ -1024,6 +1024,7 @@ fn question(row: &Row<'_>) -> Result<Option<Question>, StoreError> {
         session: optional_text(row, "asked_session")?,
         state: named(row, "question_state")?,
         last_reply,
+        answer: optional_uuid(row, "answer_id")?.map(CommentId::new),
     }))
 }
 

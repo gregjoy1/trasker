@@ -2,10 +2,12 @@ use serde_json::Map;
 use trasker_domain::{
     CommentId, LongText, Name, TaskId, Timestamp,
     access::{Access, Level, Origin},
-    collaboration::{AskError, Comment, LastReply, NewQuestion, QuestionState},
+    collaboration::{
+        AnswerError, AskError, Comment, LastReply, NewQuestion, OldAnswer, QuestionState,
+    },
     work::TaskKey,
 };
-use trasker_protocol::{self as protocol, LinkedActor, Page, QuestionRow};
+use trasker_protocol::{self as protocol, LinkedActor, ObjectId, Page, QuestionRow};
 
 use super::{
     ambiguous::AmbiguousQuestions,
@@ -16,10 +18,10 @@ use crate::{
     TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
-    fields::{Fields, FromFields},
+    fields::{Fields, FromFields, Problem},
     page::ListIdentity,
     reply::Reply,
-    store::{ListedComment, QuestionSelection, Reader, StoreError},
+    store::{Change, ListedComment, QuestionSelection, Reader, StoreError},
     work::time_text,
 };
 
@@ -97,6 +99,8 @@ pub struct ReplyToQuestion {
     pub question: QuestionReference,
     pub body: LongText,
     pub origin: Option<Origin>,
+    /// Makes the reply the answer.
+    pub accept: Option<OldAnswer>,
 }
 
 impl FromFields for ReplyToQuestion {
@@ -106,16 +110,37 @@ impl FromFields for ReplyToQuestion {
         let question = fields.required("question", QuestionReference::of_question);
         let body = fields.required("body", LongText::new);
         let origin = fields.one_of("origin");
+        let accept = fields.choice("accept");
+        let old_answer = old_answer(fields);
+
+        if accept == Some(false) && old_answer == Some(OldAnswer::Replace) {
+            fields.refuse(
+                "replace",
+                Problem::new("needs accept, because only an accepted reply replaces the answer"),
+            );
+        }
 
         Some(Self {
             question: question?,
             body: body?,
             origin: origin?.map(requested_origin),
+            accept: accept?.then_some(old_answer?),
         })
     }
 }
 
-/// Adds a comment below a question.
+/// What a request with `replace` does with the answer that the question has.
+fn old_answer(fields: &mut Fields) -> Option<OldAnswer> {
+    fields.choice("replace").map(|replace| {
+        if replace {
+            OldAnswer::Replace
+        } else {
+            OldAnswer::Keep
+        }
+    })
+}
+
+/// Adds a comment below a question. It can also become the answer.
 pub fn reply_to_question(
     context: Context<'_>,
     sender: &Sender,
@@ -126,6 +151,7 @@ pub fn reply_to_question(
             question,
             body,
             origin,
+            accept,
         } = request;
         let question = match question {
             QuestionReference::Id(id) => id,
@@ -136,6 +162,7 @@ pub fn reply_to_question(
             reply_to: Some(&question),
             body,
             origin,
+            accept,
         };
         let (changes, _) = add(context, reader, caller, &permit, &task.task, message)?;
 
@@ -168,6 +195,82 @@ fn only_question(
     let ambiguous = AmbiguousQuestions::new(saved.task.key().clone(), &questions);
 
     Err(OperationError::QuestionAmbiguous(Box::new(ambiguous)))
+}
+
+/// The checked form of [`protocol::AcceptReply`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct AcceptReply {
+    pub question: CommentId,
+    pub reply: CommentId,
+    pub old_answer: OldAnswer,
+}
+
+impl FromFields for AcceptReply {
+    type Call = protocol::AcceptReply;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let question = question_id(fields);
+        let reply = fields.identifier("reply", CommentId::new);
+        let old_answer = old_answer(fields);
+
+        Some(Self {
+            question: question?,
+            reply: reply?,
+            old_answer: old_answer?,
+        })
+    }
+}
+
+/// Makes a reply the answer of its question.
+pub fn accept_reply(
+    context: Context<'_>,
+    sender: &Sender,
+    request: AcceptReply,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let AcceptReply {
+            question,
+            reply,
+            old_answer,
+        } = request;
+        let (question, task, permit) = caller.question(reader, question)?;
+        let accepted = reader.comment(reply)?.ok_or_else(|| missing_reply(reply))?;
+        let answered = question
+            .accept(
+                &accepted.comment,
+                caller.actor(),
+                old_answer,
+                task.task.lane(),
+            )
+            .map_err(|error| answer_error(error, &question, reply))?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Comment(answered));
+
+        Ok((changes, question.id()))
+    })
+}
+
+pub(super) fn answer_error(
+    error: AnswerError,
+    question: &Comment,
+    reply: CommentId,
+) -> OperationError {
+    match error {
+        AnswerError::OtherActor => OperationError::QuestionOfOthers(question.id()),
+        AnswerError::NotReply => missing_reply(reply),
+        AnswerError::Closed(closed) => closed.into(),
+    }
+}
+
+/// A comment elsewhere gives the same error as a missing one, because the caller
+/// perhaps cannot read it.
+fn missing_reply(reply: CommentId) -> OperationError {
+    OperationError::NotFound {
+        object: "reply",
+        name: reply.to_string(),
+    }
 }
 
 /// The checked form of [`protocol::ShowQuestion`].
@@ -395,6 +498,9 @@ fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, S
             handle: asked.to_string(),
         },
         last_reply,
+        answer: question.answer.map(|answer| ObjectId {
+            id: answer.as_uuid(),
+        }),
         is_my_turn: comment.is_turn_of(caller.actor()),
         origin: reply_origin(comment.origin()),
         created_at: time_text(comment.created_at())?,
@@ -405,5 +511,6 @@ fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, S
 pub(super) fn reply_state(state: QuestionState) -> protocol::QuestionState {
     match state {
         QuestionState::Open => protocol::QuestionState::Open,
+        QuestionState::Answered => protocol::QuestionState::Answered,
     }
 }

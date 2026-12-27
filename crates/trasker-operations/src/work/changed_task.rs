@@ -174,6 +174,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::CommentMentioned(_)
         | EventData::QuestionAsked(_)
         | EventData::QuestionReplied(_)
+        | EventData::QuestionAnswered(_)
         | EventData::RelationAdded(_)
         | EventData::RelationRemoved(_)
         // These give no version, so they are never a later change.

@@ -63,6 +63,7 @@ The subject of each question event is the question, not the reply. A question ha
 
 - A new question gives only `question.asked`, with all values of the comment, the asked actor and the session. It gives no `comment.added`, so a reader that wants each new text needs both types.
 - A reply to a question gives `comment.added` with the reply as its subject, and `question.replied` after the events of its mentions. This event has `last_reply`, with the old and the new `id`. It comes for each reply, also after `comment reply`.
+- `question.answered` has the `answer`, with the old and the new `id`. For the first answer, the old one is `null`, and the event also has the `state`, from `open` to `answered`. For `reply` with `accept`, it is the last event of the command.
 - An edit of a question or a reply gives `comment.edited`.
 
 The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.

@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
+    ActorId, CommentId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
-    collaboration::Comment,
+    collaboration::{Comment, QuestionState},
     events::{
         AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
-        ProjectUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
+        ProjectUpdated, QuestionAnswered, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
     },
     flow::{Status, StatusType},
     planning::Project,
@@ -162,12 +162,10 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::CommentEdited(change) => comment_edited(change)?,
         EventData::CommentMentioned(change) => created([("actor", actor(change.actor))]),
         EventData::QuestionAsked(change) => question_asked(&change.question)?,
-        EventData::QuestionReplied(change) => replaced([(
-            "last_reply",
-            both(&change.last_reply, |reply| {
-                optional(reply.as_ref(), |id| linked(id.as_uuid()))
-            }),
-        )]),
+        EventData::QuestionReplied(change) => {
+            replaced([("last_reply", both_comments(&change.last_reply))])
+        }
+        EventData::QuestionAnswered(change) => question_answered(change),
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -363,6 +361,28 @@ fn question_asked(comment: &Comment) -> Result<Changes, StoreError> {
     Ok(changes)
 }
 
+/// A different answer does not change the state.
+fn question_answered(change: &QuestionAnswered) -> Changes {
+    let state = change
+        .answer
+        .old
+        .is_none()
+        .then(|| closing(QuestionState::Answered));
+
+    changed([
+        ("answer", Some(both_comments(&change.answer))),
+        ("state", state),
+    ])
+}
+
+/// The new state of an open question.
+fn closing(state: QuestionState) -> Change {
+    Change {
+        old: name(QuestionState::Open),
+        new: name(state),
+    }
+}
+
 fn comment_edited(change: &CommentEdited) -> Result<Changes, StoreError> {
     let edited_at = Change {
         old: optional_time(change.edited_at.old)?,
@@ -549,6 +569,13 @@ fn both<T>(values: &Replaced<T>, write: impl Fn(&T) -> Value) -> Change {
 /// The same for texts that the object can be without.
 fn both_optional(values: &Replaced<Option<impl ToString>>) -> Change {
     both(values, |value| optional(value.as_ref(), text))
+}
+
+/// The same for comments that the object can be without.
+fn both_comments(values: &Replaced<Option<CommentId>>) -> Change {
+    both(values, |comment| {
+        optional(comment.as_ref(), |id| linked(id.as_uuid()))
+    })
 }
 
 /// The same for times that the object can be without.

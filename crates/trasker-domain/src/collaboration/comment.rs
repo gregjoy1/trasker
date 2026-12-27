@@ -44,10 +44,16 @@ pub struct NewComment<'a> {
     pub created_at: Timestamp,
 }
 
-/// An actor cannot change the words of a different one.
+/// The reason that a comment keeps its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("only the author can edit a comment")]
-pub struct NotAuthor;
+pub enum EditError {
+    /// An actor cannot change the words of a different one.
+    #[error("only the author can edit a comment")]
+    NotAuthor,
+    /// The two sides agreed on the text. It gives the question.
+    #[error("the comment is the accepted answer of the question {0}")]
+    AcceptedAnswer(CommentId),
+}
 
 impl Comment {
     /// Adds a comment to a task. Replies have one level, so a reply to a reply
@@ -82,21 +88,29 @@ impl Comment {
         Changed::new(comment, event)
     }
 
-    /// Replaces the text. The same text changes nothing. `lane` is the lane of
-    /// the task now.
+    /// Replaces the text. The same text changes nothing. `parent` is the comment
+    /// that this one replies to, and `lane` is the lane of the task now.
     ///
     /// # Errors
     ///
-    /// Refuses each actor except the author, also an admin.
+    /// Refuses each actor except the author, also an admin. Refuses the accepted
+    /// answer of a question, also for the same text.
     pub fn edit(
         &self,
         editor: ActorId,
         body: LongText,
+        parent: Option<&Self>,
         lane: LaneId,
         now: Timestamp,
-    ) -> Result<Changed<Self>, NotAuthor> {
+    ) -> Result<Changed<Self>, EditError> {
         if editor != self.author() {
-            return Err(NotAuthor);
+            return Err(EditError::NotAuthor);
+        }
+
+        if let Some(parent) = parent
+            && parent.answer() == Some(self.id())
+        {
+            return Err(EditError::AcceptedAnswer(parent.id()));
         }
 
         let mut edited = self.clone();
@@ -255,7 +269,7 @@ mod tests {
         let body = LongText::new(body).unwrap();
 
         comment
-            .edit(editor, body, LANE, Timestamp::from_unix_millis(now))
+            .edit(editor, body, None, LANE, Timestamp::from_unix_millis(now))
             .unwrap()
     }
 
@@ -299,6 +313,9 @@ mod tests {
         let body = LongText::new("New").unwrap();
         let now = Timestamp::from_unix_millis(7);
 
-        assert_eq!(comment().edit(OTHER, body, LANE, now), Err(NotAuthor));
+        assert_eq!(
+            comment().edit(OTHER, body, None, LANE, now),
+            Err(EditError::NotAuthor)
+        );
     }
 }

@@ -635,6 +635,26 @@ fn a_question_needs_read_and_a_new_one_needs_comment() {
         ". .xooo .xooo",
         |_| json!({"question": id, "body": "Text"}),
     );
+
+    // Only the two sides can accept, so ask each actor that can reply.
+    let of = |handle: &str| {
+        let can_reply = ["-comment", "-work", "-admin"]
+            .iter()
+            .any(|level| handle.ends_with(level));
+
+        if !can_reply {
+            return json!({"question": id, "reply": id});
+        }
+
+        let new = json!({"task": "ENG-1", "asked_actor": handle, "body": "Why?"});
+        let question = readers.id(Operation::QuestionAsk, &new);
+        let reply = json!({"question": question, "body": "Text"});
+        let replied = readers.human(Operation::QuestionReply, &reply);
+
+        json!({"question": question, "reply": replied["replies"][0]["id"]})
+    };
+
+    readers.assert_each(Operation::QuestionAccept, ". .xooo .xooo", of);
 }
 
 #[test]

@@ -7,8 +7,8 @@ mod request;
 pub use event::{
     ActorUpdated, AssignmentChange, Cause, CommentAdded, CommentEdited, CommentMentioned, Event,
     EventData, EventNumber, LabelArchiving, LabelUpdated, LaneUpdated, ProjectStatusChanged,
-    ProjectUpdated, QuestionAsked, QuestionReplied, RelationChanged, Replaced, SameTypeStatus,
-    StatusArchiving, StatusUpdated, Subject, TaskLabelsChanged, TaskLaneChanged,
+    ProjectUpdated, QuestionAnswered, QuestionAsked, QuestionReplied, RelationChanged, Replaced,
+    SameTypeStatus, StatusArchiving, StatusUpdated, Subject, TaskLabelsChanged, TaskLaneChanged,
     TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
     TokenRevoked, WorkspaceUpdated,
 };

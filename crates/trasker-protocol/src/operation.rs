@@ -40,6 +40,7 @@ pub enum Operation {
     ProjectSetStatus,
     ProjectShow,
     ProjectUpdate,
+    QuestionAccept,
     QuestionAsk,
     QuestionList,
     QuestionReply,
@@ -110,7 +111,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 61] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -143,6 +144,7 @@ impl Operation {
         Self::ProjectSetStatus,
         Self::ProjectShow,
         Self::ProjectUpdate,
+        Self::QuestionAccept,
         Self::QuestionAsk,
         Self::QuestionList,
         Self::QuestionReply,
@@ -411,6 +413,14 @@ impl Operation {
                 path: "/v1/projects/{project}/update",
                 level: Some(Level::Work),
             },
+            // Only the asker and the asked actor. No level replaces this.
+            Self::QuestionAccept => Entry {
+                object: "question",
+                name: "accept",
+                method: Method::Post,
+                path: "/v1/questions/{question}/accept",
+                level: Some(Level::Comment),
+            },
             Self::QuestionAsk => Entry {
                 object: "question",
                 name: "ask",
@@ -654,6 +664,7 @@ impl Operation {
             | Self::ProjectSetStatus
             | Self::ProjectShow
             | Self::ProjectUpdate
+            | Self::QuestionAccept
             | Self::QuestionAsk
             | Self::QuestionList
             | Self::QuestionReply

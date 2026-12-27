@@ -48,8 +48,8 @@ pub use project::{
     RestoreProject, SetProjectStatus, ShowProject, UpdateProject,
 };
 pub use question::{
-    AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState, ReplyToQuestion,
-    ShowQuestion,
+    AcceptReply, AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState,
+    ReplyToQuestion, ShowQuestion,
 };
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,

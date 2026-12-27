@@ -530,3 +530,41 @@ fn a_repeated_reply_to_a_task_key_gives_the_saved_reply() {
     assert_eq!(replied["id"], first["id"]);
     assert_eq!(replied["replies"].as_array().unwrap().len(), 2);
 }
+
+/// The answer closes the question, so the task then has no open one.
+#[test]
+fn a_repeated_answer_to_a_task_key_gives_the_saved_answer() {
+    let (client, _server) = with_lane();
+    let usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    usual(&CREATE[..5]);
+    usual(&["grant", "give", "agent", "work", "--lane", "ENG"]);
+    usual(&["question", "ask", "ENG-1", "7 or 30 days?", "--to", "agent"]);
+
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let answer = [
+        "question",
+        "reply",
+        "ENG-1",
+        "30",
+        "--accept",
+        "--json",
+        "--request-id",
+        "answer",
+    ];
+
+    // The client repeats the first command itself, and the caller repeats it again.
+    for _ in 0..2 {
+        let answered = as_human(&client, &socket.address, &answer).json();
+        let replies = answered["replies"].as_array().unwrap();
+
+        assert_eq!(answered["repeated"], true);
+        assert_eq!(answered["state"], "answered");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(answered["answer"]["id"], replies[0]["id"]);
+    }
+}

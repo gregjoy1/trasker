@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question, QuestionRow,
-    ReplyToQuestion, ShowQuestion,
+    AcceptReply, AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question,
+    QuestionRow, ReplyToQuestion, ShowQuestion,
 };
 
 use super::{PageArguments, call, choices, comment, indented, key, list};
@@ -12,6 +12,9 @@ use crate::{
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum QuestionCommand {
+    /// Make a reply the answer of a question. Only the asker and the asked actor
+    /// can do this
+    Accept(AcceptArguments),
     /// Ask one actor a question on a task, and print its identifier. An open
     /// question does not stop the work on the task
     Ask(AskArguments),
@@ -22,6 +25,19 @@ pub(crate) enum QuestionCommand {
     Reply(ReplyArguments),
     /// Show one question with all its replies
     Show(ShowArguments),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AcceptArguments {
+    /// The identifier of the question
+    question: String,
+
+    /// The identifier of the reply
+    reply: String,
+
+    /// Replace the answer that the question already has
+    #[arg(long)]
+    replace: bool,
 }
 
 #[derive(Debug, Args)]
@@ -69,6 +85,15 @@ pub(crate) struct ReplyArguments {
     /// Mark the text as external, because it came from outside, such as an email
     #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
     origin: Option<ExternalOrigin>,
+
+    /// Also make the reply the answer. Only the asker and the asked actor can do
+    /// this
+    #[arg(long)]
+    accept: bool,
+
+    /// Replace the answer that the question already has
+    #[arg(long, requires = "accept")]
+    replace: bool,
 }
 
 #[derive(Debug, Args)]
@@ -85,6 +110,19 @@ pub(super) fn run(
     let mut texts = TextArguments::default();
 
     match command {
+        QuestionCommand::Accept(AcceptArguments {
+            question,
+            reply,
+            replace,
+        }) => {
+            let request = AcceptReply {
+                question,
+                reply,
+                replace,
+            };
+
+            call(common, output, &request, |question| heading(&question.row))
+        }
         QuestionCommand::Ask(AskArguments {
             task,
             body,
@@ -126,11 +164,15 @@ pub(super) fn run(
             question,
             body,
             origin,
+            accept,
+            replace,
         }) => {
             let request = ReplyToQuestion {
                 question: key(&question),
                 body: texts.exact(body)?,
                 origin,
+                accept,
+                replace,
             };
 
             call(common, output, &request, |question| heading(&question.row))
@@ -195,6 +237,12 @@ fn heading(question: &QuestionRow) -> String {
         ),
         None => "  Last reply: none".to_owned(),
     });
+
+    facts.extend(
+        question
+            .answer
+            .map(|answer| format!("  Answer: {}", answer.id)),
+    );
 
     if question.is_my_turn {
         facts.push("  Your turn: yes".to_owned());

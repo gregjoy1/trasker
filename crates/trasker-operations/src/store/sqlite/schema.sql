@@ -141,7 +141,9 @@ CREATE TABLE comments (
     asked_session TEXT,
     question_state TEXT,
     -- The writer of this reply decides whose turn it is.
-    last_reply_id TEXT REFERENCES comments (id)
+    last_reply_id TEXT REFERENCES comments (id),
+    -- The accepted reply. Only an answered question has one.
+    answer_id TEXT REFERENCES comments (id)
 ) STRICT;
 
 CREATE INDEX comments_by_task ON comments (task_id, created_at, id);
