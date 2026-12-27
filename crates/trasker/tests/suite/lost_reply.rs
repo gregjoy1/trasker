@@ -23,11 +23,11 @@ use crate::{
 pub(crate) struct LossySocket {
     pub(crate) address: String,
     /// Gives one value for each connection of a client.
-    connections: mpsc::Receiver<()>,
+    pub(crate) connections: mpsc::Receiver<()>,
 }
 
 impl LossySocket {
-    fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
+    pub(crate) fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
         Self::with(client, name, move |number| {
             replies_to_lose.contains(&number)
         })
@@ -97,7 +97,7 @@ fn with_lane() -> (ClientHome, Server) {
     (client, server)
 }
 
-fn as_human(client: &ClientHome, address: &str, arguments: &[&str]) -> Finished {
+pub(crate) fn as_human(client: &ClientHome, address: &str, arguments: &[&str]) -> Finished {
     finish(
         client
             .command(arguments)

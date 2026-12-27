@@ -23,6 +23,7 @@ mod client;
 mod client_home;
 mod comment;
 mod event;
+mod file;
 mod grant;
 mod guide;
 mod init;

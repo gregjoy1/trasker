@@ -30,7 +30,7 @@ use trasker_protocol::{Call, Choice, Edit, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
-    connection,
+    connection::{self, Reply},
     error::ClientError,
     output::Output,
     selection::Selection,
@@ -104,8 +104,11 @@ fn exchange<C: Call>(
     output: Output,
     request: &C,
 ) -> Result<Value, ClientError> {
-    let reply = connection::send(selection, request)?;
+    accept(output, connection::send(selection, request)?)
+}
 
+/// Gives the body of a reply that is not an error, and prints the notices.
+fn accept(output: Output, reply: Reply) -> Result<Value, ClientError> {
     if reply.has_no_grants {
         output.notice(
             "no_grants",
@@ -275,7 +278,8 @@ mod tests {
     use super::*;
 
     /// The commands that send no single operation, each with its reason.
-    const WITHOUT_OPERATION: [(&str, &str, &str); 2] = [
+    const WITHOUT_OPERATION: [(&str, &str, &str); 3] = [
+        ("artifact", "download", "its reply is a file and not JSON"),
         ("guide", "", "it prints a fixed text"),
         ("init", "", "it changes the client configuration"),
     ];

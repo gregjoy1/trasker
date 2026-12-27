@@ -73,11 +73,12 @@ What a caller gets when a command fails, and what it must do next.
 
 ## Codes from the command line [first]
 
-The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. If `trasker init` finds an archived lane, it uses `archived`.
+The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. For a file above the limit, it uses `too_large`, and sends nothing. If `trasker init` finds an archived lane, it uses `archived`.
 
 | Class | Code | Cause |
 | --- | --- | --- |
 | `invalid` | `config_invalid` | The client configuration is missing or wrong |
+| | `output_exists` | `artifact download` to a path that exists |
 | | `workspace_not_selected` | Nothing selects a workspace |
 | | `saved_token_unknown` | `--as` names no saved token |
 | | `saved_token_exists` | `token create --save` with a name that is in use, without `--replace` |

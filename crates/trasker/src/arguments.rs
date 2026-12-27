@@ -45,7 +45,8 @@ pub(crate) struct CommonArguments {
     #[arg(long, global = true, value_name = "NAME")]
     pub(crate) session: Option<String>,
 
-    /// Wait this time for each reply. Without it, 30 seconds [variable: `TRASKER_TIMEOUT`]
+    /// Wait this time for each reply. Without it, 30 seconds [variable: `TRASKER_TIMEOUT`,
+    /// except for the transfer of a file, where the limit is for the time without data]
     #[arg(long, global = true, value_name = "SECONDS")]
     pub(crate) timeout: Option<NonZeroU32>,
 
@@ -68,7 +69,7 @@ pub(crate) enum Command {
     /// The users of the tracker: humans, agents and importers
     #[command(subcommand)]
     Actor(ActorCommand),
-    /// Links that work uses or produces, such as pull requests
+    /// Files and links that work uses or produces, such as reports and pull requests
     #[command(subcommand)]
     Artifact(ArtifactCommand),
     /// Messages on tasks

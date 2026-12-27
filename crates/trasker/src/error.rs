@@ -260,6 +260,21 @@ pub(crate) enum ClientError {
     ConnectionReplaced,
     #[error("Cannot find the current directory: {0}.")]
     CurrentDirectory(#[source] io::Error),
+    #[error("Cannot use the file {}: {source}.", path.display())]
+    File { path: PathBuf, source: io::Error },
+    #[error("{} is not a file. Give the path of a file on the disk.", .0.display())]
+    NotAFile(PathBuf),
+    #[error(
+        "The file has {actual} bytes, and the maximum is {limit}. Send a smaller file, or add a \
+         link with --uri."
+    )]
+    FileTooLarge { limit: u64, actual: u64 },
+    #[error(
+        "{} exists already, and trasker never replaces a file. Give a different path with \
+         --output.",
+        .0.display()
+    )]
+    OutputExists(PathBuf),
     #[error("Cannot read standard input: {0}.")]
     Input(#[source] io::Error),
     #[error("Cannot start the network code: {0}.")]
@@ -285,6 +300,8 @@ impl ClientError {
             | Self::LaneNotSelected
             | Self::ConnectionReplaced
             | Self::NotRepeatable
+            | Self::File { .. }
+            | Self::NotAFile(_)
             | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
             Self::Configuration(_) => new(Invalid, "config_invalid"),
             Self::WorkspaceNotSelected { known } => {
@@ -324,6 +341,12 @@ impl ClientError {
                 new(Invalid, "question_ambiguous")
                     .with("task", task.as_str())
                     .with("questions", questions)
+            }
+            Self::FileTooLarge { limit, actual } => new(Invalid, "too_large")
+                .with("limit", *limit)
+                .with("actual", *actual),
+            Self::OutputExists(path) => {
+                new(Invalid, "output_exists").with("output", path.to_string_lossy())
             }
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
