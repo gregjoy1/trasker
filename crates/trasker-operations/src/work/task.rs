@@ -262,6 +262,7 @@ pub fn list_tasks(
         let tasks = reader.tasks(&TaskSelection {
             lanes: &lanes,
             status_types: &status_types,
+            free_for: None,
             after,
             limit: page.rows_to_load(),
         })?;

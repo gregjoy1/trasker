@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, params, params_from_iter, types::Value as SqlValue,
+};
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
@@ -41,13 +43,19 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
 
 /// Finds the page in the index `tasks_by_status` alone, and then loads only the
 /// rows of the page.
-const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
+///
+/// `condition` can select fewer tasks. For one task with a condition, `SQLite`
+/// reads each status only until it finds the first one.
+fn page_of_tasks(condition: &str) -> String {
+    format!(
+        "WITH page AS MATERIALIZED (
         SELECT id FROM tasks
         WHERE status_id IN (
             SELECT id FROM statuses
             WHERE lane_id IN (SELECT value FROM json_each(?1))
                 AND type IN (SELECT value FROM json_each(?2))
         ) AND (priority, created_at, id) > (?3, ?4, ?5)
+        {condition}
         ORDER BY priority, created_at, id LIMIT ?6
      )
      SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
@@ -65,7 +73,26 @@ const PAGE_OF_TASKS: &str = "WITH page AS MATERIALIZED (
      JOIN statuses ON statuses.id = tasks.status_id
      JOIN actors ON actors.id = tasks.created_by
      LEFT JOIN actors AS assignees ON assignees.id = tasks.assignee_id
-     ORDER BY priority, created_at, tasks.id";
+     ORDER BY priority, created_at, tasks.id"
+    )
+}
+
+/// The rule of `Task::is_free_for` for open tasks. The type of the status is in
+/// `page_of_tasks`. A test with random workspaces compares the two rules.
+const IS_FREE: &str = "AND taken_at IS NULL AND (assignee_id IS NULL OR assignee_id = ?7)
+        AND NOT EXISTS (
+            SELECT 1 FROM relations
+            JOIN tasks AS blockers ON blockers.id = source_id
+            JOIN statuses ON statuses.id = blockers.status_id
+            WHERE target_id = tasks.id AND relations.type = ?8
+                AND statuses.type NOT IN (SELECT value FROM json_each(?9))
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM tasks AS sub_tasks
+            JOIN statuses ON statuses.id = sub_tasks.status_id
+            WHERE sub_tasks.parent_id = tasks.id
+                AND statuses.type NOT IN (SELECT value FROM json_each(?9))
+        )";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -347,9 +374,14 @@ impl<T: HasConnection> Reader for T {
         let TaskSelection {
             lanes,
             status_types,
+            free_for,
             after,
             limit,
         } = *selection;
+        // A closed task is never free.
+        let status_types = status_types
+            .iter()
+            .filter(|status_type| free_for.is_none() || !status_type.is_closed());
         // No task has the priority 0, so all tasks come after this place.
         let (priority, created_at, id) = after.map_or((0, 0, String::new()), |place| {
             (
@@ -359,17 +391,29 @@ impl<T: HasConnection> Reader for T {
             )
         });
 
+        let mut values: Vec<SqlValue> = vec![
+            json_list(lanes).into(),
+            json_list(status_types.map(|status| status.stored_name())).into(),
+            priority.into(),
+            created_at.into(),
+            id.into(),
+            limit.into(),
+        ];
+        let mut condition = "";
+
+        if let Some(actor) = free_for {
+            condition = IS_FREE;
+            values.extend([
+                actor.to_string().into(),
+                RelationType::Blocks.stored_name().to_owned().into(),
+                closed_types().into(),
+            ]);
+        }
+
         many(
             self.connection(),
-            PAGE_OF_TASKS,
-            params![
-                json_list(lanes),
-                json_list(status_types.iter().map(|status| status.stored_name())),
-                priority,
-                created_at,
-                id,
-                limit,
-            ],
+            &page_of_tasks(condition),
+            params_from_iter(values),
             listed_task,
         )
     }
