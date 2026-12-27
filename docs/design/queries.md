@@ -25,8 +25,8 @@ A caller can list tasks with these filters, and can combine them:
 - **Metadata.** Two values for one key select the tasks with one of them. Two keys select the tasks that match both.
 - **`next`.** It accepts the filters for the status, the type, the label, the parent and the metadata, with the same meaning. A closed task is never free, so `next` finds nothing with a closed status.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
-- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
-- **Open questions.** The list has only questions to or from the caller, on open tasks that it can read. Filters select one task, one session of the asker, or the turn of the caller.
+- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and its own open questions, as the next rule describes.
+- **Open questions.** The list has only questions to or from the caller, on open tasks that it can read. Filters select one task, one session of the asker, or the [turn](collaboration.md#comment-first) of the caller.
 - **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit. A workspace admin also sees a warning about a [failed snapshot](storage.md#snapshots-and-restore-first) or an [incomplete redaction](events.md#an-incomplete-redaction-first).
 
 ## Attention list [first]
