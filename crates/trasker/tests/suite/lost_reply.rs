@@ -66,14 +66,18 @@ fn forward(client: &UnixStream, server: &Path, loses_reply: impl FnOnce() -> boo
     let server = UnixStream::connect(server).unwrap();
     let mut from_client = client.try_clone().unwrap();
     let mut to_server = server.try_clone().unwrap();
-    let requests = thread::spawn(move || io::copy(&mut from_client, &mut to_server));
+    // Until the client closes its side, the server keeps the connection.
+    let requests = thread::spawn(move || {
+        io::copy(&mut from_client, &mut to_server).ok();
+        to_server.shutdown(Shutdown::Both).ok();
+    });
     let mut start = [0; 1_024];
     let size = (&server).read(&mut start).unwrap();
 
     if !loses_reply() {
         (&*client).write_all(&start[..size]).unwrap();
-        // Until the client closes its side, the server keeps the connection.
-        requests.join().unwrap().ok();
+        io::copy(&mut &server, &mut &*client).ok();
+        requests.join().unwrap();
         return;
     }
 
