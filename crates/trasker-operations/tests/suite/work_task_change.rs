@@ -180,7 +180,7 @@ fn null_removes_a_value_and_the_event_keeps_the_old_one() {
         })
     );
     assert_eq!(
-        second.description.unwrap().old.unwrap().as_str(),
+        second.description.unwrap().old.unwrap().text.as_str(),
         "It fails."
     );
 }

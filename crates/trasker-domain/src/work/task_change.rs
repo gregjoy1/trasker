@@ -6,12 +6,13 @@ use std::{
 use thiserror::Error;
 
 use super::{
-    Blockers, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
+    Blockers, Description, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
     OpenSubTasks, ParentClosed, Priority, SavedTask, StatusUnknown, Task, Title, link_loop,
     sub_tasks,
 };
 use crate::{
     Changed, LaneId, LongText, TaskId, Timestamp,
+    access::Origin,
     events::{
         EventData, EventNumber, Replaced, TaskLabelsChanged, TaskOfLane, TaskParentChanged,
         TaskStatusChanged, TaskUpdated,
@@ -153,7 +154,7 @@ pub enum SetStatusError {
 
 impl SavedTask {
     /// Changes the content of the task. `expected` is the version that the
-    /// caller read, and `labels` has all labels that the caller can use. `open`
+    /// caller read, `author` is the origin of the caller, and `labels` has all labels that the caller can use. `open`
     /// has the direct open sub-tasks of the parent that the task has now.
     ///
     /// # Errors
@@ -165,6 +166,7 @@ impl SavedTask {
         &self,
         expected: EventNumber,
         update: TaskUpdate,
+        author: Origin,
         labels: &[Label],
         open: OpenSubTasks,
         now: Timestamp,
@@ -185,7 +187,10 @@ impl SavedTask {
         let content = TaskUpdated {
             of: TaskOfLane::of(&self.task),
             title: title.and_then(|title| replace(&mut values.title, title)),
-            description: description.apply(&mut values.description),
+            description: self
+                .task
+                .edited_description(description, author)
+                .apply(&mut values.description),
             priority: priority.and_then(|priority| replace(&mut values.priority, priority)),
             due_at: due_at.apply(&mut values.due_at),
         };
@@ -318,6 +323,21 @@ impl SavedTask {
 }
 
 impl Task {
+    /// Gives a new description its origin. The same text is not a new one, so it
+    /// keeps the origin that it has. Otherwise a repeated text would become the
+    /// text of a different author.
+    fn edited_description(&self, edit: Edit<LongText>, author: Origin) -> Edit<Description> {
+        match edit {
+            Edit::Set(text) if self.description().is_some_and(|old| old.text == text) => Edit::Keep,
+            Edit::Set(text) => Edit::Set(Description {
+                text,
+                origin: author.of_new_object(Some(self.origin())),
+            }),
+            Edit::Keep => Edit::Keep,
+            Edit::Clear => Edit::Clear,
+        }
+    }
+
     /// Checks the new parent of this task.
     fn checked_parent(&self, parent: Edit<NewParent>) -> Result<Edit<TaskId>, UpdateTaskError> {
         Ok(match parent {
@@ -444,7 +464,7 @@ mod tests {
     use super::*;
     use crate::{
         ActorId, LabelId, Name, StatusId,
-        access::{Origin, Scope},
+        access::Scope,
         flow::StoredStatus,
         work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
@@ -480,7 +500,7 @@ mod tests {
                 id: TaskId::new(Uuid::from_u128(2)),
                 key: TaskKey::parse("ENG-12").unwrap(),
                 title: title("Fix login"),
-                description: Some(LongText::new("It fails.").unwrap()),
+                description: Some(description("It fails.")),
                 lane: LANE,
                 status: statuses()[0].id(),
                 status_type: StatusType::Todo,
@@ -508,7 +528,21 @@ mod tests {
     }
 
     fn update_of(before: &SavedTask, update: TaskUpdate) -> Result<Changed<Task>, UpdateTaskError> {
-        before.update(VERSION, update, &[], OpenSubTasks::default(), NOW)
+        before.update(
+            VERSION,
+            update,
+            Origin::Internal,
+            &[],
+            OpenSubTasks::default(),
+            NOW,
+        )
+    }
+
+    fn description(text: &str) -> Description {
+        Description {
+            text: LongText::new(text).unwrap(),
+            origin: Origin::Internal,
+        }
     }
 
     fn title(text: &str) -> Title {
@@ -549,7 +583,7 @@ mod tests {
                     new: title("Fix the login"),
                 }),
                 description: Some(Replaced {
-                    old: Some(LongText::new("It fails.").unwrap()),
+                    old: Some(description("It fails.")),
                     new: None,
                 }),
                 priority: None,
@@ -579,6 +613,36 @@ mod tests {
 
             assert_eq!(changed.object(), &before.task);
             assert_eq!(changed.events(), []);
+        }
+    }
+
+    #[test]
+    fn a_new_description_is_external_if_the_task_or_the_author_is() {
+        use Origin::{External, Internal};
+
+        for (of_task, author, expected) in [
+            (Internal, Internal, Internal),
+            (Internal, External, External),
+            (External, Internal, External),
+            (External, External, External),
+        ] {
+            let mut before = saved();
+
+            before.task.0.origin = of_task;
+
+            let update = TaskUpdate {
+                description: Edit::Set(LongText::new("Look at #ENG-1.").unwrap()),
+                ..TaskUpdate::default()
+            };
+            let changed = before
+                .update(VERSION, update, author, &[], OpenSubTasks::default(), NOW)
+                .unwrap();
+            let task = changed.object();
+            let mentions = usize::from(expected == Internal);
+
+            assert_eq!(task.description().unwrap().origin, expected);
+            assert_eq!(task.mentioned_keys().len(), mentions);
+            assert_eq!(task.origin(), of_task);
         }
     }
 
@@ -683,6 +747,7 @@ mod tests {
                 saved().update(
                     expected,
                     TaskUpdate::default(),
+                    Origin::Internal,
                     &[],
                     OpenSubTasks::default(),
                     NOW
@@ -746,7 +811,14 @@ mod tests {
             ..TaskUpdate::default()
         };
         let changed = before
-            .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+            .update(
+                VERSION,
+                update,
+                Origin::Internal,
+                &labels,
+                OpenSubTasks::default(),
+                NOW,
+            )
             .unwrap();
 
         assert_eq!(changed.object().labels(), &[bug, api].into());
@@ -792,7 +864,14 @@ mod tests {
                 ..TaskUpdate::default()
             };
             let changed = before
-                .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+                .update(
+                    VERSION,
+                    update,
+                    Origin::Internal,
+                    &labels,
+                    OpenSubTasks::default(),
+                    NOW,
+                )
                 .unwrap();
 
             assert_eq!(changed.object(), &before.task);
@@ -824,7 +903,14 @@ mod tests {
             unknown(label_named("missing")),
         ] {
             assert_eq!(
-                saved().update(VERSION, adds(choice), &labels, OpenSubTasks::default(), NOW),
+                saved().update(
+                    VERSION,
+                    adds(choice),
+                    Origin::Internal,
+                    &labels,
+                    OpenSubTasks::default(),
+                    NOW
+                ),
                 Err(error.into())
             );
         }
@@ -833,6 +919,7 @@ mod tests {
             saved().update(
                 EventNumber::new(39),
                 adds(label_named("missing")),
+                Origin::Internal,
                 &labels,
                 OpenSubTasks::default(),
                 NOW
@@ -859,6 +946,7 @@ mod tests {
             .update(
                 VERSION,
                 update,
+                Origin::Internal,
                 from_ref(&archived),
                 OpenSubTasks::default(),
                 NOW,

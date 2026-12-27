@@ -476,7 +476,10 @@ pub struct Task {
     pub taken_at: Option<String>,
     /// The details, in Markdown.
     pub description: Option<String>,
-    /// Whether the text of the task came from outside.
+    /// Whether the description came from outside. An external actor can write it
+    /// in an internal task. It is empty without a description.
+    pub description_origin: Option<Origin>,
+    /// Whether the task came from outside.
     pub origin: Origin,
     /// The identifier in the system that the task came from.
     pub external_ref: Option<String>,

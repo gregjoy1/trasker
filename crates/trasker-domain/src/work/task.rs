@@ -20,6 +20,15 @@ pub type Title = ShortText<200>;
 /// ID. Only one task can have it.
 pub type ExternalRef = ShortText<1_000>;
 
+/// The details of a task, and where they came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Description {
+    /// The text, in Markdown.
+    pub text: LongText,
+    /// It is external if the task is, or if an external actor wrote the text.
+    pub origin: Origin,
+}
+
 /// How important a task is. A later one is more important.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[expect(missing_docs, reason = "each name is the priority")]
@@ -66,7 +75,7 @@ pub struct StoredTask {
     pub id: TaskId,
     pub key: TaskKey,
     pub title: Title,
-    pub description: Option<LongText>,
+    pub description: Option<Description>,
     pub lane: LaneId,
     pub status: StatusId,
     pub status_type: StatusType,
@@ -171,7 +180,10 @@ impl Task {
             id: new.id,
             key: TaskKey::new(lane.key().clone(), new.number),
             title: new.title,
-            description: new.description,
+            description: new.description.map(|text| Description {
+                text,
+                origin: new.origin,
+            }),
             lane: lane.id(),
             status: status.id(),
             status_type: status.status_type(),
@@ -215,9 +227,9 @@ impl Task {
         &self.0.title
     }
 
-    /// The details, in Markdown.
+    /// The details, with their origin.
     #[must_use]
-    pub fn description(&self) -> Option<&LongText> {
+    pub fn description(&self) -> Option<&Description> {
         self.0.description.as_ref()
     }
 
@@ -225,9 +237,16 @@ impl Task {
     /// nothing, so that an email cannot connect itself to internal tasks.
     #[must_use]
     pub fn mentioned_keys(&self) -> Vec<TaskKey> {
-        match (self.origin(), self.description()) {
-            (Origin::Internal, Some(text)) => Mentions::in_text(text).tasks().to_vec(),
-            (Origin::Internal, None) | (Origin::External, _) => Vec::new(),
+        match self.description() {
+            Some(Description {
+                text,
+                origin: Origin::Internal,
+            }) => Mentions::in_text(text).tasks().to_vec(),
+            Some(Description {
+                origin: Origin::External,
+                ..
+            })
+            | None => Vec::new(),
         }
     }
 
@@ -291,7 +310,8 @@ impl Task {
         self.0.assignment.as_ref()
     }
 
-    /// Whether the text of the task came from outside. It never changes.
+    /// Whether the task came from outside. It never changes, and it says nothing
+    /// about a later description of an internal task.
     #[must_use]
     pub fn origin(&self) -> Origin {
         self.0.origin

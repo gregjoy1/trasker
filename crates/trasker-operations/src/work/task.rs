@@ -557,7 +557,12 @@ fn reply(
         assignee: assignment.assignee,
         assignee_session: assignment.session,
         taken_at: assignment.taken_at,
-        description: task.description().map(ToString::to_string),
+        description: task
+            .description()
+            .map(|description| description.text.to_string()),
+        description_origin: task
+            .description()
+            .map(|description| reply_origin(description.origin)),
         origin: reply_origin(task.origin()),
         external_ref: task.external_ref().map(ToString::to_string),
         metadata: metadata::to_json(task.metadata()).into_iter().collect(),
