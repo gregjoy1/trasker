@@ -121,14 +121,19 @@ impl fmt::Display for OpenWork {
     }
 }
 
-/// Loads the facts for a new status of a task. It loads the facts about the
-/// sub-tasks themselves only if the caller chose to cancel them.
+/// Loads the facts for a new status of a task. Only if the caller chose to cancel
+/// the sub-tasks, it checks the access to them, and loads the facts about them.
 pub(super) fn status_facts(
     reader: &dyn Reader,
+    caller: &Caller,
     task: &Task,
     sub_tasks: &[SavedTask],
     choice: SubTaskChoice,
-) -> Result<StatusFacts, StoreError> {
+) -> Result<StatusFacts, OperationError> {
+    if choice == SubTaskChoice::Cancel {
+        check_cancel(reader, caller, task, sub_tasks)?;
+    }
+
     let sub_tasks: Vec<_> = sub_tasks.iter().map(|saved| saved.task.clone()).collect();
     let parent = task
         .parent()
@@ -178,7 +183,7 @@ pub(super) fn status_facts(
 
 /// Checks that the caller has `work` on each sub-task that it wants to cancel.
 /// An error names no lane that the caller cannot see.
-pub(super) fn check_cancel(
+fn check_cancel(
     reader: &dyn Reader,
     caller: &Caller,
     parent: &Task,

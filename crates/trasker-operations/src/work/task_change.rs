@@ -3,8 +3,8 @@ use trasker_domain::{
     events::EventNumber,
     flow::StatusChoice,
     work::{
-        ChangedStatus, SavedTask, SetStatusError, SubTaskChoice, TaskUpdate, Title,
-        UpdateTaskError, VersionConflict,
+        SavedTask, SetStatusError, SubTaskChoice, TaskUpdate, Title, UpdateTaskError,
+        VersionConflict,
     },
 };
 use trasker_protocol::{self as protocol, TaskOrKey, time_from_text};
@@ -14,9 +14,7 @@ use super::{
     holder::{ExpectedHolder, holder_refused},
     label::{label_choices, label_error, visible_labels},
     relation::{follow_mentions, loop_error},
-    sub_tasks::{
-        OpenWork, Refusal, check_cancel, new_parent, open_beside, parent_closed, status_facts,
-    },
+    sub_tasks::{OpenWork, Refusal, new_parent, open_beside, parent_closed, status_facts},
     task::{requested_priority, status_choice, task_reference},
 };
 use crate::{
@@ -191,11 +189,7 @@ pub fn set_task_status(
                 sub_tasks.for_status_type(status.status_type())
             });
 
-        if sub_tasks == SubTaskChoice::Cancel {
-            check_cancel(reader, caller, &task.task, &open_sub_tasks)?;
-        }
-
-        let facts = status_facts(reader, &task.task, &open_sub_tasks, sub_tasks)?;
+        let facts = status_facts(reader, caller, &task.task, &open_sub_tasks, sub_tasks)?;
         let moved = match release {
             Some(expected) => {
                 let check = expected.check(reader, caller)?;
@@ -204,18 +198,12 @@ pub fn set_task_status(
             }
             None => task.set_status(version, &status, sub_tasks, facts, caller.now),
         };
-        let ChangedStatus {
-            canceled,
-            task: new_state,
-        } = moved.map_err(|error| status_refused(reader, caller, &task, &open_sub_tasks, error))?;
+        let moved =
+            moved.map_err(|error| status_refused(reader, caller, &task, &open_sub_tasks, error))?;
 
         let mut changes = permit.changes();
 
-        for sub_task in canceled {
-            changes.add(context.ids, Change::Task(sub_task));
-        }
-
-        changes.add(context.ids, Change::Task(new_state));
+        changes.add_changed_status(context.ids, moved);
 
         Ok((changes, task.task.id()))
     })

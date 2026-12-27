@@ -2,19 +2,19 @@ use trasker_domain::{
     access::Access,
     events::EventNumber,
     flow::StatusChoice,
-    work::{ChangedStatus, Label, LaneMove, SubTaskChoice, Task},
+    work::{Label, LaneMove, SubTaskChoice, Task},
 };
 use trasker_protocol::{self as protocol, TaskOrKey};
 
 use super::{
-    sub_tasks::{check_cancel, status_facts},
+    sub_tasks::status_facts,
     task::{status_choice, task_reference},
     task_change::{status_refused, sub_task_choice},
 };
 use crate::{
     Answer, Context, LaneReference, Sender, TaskReference,
     fields::{Fields, FromFields},
-    store::{Change, Reader, StoreError},
+    store::{Reader, StoreError},
 };
 
 /// The checked form of [`protocol::MoveTaskLane`].
@@ -75,25 +75,14 @@ pub fn move_task_lane(
             Ok(_) | Err(_) => SubTaskChoice::Keep,
         };
 
-        if sub_tasks == SubTaskChoice::Cancel {
-            check_cancel(reader, caller, &task.task, &open_sub_tasks)?;
-        }
-
-        let facts = status_facts(reader, &task.task, &open_sub_tasks, sub_tasks)?;
-        let ChangedStatus {
-            canceled,
-            task: moved,
-        } = task
+        let facts = status_facts(reader, caller, &task.task, &open_sub_tasks, sub_tasks)?;
+        let moved = task
             .move_lane(request.version, &to, sub_tasks, facts, caller.now)
             .map_err(|error| status_refused(reader, caller, &task, &open_sub_tasks, error))?;
 
         let mut changes = permit.changes();
 
-        for sub_task in canceled {
-            changes.add(context.ids, Change::Task(sub_task));
-        }
-
-        changes.add(context.ids, Change::Task(moved));
+        changes.add_changed_status(context.ids, moved);
 
         Ok((changes, task.task.id()))
     })
