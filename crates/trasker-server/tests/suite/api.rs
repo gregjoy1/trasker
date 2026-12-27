@@ -446,6 +446,7 @@ fn a_wrong_name_in_the_path_is_a_mistake_of_its_field() {
                 "POST /v1/tasks/{task}/assign",
                 "POST /v1/tasks/create",
                 "GET /v1/tasks",
+                "POST /v1/tasks/next",
                 "POST /v1/tasks/{task}/release",
                 "POST /v1/tasks/{task}/set-metadata",
                 "POST /v1/tasks/{task}/set-status",

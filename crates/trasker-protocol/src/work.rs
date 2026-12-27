@@ -228,6 +228,29 @@ impl Call for TakeTask {
     type Response = TaskOrKey;
 }
 
+/// Finds the ready task with the highest priority, and then the oldest one, and
+/// starts a hold of the caller on it. The session of the command is the session
+/// of the hold.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NextTask {
+    /// The keys or the identifiers of the lanes. Without one, all lanes.
+    pub lane: Vec<String>,
+}
+
+impl Call for NextTask {
+    const OPERATION: Operation = Operation::TaskNext;
+
+    type Response = TakenTask;
+}
+
+/// The task that `next` took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenTask {
+    /// `null` if no task was ready. The command then took nothing. In a repeat,
+    /// it can be only the key.
+    pub task: Option<TaskOrKey>,
+}
+
 /// Sets or removes metadata keys of a task. All changes succeed, or none do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SetTaskMetadata {

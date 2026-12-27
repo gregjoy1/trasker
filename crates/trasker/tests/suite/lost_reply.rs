@@ -269,6 +269,34 @@ fn a_take_with_a_lost_reply_gives_the_hold_and_not_a_refusal() {
     assert_eq!(taken["assignee"]["handle"], "greg-joy");
 }
 
+/// A second task would stay held, and no one would know it.
+#[test]
+fn next_with_a_lost_reply_takes_only_one_task() {
+    let (client, _server) = with_lane();
+    // The replies to the two `create` commands arrive, and one of `next` does
+    // not.
+    let socket = LossySocket::new(&client, "lossy", 2..3);
+
+    for _ in 0..2 {
+        as_human(&client, &socket.address, &CREATE).json();
+    }
+
+    let next = ["task", "next", "--session", "one", "--json"];
+    let taken = as_human(&client, &socket.address, &next).json();
+
+    assert_eq!(taken["repeated"], true);
+    assert_eq!(taken["task"]["key"], "ENG-1");
+    assert_eq!(taken["task"]["assignee_session"], "one");
+    assert_eq!(socket.connections.try_iter().count(), 4);
+
+    let list = client
+        .run(&["task", "list", "--json", "--as", "human"])
+        .json();
+
+    assert_eq!(list["items"][1]["key"], "ENG-2");
+    assert_eq!(list["items"][1]["assignee"], Value::Null);
+}
+
 #[test]
 fn the_caller_can_name_a_command_from_the_start() {
     let (client, _server) = with_lane();
