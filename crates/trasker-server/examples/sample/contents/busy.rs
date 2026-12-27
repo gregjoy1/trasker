@@ -445,10 +445,13 @@ fn import_emails(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     Ok(())
 }
 
-fn labels(names: &[&str]) -> Vec<String> {
+pub(super) fn labels(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-fn related(relation_type: RelationType, other: &str) -> BTreeMap<&'static str, Vec<String>> {
+pub(super) fn related(
+    relation_type: RelationType,
+    other: &str,
+) -> BTreeMap<&'static str, Vec<String>> {
     [(relation_type.name(), vec![other.to_owned()])].into()
 }

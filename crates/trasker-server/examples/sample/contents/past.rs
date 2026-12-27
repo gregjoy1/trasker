@@ -19,6 +19,14 @@ impl Span {
     pub(crate) const fn days(days: i64) -> Self {
         Self::hours(24 * days)
     }
+
+    pub(crate) const fn less(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+
+    pub(crate) const fn millis(self) -> i64 {
+        self.0
+    }
 }
 
 /// A clock that stands still until the sample moves it, and identifiers that

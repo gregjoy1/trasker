@@ -71,6 +71,7 @@ Each build step adds its own objects to `busy`.
 
 **How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/sample/`, so no release contains it. Tests include its directory `contents/` by its path.
 
+- **Copies in `large`.** One commit for each command would need more than an hour. Thus the real operations make only the first 200 tasks and their 2,000 events. SQL then copies these rows 499 times, each time one day later, with new identifiers, keys and event numbers.
 - The names, the text and the order are always the same. Only the secrets of the tokens are random.
 - All dates count back from a base time. By hand, it is the current time. In a test, it is fixed.
 

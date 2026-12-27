@@ -119,7 +119,11 @@ fn texts(store: &Connection, query: &str) -> Vec<String> {
 
 #[test]
 fn two_runs_with_one_base_time_make_the_same_contents() {
-    for sample in Sample::ALL {
+    // `large` is slow, and has a test of its own in `trasker-operations`.
+    for sample in Sample::ALL
+        .into_iter()
+        .filter(|sample| *sample != Sample::Large)
+    {
         let first = MadeSample::new(sample, BASE);
         let second = MadeSample::new(sample, BASE);
 
