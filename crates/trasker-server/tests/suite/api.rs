@@ -576,6 +576,7 @@ fn each_query_gives_its_position() {
         let path = match entry.path {
             "/v1/relations" => "/v1/relations?task=ENG-999".to_owned(),
             "/v1/comments" => "/v1/comments?task=ENG-999".to_owned(),
+            "/v1/search" => "/v1/search?text=login".to_owned(),
             "/v1/artifacts" => "/v1/artifacts?task=ENG-999".to_owned(),
             path => path
                 .replace("{question}", "01900000-0000-7000-8000-000000000000")

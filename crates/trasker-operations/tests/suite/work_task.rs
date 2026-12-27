@@ -123,7 +123,7 @@ fn a_number_is_never_used_again_and_each_lane_counts_alone() {
     );
 
     // No command deletes a task. This only shows that the store remembers.
-    change_store(&workspace, "DELETE FROM tasks");
+    change_store(&workspace, "DELETE FROM search_entries; DELETE FROM tasks");
     assert_eq!(key("ENG"), "ENG-3");
 }
 

@@ -25,6 +25,7 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 - Use SQLite 3.51.3 or later, or a version with the same correction. Older versions have a rare fault that can damage a database in WAL mode.
 - Include SQLite in the binary, so the version of the operating system does not matter.
 - Switch on the `secure-delete` option of the FTS5 search index when you create the index. If you do it after a deletion, the old text stays in the index, and `VACUUM` copies it.
+- Triggers in the database change the search index together with each text. Thus no change can forget the index, and both are in one transaction.
 - After a redaction, run `VACUUM` and empty the WAL file. An open reader prevents the second step, so the driver [keeps readers out](architecture.md#write-thread-and-reads-first) for that moment. Check the result.
 - The test suite must search the database file and a new snapshot for a redacted word.
 

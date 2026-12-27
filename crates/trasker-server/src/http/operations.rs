@@ -34,6 +34,7 @@ use trasker_operations::{
         archive_project, create_project, list_projects, restore_project, set_project_status,
         show_project, update_project,
     },
+    search,
     store::Store,
     summary::show_summary,
     work::{
@@ -124,6 +125,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::RelationAdd => command(add_relation),
         Operation::RelationList => query(list_relations),
         Operation::RelationRemove => command(remove_relation),
+        Operation::Search => query(search),
         Operation::StatusArchive => command(archive_status),
         Operation::StatusCreate => command(create_status),
         Operation::StatusReorder => command(reorder_statuses),

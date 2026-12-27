@@ -22,7 +22,7 @@ These routes have a different form:
 | Route | Function |
 | --- | --- |
 | `GET /v1/workspace`, `POST /v1/workspace/update` | The name of the [workspace](access.md#workspace-first). A server has only one workspace, so the path names none. |
-| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. |
+| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. The search needs `text`, and is a [list with pages](queries.md#pages-first). The `type` of a row says which object it is: `task`, `comment`, `question`, `project` or `artifact`. |
 | `GET /v1/events/stream` | The [event stream](#event-stream-first) |
 | `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |
 | `POST /v1/uploads`, `GET /v1/artifacts/<id>/content` | [Files](#files-first) |
