@@ -313,6 +313,13 @@ fn a_reader_that_cannot_read_the_project_sees_nothing_about_it() {
     );
     assert_eq!(project_events(&workspace, &greg).len(), 6);
 
+    // A cursor would show that hidden events follow.
+    let request = json!({"subject": "ENG-1", "limit": 1});
+    let page = send(&workspace, &agent, Operation::EventList, &request).unwrap();
+
+    assert_eq!(page["items"][0]["type"], "task.created");
+    assert_eq!(page["next_cursor"], Value::Null);
+
     let requests = [
         (Operation::TaskList, json!({})),
         (Operation::TaskShow, json!({"task": "ENG-1"})),
