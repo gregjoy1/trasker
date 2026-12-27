@@ -330,7 +330,8 @@ pub(crate) struct AssignArguments {
 )]
 pub(crate) struct ExpectedArguments {
     /// The assignee that you read. The command is refused if the task now has a
-    /// different holder. Without it, the command reads the holder itself
+    /// different holder. Without it, the command reads the holder itself, and a
+    /// release is refused if a different session holds the task
     #[arg(long, value_name = "ACTOR")]
     expected_assignee: Option<String>,
 
@@ -514,7 +515,7 @@ pub(super) fn run(
             let task = key(&task);
             let mut texts = TextArguments::default();
             let reason = reason.map(|text| texts.one_line(text)).transpose()?;
-            let (expected, read) = expected.holder(&task, &selection, output)?;
+            let (expected, read) = expected.holder_to_release(&task, &selection, output)?;
             let request = ReleaseTask {
                 task,
                 expected,
@@ -803,7 +804,7 @@ fn set_status(
     let mut read = ReadValues::default();
     let version = expected_version(version, &task, selection, output, &mut read)?;
     let expected = if release {
-        let (expected, holder) = expected.holder(&task, selection, output)?;
+        let (expected, holder) = expected.holder_to_release(&task, selection, output)?;
 
         read.holder = holder.holder;
 
@@ -950,6 +951,28 @@ impl ExpectedArguments {
             holder: Some(holder.clone()),
             ..ReadValues::default()
         };
+
+        Ok((holder, read))
+    }
+
+    /// The same for a release. It refuses to use the hold of a different session
+    /// if the caller did not name it, because that hold can be newer than the
+    /// one that the caller knows.
+    fn holder_to_release(
+        self,
+        task: &str,
+        selection: &Selection,
+        output: Output,
+    ) -> Result<(ExpectedHolder, ReadValues), ClientError> {
+        let is_given = self.is_given();
+        let (holder, read) = self.holder(task, selection, output)?;
+        let is_held = holder.expected_taken_at.is_some();
+
+        if !is_given && is_held && holder.expected_assignee_session != selection.session {
+            return Err(ClientError::OtherSessionHolds {
+                task: task.to_owned(),
+            });
+        }
 
         Ok((holder, read))
     }

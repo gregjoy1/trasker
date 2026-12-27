@@ -82,7 +82,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `identity_not_selected` | `listener run` without `--as`, `TRASKER_AS` or `TRASKER_TOKEN` |
 | | `token_required` | The connection was replaced without `TRASKER_TOKEN` |
 | | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
-| | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first) |
+| | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |

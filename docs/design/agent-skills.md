@@ -36,7 +36,7 @@ The [guide](guide.md) gives the general habits, such as taking a task before the
 
 | Subject | Rule |
 | --- | --- |
-| Sessions | A new session can release a task of a session that stopped. |
+| Sessions | A new session can release a task of a session that stopped, if it [names that hold](command-line.md#expected-holder-first). |
 | Work for agents | Build agents take only ready tasks with the label `ready-for-agent`. Wayfinder tasks never have this label, because some need a human. |
 | Status | New tasks start in Todo. Give a different status if an agent must not take the task yet. |
 | Many build tasks | Close each task when its work is merged into the integration branch. The `implement-spec` skill closes them only at the end. |

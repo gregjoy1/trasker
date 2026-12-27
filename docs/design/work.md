@@ -52,7 +52,7 @@ The rules for tasks, relations and labels.
 6. `assign` sets the assignee, but no session and no `taken_at`. Only that actor can then take the task. The first of its sessions to use `take` gets it. If the task was held, that hold ends.
 7. `take` and `assign` refuse a closed task.
 8. `release`, `assign` and a `set_status` that also releases name the assignee, session and `taken_at` that the caller expects. If one of them changed, the tracker refuses. Thus a late command cannot remove a newer hold.
-9. A release also ends a reservation from `assign`. To reserve the task again, use `assign` again. Any session of the assigned actor can release the task. Thus a new session can continue after the old one stopped. A lane admin can release it too.
+9. A release also ends a reservation from `assign`. To reserve the task again, use `assign` again. Any session of the assigned actor can release the task, but it must [name the hold](command-line.md#expected-holder-first) of a different session. Thus a new session can continue after the old one stopped. A lane admin can release it too.
 10. If a task is assigned to a different actor, only that actor or a lane admin can use `assign`.
 11. A task that closes is always released. The caller does not need the right to release it.
 12. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.

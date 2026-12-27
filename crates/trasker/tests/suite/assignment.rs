@@ -128,7 +128,7 @@ fn a_take_without_a_session_prints_a_warning_and_cannot_be_repeated() {
 }
 
 #[test]
-fn a_release_reads_the_holder_itself_or_checks_the_one_of_the_caller() {
+fn a_release_of_a_different_session_needs_the_holder_that_the_caller_read() {
     let (client, _server) = with_lane();
 
     create(&client, &[]);
@@ -137,22 +137,19 @@ fn a_release_reads_the_holder_itself_or_checks_the_one_of_the_caller() {
     let held = show(&client);
     let taken_at = held["taken_at"].as_str().unwrap();
 
-    // Without the expected holder, a new session can continue the work of an old
-    // one.
-    in_session(
-        &client,
-        "two",
-        &["task", "release", "ENG-1", "--reason", "The first stopped"],
-    )
-    .success();
-    assert_eq!(show(&client)["assignee"], Value::Null);
-    in_session(&client, "two", &["task", "take", "ENG-1"]).success();
+    let plain = ["task", "release", "ENG-1", "--reason", "The first stopped"];
 
-    let newer = show(&client);
-    let late = [
-        "task",
-        "release",
-        "ENG-1",
+    for refused in [
+        in_session(&client, "two", &plain),
+        as_human(&client, &plain),
+    ] {
+        refused.assert_error(2, "holder_required");
+    }
+
+    assert_eq!(show(&client), held);
+
+    // A new session can still continue the work of an old one.
+    let expected = [
         "--expected-assignee",
         "greg-joy",
         "--expected-session",
@@ -161,7 +158,15 @@ fn a_release_reads_the_holder_itself_or_checks_the_one_of_the_caller() {
         taken_at,
     ];
 
+    in_session(&client, "two", &[&plain[..], &expected].concat()).success();
+    assert_eq!(show(&client)["assignee"], Value::Null);
+    in_session(&client, "two", &["task", "take", "ENG-1"]).success();
+
+    let newer = show(&client);
+    let late = [&plain[..3], &expected].concat();
+
     in_session(&client, "one", &late).assert_error(1, "holder_changed");
+    in_session(&client, "one", &plain).assert_error(2, "holder_required");
     as_human(
         &client,
         &[
@@ -183,6 +188,19 @@ fn a_release_reads_the_holder_itself_or_checks_the_one_of_the_caller() {
     ] {
         as_human(&client, &[&late[..3], flags].concat()).assert_error(2, "invalid_value");
     }
+
+    in_session(&client, "two", &plain).success();
+    assert_eq!(show(&client)["assignee"], Value::Null);
+}
+
+#[test]
+fn a_release_without_the_expected_holder_ends_a_reservation() {
+    let (client, _server) = with_lane();
+
+    create(&client, &[]);
+    as_human(&client, &["task", "assign", "ENG-1", "greg-joy"]).success();
+    in_session(&client, "one", &["task", "release", "ENG-1"]).success();
+    assert_eq!(show(&client)["assignee"], Value::Null);
 }
 
 #[test]
@@ -201,8 +219,9 @@ fn a_status_change_can_also_release_the_task() {
     in_session(&client, "one", &["task", "take", "ENG-1"]).success();
 
     let set_status = |flags: &[&str]| {
-        as_human(
+        in_session(
             &client,
+            "one",
             &[&["task", "set-status", "ENG-1"], flags, &["--json"]].concat(),
         )
     };
@@ -222,6 +241,14 @@ fn a_status_change_can_also_release_the_task() {
     );
 
     refused.assert_error(2, "invalid_value");
+    assert_eq!(show(&client), started);
+
+    in_session(
+        &client,
+        "two",
+        &["task", "set-status", "ENG-1", "In Review", "--release"],
+    )
+    .assert_error(2, "holder_required");
     assert_eq!(show(&client), started);
 
     let reviewed = set_status(&["In Review", "--release"]).json();

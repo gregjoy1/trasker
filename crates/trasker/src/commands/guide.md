@@ -45,7 +45,7 @@ The other examples leave out `--session`.
 
 1. Read the holder. If `assignee_session` is not your session, the hold is not yours. Change nothing, unless the human asks you to release the task.
 2. If the status has the type `active`, move the task back. Otherwise `trasker task next` finds it only with a filter.
-3. Release the task with the `handle` of the `assignee`, the `assignee_session` and the `taken_at` that you read. Without them, you can remove a newer hold. Give the state of the work as the reason.
+3. Release the task with the `handle` of the `assignee`, the `assignee_session` and the `taken_at` that you read. Without them, the command is refused if a different session holds the task. Give the state of the work as the reason.
 
 ```sh
 trasker task show ENG-12 --json

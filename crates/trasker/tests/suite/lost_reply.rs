@@ -258,7 +258,7 @@ fn after_two_lost_replies_a_release_names_the_holder_that_the_client_read() {
     as_usual(&CREATE[..5]);
 
     let held = as_usual(&["task", "take", "ENG-1", "--session", "build 1"]);
-    let release = ["task", "release", "ENG-1", "--json"];
+    let release = ["task", "release", "ENG-1", "--session", "build 1", "--json"];
     let lost = as_human(&client, &socket.address, &release);
     let error: Value = serde_json::from_str(&lost.stderr).unwrap();
     let message = error["error"]["message"].as_str().unwrap();

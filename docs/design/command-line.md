@@ -111,7 +111,9 @@ trasker task release ENG-2 --expected-assignee agent --expected-session build-1 
 ```
 
 - The values come from `task show --json`. `--expected-unassigned` says that the task had no assignee.
-- The flags are optional. Without them, the command line reads the current holder itself and sends that. This does not protect a newer hold that the caller did not see.
+- The flags are optional. Without them, the command line reads the current holder itself and sends that.
+- **A release without the flags ends only a hold of the session of the caller, or a reservation.** If a different session holds the task, the command line refuses, because that hold can be newer than the one that the caller knows. A caller without a session name can end only a hold without one. To release the task of a session that stopped, give the flags.
+- `task assign` without the flags can end the hold of a different session, because that is a usual reason to assign a task.
 - With `--request-id`, the flags are necessary, for the same reason as `--version`.
 
 ## Wait for a reply [first]

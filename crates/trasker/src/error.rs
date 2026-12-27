@@ -140,6 +140,13 @@ pub(crate) enum ClientError {
     )]
     RepeatNeedsHolder { task: String },
     #[error(
+        "A different session holds {task}, so nothing changed. That hold can be newer than the one \
+         that you know. Read the holder: trasker task show {task} --json. Only if its work \
+         stopped, release the task with --expected-assignee, --expected-session and \
+         --expected-taken-at."
+    )]
+    OtherSessionHolds { task: String },
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -242,7 +249,9 @@ impl ClientError {
             Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
                 new(Invalid, "version_required")
             }
-            Self::RepeatNeedsHolder { .. } => new(Invalid, "holder_required"),
+            Self::RepeatNeedsHolder { .. } | Self::OtherSessionHolds { .. } => {
+                new(Invalid, "holder_required")
+            }
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
                 new(Unavailable, "server_unreachable")
