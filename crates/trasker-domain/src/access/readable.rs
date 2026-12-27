@@ -92,6 +92,7 @@ impl Access {
             | ObjectType::Task
             | ObjectType::Relation
             | ObjectType::Comment
+            | ObjectType::Question
             | ObjectType::Artifact => self.permits(Level::Read, Scope::Lane(lane)),
         }
     }
@@ -127,14 +128,16 @@ impl Access {
                 lanes: lanes_with(Level::Read),
             },
             // `submit` shows a part of a lane, but its events have all of it.
-            // A comment belongs to the lane of its task.
-            ObjectType::Lane | ObjectType::Status | ObjectType::Task | ObjectType::Comment => {
-                Readable::Only {
-                    actor: None,
-                    lanes: lanes_with(Level::Read),
-                    projects: Vec::new(),
-                }
-            }
+            // A comment or a question belongs to the lane of its task.
+            ObjectType::Lane
+            | ObjectType::Status
+            | ObjectType::Task
+            | ObjectType::Comment
+            | ObjectType::Question => Readable::Only {
+                actor: None,
+                lanes: lanes_with(Level::Read),
+                projects: Vec::new(),
+            },
             ObjectType::Project => Readable::Only {
                 actor: None,
                 lanes: Vec::new(),

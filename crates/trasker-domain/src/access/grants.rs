@@ -272,6 +272,7 @@ mod tests {
                 ObjectType::Task,
                 ObjectType::Relation,
                 ObjectType::Comment,
+                ObjectType::Question,
                 ObjectType::Artifact,
             ] {
                 assert_eq!(

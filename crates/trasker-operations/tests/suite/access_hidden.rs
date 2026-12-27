@@ -29,6 +29,7 @@ struct Names {
     project: String,
     project_id: String,
     comment: String,
+    question: String,
     artifact: String,
     project_artifact: String,
     grant: String,
@@ -63,41 +64,10 @@ fn add_hidden_artifacts(workspace: &TestWorkspace, comment: &str, project: &str)
     })
 }
 
-/// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
-/// and the project `Dismissals`, which it cannot see.
 /// `ENG-1` mentions `HR-1`. The human holds `HR-1`, and changed it after its
-/// creation. Gives the names in `HR`, and then the same names as identifiers.
-fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
-    let workspace = TestWorkspace::new();
-    let human = |operation, request| human(&workspace, operation, &request);
-
-    for lane in ["ENG", "HR"] {
-        workspace.add_lane(lane);
-    }
-
-    workspace.add_actor("builder", "agent", &json!({}));
-    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
-    human(Operation::ProjectCreate, json!({"name": "Launch"}));
-    workspace.give_agent(Level::Admin, workspace.project_scope("Launch"));
-
-    let project = id(&human(
-        Operation::ProjectCreate,
-        json!({"name": "Dismissals"}),
-    ));
-    let project_grant = id(&human(
-        Operation::GrantGive,
-        json!({"actor": "builder", "level": "read", "project": "Dismissals"}),
-    ));
-
-    let lane = id(&human(Operation::LaneShow, json!({"lane": "HR"})));
-    let label = id(&human(
-        Operation::LabelCreate,
-        json!({"lane": "HR", "name": "salary"}),
-    ));
-    let status = id(&human(
-        Operation::StatusCreate,
-        json!({"lane": "HR", "name": "Interview", "type": "active"}),
-    ));
+/// creation. Gives the identifier of `HR-1`.
+fn add_tasks(workspace: &TestWorkspace) -> String {
+    let human = |operation, request| human(workspace, operation, &request);
     let task = human(
         Operation::TaskCreate,
         json!({"lane": "HR", "title": "Dismiss Tom"}),
@@ -118,11 +88,51 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         json!({"lane": "ENG", "title": "One", "description": "#HR-1"}),
     );
 
+    id(&task)
+}
+
+/// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
+/// and the project `Dismissals`, which it cannot see. Gives the names in `HR`, and then the same names as identifiers.
+fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
+    let workspace = TestWorkspace::new();
+    let human = |operation, request| human(&workspace, operation, &request);
+
+    for lane in ["ENG", "HR"] {
+        workspace.add_lane(lane);
+    }
+
+    workspace.add_actor("builder", "agent", &json!({}));
+    human(Operation::ProjectCreate, json!({"name": "Launch"}));
+
+    let project = id(&human(
+        Operation::ProjectCreate,
+        json!({"name": "Dismissals"}),
+    ));
+    let project_grant = id(&human(
+        Operation::GrantGive,
+        json!({"actor": "builder", "level": "read", "project": "Dismissals"}),
+    ));
+
+    let lane = id(&human(Operation::LaneShow, json!({"lane": "HR"})));
+    let label = id(&human(
+        Operation::LabelCreate,
+        json!({"lane": "HR", "name": "salary"}),
+    ));
+    let status = id(&human(
+        Operation::StatusCreate,
+        json!({"lane": "HR", "name": "Interview", "type": "active"}),
+    ));
+    let task = add_tasks(&workspace);
     let comment = id(&human(
         Operation::CommentAdd,
         json!({"task": "HR-1", "body": "Tom knows it"}),
     ));
     let [artifact, project_artifact] = add_hidden_artifacts(&workspace, &comment, &project);
+    let question = ask_agent_without_access(&workspace);
+
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+    workspace.give_agent(Level::Admin, workspace.project_scope("Launch"));
+
     let grant = id(&human(
         Operation::GrantGive,
         json!({"actor": "builder", "level": "read", "lane": "HR"}),
@@ -137,7 +147,6 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         .iter()
         .map(|event| id(&event["subject"]))
         .collect();
-    let task = id(&task);
 
     subjects.extend(
         [
@@ -146,6 +155,7 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
             &status,
             &task,
             &comment,
+            &question,
             &artifact,
             &project_artifact,
             &grant,
@@ -166,6 +176,7 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         project: project_name.to_owned(),
         project_id: project.clone(),
         comment: comment.clone(),
+        question: question.clone(),
         artifact: artifact.clone(),
         project_artifact: project_artifact.clone(),
         grant: grant.clone(),
@@ -179,6 +190,21 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
     ];
 
     (workspace, both)
+}
+
+/// The agent loses its access after someone asks it on `HR-1`.
+fn ask_agent_without_access(workspace: &TestWorkspace) -> String {
+    workspace.give_agent(Level::Comment, workspace.lane_scope("HR"));
+
+    let question = human(
+        workspace,
+        Operation::QuestionAsk,
+        &json!({"task": "HR-1", "asked_actor": "agent", "body": "Does Tom know it?"}),
+    );
+
+    workspace.revoke_all_of_agent();
+
+    id(&question)
 }
 
 /// Names of the same form, without an object.
@@ -204,10 +230,11 @@ fn missing_names() -> [Names; 2] {
             comment: missing(),
             artifact: missing(),
             project_artifact: missing(),
+            question: missing(),
             grant: missing(),
             project_grant: missing(),
             token: missing(),
-            subjects: vec![missing(); 13],
+            subjects: vec![missing(); 14],
         }
     })
 }
@@ -229,6 +256,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         project,
         project_id,
         comment,
+        question,
         artifact,
         project_artifact,
         grant,
@@ -291,6 +319,14 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         Operation::CommentEdit | Operation::CommentReply => {
             vec![(json!({"comment": comment, "body": "New"}), comment.clone())]
         }
+        Operation::QuestionAsk => vec![of_task(
+            json!({"task": task, "asked_actor": "greg", "body": "New"}),
+        )],
+        Operation::QuestionReply => vec![(
+            json!({"question": question, "body": "New"}),
+            question.clone(),
+        )],
+        Operation::QuestionShow => vec![(json!({"question": question}), question.clone())],
         Operation::EventList => subjects
             .iter()
             .chain([lane, task])
@@ -340,6 +376,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
             of_task(json!({"task": task, "type": "relates_to", "other": "HR-2"})),
         ],
         Operation::CommentList
+        | Operation::QuestionList
         | Operation::RelationList
         | Operation::TaskShow
         | Operation::TaskTake => {
@@ -504,9 +541,10 @@ fn an_unknown_actor_gives_the_same_error_at_each_level() {
     }
 }
 
-/// The requests that show everything that the agent can see. `project` is the
-/// identifier of its project, which has the artifact.
-fn views(operation: Operation, project: &str, artifact: &str) -> Vec<Value> {
+/// The requests that show everything that the agent can see. `project` and
+/// `question` are the identifiers of those that it can read. The project has the
+/// artifact.
+fn views(operation: Operation, project: &str, artifact: &str, question: &Value) -> Vec<Value> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the caller gives only queries, and a new one stops the test"
@@ -517,7 +555,7 @@ fn views(operation: Operation, project: &str, artifact: &str) -> Vec<Value> {
             json!({}),
             json!({"newest_first": true}),
             json!({"lane": "ENG"}),
-            json!({"type": ["relation", "comment", "artifact", "grant", "token"]}),
+            json!({"type": ["relation", "comment", "question", "artifact", "grant", "token"]}),
         ],
         Operation::ActorList
         | Operation::GrantList
@@ -539,6 +577,12 @@ fn views(operation: Operation, project: &str, artifact: &str) -> Vec<Value> {
             json!({"below": "ENG-1"}),
             json!({"blocked": true}),
         ],
+        Operation::QuestionShow => vec![json!({"question": question})],
+        Operation::QuestionList => vec![
+            json!({}),
+            json!({"task": "ENG-1"}),
+            json!({"my_turn": true}),
+        ],
         Operation::CommentList | Operation::RelationList | Operation::TaskShow => {
             vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
         }
@@ -555,6 +599,8 @@ fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Val
         Operation::ProjectList,
         &json!({"name": "Launch"}),
     )["items"][0]);
+    let questions = send(workspace, sender, Operation::QuestionList, &json!({})).unwrap();
+    let question = &questions["items"][0]["id"];
     let artifact = id(&human(
         workspace,
         Operation::ArtifactList,
@@ -566,7 +612,7 @@ fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Val
             continue;
         }
 
-        for mut request in views(operation, &project, &artifact) {
+        for mut request in views(operation, &project, &artifact, question) {
             let is_list = operation.entry().name == "list";
 
             if is_list {
@@ -642,6 +688,10 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
             Operation::CommentEdit,
             json!({"comment": names.comment, "body": "Ann knows it"}),
         ),
+        (
+            Operation::QuestionReply,
+            json!({"question": names.question, "body": "No"}),
+        ),
         (Operation::GrantRevoke, json!({"grant": names.grant})),
         (
             Operation::GrantGive,
@@ -650,6 +700,10 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
         (
             Operation::GrantGive,
             json!({"actor": "builder", "level": "work", "whole_workspace": true}),
+        ),
+        (
+            Operation::QuestionAsk,
+            json!({"task": "HR-1", "asked_actor": "builder", "body": "Why?"}),
         ),
         (
             Operation::GrantRevoke,
@@ -723,6 +777,11 @@ fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
                 "relates_to": ["HR-1"]}),
     );
 
+    human(
+        &workspace,
+        Operation::QuestionAsk,
+        &json!({"task": "ENG-1", "asked_actor": "agent", "body": "7 or 30 days?"}),
+    );
     for parent in [json!({"task": "ENG-1"}), json!({"project": "Launch"})] {
         let new = new_artifact(parent, "https://example.com");
 

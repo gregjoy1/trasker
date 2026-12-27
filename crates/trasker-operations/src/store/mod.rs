@@ -193,6 +193,18 @@ pub trait Reader {
     /// The comments and the replies of a task, from the oldest to the newest.
     fn comments(&self, selection: &CommentSelection) -> Result<Vec<ListedComment>, StoreError>;
 
+    /// The replies to a comment, from the oldest to the newest.
+    fn replies(&self, comment: CommentId) -> Result<Vec<ListedComment>, StoreError>;
+
+    /// The open questions of a selection, from the oldest to the newest.
+    fn questions(
+        &self,
+        selection: &QuestionSelection<'_>,
+    ) -> Result<Vec<ListedComment>, StoreError>;
+
+    /// All open questions on a task, from the oldest to the newest.
+    fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError>;
+
     /// The number of the comments and the replies of a task.
     fn comment_count(&self, task: TaskId) -> Result<u32, StoreError>;
 
@@ -245,13 +257,40 @@ pub struct CommentSelection {
     pub limit: u32,
 }
 
-/// A comment with the name of its author.
+/// Selects one page of the open questions to and from an actor, on open tasks.
+#[derive(Clone, Copy, Debug)]
+pub struct QuestionSelection<'a> {
+    /// The actor that asked or was asked.
+    pub actor: ActorId,
+    /// The lanes whose tasks the actor can read.
+    pub readable_lanes: &'a [LaneId],
+    /// Selects only the questions on this task.
+    pub task: Option<TaskId>,
+    /// Selects only the questions where it is the turn of the actor. The rule is
+    /// [`Comment::is_turn_of`].
+    pub my_turn: bool,
+    /// Selects only the questions that this session of the actor asked.
+    pub session: Option<&'a Name>,
+    /// Selects only the questions after this one, which is a time of creation
+    /// and an identifier.
+    pub after: Option<(Timestamp, CommentId)>,
+    /// The maximum number of questions.
+    pub limit: u32,
+}
+
+/// A comment with the names of its linked objects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedComment {
     /// The comment.
     pub comment: Comment,
     /// The handle of the actor that wrote it.
     pub author: Handle,
+    /// The key of its task.
+    pub task: TaskKey,
+    /// The handle of the asked actor, if the comment is a question.
+    pub asked: Option<Handle>,
+    /// The handle of the actor that wrote the newest reply to the question.
+    pub last_replier: Option<Handle>,
 }
 
 /// Selects one page of the artifacts of an object.

@@ -172,6 +172,8 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::CommentAdded(_)
         | EventData::CommentEdited(_)
         | EventData::CommentMentioned(_)
+        | EventData::QuestionAsked(_)
+        | EventData::QuestionReplied(_)
         | EventData::ArtifactAdded(_)
         | EventData::ArtifactArchived(_)
         | EventData::ArtifactRestored(_)

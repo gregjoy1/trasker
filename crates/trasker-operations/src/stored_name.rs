@@ -1,7 +1,7 @@
 use trasker_domain::{
     CommentId, LaneId, ProjectId, TaskId,
     access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
-    collaboration::{ArtifactParent, ArtifactUsage},
+    collaboration::{ArtifactParent, ArtifactUsage, QuestionState},
     flow::StatusType,
     planning::ProjectStatus,
     work::{Priority, RelationType},
@@ -86,6 +86,9 @@ stored_names! {
         RelatesTo = "relates_to",
         SpawnedFrom = "spawned_from",
         Mentions = "mentions",
+    }
+    QuestionState {
+        Open = "open",
     }
     ArtifactUsage {
         Input = "input",

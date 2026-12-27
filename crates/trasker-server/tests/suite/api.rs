@@ -578,6 +578,7 @@ fn each_query_gives_its_position() {
             "/v1/comments" => "/v1/comments?task=ENG-999".to_owned(),
             "/v1/artifacts" => "/v1/artifacts?task=ENG-999".to_owned(),
             path => path
+                .replace("{question}", "01900000-0000-7000-8000-000000000000")
                 .replace("{task}", "ENG-999")
                 .replace("{actor}", "nobody")
                 .replace("{lane}", "NONE")

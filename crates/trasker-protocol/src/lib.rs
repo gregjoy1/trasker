@@ -13,6 +13,7 @@ mod lane;
 mod operation;
 mod page;
 mod project;
+mod question;
 mod relation;
 mod reply;
 mod server;
@@ -31,7 +32,9 @@ pub use artifact::{
     RestoreArtifact, ShowArtifact,
 };
 pub use choice::Choice;
-pub use comment::{AddComment, Comment, CommentedTask, EditComment, ListComments, ReplyToComment};
+pub use comment::{
+    AddComment, Comment, CommentQuestion, CommentedTask, EditComment, ListComments, ReplyToComment,
+};
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{
     Change, EVENT_FORMAT_VERSION, Event, EventLane, HiddenValue, ListEvents, ObjectId,
@@ -48,6 +51,10 @@ pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
 pub use project::{
     ArchiveProject, CreateProject, LinkedProject, ListProjects, Project, ProjectRow, ProjectStatus,
     RestoreProject, SetProjectStatus, ShowProject, UpdateProject,
+};
+pub use question::{
+    AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState, ReplyToQuestion,
+    ShowQuestion,
 };
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,

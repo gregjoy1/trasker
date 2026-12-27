@@ -7,7 +7,7 @@ use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
     Sender,
     access::{give_grant, revoke_grant},
-    collaboration::{add_artifact, add_comment},
+    collaboration::{add_artifact, add_comment, ask_question},
     events::list_events,
     flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
@@ -404,6 +404,7 @@ fn changes_of(
     label: &str,
     status: &str,
     comment: &str,
+    question: &str,
     artifact: &str,
 ) -> Vec<Value> {
     match operation {
@@ -420,6 +421,8 @@ fn changes_of(
         | Operation::LaneShow
         | Operation::ProjectList
         | Operation::ProjectShow
+        | Operation::QuestionList
+        | Operation::QuestionShow
         | Operation::RelationList
         | Operation::TaskList
         | Operation::TaskShow
@@ -458,6 +461,10 @@ fn changes_of(
         Operation::CommentEdit | Operation::CommentReply => {
             vec![json!({"comment": comment, "body": "Text"})]
         }
+        Operation::QuestionAsk => {
+            vec![json!({"task": "ENG-1", "asked_actor": "agent", "body": "Text"})]
+        }
+        Operation::QuestionReply => vec![json!({"question": question, "body": "Text"})],
         Operation::LabelArchive | Operation::LabelRestore => vec![json!({"label": label})],
         Operation::LabelCreate => vec![json!({"name": "new", "lane": "ENG"})],
         Operation::LabelUpdate => vec![json!({"label": label, "name": "new"})],
@@ -519,6 +526,14 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
     let status = lane.statuses[0].id.to_string();
     let comment = json!({"task": "ENG-1", "body": "Before"});
     let comment = human(&workspace, add_comment, &comment).id.to_string();
+    let question = json!({"task": "ENG-1", "asked_actor": "agent", "body": "Before?"});
+
+    workspace.give_agent(Level::Comment, workspace.lane_scope("ENG"));
+
+    let question = human(&workspace, ask_question, &question)
+        .row
+        .id
+        .to_string();
     let artifact =
         json!({"task": "ENG-1", "title": "Before", "uri": "https://example.com", "usage": "input"});
     let artifact = human(&workspace, add_artifact, &artifact).id.to_string();
@@ -535,7 +550,7 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
         Operation::ALL
             .into_iter()
             .flat_map(|operation| {
-                changes_of(operation, &label, &status, &comment, &artifact)
+                changes_of(operation, &label, &status, &comment, &question, &artifact)
                     .into_iter()
                     .map(move |request| (operation, request))
             })

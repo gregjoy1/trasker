@@ -11,6 +11,7 @@ pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
 pub(crate) mod project;
+pub(crate) mod question;
 pub(crate) mod relation;
 pub(crate) mod status;
 pub(crate) mod task;
@@ -66,6 +67,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Project(command) => project::run(command, &common, output),
+        Command::Question(command) => question::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
         Command::Status(command) => status::run(command, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
@@ -221,6 +223,17 @@ fn with_details(row: String, description: Option<&str>, color: Option<&str>) -> 
 
     lines.extend(description.map(|text| format!("  {text}")));
     lines.extend(color.map(|color| format!("  Color: {color}")));
+
+    lines.join("\n")
+}
+
+/// Gives each line of a long text an indent, so that the text cannot look like
+/// a different part of the output.
+fn indented(text: &str) -> String {
+    let lines: Vec<_> = text
+        .lines()
+        .map(|line| format!("  {line}").trim_end().to_owned())
+        .collect();
 
     lines.join("\n")
 }

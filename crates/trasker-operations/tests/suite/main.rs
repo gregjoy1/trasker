@@ -16,6 +16,7 @@ mod access_workspace;
 mod collaboration_artifact;
 mod collaboration_comment;
 mod collaboration_mention;
+mod collaboration_question;
 mod common;
 mod events_list;
 mod flow_lane;

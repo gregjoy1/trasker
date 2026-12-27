@@ -129,6 +129,8 @@ pub enum EventData {
     CommentAdded(CommentAdded),
     CommentEdited(CommentEdited),
     CommentMentioned(CommentMentioned),
+    QuestionAsked(QuestionAsked),
+    QuestionReplied(QuestionReplied),
     ArtifactAdded(ArtifactAdded),
     ArtifactArchived(ArtifactArchiving),
     ArtifactRestored(ArtifactArchiving),
@@ -352,6 +354,25 @@ pub struct CommentMentioned {
     pub actor: ActorId,
 }
 
+/// A new question. It has no `CommentAdded`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionAsked {
+    /// The comment that asks, with all its values.
+    pub question: Comment,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new reply to a question. The reply itself has a `CommentAdded` before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "`Question` describes the values")]
+pub struct QuestionReplied {
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    pub last_reply: Replaced<Option<CommentId>>,
+}
+
 /// A new artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactAdded {
@@ -413,6 +434,7 @@ pub enum Subject {
     Task(TaskId),
     Relation(RelationId),
     Comment(CommentId),
+    Question(CommentId),
     Artifact(ArtifactId),
 }
 
@@ -461,6 +483,8 @@ impl EventData {
             Self::CommentAdded(_) => EventType::CommentAdded,
             Self::CommentEdited(_) => EventType::CommentEdited,
             Self::CommentMentioned(_) => EventType::CommentMentioned,
+            Self::QuestionAsked(_) => EventType::QuestionAsked,
+            Self::QuestionReplied(_) => EventType::QuestionReplied,
             Self::ArtifactAdded(_) => EventType::ArtifactAdded,
             Self::ArtifactArchived(_) => EventType::ArtifactArchived,
             Self::ArtifactRestored(_) => EventType::ArtifactRestored,
@@ -522,6 +546,8 @@ impl EventData {
             Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
             Self::CommentEdited(change) => Subject::Comment(change.comment),
             Self::CommentMentioned(change) => Subject::Comment(change.comment),
+            Self::QuestionAsked(change) => Subject::Question(change.question.id()),
+            Self::QuestionReplied(change) => Subject::Question(change.question),
             Self::ArtifactAdded(change) => Subject::Artifact(change.artifact.id()),
             Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
                 Subject::Artifact(change.artifact)
@@ -565,6 +591,8 @@ impl EventData {
             Self::CommentAdded(change) => vec![change.lane],
             Self::CommentEdited(change) => vec![change.lane],
             Self::CommentMentioned(change) => vec![change.lane],
+            Self::QuestionAsked(change) => vec![change.lane],
+            Self::QuestionReplied(change) => vec![change.lane],
             Self::ArtifactAdded(change) => change.lane.into_iter().collect(),
             Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
                 change.lane.into_iter().collect()
@@ -640,6 +668,8 @@ impl EventData {
             | Self::CommentAdded(_)
             | Self::CommentEdited(_)
             | Self::CommentMentioned(_)
+            | Self::QuestionAsked(_)
+            | Self::QuestionReplied(_)
             | Self::ArtifactAdded(_)
             | Self::ArtifactArchived(_)
             | Self::ArtifactRestored(_)
