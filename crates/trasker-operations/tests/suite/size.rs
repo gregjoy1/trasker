@@ -17,13 +17,14 @@ use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
     artifact_store::LocalArtifactStore,
     fields::{FromFields, ResponseTo},
+    search,
     store::sqlite::SqliteStore,
     work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
 };
 use trasker_protocol::TakenTask;
 
 use crate::{
-    common::{Steps, artifacts, full, lock, open, path, read},
+    common::{Steps, artifacts, assert_search_is_complete, full, lock, open, path, read},
     history::assert_events_explain,
     random_commands::show,
 };
@@ -94,6 +95,8 @@ fn the_size_to_support_meets_the_time_target() {
         }
     });
 
+    workspace.report_searches();
+
     let slow: Vec<_> = [("task list", lists), ("task next", nexts)]
         .into_iter()
         .filter(|(name, times)| {
@@ -153,6 +156,7 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         ),
         0
     );
+    assert_search_is_complete(&store);
 }
 
 struct Workspace<'a> {
@@ -206,6 +210,28 @@ impl Workspace<'_> {
         }
 
         (lists, nexts)
+    }
+
+    /// The search has no time target.
+    fn report_searches(&self) {
+        let agent = Sender {
+            token: self.secrets.agent.hash(),
+            session: None,
+            request: None,
+        };
+
+        for (matches, text) in [
+            ("no task", "giraffe"),
+            ("1 of 200 tasks", "translate password"),
+            ("1 of 20 tasks", "password"),
+            ("most tasks", "customer"),
+        ] {
+            let times = (0..ROUNDS)
+                .map(|_| self.call(search, &agent, &json!({"text": text})).1)
+                .collect();
+
+            report(&format!("search that finds {matches}"), times);
+        }
     }
 
     /// Runs a command when no other one runs.

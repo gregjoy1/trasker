@@ -52,15 +52,17 @@ The tracker calculates the list for each request. It stores no list and no "seen
 
 Other changes, such as a new priority or a different status of the same type, do not change the wait. If two waits are equal, the older object is first.
 
-**Commands.** The command for a question is `question reply` for the asked actor. For the asker it is `question accept` with the last reply. If this reply is not the answer, the asker replies again. For a task, the command is `task take`.
+**Commands.** The command for a question is `question reply` for the asked actor. For the asker it is `question accept` with the last reply. If this reply is not the answer, the asker replies again. For a task, the command is `task take`. For a mention it is `comment reply`. A withdrawn question accepts no reply, so for a mention in it or below it, the command is `comment add`.
 
 **Mentions**
 
-1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label.
+1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. An event of a relation or of a sub-task does not remove it. Otherwise a text on a different task, such as `#ENG-12`, would remove the row.
 2. Reading does not remove the row, because the tracker does not record reads.
 3. A task has only one row, for its newest mention. Thus one event removes all earlier mentions on that task.
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
-5. An actor that mentions itself gets no row.
+5. An actor that mentions itself gets no row. [External text](collaboration.md#comment-first) mentions no one.
+6. The row stays if the task closes, or if its author removes the mention from the text. It shows the text of the comment now. Its place is the time of the mention, because an edit can add one to an old comment.
+7. The row disappears while the caller cannot read the task.
 
 **Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions of the caller asked. Of the held tasks, only those of this session stay. The questions to the actor, and the tasks that are assigned to it, stay too, because they wait for each of its sessions. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 
@@ -103,7 +105,7 @@ Each list and each search returns one page. The rules are the same for all of th
 4. A cursor belongs to one list, with its filters and order. The server refuses it for a different one. The order of repeated values and the case of a name have no effect.
 5. A cursor does not expire, and the server does not store it. The server checks access again for each page.
 
-**Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this can occur more often, because each change to a text can change the order. A program that must not miss a change follows the [events](events.md#subscription-first).
+**Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this occurs only if someone edits the title or the text of the object. A program that must not miss a change follows the [events](events.md#subscription-first).
 
 ## Contents of a row [first]
 
@@ -113,7 +115,23 @@ The full task contains its open questions with their text, and the number of its
 
 ## Search [first]
 
-Text search includes tasks, comments, projects and artifact titles. It does not include the content of files. Metadata has its own exact search. See [Task metadata](work.md#task-first). Results contain only objects that the caller can read.
+Text search finds these objects by their words:
+
+| Object | Its title | Its other text |
+| --- | --- | --- |
+| Task | `title` | `description` |
+| Comment, reply, question | None | `body` |
+| Project | `name` | `description` |
+| Artifact | `title` | None |
+
+It does not include the content of files or the `uri` of an artifact. Metadata has its own exact search. See [Task metadata](work.md#task-first). Results contain only objects that the caller can read.
+
+- **Words.** An object matches if it has all words of the caller, in any order, in its title and its other text together. The search ignores the case and accents, and finds only full words. Thus `shoe` does not find `shoes`.
+- **Any text is a valid search.** A sign has no function, also not a quote or `*`. If a sign is in a word, such as in `git.branch`, its parts must follow each other in the text. The search ignores a sign that stands alone. A text without any letter or digit finds nothing.
+- **Best match.** The objects with all words in the title are first. Then the newest object is first.
+- **Hidden objects have no effect.** The order does not use how often a word is in the store. Otherwise a caller could find out if a hidden object contains a word.
+- **Old work.** The results include closed tasks, archived objects and the contents of archived lanes. A row shows if a project or an artifact is archived.
+- **A row** gives the type of the object and its names, but not its full text. It has an excerpt of a maximum of 200 characters from the other text, and the `origin`. This is `external` if the object or its description [came from outside](external-content.md).
 
 ## Why lists have this form
 

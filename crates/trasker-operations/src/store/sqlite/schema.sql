@@ -265,6 +265,11 @@ CREATE TABLE events (
 -- The history of one object.
 CREATE INDEX events_by_subject ON events (subject_id, number);
 
+-- The mentions of one actor. `SQLite` uses the index only for exactly these
+-- expressions.
+CREATE INDEX events_by_mentioned_actor ON events (changes ->> '$.actor.new', number)
+    WHERE type = 'comment.mentioned';
+
 -- The commands that a caller can repeat: trasker-domain, events/request.rs. The
 -- hash is of the content, and no text of the command is here.
 CREATE TABLE requests (
@@ -284,3 +289,97 @@ CREATE TABLE task_labels (
     label_id TEXT NOT NULL REFERENCES labels (id),
     PRIMARY KEY (task_id, label_id)
 ) STRICT, WITHOUT ROWID;
+
+-- The objects that search finds. The row number connects one to the index: only
+-- an INTEGER PRIMARY KEY keeps its value in a `VACUUM`.
+CREATE TABLE search_entries (
+    number INTEGER PRIMARY KEY,
+    object TEXT NOT NULL,
+    object_id TEXT NOT NULL UNIQUE,
+    -- The work that decides the access. The task gives its lane.
+    task_id TEXT REFERENCES tasks (id),
+    project_id TEXT REFERENCES projects (id),
+    CHECK ((task_id IS NULL) <> (project_id IS NULL))
+) STRICT;
+
+-- The current texts. The index reads them here, so it has no copy of its own.
+CREATE VIEW search_texts AS
+    SELECT entries.number, coalesce(tasks.title, projects.name, artifacts.title) AS title,
+        coalesce(tasks.description, projects.description, comments.body) AS body
+    FROM search_entries AS entries
+    LEFT JOIN tasks ON tasks.id = entries.object_id
+    LEFT JOIN projects ON projects.id = entries.object_id
+    LEFT JOIN comments ON comments.id = entries.object_id
+    LEFT JOIN artifacts ON artifacts.id = entries.object_id;
+
+CREATE VIRTUAL TABLE search USING fts5 (
+    title, body, content = 'search_texts', content_rowid = 'number',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+-- Without this, a deleted word stays in the index, and also `VACUUM` keeps it.
+INSERT INTO search (search, rank) VALUES ('secure-delete', 1);
+
+-- The triggers keep the index equal to the texts, in the transaction of the
+-- change. To remove a text, the index needs exactly the old one.
+
+CREATE TRIGGER new_task_in_search AFTER INSERT ON tasks BEGIN
+    INSERT INTO search_entries (object, object_id, task_id) VALUES ('task', new.id, new.id);
+    INSERT INTO search (rowid, title, body)
+        SELECT number, new.title, new.description FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER edited_task_in_search AFTER UPDATE OF title, description ON tasks
+WHEN (new.title, new.description) IS NOT (old.title, old.description) BEGIN
+    INSERT INTO search (search, rowid, title, body)
+        SELECT 'delete', number, old.title, old.description
+        FROM search_entries WHERE object_id = old.id;
+    INSERT INTO search (rowid, title, body)
+        SELECT number, new.title, new.description FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER new_project_in_search AFTER INSERT ON projects BEGIN
+    INSERT INTO search_entries (object, object_id, project_id)
+        VALUES ('project', new.id, new.id);
+    INSERT INTO search (rowid, title, body)
+        SELECT number, new.name, new.description FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER edited_project_in_search AFTER UPDATE OF name, description ON projects
+WHEN (new.name, new.description) IS NOT (old.name, old.description) BEGIN
+    INSERT INTO search (search, rowid, title, body)
+        SELECT 'delete', number, old.name, old.description
+        FROM search_entries WHERE object_id = old.id;
+    INSERT INTO search (rowid, title, body)
+        SELECT number, new.name, new.description FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER new_comment_in_search AFTER INSERT ON comments BEGIN
+    INSERT INTO search_entries (object, object_id, task_id)
+        VALUES ('comment', new.id, new.task_id);
+    INSERT INTO search (rowid, body)
+        SELECT number, new.body FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER edited_comment_in_search AFTER UPDATE OF body ON comments
+WHEN new.body IS NOT old.body BEGIN
+    INSERT INTO search (search, rowid, body)
+        SELECT 'delete', number, old.body FROM search_entries WHERE object_id = old.id;
+    INSERT INTO search (rowid, body)
+        SELECT number, new.body FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER new_artifact_in_search AFTER INSERT ON artifacts BEGIN
+    INSERT INTO search_entries (object, object_id, task_id, project_id)
+        VALUES ('artifact', new.id, new.task_id, new.project_id);
+    INSERT INTO search (rowid, title)
+        SELECT number, new.title FROM search_entries WHERE object_id = new.id;
+END;
+
+CREATE TRIGGER edited_artifact_in_search AFTER UPDATE OF title ON artifacts
+WHEN new.title IS NOT old.title BEGIN
+    INSERT INTO search (search, rowid, title)
+        SELECT 'delete', number, old.title FROM search_entries WHERE object_id = old.id;
+    INSERT INTO search (rowid, title)
+        SELECT number, new.title FROM search_entries WHERE object_id = new.id;
+END;

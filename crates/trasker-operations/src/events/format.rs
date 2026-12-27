@@ -38,6 +38,10 @@ pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
 /// access to the event depends on them.
 pub(crate) const TASK_PROJECTS: [&str; 2] = ["$.project.old", "$.project.new"];
 
+/// The place of the actor in the changes of `comment.mentioned`. The summary and an
+/// index read it there.
+pub(crate) const MENTIONED_ACTOR: &str = "$.actor.new";
+
 /// The change of `actor.deactivated`.
 pub(crate) const DEACTIVATED: Replaced<ActorState> = Replaced {
     old: ActorState::Active,

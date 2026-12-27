@@ -15,6 +15,7 @@ mod page;
 pub mod planning;
 mod reference;
 mod reply;
+mod search;
 pub mod store;
 mod stored_name;
 pub mod summary;
@@ -27,3 +28,4 @@ pub use page::PageRequest;
 pub use reference::{
     ActorReference, LaneReference, ProjectReference, QuestionReference, Reference, TaskReference,
 };
+pub use search::{Search, search};

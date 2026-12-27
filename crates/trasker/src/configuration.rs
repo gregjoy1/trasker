@@ -5,11 +5,13 @@ use std::{
     fs, io,
     num::NonZeroU32,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::access::WorkspaceName;
+use trasker_protocol::MAX_MENTIONS;
 
 use crate::{directory::Location, error::list};
 
@@ -32,9 +34,43 @@ pub(crate) struct ConfiguredWorkspace {
     pub(crate) default_as: Option<String>,
     /// The time for each reply, in seconds.
     pub(crate) timeout: Option<NonZeroU32>,
+    /// The maximum number of mentions in the summary.
+    pub(crate) mentions: Option<MentionLimit>,
     /// The file with the secret of each token.
     #[serde(default)]
     pub(crate) tokens: BTreeMap<String, PathBuf>,
+}
+
+/// A maximum number of mentions, which the server accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub(crate) struct MentionLimit(u32);
+
+impl TryFrom<u32> for MentionLimit {
+    type Error = String;
+
+    fn try_from(number: u32) -> Result<Self, String> {
+        if number > MAX_MENTIONS {
+            return Err(format!("it must be a number from 0 to {MAX_MENTIONS}"));
+        }
+
+        Ok(Self(number))
+    }
+}
+
+impl FromStr for MentionLimit {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        // A text that is not a number gets the same error as one that is too large.
+        text.parse().unwrap_or(u32::MAX).try_into()
+    }
+}
+
+impl From<MentionLimit> for u32 {
+    fn from(limit: MentionLimit) -> Self {
+        limit.0
+    }
 }
 
 /// Connects a directory, and everything below it, to a workspace.
@@ -163,6 +199,7 @@ impl ConfiguredWorkspace {
             connection,
             default_as: Some("agent".to_owned()),
             timeout: None,
+            mentions: None,
             tokens,
         }))
     }

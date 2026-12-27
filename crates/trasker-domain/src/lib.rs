@@ -25,5 +25,5 @@ pub use identifier::{
     RelationId, StatusId, TaskId, TokenId, UploadId, WorkspaceId,
 };
 pub use mentions::Mentions;
-pub use text::{LongText, Name, ShortText, Summary, TextError};
+pub use text::{LongText, Name, SearchText, ShortText, Summary, TextError};
 pub use time::Timestamp;

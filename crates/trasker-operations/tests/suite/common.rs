@@ -450,3 +450,26 @@ pub(crate) fn stored_changes(workspace: &TestWorkspace, event_type: &str) -> Str
         )
         .unwrap()
 }
+
+/// Compares the search index with the texts of all objects.
+pub(crate) fn assert_search_is_complete(database: &Connection) {
+    let missing: i64 = database
+        .query_row(
+            "SELECT count(*) FROM (SELECT id FROM tasks UNION ALL SELECT id FROM comments
+                 UNION ALL SELECT id FROM projects UNION ALL SELECT id FROM artifacts)
+             WHERE id NOT IN (SELECT object_id FROM search_entries)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(missing, 0);
+
+    // With `rank` = 1, it also compares the index with the texts outside it.
+    database
+        .execute(
+            "INSERT INTO search (search, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
+}
