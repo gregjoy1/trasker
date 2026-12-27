@@ -1,11 +1,13 @@
+use std::collections::HashSet;
+
 use thiserror::Error;
 
 use crate::{
-    ActorId, Changed, CommentId, LaneId, LongText, TaskId, Timestamp,
-    access::Origin,
+    ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
+    access::{Handle, Origin},
     edit::replace,
-    events::{CommentAdded, CommentEdited, EventData, Replaced},
-    work::Task,
+    events::{CommentAdded, CommentEdited, CommentMentioned, EventData, Replaced},
+    work::{Task, TaskKey},
 };
 
 /// A message on one task. No command deletes it.
@@ -112,6 +114,36 @@ impl Comment {
         Ok(Changed::existing(edited, event))
     }
 
+    /// The keys of the tasks that the text mentions.
+    #[must_use]
+    pub fn mentioned_keys(&self) -> Vec<TaskKey> {
+        self.mentions().tasks().to_vec()
+    }
+
+    /// The handles that the text mentions, but not those that the text already
+    /// had. `before` is the comment before an edit.
+    #[must_use]
+    pub fn new_handles(&self, before: Option<&Self>) -> Vec<Handle> {
+        let old: HashSet<_> = before
+            .into_iter()
+            .flat_map(|before| before.mentions().actors().to_vec())
+            .collect();
+        let mut handles = self.mentions().actors().to_vec();
+
+        handles.retain(|handle| !old.contains(handle));
+
+        handles
+    }
+
+    /// External text mentions nothing, so that an email cannot connect itself to
+    /// internal tasks.
+    fn mentions(&self) -> Mentions {
+        match self.origin() {
+            Origin::Internal => Mentions::in_text(self.body()),
+            Origin::External => Mentions::default(),
+        }
+    }
+
     /// Builds a comment that a store already contains.
     #[must_use]
     pub fn from_stored(stored: StoredComment) -> Self {
@@ -164,6 +196,25 @@ impl Comment {
     #[must_use]
     pub fn edited_at(&self) -> Option<Timestamp> {
         self.0.edited_at
+    }
+}
+
+impl Changed<Comment> {
+    /// Adds an event for each actor that the text newly mentions. `lane` is the
+    /// lane of the task now.
+    #[must_use]
+    pub fn mention(self, actors: &[ActorId], lane: LaneId) -> Self {
+        self.and_then(|comment| {
+            let events = actors.iter().map(|actor| {
+                EventData::CommentMentioned(CommentMentioned {
+                    comment: comment.id(),
+                    lane,
+                    actor: *actor,
+                })
+            });
+
+            Self::existing(comment.clone(), events)
+        })
     }
 }
 

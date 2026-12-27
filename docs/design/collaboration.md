@@ -20,7 +20,8 @@ The rules for comments, questions and artifacts.
 - The `origin` of a reply does not depend on the comment above it. An edit keeps the `origin`, so an actor that puts external text into an internal comment does not mark it. It must add a new comment.
 - An open or a closed task accepts comments. An [archived lane](flow.md#lane-first) refuses a new comment, a reply and an edit.
 - Users cannot delete a comment.
-- A mention of an actor, such as `@greg`, publishes `comment.mentioned`, and adds a row to the [attention list](queries.md#attention-list-first) of that actor. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
+- A mention of an actor, such as `@greg`, publishes `comment.mentioned`, and adds a row to the [attention list](queries.md#attention-list-first) of that actor. It does not give access. An unknown handle is only text. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
+- A text gives one `comment.mentioned` for each actor that it mentions, also if the actor is the author or is deactivated. An edit gives one only for an actor that the old text did not mention. If an edit removes a mention and a later one adds it again, the actor gets a new event. An external comment mentions no tasks and no actors.
 
 **Questions.** A top-level comment can be a question to one actor. This lets an agent interview a human.
 

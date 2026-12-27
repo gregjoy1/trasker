@@ -128,6 +128,7 @@ pub enum EventData {
     RelationRemoved(RelationChanged),
     CommentAdded(CommentAdded),
     CommentEdited(CommentEdited),
+    CommentMentioned(CommentMentioned),
     ArtifactAdded(ArtifactAdded),
     ArtifactArchived(ArtifactArchiving),
     ArtifactRestored(ArtifactArchiving),
@@ -340,6 +341,17 @@ pub struct CommentEdited {
     pub edited_at: Replaced<Option<Timestamp>>,
 }
 
+/// An actor that the new text of a comment names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentMentioned {
+    /// The comment with the text.
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    /// The mentioned actor.
+    pub actor: ActorId,
+}
+
 /// A new artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactAdded {
@@ -448,6 +460,7 @@ impl EventData {
             Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::CommentAdded(_) => EventType::CommentAdded,
             Self::CommentEdited(_) => EventType::CommentEdited,
+            Self::CommentMentioned(_) => EventType::CommentMentioned,
             Self::ArtifactAdded(_) => EventType::ArtifactAdded,
             Self::ArtifactArchived(_) => EventType::ArtifactArchived,
             Self::ArtifactRestored(_) => EventType::ArtifactRestored,
@@ -508,6 +521,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
             Self::CommentEdited(change) => Subject::Comment(change.comment),
+            Self::CommentMentioned(change) => Subject::Comment(change.comment),
             Self::ArtifactAdded(change) => Subject::Artifact(change.artifact.id()),
             Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
                 Subject::Artifact(change.artifact)
@@ -550,6 +564,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => vec![change.lane],
             Self::CommentEdited(change) => vec![change.lane],
+            Self::CommentMentioned(change) => vec![change.lane],
             Self::ArtifactAdded(change) => change.lane.into_iter().collect(),
             Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
                 change.lane.into_iter().collect()
@@ -624,6 +639,7 @@ impl EventData {
             | Self::RelationRemoved(_)
             | Self::CommentAdded(_)
             | Self::CommentEdited(_)
+            | Self::CommentMentioned(_)
             | Self::ArtifactAdded(_)
             | Self::ArtifactArchived(_)
             | Self::ArtifactRestored(_)

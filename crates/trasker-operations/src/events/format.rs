@@ -270,6 +270,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
         EventData::CommentAdded(change) => comment::encode_added(change)?,
         EventData::CommentEdited(change) => comment::encode_edited(change)?,
+        EventData::CommentMentioned(change) => comment::encode_mentioned(change)?,
         EventData::ArtifactAdded(change) => artifact::encode_added(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
@@ -288,6 +289,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
 }
 
 /// Reads an event of any known version.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each type of event has one short case here"
+)]
 pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, FormatError> {
     if version != FORMAT_VERSION {
         return Err(FormatError::Version(version));
@@ -384,6 +389,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::CommentAdded => comment::decode_added(stored),
         EventType::CommentEdited => comment::decode_edited(stored),
+        EventType::CommentMentioned => comment::decode_mentioned(stored),
         EventType::ArtifactAdded => artifact::decode_added(stored),
         EventType::ArtifactArchived => {
             artifact::decode_archiving(stored).map(EventData::ArtifactArchived)

@@ -148,3 +148,27 @@ fn a_comment_from_outside_sends_nothing_to_the_terminal() {
             .ends_with("\n  Origin: external\n")
     );
 }
+
+#[test]
+fn a_comment_links_a_task_and_mentions_an_actor() {
+    let (client, _server) = with_lane();
+
+    create(&client, &[]);
+    create(&client, &[]);
+    comment(&client, &["add", "ENG-2", "@agent, look at #eng-1."]).success();
+
+    assert_eq!(
+        as_human(&client, &["relation", "list", "ENG-2"]).success(),
+        "mentions       ENG-1       Fix login  (open, Todo)\n"
+    );
+
+    let events = ["event", "list", "--type", "comment.mentioned", "--json"];
+    let events = as_human(&client, &events).json();
+    let actor = as_human(&client, &["actor", "show", "agent", "--json"]).json();
+
+    assert_eq!(events["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        events["items"][0]["changes"]["actor"]["new"]["id"],
+        actor["id"]
+    );
+}
