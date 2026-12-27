@@ -125,6 +125,11 @@ event_types! {
         CommentEdited = "comment.edited",
         CommentMentioned = "comment.mentioned",
     }
+    // A question is a comment, and these events have its identifier.
+    Question = "question" {
+        QuestionAsked = "question.asked",
+        QuestionReplied = "question.replied",
+    }
 }
 
 impl ObjectType {

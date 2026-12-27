@@ -4,7 +4,7 @@ use std::fmt::Display;
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, Color, LongText, ShortText, Timestamp,
+    Changed, Color, LongText, Name, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     collaboration::Comment,
     events::SavedRequest,
@@ -455,17 +455,21 @@ fn relation(connection: &Connection, changed: &Changed<Relation>) -> Result<(), 
 }
 
 const NEW_COMMENT: &str = "INSERT INTO comments
-     (id, task_id, parent_id, body, author_id, origin, created_at, edited_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+     (id, task_id, parent_id, body, author_id, origin, created_at, edited_at, asked_id,
+      asked_session, question_state, last_reply_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 
 /// It has the same values as `NEW_COMMENT`.
 const EXISTING_COMMENT: &str = "UPDATE comments SET
      task_id = ?2, parent_id = ?3, body = ?4, author_id = ?5, origin = ?6, created_at = ?7,
-     edited_at = ?8
+     edited_at = ?8, asked_id = ?9, asked_session = ?10, question_state = ?11, last_reply_id = ?12
      WHERE id = ?1";
 
 fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), StoreError> {
     let comment = changed.object();
+    let question = comment.question();
+    let session = question.and_then(|question| question.session.as_ref());
+    let last_reply = question.and_then(|question| question.last_reply);
     let sql = if changed.is_new() {
         NEW_COMMENT
     } else {
@@ -481,6 +485,10 @@ fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), St
         comment.origin().stored_name(),
         comment.created_at().unix_millis(),
         comment.edited_at().map(Timestamp::unix_millis),
+        question.map(|question| question.asked.to_string()),
+        session.map(Name::as_str),
+        question.map(|question| question.state.stored_name()),
+        last_reply.map(|reply| reply.id.to_string()),
     ])?;
 
     check_saved(saved, "comment", comment.id())

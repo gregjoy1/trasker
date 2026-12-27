@@ -26,6 +26,7 @@ A caller can list tasks with these filters, and can combine them:
 - **`next`.** It accepts the filters for the status, the type, the label, the parent and the metadata, with the same meaning. A closed task is never free, so `next` finds nothing with a closed status.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
 - **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
+- **Open questions.** The list has only questions to or from the caller, on open tasks that it can read. Filters select one task, one session of the asker, or the turn of the caller.
 - **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit. A workspace admin also sees a warning about a [failed snapshot](storage.md#snapshots-and-restore-first) or an [incomplete redaction](events.md#an-incomplete-redaction-first).
 
 ## Attention list [first]
@@ -96,7 +97,7 @@ Each list and each search returns one page. The rules are the same for all of th
 
 A row of a task list contains the short fields of the task, its labels, its project, its holder and its calculated values. The project is empty if the caller cannot read it. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
 
-The full task contains its open questions, and the number of its comments and artifacts, but not their contents. A caller lists them separately. The number of comments includes the replies. No count includes an object that the caller cannot read.
+The full task contains its open questions with their text, and the number of its comments and artifacts, but not their contents. It has the open questions of all actors, also if the task is closed, but not the replies. A caller lists them separately. The number of comments includes the replies and the questions. No count includes an object that the caller cannot read.
 
 ## Search [first]
 

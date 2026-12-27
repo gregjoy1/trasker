@@ -40,6 +40,10 @@ pub enum Operation {
     ProjectSetStatus,
     ProjectShow,
     ProjectUpdate,
+    QuestionAsk,
+    QuestionList,
+    QuestionReply,
+    QuestionShow,
     RelationAdd,
     RelationList,
     RelationRemove,
@@ -106,7 +110,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 60] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -139,6 +143,10 @@ impl Operation {
         Self::ProjectSetStatus,
         Self::ProjectShow,
         Self::ProjectUpdate,
+        Self::QuestionAsk,
+        Self::QuestionList,
+        Self::QuestionReply,
+        Self::QuestionShow,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
@@ -403,6 +411,34 @@ impl Operation {
                 path: "/v1/projects/{project}/update",
                 level: Some(Level::Work),
             },
+            Self::QuestionAsk => Entry {
+                object: "question",
+                name: "ask",
+                method: Method::Post,
+                path: "/v1/questions/ask",
+                level: Some(Level::Comment),
+            },
+            Self::QuestionList => Entry {
+                object: "question",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/questions",
+                level: Some(Level::Read),
+            },
+            Self::QuestionReply => Entry {
+                object: "question",
+                name: "reply",
+                method: Method::Post,
+                path: "/v1/questions/{question}/reply",
+                level: Some(Level::Comment),
+            },
+            Self::QuestionShow => Entry {
+                object: "question",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/questions/{question}",
+                level: Some(Level::Read),
+            },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {
                 object: "relation",
@@ -618,6 +654,10 @@ impl Operation {
             | Self::ProjectSetStatus
             | Self::ProjectShow
             | Self::ProjectUpdate
+            | Self::QuestionAsk
+            | Self::QuestionList
+            | Self::QuestionReply
+            | Self::QuestionShow
             | Self::RelationAdd
             | Self::RelationList
             | Self::RelationRemove

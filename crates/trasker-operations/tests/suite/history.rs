@@ -13,11 +13,11 @@ use trasker_domain::{
     ActorId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId,
     Timestamp, TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
-    collaboration::{Comment, StoredComment},
+    collaboration::{Comment, LastReply, StoredComment},
     events::{
         AssignmentChange, CommentAdded, CommentEdited, CommentMentioned, Event, EventData,
-        EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, Replaced, StatusUpdated,
-        TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, QuestionAsked, QuestionReplied,
+        Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -357,6 +357,8 @@ impl History {
             EventData::CommentAdded(change) => self.comment(event, change),
             EventData::CommentEdited(change) => self.edit_comment(event, change),
             EventData::CommentMentioned(change) => self.mention_actor(event, *change),
+            EventData::QuestionAsked(change) => self.ask(event, change),
+            EventData::QuestionReplied(change) => self.reply_to_question(event, change),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -621,11 +623,55 @@ impl History {
         assert_eq!(comment.author, event.cause.actor);
         assert_eq!(comment.created_at, event.occurred_at);
         self.assert_can_comment(comment.task, change.lane);
+        assert_eq!(comment.question, None);
 
         let (id, task) = (comment.id, comment.task);
 
         assert_eq!(self.comments.insert(id, comment), None);
         self.read_mentions(task, Some(id));
+    }
+
+    fn ask(&mut self, event: &Event, change: &QuestionAsked) {
+        let comment = stored_comment(&change.question);
+        let question = comment.question.as_ref().unwrap();
+
+        assert_eq!(comment.parent, None);
+        assert_eq!(comment.author, event.cause.actor);
+        assert_eq!(comment.created_at, event.occurred_at);
+        assert_ne!(question.asked, comment.author);
+        assert_eq!(question.session, event.cause.session);
+        assert!(!self.deactivated.contains(&question.asked), "{event:?}");
+        self.assert_can_comment(comment.task, change.lane);
+
+        let (id, task) = (comment.id, comment.task);
+
+        assert_eq!(self.comments.insert(id, comment), None);
+        self.read_mentions(task, Some(id));
+    }
+
+    fn reply_to_question(&mut self, event: &Event, change: &QuestionReplied) {
+        let id = change.last_reply.new.unwrap();
+        let reply = &self.comments[&id];
+        let last_reply = LastReply {
+            id,
+            author: reply.author,
+            created_at: reply.created_at,
+        };
+
+        assert_eq!(reply.parent, Some(change.question), "{event:?}");
+        assert_eq!(reply.author, event.cause.actor);
+
+        let comment = self.comments.get_mut(&change.question).unwrap();
+        let task = comment.task;
+        let old = comment
+            .question
+            .as_mut()
+            .unwrap()
+            .last_reply
+            .replace(last_reply);
+
+        assert_eq!(old.map(|reply| reply.id), change.last_reply.old);
+        self.assert_can_comment(task, change.lane);
     }
 
     fn edit_comment(&mut self, event: &Event, change: &CommentEdited) {
@@ -1085,6 +1131,7 @@ fn stored_comment(comment: &Comment) -> StoredComment {
         origin: comment.origin(),
         created_at: comment.created_at(),
         edited_at: comment.edited_at(),
+        question: comment.question().cloned(),
     }
 }
 

@@ -660,6 +660,43 @@ fn a_comment_needs_read_and_a_new_one_needs_comment() {
     );
 }
 
+/// A question has the access of a comment. Its events are a group of their own.
+#[test]
+fn a_question_needs_read_and_a_new_one_needs_comment() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let new = json!({"task": "ENG-1", "asked_actor": "greg", "body": "Why?"});
+    let id = send(
+        &readers.workspace,
+        &readers.actors[10].1,
+        Operation::QuestionAsk,
+        &new,
+    )
+    .unwrap()["id"]
+        .clone();
+
+    readers.assert_each(
+        Operation::QuestionShow,
+        ". .oooo .oooo",
+        |_| json!({"question": id}),
+    );
+    // Only the two sides have it in the list.
+    readers.assert_lists(Operation::QuestionList, &json!({}), ". ..... ....o", |_| {
+        id.clone()
+    });
+    readers.assert_each(
+        Operation::QuestionList,
+        ". .oooo .oooo",
+        |_| json!({"task": "ENG-1"}),
+    );
+    readers.assert_events("question", ". .oooo .oooo", |_| id.clone());
+    readers.assert_each(Operation::QuestionAsk, ". .xooo .xooo", |_| new.clone());
+    readers.assert_each(
+        Operation::QuestionReply,
+        ". .xooo .xooo",
+        |_| json!({"question": id, "body": "Text"}),
+    );
+}
+
 #[test]
 fn a_task_and_its_events_need_read_and_a_change_needs_its_level() {
     // The actors need `submit` in the lane to which they move a task.

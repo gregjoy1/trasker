@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, CommentId, LaneId, Name, ProjectId, TaskId,
-    access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    access::{Actor, AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     planning::{ProjectArchived, ProjectNameTaken},
@@ -152,10 +152,11 @@ pub enum OperationError {
         "{0} is closed, so it cannot have an assignee. To get other work, use: trasker task next"
     )]
     TaskClosed(TaskKey),
-    /// The new assignee cannot do the task.
+    /// The new assignee cannot do the task, or the asked actor cannot reply.
     #[error(
-        "The actor {handle} is deactivated, or does not have the level work on the lane {lane}. \
-         Select a different actor."
+        "The actor {handle} is deactivated, or does not have the level {} on the lane \
+         {lane}. Select a different actor.",
+        level_name(*level)
     )]
     ActorLacksAccess {
         /// The permanent identifier of the actor.
@@ -164,7 +165,12 @@ pub enum OperationError {
         handle: Handle,
         /// The lane of the task.
         lane: LaneKey,
+        /// The level that the actor needs there.
+        level: Level,
     },
+    /// The asked actor is the caller.
+    #[error("You cannot ask yourself a question. Ask a different actor.")]
+    QuestionToSelf,
     /// The task closes, but its sub-tasks are open.
     #[error("{0}")]
     SubTasksOpen(Box<OpenWork>),
@@ -310,6 +316,15 @@ impl From<ProjectArchived> for OperationError {
 }
 
 impl OperationError {
+    pub(crate) fn actor_lacks_access(actor: &Actor, level: Level, lane: &LaneKey) -> Self {
+        Self::ActorLacksAccess {
+            actor: actor.id(),
+            handle: actor.handle().clone(),
+            lane: lane.clone(),
+            level,
+        }
+    }
+
     /// The error that the caller gets. The log of the server must keep the
     /// cause of a failed store, because this does not contain it.
     #[must_use]
@@ -455,13 +470,17 @@ impl OperationError {
                 actor,
                 handle,
                 lane,
+                level,
             } => ErrorBody::new(ErrorClass::Refused, "actor_lacks_access", message)
                 .with(
                     "actor",
                     json!({"id": actor.as_uuid(), "handle": handle.as_str()}),
                 )
                 .with("lane", lane.as_str())
-                .with("level", level_name(Level::Work)),
+                .with("level", level_name(*level)),
+            Self::QuestionToSelf => {
+                ErrorBody::new(ErrorClass::Refused, "question_to_self", message)
+            }
             Self::SubTasksOpen(open) => {
                 let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
 

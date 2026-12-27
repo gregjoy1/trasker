@@ -10,8 +10,8 @@ use trasker_protocol::{
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, choices, edit, exchange, key, keys, list,
-    relation::RelationArguments,
+    Completion, PageArguments, call, call_with, choices, edit, exchange, indented, key, keys, list,
+    question, relation::RelationArguments,
 };
 use crate::{
     arguments::CommonArguments,
@@ -1267,6 +1267,16 @@ fn full(task: &Task) -> String {
         task.metadata
             .iter()
             .map(|(key, value)| format!("    {key}: {value}")),
+    );
+    // Before the description, so that its text cannot look like a question.
+    if !task.open_questions.is_empty() {
+        lines.push("  Open questions:".to_owned());
+    }
+
+    lines.extend(
+        task.open_questions
+            .iter()
+            .map(|question| indented(&indented(&question::row(question)))),
     );
     lines.extend(
         task.description

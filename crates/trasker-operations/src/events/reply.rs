@@ -165,6 +165,13 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::CommentAdded(change) => comment_added(&change.comment)?,
         EventData::CommentEdited(change) => comment_edited(change)?,
         EventData::CommentMentioned(change) => created([("actor", actor(change.actor))]),
+        EventData::QuestionAsked(change) => question_asked(&change.question)?,
+        EventData::QuestionReplied(change) => replaced([(
+            "last_reply",
+            both(&change.last_reply, |reply| {
+                optional(reply.as_ref(), |id| linked(id.as_uuid()))
+            }),
+        )]),
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -350,6 +357,23 @@ fn comment_added(comment: &Comment) -> Result<Changes, StoreError> {
         ("origin", name(comment.origin())),
         ("created_at", time(comment.created_at())?),
     ]))
+}
+
+fn question_asked(comment: &Comment) -> Result<Changes, StoreError> {
+    let question = comment.question();
+    let session = question.and_then(|question| question.session.as_ref());
+    let mut changes = comment_added(comment)?;
+
+    changes.extend(created([
+        (
+            "asked_actor",
+            optional(question, |question| actor(question.asked)),
+        ),
+        ("session", optional(session, text)),
+        ("state", optional(question, |question| name(question.state))),
+    ]));
+
+    Ok(changes)
 }
 
 fn comment_edited(change: &CommentEdited) -> Result<Changes, StoreError> {

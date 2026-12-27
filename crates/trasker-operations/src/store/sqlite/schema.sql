@@ -135,10 +135,27 @@ CREATE TABLE comments (
     author_id TEXT NOT NULL REFERENCES actors (id),
     origin TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    edited_at INTEGER
+    edited_at INTEGER,
+    -- Only a question has the next values, and then `asked_id` and
+    -- `question_state` are never empty.
+    asked_id TEXT REFERENCES actors (id),
+    asked_session TEXT,
+    question_state TEXT,
+    -- The writer of this reply decides whose turn it is.
+    last_reply_id TEXT REFERENCES comments (id)
 ) STRICT;
 
 CREATE INDEX comments_by_task ON comments (task_id, created_at, id);
+
+CREATE INDEX comments_by_parent ON comments (parent_id, created_at, id)
+    WHERE parent_id IS NOT NULL;
+
+CREATE INDEX open_questions_by_task ON comments (task_id, created_at, id)
+    WHERE question_state = 'open';
+
+CREATE INDEX open_questions_by_author ON comments (author_id) WHERE question_state = 'open';
+
+CREATE INDEX open_questions_by_asked ON comments (asked_id) WHERE question_state = 'open';
 
 -- A table of its own, so that a change to a task does not write all its metadata
 -- again.

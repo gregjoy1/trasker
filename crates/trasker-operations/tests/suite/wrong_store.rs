@@ -12,8 +12,8 @@ use trasker_operations::{
     access::SecretHash,
     store::{
         Changes, CommentSelection, EventSelection, LinkSelection, ListedComment, ListedGrant,
-        ListedLink, ListedTask, Position, Prepared, Reader, Store, StoreError, TaskSelection,
-        TokenSelection, Writer,
+        ListedLink, ListedTask, Position, Prepared, QuestionSelection, Reader, Store, StoreError,
+        TaskSelection, TokenSelection, Writer,
     },
 };
 
@@ -119,6 +119,9 @@ impl Reader for WrongWriter<'_> {
         links(selection: &LinkSelection<'_>) -> Vec<ListedLink>;
         comment(id: CommentId) -> Option<ListedComment>;
         comments(selection: &CommentSelection) -> Vec<ListedComment>;
+        replies(comment: CommentId) -> Vec<ListedComment>;
+        questions(selection: &QuestionSelection<'_>) -> Vec<ListedComment>;
+        open_questions(task: TaskId) -> Vec<ListedComment>;
         comment_count(task: TaskId) -> u32;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;

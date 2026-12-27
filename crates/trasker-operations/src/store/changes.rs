@@ -28,10 +28,6 @@ pub struct Changes {
 /// A changed object, together with its events.
 #[derive(Clone, Debug)]
 #[expect(missing_docs, reason = "each name is the type of the object")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a command has few changes, and moves each one a few times"
-)]
 pub enum Change {
     Workspace(Changed<Workspace>),
     Actor(Changed<Actor>),
