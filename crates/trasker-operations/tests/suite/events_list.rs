@@ -748,10 +748,7 @@ fn the_filter_of_a_lane_selects_its_labels_and_not_those_of_the_workspace() {
     let found = as_human(&workspace, &json!({"lane": "ENG", "type": "label"}));
 
     assert_eq!(found.len(), 1);
-    assert_eq!(
-        found[0].changes["lane"].new,
-        json!({"id": found[0].lanes[0].id})
-    );
+    assert_eq!(found[0].changes["lane"].new, json!(found[0].lanes[0]));
 }
 
 /// The compiler finds a type without a reply. This finds one that the store

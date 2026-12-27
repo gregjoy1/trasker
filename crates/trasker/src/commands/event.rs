@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand};
-use trasker_protocol::{Event, ListEvents, Page};
+use serde_json::json;
+use trasker_protocol::{Change, Event, EventLane, HiddenValue, ListEvents, Page};
 
 use super::{PageArguments, keys, list};
 use crate::{
@@ -88,7 +89,7 @@ fn row(event: &Event) -> String {
     let fields: Vec<_> = event
         .changes
         .iter()
-        .filter(|(_, change)| change.old != change.new)
+        .filter(|(_, change)| is_changed(change))
         .map(|(field, _)| field.as_str())
         .collect();
     let session = event
@@ -97,12 +98,34 @@ fn row(event: &Event) -> String {
         .map_or_default(|session| format!(" in the session {session}"));
 
     format!(
-        "{}  {}  {}  {}\n  By: {}{session}\n  Changed: {}",
+        "{}  {}  {}  {}\n  By: {}{session}\n  Changed: {}{}",
         event.number,
         local_time(&event.occurred_at),
         event.event_type,
         event.subject.id,
         event.actor.id,
-        fields.join(", ")
+        fields.join(", "),
+        hidden_lanes(event)
     )
+}
+
+/// Two hidden values look equal. But an event has only one for each side of a
+/// change, so the field changed.
+fn is_changed(change: &Change) -> bool {
+    change.old != change.new || change.old == json!(HiddenValue::HIDDEN)
+}
+
+/// A line for the lanes that the reply hides, or nothing.
+fn hidden_lanes(event: &Event) -> String {
+    let count = event
+        .lanes
+        .iter()
+        .filter(|lane| matches!(lane, EventLane::Hidden(_)))
+        .count();
+
+    match count {
+        0 => String::new(),
+        1 => "\n  Hidden: 1 lane that you cannot read".to_owned(),
+        _ => format!("\n  Hidden: {count} lanes that you cannot read"),
+    }
 }

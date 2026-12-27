@@ -213,6 +213,28 @@ mod tests {
     }
 
     #[test]
+    fn only_read_shows_a_lane_in_the_events_of_a_task_but_a_grant_names_its_scope() {
+        for (level, scope, visible) in [
+            (Level::Submit, Scope::Lane(HERE), false),
+            (Level::Read, Scope::Lane(HERE), true),
+            (Level::Read, Scope::Workspace, true),
+            (Level::Admin, Scope::Lane(ELSEWHERE), false),
+        ] {
+            let access = access(&[(level, scope)]);
+
+            for object in [ObjectType::Task, ObjectType::Relation] {
+                assert_eq!(
+                    access.shows_lane_in_event(object, HERE),
+                    visible,
+                    "{level:?} {scope:?} {object:?}"
+                );
+            }
+
+            assert!(access.shows_lane_in_event(ObjectType::Grant, HERE));
+        }
+    }
+
+    #[test]
     fn a_grant_shows_itself_to_its_actor_and_to_the_admins_of_its_scope() {
         let [owner, other] = [9, 8].map(|id| ActorId::new(Uuid::from_u128(id)));
         let grant = |scope| access(&[(Level::Read, scope)]).grants[0].clone();

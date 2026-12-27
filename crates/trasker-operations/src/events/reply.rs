@@ -6,15 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
-    access::{Grant, Scope},
+    access::{Access, Grant, Scope},
     events::{
-        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, StatusUpdated,
-        TaskLaneChanged, TaskUpdated,
+        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, ObjectType, Replaced,
+        StatusUpdated, TaskLaneChanged, TaskUpdated,
     },
     flow::{Status, StatusType},
     work::{Assignment, Hold, Relation, Task},
 };
-use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
+use trasker_protocol::{
+    self as protocol, Change, EVENT_FORMAT_VERSION, EventLane, HiddenValue, ObjectId,
+};
 use uuid::Uuid;
 
 use super::format::{DEACTIVATED, REACTIVATED, subject_id};
@@ -22,7 +24,8 @@ use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_tex
 
 type Changes = BTreeMap<String, Change>;
 
-pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
+/// Writes an event for a caller with this access.
+pub(super) fn reply(event: &Event, access: &Access) -> Result<protocol::Event, StoreError> {
     let Event {
         number,
         id,
@@ -30,6 +33,7 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
         cause,
         data,
     } = event;
+    let object_type = data.event_type().object();
     let (token, token_kind) = cause.token.unzip();
 
     Ok(protocol::Event {
@@ -46,9 +50,15 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
         lanes: data
             .lanes()
             .into_iter()
-            .map(|lane| object(lane.as_uuid()))
+            .map(|lane| {
+                if access.shows_lane_in_event(object_type, lane) {
+                    EventLane::Visible(object(lane.as_uuid()))
+                } else {
+                    EventLane::Hidden(HiddenValue::HIDDEN)
+                }
+            })
             .collect(),
-        changes: changes(data)?,
+        changes: changes(data, access)?,
         caused_by: cause.caused_by.map(|event| object(event.as_uuid())),
         request_id: cause.request_id.as_ref().map(ToString::to_string),
     })
@@ -56,7 +66,7 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
 
 /// Gives each field the name and the form that it has in the reply for its
 /// object. A linked object has only its identifier here.
-fn changes(data: &EventData) -> Result<Changes, StoreError> {
+fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
     let changes = match data {
         EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
         EventData::WorkspaceUpdated(change) => replaced([("name", both(&change.name, text))]),
@@ -112,7 +122,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         EventData::LaneUpdated(change) => lane_updated(change),
         EventData::StatusCreated(status) => status_created(status),
         EventData::StatusUpdated(change) => status_updated(change),
-        EventData::TaskCreated(task) => task_created(task)?,
+        EventData::TaskCreated(task) => task_created(task, access)?,
         EventData::TaskUpdated(change) => updated(change)?,
         EventData::TaskParentChanged(change) => replaced([(
             "parent",
@@ -123,7 +133,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         EventData::TaskStatusChanged(change) => {
             replaced(new_status(&change.status, change.status_type))
         }
-        EventData::TaskLaneChanged(change) => lane_changed(change),
+        EventData::TaskLaneChanged(change) => lane_changed(change, access),
         EventData::TaskBlocked(_) => blocked(true),
         EventData::TaskUnblocked(_) => blocked(false),
         EventData::TaskSubTasksClosed(_) => replaced([(
@@ -170,9 +180,9 @@ fn status_created(status: &Status) -> Changes {
     ])
 }
 
-fn task_created(task: &Task) -> Result<Changes, StoreError> {
+fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
     Ok(created([
-        ("key", text(task.key())),
+        ("key", in_task_lane(access, task.lane(), text(task.key()))),
         ("title", text(task.title())),
         (
             "description",
@@ -182,7 +192,7 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
             "description_origin",
             optional(task.description(), |value| name(value.origin)),
         ),
-        ("lane", lane(task.lane())),
+        ("lane", in_task_lane(access, task.lane(), lane(task.lane()))),
         ("status", status(task.status())),
         ("status_type", name(task.status_type())),
         (
@@ -201,7 +211,7 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
 }
 
 /// It has a status only if no `task.status_changed` comes for it.
-fn lane_changed(change: &TaskLaneChanged) -> Changes {
+fn lane_changed(change: &TaskLaneChanged, access: &Access) -> Changes {
     let status = change.status.map(|change| {
         let same_type = Replaced {
             old: change.status_type,
@@ -211,14 +221,30 @@ fn lane_changed(change: &TaskLaneChanged) -> Changes {
         new_status(&change.status, same_type)
     });
 
+    let Replaced { old, new } = change.lane;
+    let lanes = Change {
+        old: in_task_lane(access, old, lane(old)),
+        new: in_task_lane(access, new, lane(new)),
+    };
+    let keys = Change {
+        old: in_task_lane(access, old, text(&change.key.old)),
+        new: in_task_lane(access, new, text(&change.key.new)),
+    };
+
     replaced(
-        [
-            ("lane", both(&change.lane, |id| lane(*id))),
-            ("key", both(&change.key, text)),
-        ]
-        .into_iter()
-        .chain(status.into_iter().flatten()),
+        [("lane", lanes), ("key", keys)]
+            .into_iter()
+            .chain(status.into_iter().flatten()),
     )
+}
+
+/// A value in the event of a task that shows the lane.
+fn in_task_lane(access: &Access, lane: LaneId, value: Value) -> Value {
+    if access.shows_lane_in_event(ObjectType::Task, lane) {
+        value
+    } else {
+        json!(HiddenValue::HIDDEN)
+    }
 }
 
 fn new_status(

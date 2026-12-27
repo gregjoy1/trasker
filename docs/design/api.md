@@ -188,6 +188,14 @@ An event has the same form in a list and in a stream:
 
 `changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
 
+If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
+
+```json
+{"type": "task.lane_changed", "lanes": [{"hidden": true}, {"id": "..."}],
+ "changes": {"lane": {"old": {"hidden": true}, "new": {"id": "..."}},
+             "key": {"old": {"hidden": true}, "new": "OPS-1"}}}
+```
+
 ### Positions
 
 A position is `<history identifier>:<event number>`. The server refuses a position from a different history with `history_changed`.
