@@ -465,5 +465,5 @@ fn an_excerpt_is_short_and_near_the_words() {
     let near = excerpt("needle");
 
     assert!(near.starts_with('…') && near.contains("needle"), "{near}");
-    assert_eq!(near.chars().count(), 201);
+    assert_eq!(near.chars().count(), 200);
 }

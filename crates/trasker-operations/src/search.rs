@@ -137,8 +137,9 @@ fn found_object(
 fn one_short_line(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    match line.char_indices().nth(EXCERPT) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
+    if line.chars().count() <= EXCERPT {
+        return line;
     }
+
+    line.chars().take(EXCERPT - 1).chain(['…']).collect()
 }
