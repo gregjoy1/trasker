@@ -182,9 +182,17 @@ _Avoid_: Admin, root
 The **Actor** with the **Handle** `agent`, which exists from the start of a **Workspace**.
 _Avoid_: Default agent, bot
 
+**Importer**:
+A program that makes **Tasks** from outside data, such as emails. Its **Actor** has the **Origin** `external`.
+_Avoid_: Integration, connector, sync
+
 **Token**:
 A secret that proves which **Actor** sends a command.
 _Avoid_: API key, password, credential
+
+**Usable**:
+Said of a **Token** that operates now: it is not expired or revoked, and its **Actor** is active.
+_Avoid_: Valid, active, live
 
 **Token Kind**:
 The label `human` or `agent` on a **Token**. It shows who used the **Actor**, and can differ from the **Actor Kind**.
