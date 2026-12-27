@@ -8,30 +8,19 @@ use trasker_domain::{
     access::{Level, Scope},
 };
 use trasker_operations::{
-    Answer, Context, OperationError, Sender,
+    OperationError, Sender,
     access::{
         CreateToken, ListTokens, RevokeToken, SecretHash, create_token, list_tokens, revoke_token,
         show_workspace,
     },
     events::list_events,
-    fields::{Fields, FromFields, ResponseTo},
+    fields::Fields,
 };
 use trasker_protocol::{CreatedToken, ErrorBody, ErrorClass, Operation, Token, TokenKind};
 
-use crate::common::{NOW, TestWorkspace, all_events, read, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, read, run, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
 
 fn list(workspace: &TestWorkspace, sender: &Sender) -> Vec<Token> {
     run(workspace, sender, list_tokens, &json!({}))
@@ -147,6 +136,11 @@ fn the_admin_can_select_the_other_kind_and_the_system_gets_no_token() {
 
         assert_eq!(refused.code, "invalid_value");
         assert_eq!(refused.details["mistakes"][0]["field"], "actor");
+        assert_eq!(
+            refused.message,
+            "The request is wrong: actor is the tracker itself, and it can have no tokens. Select \
+             a different actor. Correct it."
+        );
     }
 
     let unknown = json!({"actor": "nobody"});

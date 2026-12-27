@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, Edit, Operation, Page, PageRequest, choice::choices};
+use crate::{Call, Edit, LinkedStatus, Operation, Page, PageRequest, Status};
 
 /// Makes a lane with the default statuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -123,18 +123,6 @@ pub struct Lane {
     pub archived: Option<bool>,
 }
 
-/// A status in the reply for a different object.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkedStatus {
-    /// The permanent identifier.
-    pub id: Uuid,
-    /// The name in the words of the lane.
-    pub name: String,
-    /// The meaning, which is the same in all lanes.
-    #[serde(rename = "type")]
-    pub status_type: StatusType,
-}
-
 /// A lane in the reply for a different object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedLane {
@@ -142,38 +130,4 @@ pub struct LinkedLane {
     pub id: Uuid,
     /// The permanent key.
     pub key: String,
-}
-
-/// A step in the workflow of a lane.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Status {
-    /// The permanent identifier.
-    pub id: Uuid,
-    /// The name in the words of the lane.
-    pub name: String,
-    /// The meaning, which is the same in all lanes.
-    #[serde(rename = "type")]
-    pub status_type: StatusType,
-    /// The place in the workflow, from 1.
-    pub position: u32,
-    /// The color for display.
-    pub color: Option<String>,
-    /// What the status means in this lane.
-    pub description: Option<String>,
-    /// Says that no task can get the status now.
-    pub archived: bool,
-}
-
-choices! {
-    /// The meaning of a status. `docs/design/flow.md` describes each one.
-    #[expect(missing_docs, reason = "the design describes the types")]
-    StatusType {
-        Triage = "triage",
-        Backlog = "backlog",
-        Todo = "todo",
-        Active = "active",
-        Review = "review",
-        Done = "done",
-        Canceled = "canceled",
-    }
 }

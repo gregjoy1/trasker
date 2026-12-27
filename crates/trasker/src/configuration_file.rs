@@ -73,7 +73,9 @@ impl ConfigurationFile {
         let existing = read_contents(&target)?.unwrap_or_default();
 
         self.contents_with(&existing, additions)?;
-        check_writable(&target).map_err(|source| self.write_error(source))
+        check_writable(&target).map_err(|source| self.write_error(source))?;
+
+        Ok(())
     }
 
     /// Adds to the end of the file. Thus the text and the comments of the user
@@ -97,12 +99,12 @@ impl ConfigurationFile {
     /// file. The other text and the comments of the user stay as they are.
     ///
     /// With `replaces`, the name can exist, and then only the file changes.
-    pub(crate) fn add_token(
+    pub(crate) fn add_token<T>(
         &self,
         token: &SavedToken<'_>,
         replaces: bool,
-        first: impl FnOnce() -> Result<(), ClientError>,
-    ) -> Result<(), ClientError> {
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
         self.update(
             |existing| self.contents_with_token(existing, token, replaces),
             first,
@@ -111,12 +113,12 @@ impl ConfigurationFile {
 
     /// Changes the contents of the file. Each command that writes the file must
     /// use this: it holds the lock from the read to the write, so no command
-    /// loses the change of another one.
-    fn update(
+    /// loses the change of another one. It gives the result of `first`.
+    fn update<T>(
         &self,
         change: impl FnOnce(&str) -> Result<String, ClientError>,
-        first: impl FnOnce() -> Result<(), ClientError>,
-    ) -> Result<(), ClientError> {
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
         let target = resolve(&self.path)?;
         let directory = target.parent().unwrap_or(&target);
 
@@ -138,13 +140,15 @@ impl ConfigurationFile {
         let result = write_new(&temporary, &target, &contents)
             .map_err(|source| self.write_error(source).into())
             .and_then(|()| first())
-            .and_then(|()| {
+            .and_then(|made| {
                 // A text editor does not use the lock.
                 if read_contents(&target)? != existing {
                     return Err(self.changed().into());
                 }
 
-                fs::rename(&temporary, &target).map_err(|source| self.write_error(source).into())
+                fs::rename(&temporary, &target).map_err(|source| self.write_error(source))?;
+
+                Ok(made)
             });
 
         if result.is_err() {
@@ -346,12 +350,13 @@ fn resolve(path: &Path) -> Result<PathBuf, ConfigurationError> {
     }
 }
 
-/// A rename needs no permission on the file itself, so it would also replace a
-/// read-only file.
-fn check_writable(target: &Path) -> io::Result<()> {
+/// Refuses a read-only file, and says if the file exists. A rename needs no
+/// permission on the file itself, so it would also replace a read-only one.
+pub(crate) fn check_writable(target: &Path) -> io::Result<bool> {
     match OpenOptions::new().write(true).open(target) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -553,7 +558,7 @@ mod tests {
 
         fs::write(&file.path, TOKENS).unwrap();
 
-        let refused = file.add_token(&agent, false, || panic!("the token comes too soon"));
+        let refused = file.add_token::<()>(&agent, false, || panic!("the token comes too soon"));
 
         assert!(matches!(refused, Err(ClientError::SavedTokenExists { .. })));
 

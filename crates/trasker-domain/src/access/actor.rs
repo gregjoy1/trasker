@@ -1,9 +1,9 @@
 use thiserror::Error;
 
-use super::{Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
+use super::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, Name, Timestamp,
-    events::{ActorUpdated, EventData, ObjectType, Replaced},
+    events::{ActorUpdated, EventData, Replaced},
 };
 
 /// The label that says what an actor is. It gives no access.
@@ -167,12 +167,12 @@ impl Actor {
         admins: &WorkspaceAdmins,
         now: Timestamp,
     ) -> Result<Changed<Self>, DeactivateError> {
-        if self.kind() == ActorKind::System {
+        if self.is_system() {
             return Err(DeactivateError::System);
         }
 
         if self.state() == ActorState::Active {
-            admins.check_without(now, ObjectType::Actor, |actor, _| actor.id() == self.id())?;
+            admins.check_without(now, AdminEnd::Actor, |actor, _| actor.id() == self.id())?;
         }
 
         Ok(self.with_state(ActorState::Deactivated, EventData::ActorDeactivated))
@@ -225,6 +225,13 @@ impl Actor {
     #[must_use]
     pub fn from_stored(stored: StoredActor) -> Self {
         Self(stored)
+    }
+
+    /// Says that this is the tracker itself, which has no tokens and no grants.
+    /// The kind of an actor is only a label, so no rule reads it.
+    #[must_use]
+    pub fn is_system(&self) -> bool {
+        *self.handle() == Handle::system()
     }
 
     /// The permanent identifier.
@@ -426,7 +433,7 @@ mod tests {
         );
         assert_eq!(
             greg.object().deactivate(&admins_with(1), NOW),
-            Err(DeactivateError::LastAdmin(LastAdmin(ObjectType::Actor)))
+            Err(DeactivateError::LastAdmin(LastAdmin(AdminEnd::Actor)))
         );
     }
 }

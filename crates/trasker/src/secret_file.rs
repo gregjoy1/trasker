@@ -1,11 +1,13 @@
 use std::{
-    fs::{DirBuilder, OpenOptions},
+    fs::DirBuilder,
     io::{self, Write},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
 
 use tempfile::{Builder, NamedTempFile};
+
+use crate::configuration_file::check_writable;
 
 /// The file for the secret of a saved token, before the client knows the secret.
 ///
@@ -30,12 +32,8 @@ impl SecretFile {
             path.to_owned()
         };
 
-        // A rename needs no permission on the file itself, so it would also
-        // replace a read-only one.
-        match OpenOptions::new().write(true).open(&path) {
-            Ok(_) if !replaces => return Err(io::ErrorKind::AlreadyExists.into()),
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        if check_writable(&path)? && !replaces {
+            return Err(io::ErrorKind::AlreadyExists.into());
         }
 
         let directory = path.parent().unwrap_or(&path);

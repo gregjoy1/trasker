@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use super::{
     ChangedStatus, Label, SavedTask, SetStatusError, StatusFacts, SubTaskChoice, Task, TaskKey,
-    TaskNumber, replace, task_change::with_status,
+    TaskNumber, task_change::with_status,
 };
 use crate::{
     Changed, Timestamp,
     access::{Access, Level, Scope},
+    edit::replace,
     events::{
         EventData, EventNumber, Replaced, SameTypeStatus, TaskLabelsChanged, TaskLaneChanged,
         TaskOfLane,
@@ -46,10 +47,7 @@ impl LaneMove {
             return select(choice);
         }
 
-        select(&StatusChoice::Type(old))
-            .or_else(|_| select(&StatusChoice::Id(self.lane.default_status())))
-            // The caller named no status, so an error must not name one.
-            .map_err(|_| StatusError::Unknown(None))
+        select(&StatusChoice::Type(old)).or_else(|_| self.lane.default_among(&self.statuses))
     }
 }
 

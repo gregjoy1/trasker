@@ -1,19 +1,17 @@
 use trasker_domain::{
-    Color, Name, StatusId, Summary,
+    Color, Name, StatusId, Summary, TextError,
     access::Guarded,
-    flow::{NewStatus, ReorderError, Status, StatusChoice, StatusType, StatusUpdate},
+    flow::{NewStatus, ReorderError, Status, StatusChoice, StatusError, StatusType, StatusUpdate},
 };
-use trasker_protocol::{self as protocol, LinkedLane, StatusOfLane};
-use uuid::Uuid;
+use trasker_protocol::{self as protocol, Choice, LinkedLane, StatusOfLane};
 
-use super::lane::{reply_status, requested_type};
+use super::lane::{reply_status, reply_type, requested_type};
 use crate::{
-    Answer, Context, LaneReference, OperationError, Sender,
+    Answer, Context, LaneReference, OperationError, Reference, Sender,
     caller::Caller,
     fields::{Fields, FromFields, Mistakes, Problem},
     reply::Reply,
     store::{Change, Reader, StoreError},
-    work::{named_status, status_error},
 };
 
 /// The checked form of [`protocol::CreateStatus`].
@@ -215,7 +213,7 @@ pub fn archive_status(
         let archived = status.archive(
             lane.default_status(),
             &reader.lane_statuses(lane.id())?,
-            reader.open_task_count_in(status.id())?,
+            reader.open_tasks_with_status(status.id())?,
         )?;
 
         let mut changes = permit.changes();
@@ -261,11 +259,39 @@ pub fn restore_status(
 
 /// Reads the status in the path of a request. A path cannot contain each name.
 fn status_id(fields: &mut Fields) -> Option<StatusId> {
-    fields.required("status", |text| {
-        Uuid::try_parse(&text)
-            .map(StatusId::new)
-            .map_err(|_| Problem::new("must be the identifier of a status"))
+    fields.identifier("status", StatusId::new)
+}
+
+/// Reads the name or the identifier of a status.
+pub(crate) fn named_status(text: String) -> Result<StatusChoice, TextError> {
+    Ok(match Reference::parse(text, StatusId::new, Name::new)? {
+        Reference::Id(id) => StatusChoice::Id(id),
+        Reference::Name(name) => StatusChoice::Name(name),
     })
+}
+
+/// The error for a status that a lane does not have, or that no task can get.
+pub(crate) fn status_error(error: StatusError) -> OperationError {
+    const OBJECT: &str = "status";
+
+    let (object, name) = match error {
+        StatusError::Archived(name) => {
+            return OperationError::Archived {
+                object: OBJECT,
+                name: name.to_string(),
+            };
+        }
+        StatusError::Unknown(Some(StatusChoice::Id(id))) => (OBJECT, id.to_string()),
+        StatusError::Unknown(Some(StatusChoice::Name(name))) => (OBJECT, name.to_string()),
+        StatusError::Unknown(Some(StatusChoice::Type(status_type))) => {
+            ("status type", reply_type(status_type).name().to_owned())
+        }
+        StatusError::Unknown(None) => {
+            return StoreError::Damaged("a lane has no default status".to_owned()).into();
+        }
+    };
+
+    OperationError::NotFound { object, name }
 }
 
 fn lane_missing(status: &Status) -> StoreError {

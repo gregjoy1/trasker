@@ -3,7 +3,7 @@ use trasker_protocol::{
     ArchiveLane, CreateLane, Lane, ListLanes, Page, RestoreLane, ShowLane, Status, UpdateLane,
 };
 
-use super::{PageArguments, call, edit, key, list};
+use super::{PageArguments, archived_mark, call, edit, key, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments,
@@ -200,11 +200,7 @@ fn rows(page: &Page<Lane>) -> String {
 }
 
 fn row(lane: &Lane) -> String {
-    let archived = if lane.archived == Some(true) {
-        "  (archived)"
-    } else {
-        ""
-    };
+    let archived = archived_mark(lane.archived == Some(true));
 
     format!("{:<10}  {}{archived}", lane.key, lane.name)
 }

@@ -111,10 +111,10 @@ pub trait Reader {
     fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError>;
 
     /// The number of open tasks in a status.
-    fn open_task_count_in(&self, status: StatusId) -> Result<u32, StoreError>;
+    fn open_tasks_with_status(&self, status: StatusId) -> Result<u32, StoreError>;
 
     /// The number of open tasks in a lane.
-    fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError>;
+    fn open_tasks_in_lane(&self, lane: LaneId) -> Result<u32, StoreError>;
 
     /// The number for the next task of a lane. No task has or had it. When a
     /// task is saved, the store increases it.

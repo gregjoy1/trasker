@@ -12,9 +12,9 @@ use trasker_operations::{
     flow::create_lane,
     work::{CreateTask, create_task, move_task_lane, set_task_status, update_task},
 };
-use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
+use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, TaskOrKey};
 
-use crate::common::{FixedClock, NOW, TestWorkspace, all_events, change_store, path};
+use crate::common::{FixedClock, NOW, TestWorkspace, all_events, full_answer as full, path};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
@@ -37,14 +37,6 @@ fn create(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer
 
 fn task_request(request_id: &str) -> Value {
     json!({"lane": "ENG", "title": "Fix login", "request_id": request_id})
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the sender can read the task");
-    };
-
-    *task
 }
 
 fn error<T: std::fmt::Debug>(answer: Answer<T>) -> ErrorBody {
@@ -70,10 +62,9 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
     assert!(!first.is_repeat());
 
     let first = full(first);
-    let events = all_events(&workspace);
 
     assert_eq!(
-        events
+        all_events(&workspace)
             .last()
             .unwrap()
             .cause
@@ -84,18 +75,16 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
         "first"
     );
 
-    change_store(&workspace, "UPDATE tasks SET title = 'Fix logout'");
+    let update = json!({"task": "ENG-1", "version": first.version, "title": "Fix logout"});
+    let changed = full(send(workspace.context(), &human, update_task, &update));
 
+    assert_eq!(changed.title, "Fix logout");
+
+    let events = all_events(&workspace);
     let repeat = create(&workspace, &human, &task_request("first"));
 
     assert!(repeat.is_repeat());
-    assert_eq!(
-        full(repeat),
-        Task {
-            title: "Fix logout".to_owned(),
-            ..first
-        }
-    );
+    assert_eq!(full(repeat), changed);
     assert_eq!(all_events(&workspace), events);
 
     let second = create(&workspace, &human, &task_request("second"));

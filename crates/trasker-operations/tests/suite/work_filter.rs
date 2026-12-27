@@ -15,6 +15,7 @@ use trasker_domain::{
 };
 use trasker_operations::{
     OperationError, Sender,
+    flow::create_status,
     store::{Reader, Store},
     work::{
         ListTasks, assign_task, create_label, create_task, list_tasks, next_task, set_task_status,
@@ -24,7 +25,7 @@ use trasker_operations::{
 use trasker_protocol::{ErrorBody, Page, TaskOrKey, TaskRow};
 
 use crate::{
-    common::{NOW, TestWorkspace, change_store, read},
+    common::{NOW, TestWorkspace, read},
     random::{LABELS, METADATA_KEY, check, contents, metadata_values, random_time},
     work_next::{all_tasks, obstacles_of},
 };
@@ -419,11 +420,13 @@ fn no_filter_shows_that_a_hidden_object_exists() {
     workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
     workspace.add_lane("OPS");
     add_label(&workspace, "secret", Some("OPS"));
-    change_store(
-        &workspace,
-        "UPDATE statuses SET name = 'Hidden' WHERE type = 'review'
-            AND lane_id = (SELECT id FROM lanes WHERE key = 'OPS')",
-    );
+    create_status(
+        workspace.context(),
+        &workspace.human(),
+        read(&json!({"lane": "OPS", "name": "Hidden", "type": "review"})).unwrap(),
+    )
+    .result
+    .unwrap();
     create(&workspace, "OPS", &json!({}));
 
     let agent = workspace.agent();

@@ -10,7 +10,7 @@ mod token;
 mod workspace;
 
 pub use actor::{Actor, ActorKind, ActorState, DeactivateError, NewActor, Origin, StoredActor};
-pub use admins::{LastAdmin, WorkspaceAdmins};
+pub use admins::{AdminEnd, LastAdmin, WorkspaceAdmins};
 pub use grant::{Grant, GrantToSystem, Level, Scope, StoredGrant};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};

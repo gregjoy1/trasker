@@ -154,10 +154,7 @@ impl Task {
     ) -> Result<Changed<Self>, CreateTaskError> {
         let status = match &new.status {
             Some(choice) => choice.select(lane.id(), statuses)?,
-            // The caller named no status, so an error must not name one.
-            None => StatusChoice::Id(lane.default_status())
-                .select(lane.id(), statuses)
-                .map_err(|_| StatusError::Unknown(None))?,
+            None => lane.default_among(statuses)?,
         };
         let mut task_labels = BTreeSet::new();
 

@@ -12,3 +12,4 @@ pub use status::{
     ArchiveStatus, CreateStatus, ReorderStatuses, RestoreStatus, UpdateStatus, archive_status,
     create_status, reorder_statuses, restore_status, update_status,
 };
+pub(crate) use status::{named_status, status_error};

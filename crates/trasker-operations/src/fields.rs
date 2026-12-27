@@ -9,13 +9,14 @@ use std::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
-    ColorError, TextError,
+    ColorError, Edit, TextError,
     access::FormatError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
-    work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
+    work::{MetadataKeyError, MetadataValueError, TaskKeyError},
 };
 use trasker_protocol::{Call, Choice, Operation, TimeError};
+use uuid::Uuid;
 
 /// The maximum number of values in one list. The conditions of a filter are one
 /// expression in `SQLite`, which refuses one that is too deep.
@@ -125,6 +126,15 @@ impl Fields {
         }
 
         value
+    }
+
+    /// The identifier of an object, in the field with the name of its type.
+    pub fn identifier<T>(&mut self, object: &str, new: impl FnOnce(Uuid) -> T) -> Option<T> {
+        self.required(object, |text| {
+            Uuid::try_parse(&text)
+                .map(new)
+                .map_err(|_| Problem::new(format!("must be the identifier of a {object}")))
+        })
     }
 
     /// A text that the request can have. The outer `None` says that it is

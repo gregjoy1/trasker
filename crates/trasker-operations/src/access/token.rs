@@ -3,13 +3,11 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use serde_json::json;
 use trasker_domain::{
     ActorId, Name, Timestamp, TokenId,
-    access::{Actor, NewToken, Readable, Scope, Token, TokenKind, WorkspaceAdmins},
-    events::ObjectType,
+    access::{Actor, NewToken, Readable, Token, TokenKind, WorkspaceAdmins},
 };
 use trasker_protocol::{self as protocol, LinkedActor, NewSecret, Page, time_from_text};
-use uuid::Uuid;
 
-use super::{Secret, actor::find_actor};
+use super::Secret;
 use crate::{
     ActorReference, Answer, Context, PageRequest, Sender,
     caller::Caller,
@@ -63,8 +61,7 @@ pub fn create_token(
             expires_at,
         } = request;
 
-        let actor = find_actor(reader, &actor)?;
-        let permit = caller.check(reader, Scope::Workspace)?;
+        let (actor, permit) = caller.named_actor(reader, &actor)?;
         let hash = secret.as_ref().map_err(|error| *error)?.hash();
 
         let id = TokenId::new(context.ids.next());
@@ -103,13 +100,9 @@ impl FromFields for RevokeToken {
     type Call = protocol::RevokeToken;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let token = fields.required("token", |text| {
-            Uuid::try_parse(&text)
-                .map(TokenId::new)
-                .map_err(|_| Problem::new("must be the identifier of a token"))
-        });
-
-        Some(Self { token: token? })
+        Some(Self {
+            token: fields.identifier("token", TokenId::new)?,
+        })
     }
 }
 
@@ -170,11 +163,8 @@ pub fn list_tokens(
         let after = page
             .after(&list)?
             .map(|(time, id)| (Timestamp::from_unix_millis(time), TokenId::new(id)));
-        let readable = caller
-            .access
-            .readable(ObjectType::Token, caller.actor(), &[]);
         let tokens = reader.tokens(&TokenSelection {
-            actor: (readable != Readable::All).then(|| caller.actor()),
+            actor: (caller.readable_tokens() != Readable::All).then(|| caller.actor()),
             after,
             limit: page.rows_to_load(),
         })?;
@@ -200,7 +190,10 @@ impl Reply for protocol::Token {
     const OBJECT: &'static str = "token";
 
     fn read(reader: &dyn Reader, caller: &Caller, id: TokenId) -> Result<Option<Self>, StoreError> {
-        let token = reader.token(id)?.filter(|token| caller.can_read(token));
+        let readable = caller.readable_tokens();
+        let token = reader
+            .token(id)?
+            .filter(|token| readable.has_actor(token.actor()));
 
         token
             .map(|token| reply(&token, Actors::new(reader).of(&token)?, caller.now))
@@ -211,7 +204,7 @@ impl Reply for protocol::Token {
 /// The actors of a list of tokens. It loads each one only one time.
 struct Actors<'a> {
     reader: &'a dyn Reader,
-    loaded: BTreeMap<Uuid, Actor>,
+    loaded: BTreeMap<ActorId, Actor>,
 }
 
 impl<'a> Actors<'a> {
@@ -223,9 +216,9 @@ impl<'a> Actors<'a> {
     }
 
     fn of(&mut self, token: &Token) -> Result<&Actor, StoreError> {
-        let id: ActorId = token.actor();
+        let id = token.actor();
 
-        match self.loaded.entry(id.as_uuid()) {
+        match self.loaded.entry(id) {
             Entry::Occupied(found) => Ok(found.into_mut()),
             Entry::Vacant(missing) => {
                 let actor = self

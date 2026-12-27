@@ -96,8 +96,8 @@ impl Reader for WrongWriter<'_> {
         lanes() -> Vec<Lane>;
         lane_statuses(lane: LaneId) -> Vec<Status>;
         status(id: StatusId) -> Option<Status>;
-        open_task_count_in(status: StatusId) -> u32;
-        open_task_count(lane: LaneId) -> u32;
+        open_tasks_with_status(status: StatusId) -> u32;
+        open_tasks_in_lane(lane: LaneId) -> u32;
         next_task_number(lane: LaneId) -> TaskNumber;
         task(id: TaskId) -> Option<SavedTask>;
         task_by_key(key: &TaskKey) -> Option<SavedTask>;

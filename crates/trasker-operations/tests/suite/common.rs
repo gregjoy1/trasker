@@ -2,6 +2,7 @@
 
 use std::{
     cell::Cell,
+    fmt::Debug,
     path::{Path, PathBuf},
 };
 
@@ -16,20 +17,20 @@ use trasker_domain::{
     work::TaskKey,
 };
 use trasker_operations::{
-    Clock, Context, Identifiers, Reference, Sender,
+    Answer, Clock, Context, Identifiers, Reference, Sender,
     access::{
         GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token,
         deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant, revoke_token,
     },
-    fields::{Fields, FromFields, Mistakes},
+    fields::{Fields, FromFields, Mistakes, ResponseTo},
     flow::{CreateLane, create_lane},
     store::{
         Store,
         sqlite::{SqliteStore, StoreLock},
     },
-    work::move_task_lane,
+    work::{move_task_lane, show_task},
 };
-use trasker_protocol::{CreatedToken, Token};
+use trasker_protocol::{self as protocol, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
 use uuid::Uuid;
 
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_millis(1_800_000_000_000);
@@ -300,7 +301,73 @@ pub(crate) fn read<T: FromFields>(request: &Value) -> Result<T, Mistakes> {
     Fields::new(request.as_object().unwrap().clone()).read()
 }
 
-/// Runs a change that no operation can make yet.
+/// A function that does one operation.
+pub(crate) type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
+
+/// Does an operation, and gives its error as a caller gets it.
+pub(crate) fn run<Q: FromFields>(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    steps: Steps<Q>,
+    request: &Value,
+) -> Result<ResponseTo<Q>, ErrorBody> {
+    steps(workspace.context(), sender, read(request).unwrap())
+        .result
+        .map_err(|error| error.body())
+}
+
+/// Does an operation as the human, which must succeed.
+pub(crate) fn human<Q: FromFields>(
+    workspace: &TestWorkspace,
+    steps: Steps<Q>,
+    request: &Value,
+) -> ResponseTo<Q> {
+    run(workspace, &workspace.human(), steps, request).unwrap()
+}
+
+/// Gives the error of an operation, which must have this code.
+pub(crate) fn refused<T: Debug>(result: Result<T, ErrorBody>, code: &str) -> ErrorBody {
+    let error = result.unwrap_err();
+
+    assert_eq!(error.code, code, "{error:?}");
+
+    error
+}
+
+/// The task in the reply to a caller that can read it.
+pub(crate) fn full(reply: TaskOrKey) -> Task {
+    match reply {
+        TaskOrKey::Task(task) => *task,
+        TaskOrKey::Key { key } => unreachable!("the caller can read {key}"),
+    }
+}
+
+/// The same for the answer to a command that must succeed.
+pub(crate) fn full_answer(answer: Answer<TaskOrKey>) -> Task {
+    full(answer.result.unwrap())
+}
+
+/// Adds the task to a request, and the version that it has now.
+pub(crate) fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Value {
+    let shown = human(workspace, show_task, &json!({"task": task}));
+
+    request["task"] = task.into();
+    request["version"] = shown.version.into();
+
+    request
+}
+
+/// The types of events in the form of the API.
+pub(crate) fn types(events: &[protocol::Event]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect()
+}
+
+/// Runs a change that no operation can make, such as a failure or an exact time,
+/// or one that would need hundreds of commands. For each other change, use its
+/// operation.
 pub(crate) fn change_store(workspace: &TestWorkspace, sql: &str) {
     Connection::open(path(&workspace.test.directory))
         .unwrap()

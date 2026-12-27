@@ -184,6 +184,41 @@ fn pages<C: Call>(
     Ok(reply)
 }
 
+/// Gives the rows of all pages of a list, for a command that needs them itself.
+fn all_rows<C, Row>(
+    selection: &Selection,
+    output: Output,
+    request: impl Fn(PageRequest) -> C,
+) -> Result<Vec<Row>, ClientError>
+where
+    C: Call<Response = Page<Row>>,
+    Row: DeserializeOwned,
+{
+    let all = PageArguments {
+        all: true,
+        ..PageArguments::default()
+    };
+    let reply = pages(selection, output, all, request)?;
+    let page: Page<Row> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+
+    Ok(page.items)
+}
+
+/// The end of the row of an object that can be archived.
+fn archived_mark(is_archived: bool) -> &'static str {
+    if is_archived { "  (archived)" } else { "" }
+}
+
+/// Adds the lines for the values that a label and a status can have.
+fn with_details(row: String, description: Option<&str>, color: Option<&str>) -> String {
+    let mut lines = vec![row];
+
+    lines.extend(description.map(|text| format!("  {text}")));
+    lines.extend(color.map(|color| format!("  Color: {color}")));
+
+    lines.join("\n")
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()

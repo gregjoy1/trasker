@@ -123,8 +123,7 @@ pub fn update_actor(
     request: UpdateActor,
 ) -> Answer<protocol::Actor> {
     context.command(sender, request, |reader, caller, request| {
-        let actor = find_actor(reader, &request.actor)?;
-        let permit = caller.check(reader, Scope::Workspace)?;
+        let (actor, permit) = caller.named_actor(reader, &request.actor)?;
         let mut changes = permit.changes();
 
         changes.add(
@@ -160,8 +159,7 @@ pub fn deactivate_actor(
     request: DeactivateActor,
 ) -> Answer<protocol::Actor> {
     context.command(sender, request, |reader, caller, request| {
-        let actor = find_actor(reader, &request.actor)?;
-        let permit = caller.check(reader, Scope::Workspace)?;
+        let (actor, permit) = caller.named_actor(reader, &request.actor)?;
         let deactivated = actor
             .deactivate(&workspace_admins(reader)?, caller.now)
             .map_err(|error| match error {
@@ -202,8 +200,7 @@ pub fn reactivate_actor(
     request: ReactivateActor,
 ) -> Answer<protocol::Actor> {
     context.command(sender, request, |reader, caller, request| {
-        let actor = find_actor(reader, &request.actor)?;
-        let permit = caller.check(reader, Scope::Workspace)?;
+        let (actor, permit) = caller.named_actor(reader, &request.actor)?;
         let reactivated = actor.reactivate();
         let mut changes = permit.changes();
 

@@ -29,6 +29,6 @@ pub use relation::{
     remove_relation,
 };
 pub use sub_tasks::OpenWork;
+pub(crate) use task::time_text;
 pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};
-pub(crate) use task::{named_status, status_error, time_text};
 pub use task_change::{SetTaskStatus, UpdateTask, set_task_status, update_task};

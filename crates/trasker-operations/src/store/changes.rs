@@ -5,7 +5,7 @@ use trasker_domain::{
     access::{Actor, Grant, Token, Workspace},
     events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
-    work::{Label, Relation, Task},
+    work::{ChangedStatus, Label, Relation, Task},
 };
 
 use crate::{Identifiers, access::SecretHash};
@@ -127,6 +127,15 @@ impl Changes {
 
         for status in new.statuses {
             self.add(ids, Change::Status(status));
+        }
+    }
+
+    /// Adds a task with a new status, after the sub-tasks that the command cancels.
+    pub(crate) fn add_changed_status(&mut self, ids: &dyn Identifiers, changed: ChangedStatus) {
+        let ChangedStatus { canceled, task } = changed;
+
+        for changed in canceled.into_iter().chain([task]) {
+            self.add(ids, Change::Task(changed));
         }
     }
 }

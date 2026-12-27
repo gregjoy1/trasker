@@ -8,6 +8,7 @@ use trasker_domain::{
 };
 use trasker_protocol::{self as protocol, LinkedStatus, Page};
 
+use super::status::{named_status, status_error};
 use crate::{
     Answer, Context, LaneReference, OperationError, PageRequest, Sender,
     caller::Caller,
@@ -15,7 +16,6 @@ use crate::{
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
-    work::{named_status, status_error},
 };
 
 /// The checked form of [`protocol::CreateLane`].
@@ -221,7 +221,7 @@ pub fn archive_lane(
 ) -> Answer<protocol::Lane> {
     context.command(sender, request, |reader, caller, request| {
         let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
-        let archived = lane.archive(reader.open_task_count(lane.id())?)?;
+        let archived = lane.archive(reader.open_tasks_in_lane(lane.id())?)?;
 
         let mut changes = permit.changes();
 

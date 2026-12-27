@@ -63,6 +63,8 @@ pub fn give_grant(
 ) -> Answer<protocol::Grant> {
     context.command(sender, request, |reader, caller, request| {
         let GiveGrant { actor, level, lane } = request;
+        // Before the access, as in each command that names an actor.
+        let actor = find_actor(reader, &actor)?;
         let (scope, permit) = match &lane {
             Some(lane) => {
                 let (lane, permit) = caller.lane_or_archived(reader, lane)?;
@@ -72,7 +74,6 @@ pub fn give_grant(
             None => (Scope::Workspace, caller.check(reader, Scope::Workspace)?),
         };
 
-        let actor = find_actor(reader, &actor)?;
         let held = reader.grants(actor.id())?;
         let id = GrantId::new(context.ids.next());
         let grant = Grant::give_if_missing(id, &actor, level, scope, &held)
@@ -98,13 +99,9 @@ impl FromFields for RevokeGrant {
     type Call = protocol::RevokeGrant;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let grant = fields.required("grant", |text| {
-            Uuid::try_parse(&text)
-                .map(GrantId::new)
-                .map_err(|_| Problem::new("must be the identifier of a grant"))
-        });
-
-        Some(Self { grant: grant? })
+        Some(Self {
+            grant: fields.identifier("grant", GrantId::new)?,
+        })
     }
 }
 

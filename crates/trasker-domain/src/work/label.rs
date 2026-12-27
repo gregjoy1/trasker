@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use thiserror::Error;
 
-use super::{Edit, replace};
 use crate::{
-    Changed, Color, LabelId, LaneId, Name, Summary,
+    Changed, Color, Edit, LabelId, LaneId, Name, Summary,
     access::Scope,
+    edit::replace,
     events::{EventData, LabelArchiving, LabelUpdated},
 };
 

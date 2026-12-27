@@ -5,9 +5,9 @@ use std::{collections::BTreeSet, path::Path};
 use clap::Args;
 use serde_json::{Value, json};
 use trasker_domain::flow::LaneKey;
-use trasker_protocol::{CreateLane, Lane, ListLanes, Page};
+use trasker_protocol::{CreateLane, Lane, ListLanes};
 
-use super::{PageArguments, pages};
+use super::all_rows;
 use crate::{
     arguments::CommonArguments,
     configuration::{
@@ -225,11 +225,9 @@ fn find_workspace(
 /// Finds the archived lanes with a second list, because the reply for a lane does
 /// not say it to a caller with only `submit`.
 fn visible_lanes(selection: &Selection, output: Output) -> Result<VisibleLanes, ClientError> {
-    let all = lanes(selection, output, true)?;
-    let usable: BTreeSet<_> = lanes(selection, output, false)?
-        .into_iter()
-        .map(|lane| lane.key)
-        .collect();
+    let lanes = |archived| all_rows(selection, output, |page| ListLanes { archived, page });
+    let all: Vec<Lane> = lanes(true)?;
+    let usable: BTreeSet<_> = lanes(false)?.into_iter().map(|lane| lane.key).collect();
     let archived = all
         .iter()
         .map(|lane| lane.key.clone())
@@ -237,17 +235,6 @@ fn visible_lanes(selection: &Selection, output: Output) -> Result<VisibleLanes, 
         .collect();
 
     Ok(VisibleLanes { all, archived })
-}
-
-fn lanes(selection: &Selection, output: Output, archived: bool) -> Result<Vec<Lane>, ClientError> {
-    let all = PageArguments {
-        all: true,
-        ..PageArguments::default()
-    };
-    let reply = pages(selection, output, all, |page| ListLanes { archived, page })?;
-    let page: Page<Lane> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
-
-    Ok(page.items)
 }
 
 fn select_lane(

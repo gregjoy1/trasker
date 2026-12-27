@@ -29,6 +29,24 @@ use crate::{
     stored_name::{StoredName, scope_name, stored_scope},
 };
 
+/// Selects the values of actors. A `WHERE` can follow it.
+const ACTORS: &str = "SELECT id, handle, display_name, kind, origin, state FROM actors";
+
+/// Selects the values of tokens. A `WHERE` can follow it.
+const TOKENS: &str = "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
+     FROM tokens";
+
+/// Selects the values of labels. A `WHERE` can follow it.
+const LABELS: &str = "SELECT id, lane_id, name, color, description, is_archived FROM labels";
+
+/// Selects the values of lanes. A `WHERE` can follow it.
+const LANES: &str = "SELECT id, key, name, description, default_status_id, is_archived
+     FROM lanes";
+
+/// Selects the values of statuses. A `WHERE` can follow it.
+const STATUSES: &str = "SELECT id, lane_id, name, type, position, color, description, is_archived
+     FROM statuses";
+
 /// Selects the values of grants. A `WHERE` can follow it.
 const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked,
         actors.handle, lanes.key AS lane_key
@@ -122,7 +140,7 @@ impl<T: HasConnection> Reader for T {
     fn actor(&self, id: ActorId) -> Result<Option<Actor>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE id = ?1",
+            &format!("{ACTORS} WHERE id = ?1"),
             params![id.to_string()],
             actor,
         )
@@ -131,7 +149,7 @@ impl<T: HasConnection> Reader for T {
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE handle = ?1",
+            &format!("{ACTORS} WHERE handle = ?1"),
             params![handle.as_str()],
             actor,
         )
@@ -141,8 +159,7 @@ impl<T: HasConnection> Reader for T {
         many(
             self.connection(),
             // Each handle comes after the empty text.
-            "SELECT id, handle, display_name, kind, origin, state FROM actors
-             WHERE handle > ?1 ORDER BY handle LIMIT ?2",
+            &format!("{ACTORS} WHERE handle > ?1 ORDER BY handle LIMIT ?2"),
             params![after.unwrap_or_default(), limit],
             actor,
         )
@@ -179,8 +196,7 @@ impl<T: HasConnection> Reader for T {
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
-             FROM tokens WHERE secret_hash = ?1",
+            &format!("{TOKENS} WHERE secret_hash = ?1"),
             params![hash.as_bytes()],
             token,
         )
@@ -189,8 +205,7 @@ impl<T: HasConnection> Reader for T {
     fn token(&self, id: TokenId) -> Result<Option<Token>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
-             FROM tokens WHERE id = ?1",
+            &format!("{TOKENS} WHERE id = ?1"),
             params![id.to_string()],
             token,
         )
@@ -206,11 +221,12 @@ impl<T: HasConnection> Reader for T {
 
         many(
             self.connection(),
-            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
-             FROM tokens
-             WHERE (?1 IS NULL OR actor_id = ?1)
-             AND (?2 IS NULL OR (created_at, id) > (?2, ?3))
-             ORDER BY created_at, id LIMIT ?4",
+            &format!(
+                "{TOKENS}
+                 WHERE (?1 IS NULL OR actor_id = ?1)
+                 AND (?2 IS NULL OR (created_at, id) > (?2, ?3))
+                 ORDER BY created_at, id LIMIT ?4"
+            ),
             params![
                 actor.map(|actor| actor.to_string()),
                 created_at.map(Timestamp::unix_millis),
@@ -224,11 +240,12 @@ impl<T: HasConnection> Reader for T {
     fn admin_tokens(&self) -> Result<Vec<Token>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
-             FROM tokens
-             WHERE actor_id IN (
-                 SELECT actor_id FROM grants WHERE scope = ?1 AND level = ?2 AND NOT is_revoked
-             )",
+            &format!(
+                "{TOKENS}
+                 WHERE actor_id IN (
+                     SELECT actor_id FROM grants WHERE scope = ?1 AND level = ?2 AND NOT is_revoked
+                 )"
+            ),
             params![scope_name(Scope::Workspace), Level::Admin.stored_name()],
             token,
         )
@@ -237,7 +254,7 @@ impl<T: HasConnection> Reader for T {
     fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, lane_id, name, color, description, is_archived FROM labels WHERE id = ?1",
+            &format!("{LABELS} WHERE id = ?1"),
             params![id.to_string()],
             label,
         )
@@ -246,7 +263,7 @@ impl<T: HasConnection> Reader for T {
     fn labels(&self) -> Result<Vec<Label>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, lane_id, name, color, description, is_archived FROM labels ORDER BY id",
+            &format!("{LABELS} ORDER BY id"),
             [],
             label,
         )
@@ -255,7 +272,7 @@ impl<T: HasConnection> Reader for T {
     fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes WHERE id = ?1",
+            &format!("{LANES} WHERE id = ?1"),
             params![id.to_string()],
             lane,
         )
@@ -264,7 +281,7 @@ impl<T: HasConnection> Reader for T {
     fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes WHERE key = ?1",
+            &format!("{LANES} WHERE key = ?1"),
             params![key.as_str()],
             lane,
         )
@@ -273,7 +290,7 @@ impl<T: HasConnection> Reader for T {
     fn lanes(&self) -> Result<Vec<Lane>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes ORDER BY key",
+            &format!("{LANES} ORDER BY key"),
             [],
             lane,
         )
@@ -282,8 +299,7 @@ impl<T: HasConnection> Reader for T {
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, lane_id, name, type, position, color, description, is_archived FROM statuses
-             WHERE lane_id = ?1 ORDER BY position, id",
+            &format!("{STATUSES} WHERE lane_id = ?1 ORDER BY position, id"),
             params![lane.to_string()],
             status,
         )
@@ -292,41 +308,18 @@ impl<T: HasConnection> Reader for T {
     fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, lane_id, name, type, position, color, description, is_archived FROM statuses
-             WHERE id = ?1",
+            &format!("{STATUSES} WHERE id = ?1"),
             params![id.to_string()],
             status,
         )
     }
 
-    fn open_task_count_in(&self, status: StatusId) -> Result<u32, StoreError> {
-        let closed = tasks::closed_types();
-        let count = one(
-            self.connection(),
-            &format!(
-                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
-                 WHERE statuses.id = ?1 AND type NOT IN {closed}"
-            ),
-            params![status.to_string()],
-            |row| Ok(row.get("count")?),
-        )?;
-
-        Ok(count.unwrap_or_default())
+    fn open_tasks_with_status(&self, status: StatusId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.id", status.as_uuid())
     }
 
-    fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError> {
-        let closed = tasks::closed_types();
-        let count = one(
-            self.connection(),
-            &format!(
-                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
-                 WHERE statuses.lane_id = ?1 AND type NOT IN {closed}"
-            ),
-            params![lane.to_string()],
-            |row| Ok(row.get("count")?),
-        )?;
-
-        Ok(count.unwrap_or_default())
+    fn open_tasks_in_lane(&self, lane: LaneId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.lane_id", lane.as_uuid())
     }
 
     fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError> {
@@ -605,6 +598,22 @@ impl<T: HasConnection> Reader for T {
             event,
         )
     }
+}
+
+/// Counts the open tasks whose status has this value in a column.
+fn open_task_count(connection: &Connection, column: &str, id: Uuid) -> Result<u32, StoreError> {
+    let closed = tasks::closed_types();
+    let count = one(
+        connection,
+        &format!(
+            "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
+             WHERE {column} = ?1 AND type NOT IN {closed}"
+        ),
+        params![id.to_string()],
+        |row| Ok(row.get("count")?),
+    )?;
+
+    Ok(count.unwrap_or_default())
 }
 
 fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {

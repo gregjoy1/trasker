@@ -1,6 +1,5 @@
 //! The commands for data that comes from other programs.
 
-use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::{
@@ -124,8 +123,6 @@ fn an_import_makes_one_task_and_marks_its_text() {
     }
 }
 
-/// No command makes a token for an importer yet, so the test makes the usual
-/// human external in the store.
 #[test]
 fn a_task_shows_that_only_its_description_is_external() {
     let (client, _server) = with_lane();
@@ -135,18 +132,22 @@ fn a_task_shows_that_only_its_description_is_external() {
     assert_eq!(task["description_origin"], "internal");
     assert!(!show(&[]).success().contains("Description origin"));
 
-    Connection::open(client.home.path("data/trasker/personal/data/store.sqlite3"))
-        .unwrap()
-        .execute(
-            "UPDATE actors SET origin = 'external' WHERE kind = 'human'",
-            [],
-        )
-        .unwrap();
+    for command in [
+        &[
+            "actor", "create", "mail", "--kind", "agent", "--origin", "external",
+        ][..],
+        &["grant", "give", "mail", "work", "--lane", "ENG"],
+        &["token", "create", "mail", "--save", "mail"],
+    ] {
+        as_human(&client, command).success();
+    }
 
     let version = task["version"].to_string();
     let update = ["task", "update", "ENG-1", "--description", "From an email."];
 
-    as_human(&client, &[&update[..], &["--version", &version]].concat()).success();
+    client
+        .run(&[&update[..], &["--version", &version, "--as", "mail"]].concat())
+        .success();
 
     let shown = show(&[]).success();
     let task = show(&["--json"]).json();

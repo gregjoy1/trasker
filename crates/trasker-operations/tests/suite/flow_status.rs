@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, fmt::Debug};
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
-    Answer, Context, Sender,
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{
@@ -14,37 +13,18 @@ use trasker_operations::{
     },
     work::{create_task, list_tasks, set_task_status, show_task},
 };
-use trasker_protocol::{ErrorBody, Lane, Status, Task, TaskOrKey};
+use trasker_protocol::{ErrorBody, Lane, Status, Task};
 
 use crate::{
-    common::{TestWorkspace, all_events, read, stored_changes},
+    common::{
+        Steps, TestWorkspace, all_events, full, human, read, refused, run, stored_changes,
+        with_version,
+    },
     history::assert_events_explain,
 };
 
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: Steps<Q>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
-
-/// Runs a step as the human, which must succeed.
-fn human<Q: FromFields>(
-    workspace: &TestWorkspace,
-    steps: Steps<Q>,
-    request: &Value,
-) -> ResponseTo<Q> {
-    run(workspace, &workspace.human(), steps, request).unwrap()
-}
-
 /// Runs a step as the human, which must fail with this code.
-fn refused<Q: FromFields>(
+fn human_refused<Q: FromFields>(
     workspace: &TestWorkspace,
     steps: Steps<Q>,
     request: &Value,
@@ -53,11 +33,7 @@ fn refused<Q: FromFields>(
 where
     ResponseTo<Q>: Debug,
 {
-    let error = run(workspace, &workspace.human(), steps, request).unwrap_err();
-
-    assert_eq!(error.code, code, "{request}: {error:?}");
-
-    error
+    refused(run(workspace, &workspace.human(), steps, request), code)
 }
 
 fn with_lane() -> TestWorkspace {
@@ -123,22 +99,8 @@ fn move_task(workspace: &TestWorkspace, task: &str, values: Value) -> Task {
     ))
 }
 
-fn with_version(workspace: &TestWorkspace, task: &str, mut values: Value) -> Value {
-    values["version"] = show(workspace, task).version.into();
-    values["task"] = task.into();
-
-    values
-}
-
 fn show(workspace: &TestWorkspace, task: &str) -> Task {
     human(workspace, show_task, &json!({"task": task}))
-}
-
-fn full(reply: TaskOrKey) -> Task {
-    match reply {
-        TaskOrKey::Task(task) => *task,
-        TaskOrKey::Key { key } => unreachable!("the human can read {key}"),
-    }
 }
 
 /// The changes in the events of one type, in the form of the API.
@@ -285,13 +247,13 @@ fn a_name_is_unique_in_its_lane_also_against_an_archived_status() {
 
     for taken in ["TODO", "in review"] {
         let request = json!({"lane": "ENG", "name": taken, "type": "review"});
-        let error = refused(&workspace, create_status, &request, "name_taken");
+        let error = human_refused(&workspace, create_status, &request, "name_taken");
 
         assert_eq!(error.details["object"], "status");
         assert_eq!(error.details["name"], taken);
 
         rename["name"] = taken.into();
-        refused(&workspace, update_status, &rename, "name_taken");
+        human_refused(&workspace, update_status, &rename, "name_taken");
     }
 
     add_status(&workspace, "Shipped", "done");
@@ -453,7 +415,7 @@ fn an_order_must_have_each_status_one_time() {
     let try_order = |statuses: &[&str], code: &str| {
         let request = json!({"lane": "ENG", "statuses": statuses});
 
-        refused(&workspace, reorder_statuses, &request, code)
+        human_refused(&workspace, reorder_statuses, &request, code)
     };
     let missing = try_order(&["Todo", "Backlog", "Done", "Canceled"], "invalid_value");
 
@@ -494,8 +456,9 @@ fn a_necessary_status_or_one_with_open_tasks_cannot_be_archived() {
     add_task(&workspace, json!({"status": "In Review"}));
 
     let events = all_events(&workspace);
-    let try_archive =
-        |name: &str, code: &str| refused(&workspace, archive_status, &of(&workspace, name), code);
+    let try_archive = |name: &str, code: &str| {
+        human_refused(&workspace, archive_status, &of(&workspace, name), code)
+    };
     let in_use = try_archive("In Review", "in_use");
 
     assert_eq!(in_use.details["object"], "status");
@@ -550,7 +513,7 @@ fn an_archived_status_stays_on_its_closed_tasks_and_gets_no_new_ones() {
 
         assert_eq!(keys, ["ENG-1"]);
 
-        let error = refused(
+        let error = human_refused(
             &workspace,
             create_task,
             &json!({"lane": "ENG", "title": "New", "status": name}),
@@ -562,10 +525,10 @@ fn an_archived_status_stays_on_its_closed_tasks_and_gets_no_new_ones() {
 
         let request = with_version(&workspace, "ENG-2", json!({"status": name}));
 
-        refused(&workspace, set_task_status, &request, "archived");
+        human_refused(&workspace, set_task_status, &request, "archived");
     }
 
-    refused(
+    human_refused(
         &workspace,
         update_lane,
         &json!({"lane": "ENG", "default_status": "Triage"}),
@@ -573,7 +536,7 @@ fn an_archived_status_stays_on_its_closed_tasks_and_gets_no_new_ones() {
     );
 
     // No status of the type is left, so the type is unknown in this lane.
-    refused(
+    human_refused(
         &workspace,
         create_task,
         &json!({"lane": "ENG", "title": "New", "status_type": "triage"}),

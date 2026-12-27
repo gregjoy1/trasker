@@ -4,14 +4,14 @@
 
 use serde_json::Value;
 use trasker_operations::{
-    Answer, Context, Sender,
+    Sender,
     access::{
         create_actor, create_token, deactivate_actor, give_grant, list_actors, list_grants,
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
     events::list_events,
-    fields::{FromFields, ResponseTo},
+    fields::FromFields,
     flow::{
         archive_lane, archive_status, create_lane, create_status, list_lanes, reorder_statuses,
         restore_lane, restore_status, show_lane, update_lane, update_status,
@@ -25,7 +25,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, Operation};
 
-use crate::common::{TestWorkspace, read};
+use crate::common::{self, Steps, TestWorkspace};
 
 /// Gives the reply as the JSON that a caller reads. A new operation does not
 /// compile without its line.
@@ -87,11 +87,8 @@ pub(crate) fn send(
 fn run<Q: FromFields>(
     workspace: &TestWorkspace,
     sender: &Sender,
-    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
+    steps: Steps<Q>,
     request: &Value,
 ) -> Result<Value, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map(|reply| serde_json::to_value(reply).unwrap())
-        .map_err(|error| error.body())
+    common::run(workspace, sender, steps, request).map(|reply| serde_json::to_value(reply).unwrap())
 }

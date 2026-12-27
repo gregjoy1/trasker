@@ -1,10 +1,7 @@
 use thiserror::Error;
 
-use super::{Actor, Handle, LastAdmin, WorkspaceAdmins};
-use crate::{
-    ActorId, Changed, GrantId, LaneId, Timestamp,
-    events::{EventData, ObjectType},
-};
+use super::{Actor, AdminEnd, LastAdmin, WorkspaceAdmins};
+use crate::{ActorId, Changed, GrantId, LaneId, Timestamp, events::EventData};
 
 /// How much a grant permits. A later level is higher, but `Submit` is not a
 /// part of `Read` and `Comment`.
@@ -107,7 +104,7 @@ impl Grant {
         scope: Scope,
         held: &[Self],
     ) -> Result<Changed<Self>, GrantToSystem> {
-        if *actor.handle() == Handle::system() {
+        if actor.is_system() {
             return Err(GrantToSystem);
         }
 
@@ -140,9 +137,7 @@ impl Grant {
         // An actor has a level in a scope only one time, so no second grant keeps
         // it an admin.
         if (self.level(), self.scope()) == (Level::Admin, Scope::Workspace) {
-            admins.check_without(now, ObjectType::Grant, |actor, _| {
-                actor.id() == self.actor()
-            })?;
+            admins.check_without(now, AdminEnd::Grant, |actor, _| actor.id() == self.actor())?;
         }
 
         let revoked = Self(StoredGrant {
@@ -205,7 +200,7 @@ mod tests {
     use super::*;
     use crate::{
         Name, TokenId,
-        access::{ActorKind, NewActor, NewToken, Origin, Token},
+        access::{ActorKind, Handle, NewActor, NewToken, Origin, Token},
     };
 
     const NOW: Timestamp = Timestamp::from_unix_millis(1_000);

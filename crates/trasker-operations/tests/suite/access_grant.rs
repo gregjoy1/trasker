@@ -6,29 +6,17 @@ use trasker_domain::{
     events::{EventData, EventType},
 };
 use trasker_operations::{
-    Answer, Context, Sender,
+    Sender,
     access::{GiveGrant, RevokeGrant, give_grant, list_grants, revoke_grant},
     events::list_events,
-    fields::{FromFields, ResponseTo},
     store::Store,
     work::{create_task, release_task, show_task, take_task},
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Grant, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, run, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
 
 /// Gives a grant as the human. Without a lane, it is for the whole workspace.
 fn give(workspace: &TestWorkspace, actor: &str, level: &str, lane: Option<&str>) -> Grant {

@@ -7,32 +7,20 @@ use trasker_domain::{
     events::{EventData, EventType},
 };
 use trasker_operations::{
-    Answer, Context, Sender,
+    Sender,
     access::{
         CreateActor, UpdateActor, create_actor, deactivate_actor, list_actors, list_tokens,
         reactivate_actor, show_actor, update_actor,
     },
     events::list_events,
-    fields::{FromFields, ResponseTo},
     flow::list_lanes,
     store::Store,
 };
 use trasker_protocol::{Actor, ActorKind, ActorState, ErrorBody, ErrorClass, Origin};
 
-use crate::common::{NOW, TestWorkspace, all_events, read, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, read, run, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
 
 /// Makes an actor as the human.
 fn create(workspace: &TestWorkspace, request: &Value) -> Result<Actor, ErrorBody> {

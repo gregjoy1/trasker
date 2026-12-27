@@ -18,7 +18,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Task, TaskOrKey};
 
-use crate::common::{NOW, TestWorkspace, all_events, read, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, full_answer as full, read, stored_changes};
 
 const MINUTE: i64 = 60_000;
 
@@ -37,14 +37,6 @@ fn with_task() -> (TestWorkspace, Task) {
     ));
 
     (workspace, task)
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the caller can read the task");
-    };
-
-    *task
 }
 
 /// Adds the task and the version to the values, and reads the request.

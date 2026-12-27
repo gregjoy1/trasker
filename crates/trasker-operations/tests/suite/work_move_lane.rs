@@ -1,14 +1,11 @@
 //! The move of a task to a different lane.
 
-use std::{
-    fmt::Debug,
-    sync::atomic::{AtomicU32, Ordering},
-};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
-    Answer, Context, Sender,
+    Sender,
     events::list_events,
     fields::{Fields, FromFields, ResponseTo},
     flow::{archive_lane, archive_status, create_status, update_lane},
@@ -20,11 +17,9 @@ use trasker_operations::{
 use trasker_protocol::{Call, ErrorBody, Event, Task, TaskOrKey};
 
 use crate::{
-    common::{TestWorkspace, all_events},
+    common::{Steps, TestWorkspace, all_events, full, refused, types, with_version},
     history::assert_events_explain,
 };
-
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 fn run<Q: FromFields>(
     workspace: &TestWorkspace,
@@ -57,14 +52,6 @@ fn human<Q: FromFields>(
     run(workspace, &workspace.human(), steps, request).unwrap()
 }
 
-fn refused<T: Debug>(result: Result<T, ErrorBody>, code: &str) -> ErrorBody {
-    let error = result.unwrap_err();
-
-    assert_eq!(error.code, code, "{error:?}");
-
-    error
-}
-
 /// The lanes `ENG` and `OPS`, without tasks.
 fn with_lanes() -> TestWorkspace {
     let workspace = TestWorkspace::new();
@@ -88,23 +75,8 @@ fn add(workspace: &TestWorkspace, values: Value) -> Task {
     full(human(workspace, create_task, &request))
 }
 
-fn full(reply: TaskOrKey) -> Task {
-    match reply {
-        TaskOrKey::Task(task) => *task,
-        TaskOrKey::Key { key } => unreachable!("the caller can read {key}"),
-    }
-}
-
 fn show(workspace: &TestWorkspace, task: &str) -> Task {
     human(workspace, show_task, &json!({"task": task}))
-}
-
-/// Adds the version that the task has now.
-fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Value {
-    request["task"] = task.into();
-    request["version"] = show(workspace, task).version.into();
-
-    request
 }
 
 fn try_move(
@@ -133,13 +105,6 @@ fn events_after(workspace: &TestWorkspace, before: usize) -> Vec<Event> {
     let events = human(workspace, list_events, &json!({"limit": 200})).items;
 
     events.into_iter().skip(before).collect()
-}
-
-fn types(events: &[Event]) -> Vec<&str> {
-    events
-        .iter()
-        .map(|event| event.event_type.as_str())
-        .collect()
 }
 
 #[test]

@@ -39,9 +39,8 @@ pub use task::{
     CreateTaskError, Description, ExternalRef, NewTask, Priority, SavedTask, StoredTask, Task,
     Title,
 };
-pub(crate) use task_change::replace;
 pub use task_change::{
-    ChangedStatus, Edit, NewParent, SetStatusError, StatusFacts, SubTaskChoice, TaskUpdate,
+    ChangedStatus, NewParent, SetStatusError, StatusFacts, SubTaskChoice, TaskUpdate,
     UpdateTaskError, VersionConflict,
 };
 pub use task_key::{TaskKey, TaskKeyError, TaskNumber};

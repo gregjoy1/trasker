@@ -7,7 +7,7 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
-use super::{call, call_with, choices, edit, exchange, key, lane};
+use super::{archived_mark, call, call_with, choices, edit, exchange, key, lane, with_details};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments,
@@ -231,21 +231,13 @@ fn identifier(
 
 fn full(reply: &StatusOfLane) -> String {
     let StatusOfLane { status, lane } = reply;
-    let archived = if status.archived { "  (archived)" } else { "" };
-    let mut lines = vec![format!(
-        "{:<10}  {}  {}{archived}",
+    let row = format!(
+        "{:<10}  {}  {}{}",
         lane.key,
         status.name,
-        status.status_type.name()
-    )];
-
-    lines.extend(status.description.as_ref().map(|text| format!("  {text}")));
-    lines.extend(
-        status
-            .color
-            .as_ref()
-            .map(|color| format!("  Color: {color}")),
+        status.status_type.name(),
+        archived_mark(status.archived)
     );
 
-    lines.join("\n")
+    with_details(row, status.description.as_deref(), status.color.as_deref())
 }

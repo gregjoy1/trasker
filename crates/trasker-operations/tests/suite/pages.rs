@@ -15,9 +15,12 @@ use trasker_operations::{
     store::{Reader, Store, TaskSelection},
     work::{create_task, list_tasks},
 };
-use trasker_protocol::{ErrorBody, ErrorClass, Lane, Page, TaskRow};
+use trasker_protocol::{ErrorBody, ErrorClass, Lane, Operation, Page, TaskRow};
 
-use crate::common::{TestWorkspace, change_store, read};
+use crate::{
+    common::{TestWorkspace, change_store, read},
+    send::send,
+};
 
 fn tasks(
     workspace: &TestWorkspace,
@@ -243,11 +246,16 @@ fn pages_continue_after_the_last_row_also_if_that_row_is_gone() {
 
     let first = tasks(&workspace, &workspace.human(), &json!({"limit": 2})).unwrap();
 
-    change_store(
-        &workspace,
-        "UPDATE tasks SET status_id = (SELECT id FROM statuses WHERE type = 'done')
-         WHERE title IN ('1', '2')",
-    );
+    for task in ["ENG-1", "ENG-2"] {
+        let run =
+            |operation, request| send(&workspace, &workspace.human(), operation, &request).unwrap();
+        let version = &run(Operation::TaskShow, json!({"task": task}))["version"];
+
+        run(
+            Operation::TaskSetStatus,
+            json!({"task": task, "version": version, "status_type": "done"}),
+        );
+    }
 
     let next = json!({"limit": 2, "after": first.next_cursor});
 
