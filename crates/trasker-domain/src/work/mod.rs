@@ -5,6 +5,7 @@ mod blockers;
 mod label;
 mod link_loop;
 mod metadata;
+mod next;
 mod relation;
 mod sub_tasks;
 mod task;
@@ -23,6 +24,7 @@ pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,
     MetadataValue, MetadataValueError, MetadataValueRef, SetMetadataError,
 };
+pub use next::{NotReady, Obstacles};
 pub use relation::{
     AddRelationError, NewRelation, Relation, RelationFacts, RelationType, StoredRelation,
 };
