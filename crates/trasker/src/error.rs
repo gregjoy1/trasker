@@ -212,7 +212,9 @@ pub(crate) enum ClientError {
     #[error(
         "The reply to the command was lost, and {}, so the command could have succeeded. To learn \
          the result, run the same command again with --request-id {request_id}{}. The server \
-         never does it two times. It remembers this request_id for 7 days.",
+         never does it two times. It remembers this request_id for 7 days. If the command gives a \
+         new name to a project, a label or a status, select that object with the new name or its \
+         identifier, because the old name perhaps finds nothing.",
         .repeat_error.as_ref().map_or_else(
             || "its repeat got no reply".to_owned(),
             |code| format!("its repeat got the error {code}"),

@@ -259,6 +259,50 @@ fn after_two_lost_replies_a_change_names_the_version_that_the_client_read() {
     assert_eq!(done["status"]["name"], "Done");
 }
 
+/// The client finds the project first, and its old name is gone.
+#[test]
+fn after_two_lost_replies_a_repeat_selects_a_project_with_its_new_name() {
+    let (client, _server) = with_lane();
+    // The first reply gives the identifier of the project.
+    let socket = LossySocket::new(&client, "lossy", 1..3);
+
+    client
+        .run(&["project", "create", "Launch", "--as", "human"])
+        .success();
+
+    let rename = |project| ["project", "update", project, "--name", "Release", "--json"];
+    let lost = as_human(&client, &socket.address, &rename("Launch"));
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let error = &error["error"];
+    let request_id = [
+        "--request-id",
+        error["details"]["request_id"].as_str().unwrap(),
+    ];
+
+    assert_eq!(error["code"], "outcome_unknown");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("the new name or its identifier")
+    );
+
+    let repeat = |project| {
+        as_human(
+            &client,
+            &socket.address,
+            &[&rename(project)[..], &request_id].concat(),
+        )
+    };
+
+    assert!(repeat("Launch").stderr.contains("not_found"));
+
+    let repeated = repeat("Release").json();
+
+    assert_eq!(repeated["repeated"], true);
+    assert_eq!(repeated["name"], "Release");
+}
+
 /// The same for the expected holder. The session name needs quotes in a shell.
 #[test]
 fn after_two_lost_replies_a_release_names_the_holder_that_the_client_read() {
