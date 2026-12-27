@@ -286,6 +286,20 @@ impl Lane {
         Ok(())
     }
 
+    /// Finds the default status among the statuses of the lane.
+    ///
+    /// # Errors
+    ///
+    /// Fails without the name of a status, because no caller named one.
+    pub(crate) fn default_among<'a>(
+        &self,
+        statuses: &'a [Status],
+    ) -> Result<&'a Status, StatusError> {
+        StatusChoice::Id(self.default_status())
+            .select(self.id(), statuses)
+            .map_err(|_| StatusError::Unknown(None))
+    }
+
     /// Builds a lane that a store already contains.
     #[must_use]
     pub fn from_stored(stored: StoredLane) -> Self {

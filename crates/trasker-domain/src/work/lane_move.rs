@@ -47,10 +47,7 @@ impl LaneMove {
             return select(choice);
         }
 
-        select(&StatusChoice::Type(old))
-            .or_else(|_| select(&StatusChoice::Id(self.lane.default_status())))
-            // The caller named no status, so an error must not name one.
-            .map_err(|_| StatusError::Unknown(None))
+        select(&StatusChoice::Type(old)).or_else(|_| self.lane.default_among(&self.statuses))
     }
 }
 
