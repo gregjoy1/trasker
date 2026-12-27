@@ -2,6 +2,7 @@
 //! workspaces". The tests include this directory by its path.
 
 mod busy;
+mod collaboration;
 mod copies;
 mod large;
 mod new;

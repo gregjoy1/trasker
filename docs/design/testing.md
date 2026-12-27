@@ -64,7 +64,9 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A reserved, a blocked and a ready task, and a sub-task in a different lane.
 - A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
-- A task mention, an actor mention, an artifact and external text.
+- A project with tasks from two lanes.
+- A task mention, an actor mention, a task with external text, and an external comment.
+- An artifact with a file, and an artifact with a link.
 - A task that moved to a different lane, and a lane with its own statuses. One status of that lane is archived.
 - The actor `translator`, which can read only the lane `DOCS`.
 - The external actor `mail-importer`, which has only `submit` on the lane `SHOP`.
