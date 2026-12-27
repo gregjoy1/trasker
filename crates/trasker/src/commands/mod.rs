@@ -184,6 +184,26 @@ fn pages<C: Call>(
     Ok(reply)
 }
 
+/// Gives the rows of all pages of a list, for a command that needs them itself.
+fn all_rows<C, Row>(
+    selection: &Selection,
+    output: Output,
+    request: impl Fn(PageRequest) -> C,
+) -> Result<Vec<Row>, ClientError>
+where
+    C: Call<Response = Page<Row>>,
+    Row: DeserializeOwned,
+{
+    let all = PageArguments {
+        all: true,
+        ..PageArguments::default()
+    };
+    let reply = pages(selection, output, all, request)?;
+    let page: Page<Row> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+
+    Ok(page.items)
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()

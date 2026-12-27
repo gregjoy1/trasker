@@ -7,7 +7,7 @@ use trasker_protocol::{
     Choice, CreateToken, CreatedToken, ListTokens, Page, RevokeToken, Token, TokenKind,
 };
 
-use super::{PageArguments, call, choices, exchange, list, pages};
+use super::{PageArguments, all_rows, call, choices, exchange, list};
 use crate::{
     arguments::CommonArguments,
     configuration::{ConfigurationError, usual_token_file},
@@ -264,17 +264,9 @@ fn print_saved(
 /// The other tokens of the same actor that operate. The new token is saved
 /// already, so a failure here gives only a notice.
 fn other_tokens(selection: &Selection, output: Output, new: &Token) -> Option<Vec<Token>> {
-    let all = PageArguments {
-        all: true,
-        ..PageArguments::default()
-    };
-    let tokens = pages(selection, output, all, |page| ListTokens { page }).and_then(|reply| {
-        Page::<Token>::deserialize(&reply).map_err(|_| ClientError::ReplyNotKnown)
-    });
-
-    match tokens {
-        Ok(page) => Some(
-            page.items
+    match all_rows(selection, output, |page| ListTokens { page }) {
+        Ok(tokens) => Some(
+            tokens
                 .into_iter()
                 .filter(|token| {
                     token.is_usable && token.actor.id == new.actor.id && token.id != new.id
