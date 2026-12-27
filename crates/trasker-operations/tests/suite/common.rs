@@ -6,17 +6,17 @@ use std::{
 };
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp,
-    access::{Grant, Handle, Level, Scope, WorkspaceName},
+    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp, TokenId,
+    access::{Grant, Handle, Level, Scope, Token, TokenKind, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::LaneKey,
 };
 use trasker_operations::{
     Clock, Context, Identifiers, Sender,
-    access::{Initialized, Secret, initialize},
+    access::{Initialized, Secret, create_actor, initialize},
     fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
     store::{
@@ -173,13 +173,49 @@ impl TestWorkspace {
         self.give(agent.unwrap().id(), level, scope);
     }
 
+    /// Makes an actor with `actor create`, and a token for it. `values` can have
+    /// the other fields of the request.
+    pub(crate) fn add_actor(&self, handle: &str, kind: &str, values: &Value) -> (ActorId, Sender) {
+        let mut request = json!({"handle": handle, "kind": kind});
+
+        for (field, value) in values.as_object().unwrap() {
+            request[field] = value.clone();
+        }
+
+        let created = create_actor(self.context(), &self.human(), read(&request).unwrap());
+        let actor = ActorId::new(created.result.unwrap().id);
+
+        (actor, self.add_token(actor))
+    }
+
+    /// No operation makes a token yet.
+    fn add_token(&self, actor: ActorId) -> Sender {
+        let secret = Secret::generate().unwrap();
+        let token = Token::create(
+            TokenId::new(self.ids.next()),
+            Name::new("test").unwrap(),
+            actor,
+            TokenKind::Agent,
+            NOW,
+        );
+
+        self.save_as_system(Change::Token(token, secret.hash()));
+
+        sender(&secret)
+    }
+
     pub(crate) fn give(&self, actor: ActorId, level: Level, scope: Scope) {
+        let grant = Grant::give(GrantId::new(self.ids.next()), actor, level, scope);
+
+        self.save_as_system(Change::Grant(grant));
+    }
+
+    fn save_as_system(&self, change: Change) {
         let writer = self.test.store.writer().unwrap();
         let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
-        let grant = Grant::give(GrantId::new(self.ids.next()), actor, level, scope);
         let mut changes = Changes::new(Cause::system(system.id()), NOW);
 
-        changes.add(&self.ids, Change::Grant(grant));
+        changes.add(&self.ids, change);
         writer.prepare(changes).unwrap().commit().unwrap();
     }
 }

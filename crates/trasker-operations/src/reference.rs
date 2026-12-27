@@ -2,7 +2,7 @@ use std::fmt;
 
 use trasker_domain::{
     ActorId, LaneId, TaskId,
-    access::Handle,
+    access::{FormatError, Handle},
     flow::{LaneKey, LaneKeyError},
     work::{TaskKey, TaskKeyError},
 };
@@ -37,6 +37,13 @@ impl TaskReference {
     /// Reads the key or the identifier of a task.
     pub(crate) fn of_task(text: String) -> Result<Self, TaskKeyError> {
         Self::parse(text, TaskId::new, |key| TaskKey::parse(&key))
+    }
+}
+
+impl ActorReference {
+    /// Reads the handle or the identifier of an actor.
+    pub(crate) fn of_actor(text: String) -> Result<Self, FormatError> {
+        Self::parse(text, ActorId::new, Handle::new)
     }
 }
 

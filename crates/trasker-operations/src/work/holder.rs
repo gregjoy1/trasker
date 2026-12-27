@@ -3,14 +3,15 @@ use std::fmt;
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LaneId, Name, TaskId, Timestamp,
-    access::{Actor, Handle, Level, Scope},
+    access::{Handle, Level, Scope},
     work::{Assignment, Hold, HolderCheck, HolderCheckError, Task, TaskKey},
 };
 use trasker_protocol::{LinkedActor, length_to_text, time_from_text};
 
 use super::task::time_text;
 use crate::{
-    ActorReference, DeniedScope, OperationError, Reference,
+    ActorReference, DeniedScope, OperationError,
+    access::find_actor,
     caller::Caller,
     fields::{Fields, Problem},
     store::{Reader, StoreError},
@@ -179,7 +180,7 @@ impl ExpectedHolder {
         const TAKEN_AT: &str = "expected_taken_at";
 
         let has_assignee = fields.has(ASSIGNEE);
-        let assignee = fields.optional(ASSIGNEE, actor_reference);
+        let assignee = fields.optional(ASSIGNEE, ActorReference::of_actor);
         let session = fields.optional(SESSION, Name::new);
         let taken_at = fields.optional(TAKEN_AT, |text| time_from_text(&text));
 
@@ -231,28 +232,6 @@ impl ExpectedHolder {
             access: &caller.access,
         })
     }
-}
-
-pub(super) fn actor_reference(text: String) -> Result<ActorReference, Problem> {
-    Reference::parse(text, ActorId::new, Handle::new)
-        .map_err(|error| Problem::new(error.to_string()))
-}
-
-/// Each actor with a token can know the handles, so an unknown one shows
-/// nothing hidden.
-pub(super) fn find_actor(
-    reader: &dyn Reader,
-    actor: &ActorReference,
-) -> Result<Actor, OperationError> {
-    let found = match actor {
-        Reference::Id(id) => reader.actor(*id)?,
-        Reference::Name(handle) => reader.actor_by_handle(handle)?,
-    };
-
-    found.ok_or_else(|| OperationError::NotFound {
-        object: "actor",
-        name: actor.to_string(),
-    })
 }
 
 /// The error for a caller that cannot release or assign the task.

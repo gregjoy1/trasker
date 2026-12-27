@@ -15,7 +15,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Definition.** A user of the tracker. Each user is an actor, and the same rules apply to all.
 - **Attributes.** `id`, `handle`, `display_name`, `kind`, `origin`, `state`.
 - **Kinds.** `human`, `agent` or `system`. The kind is a label. It gives no access and changes no rule. It selects only the first grants of a new actor and the usual kind of its tokens.
-- **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
+- **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external, also a new actor. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
 - **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
 - **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.

@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
     ColorError, TextError,
+    access::FormatError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
     work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
@@ -206,6 +207,11 @@ impl Fields {
     /// One of the values of a fixed list. The mistake names all of them.
     pub fn one_of<T: Choice>(&mut self, field: &str) -> Option<Option<T>> {
         self.optional(field, |text| choice_from(&text))
+    }
+
+    /// The same for a value that the request must have.
+    pub fn required_one_of<T: Choice>(&mut self, field: &str) -> Option<T> {
+        self.required(field, |text| choice_from(&text))
     }
 
     /// The same for a field that can repeat.
@@ -488,6 +494,12 @@ impl From<MetadataValueError> for Problem {
             message: error.to_string(),
             size,
         }
+    }
+}
+
+impl From<FormatError> for Problem {
+    fn from(error: FormatError) -> Self {
+        Self::new(error.to_string())
     }
 }
 

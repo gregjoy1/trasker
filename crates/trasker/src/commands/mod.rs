@@ -1,6 +1,7 @@
 //! The commands. Each one has a struct for its arguments, one function that
 //! makes the request, and one that writes the reply as text.
 
+pub(crate) mod actor;
 pub(crate) mod event;
 pub(crate) mod guide;
 pub(crate) mod init;
@@ -11,10 +12,13 @@ pub(crate) mod task;
 
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{
+    Args,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::{Call, Edit, MAX_PAGE_ROWS, Page, PageRequest};
+use trasker_protocol::{Call, Choice, Edit, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
@@ -46,6 +50,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
 
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
+        Command::Actor(command) => actor::run(command, &common, output),
         Command::Event(command) => event::run(command, &common, output),
         Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
@@ -178,6 +183,12 @@ fn key(text: &str) -> String {
 
 fn keys(texts: &[String]) -> Vec<String> {
     texts.iter().map(|text| key(text)).collect()
+}
+
+/// Permits the names of a fixed list, and shows them in the help.
+fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
+    PossibleValuesParser::new(T::ALL.iter().map(|choice| choice.name()))
+        .try_map(|name| T::from_name(&name).ok_or("it is not in the list"))
 }
 
 /// Joins a flag that gives a value with `--clear`, which removes it.

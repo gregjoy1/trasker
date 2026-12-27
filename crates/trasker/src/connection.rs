@@ -173,7 +173,7 @@ fn fill_path(path: &str, values: &mut Map<String, Value>) -> Result<String, Clie
             match values.remove(name) {
                 Some(Value::String(value)) if is_name_in_path(&value) => Ok(value),
                 _ => Err(ClientError::Argument(format!(
-                    "The value for the {name} is wrong. Give its key or its identifier."
+                    "The value for the {name} is wrong. Give its key, its handle or its identifier."
                 ))),
             }
         })

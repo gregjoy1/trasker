@@ -15,7 +15,10 @@ mod server;
 mod time;
 mod work;
 
-pub use access::LinkedActor;
+pub use access::{
+    Actor, ActorKind, ActorState, CreateActor, LinkedActor, ListActors, NewActorKind, ShowActor,
+    UpdateActor,
+};
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
