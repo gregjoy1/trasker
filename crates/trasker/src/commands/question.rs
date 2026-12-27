@@ -28,10 +28,10 @@ pub(crate) enum QuestionCommand {
     /// Reply to a question
     Reply(ReplyArguments),
     /// Show one question with all its replies
-    Show(ShowArguments),
+    Show(QuestionArguments),
     /// End an open question without an answer. The asker or an admin of the lane
     /// can do this, and no one can undo it
-    Withdraw(WithdrawArguments),
+    Withdraw(QuestionArguments),
 }
 
 #[derive(Debug, Args)]
@@ -107,13 +107,7 @@ pub(crate) struct ReplyArguments {
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct ShowArguments {
-    /// The identifier of the question
-    question: String,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct WithdrawArguments {
+pub(crate) struct QuestionArguments {
     /// The identifier of the question
     question: String,
 }
@@ -137,7 +131,7 @@ pub(super) fn run(
                 replace,
             };
 
-            call(common, output, &request, |question| heading(&question.row))
+            call(common, output, &request, short)
         }
         QuestionCommand::Ask(AskArguments {
             task,
@@ -156,9 +150,7 @@ pub(super) fn run(
                 artifacts: attach(artifacts, &selection, output)?,
             };
 
-            call_with(&selection, output, &request, |question| {
-                heading(&question.row)
-            })
+            call_with(&selection, output, &request, short)
         }
         QuestionCommand::List(ListArguments {
             my_turn,
@@ -191,15 +183,13 @@ pub(super) fn run(
                 replace,
             };
 
-            call(common, output, &request, |question| heading(&question.row))
+            call(common, output, &request, short)
         }
-        QuestionCommand::Show(ShowArguments { question }) => {
+        QuestionCommand::Show(QuestionArguments { question }) => {
             call(common, output, &ShowQuestion { question }, full)
         }
-        QuestionCommand::Withdraw(WithdrawArguments { question }) => {
-            call(common, output, &WithdrawQuestion { question }, |question| {
-                heading(&question.row)
-            })
+        QuestionCommand::Withdraw(QuestionArguments { question }) => {
+            call(common, output, &WithdrawQuestion { question }, short)
         }
     }
 }
@@ -214,6 +204,11 @@ fn full(question: &Question) -> String {
         .join("\n\n")
 }
 
+/// Does not repeat the texts, because the caller knows them.
+fn short(question: &Question) -> String {
+    heading(&question.row)
+}
+
 fn rows(page: &Page<QuestionRow>) -> String {
     if page.items.is_empty() {
         return "No open questions.".to_owned();
@@ -226,7 +221,7 @@ pub(super) fn row(question: &QuestionRow) -> String {
     format!("{}\n{}", heading(question), indented(&question.body))
 }
 
-/// It does not have the text. After a command, the caller knows it.
+/// It does not have the text.
 fn heading(question: &QuestionRow) -> String {
     let mut facts = vec![
         format!(
