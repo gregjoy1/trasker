@@ -374,6 +374,37 @@ fn a_caller_needs_work_on_each_sub_task_that_it_cancels() {
     }
 }
 
+#[test]
+fn a_choice_to_cancel_sub_tasks_has_no_effect_for_a_different_status_type() {
+    for level in [None, Some(Level::Read), Some(Level::Work)] {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+        let with_choice = |status_type: &str| {
+            let status = json!({"status_type": status_type, "cancel_sub_tasks": true});
+
+            set_status(&workspace, &agent, "ENG-1", &status)
+        };
+
+        add_chain(&workspace);
+        workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+
+        if let Some(level) = level {
+            workspace.give_agent(level, workspace.lane_scope("OPS"));
+        }
+
+        assert_eq!(
+            json!(full(with_choice("active")).status.status_type),
+            "active"
+        );
+
+        let refused = with_choice("done").unwrap_err();
+
+        assert_eq!(refused.code, "sub_tasks_open");
+        assert!(refused.message.contains("Close the sub-tasks first"));
+        assert_eq!(status_type(&workspace, "OPS-1"), "todo");
+    }
+}
+
 /// The key of a direct sub-task is not secret, but a deeper one is only a number.
 #[test]
 fn a_hidden_sub_task_stops_its_parent_and_shows_almost_nothing() {

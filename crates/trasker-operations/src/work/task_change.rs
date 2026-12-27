@@ -187,6 +187,12 @@ pub fn set_task_status(
             release,
             ..
         } = request;
+        // An unknown status cancels nothing, and the domain refuses it.
+        let sub_tasks = status
+            .find(&reader.lane_statuses(task.task.lane())?)
+            .map_or(SubTaskChoice::Keep, |status| {
+                sub_tasks.for_status_type(status.status_type())
+            });
 
         if sub_tasks == SubTaskChoice::Cancel {
             check_cancel(reader, caller, &task.task, &open_sub_tasks)?;

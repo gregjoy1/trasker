@@ -87,6 +87,19 @@ pub enum SubTaskChoice {
     Cancel,
 }
 
+impl SubTaskChoice {
+    /// The choice that has an effect for a new status of this type. Only a task
+    /// that is canceled can cancel its sub-tasks.
+    #[must_use]
+    pub fn for_status_type(self, new: StatusType) -> Self {
+        if new == StatusType::Canceled {
+            self
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 /// The facts for a new status of a task.
 #[derive(Clone, Debug, Default)]
 pub struct StatusFacts {
@@ -234,7 +247,7 @@ impl SavedTask {
 
         sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
 
-        let cancels = new_type == StatusType::Canceled && sub_tasks == SubTaskChoice::Cancel;
+        let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
 
         if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
             return Err(SetStatusError::SubTasksOpen);
