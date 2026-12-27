@@ -205,7 +205,7 @@ workspace = "personal"
 lane = "SHOP"
 ```
 
-The client finds each value separately, in this order: the flag, the variable, the configuration.
+The client finds each value separately, in this order: the flag, the variable, the configuration. Only `trasker init` ignores the variables for the workspace and the lane. See [Connect a directory](#connect-a-directory).
 
 | Value | Flag | Variable | In the configuration |
 | --- | --- | --- | --- |

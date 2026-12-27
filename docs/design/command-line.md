@@ -83,7 +83,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
