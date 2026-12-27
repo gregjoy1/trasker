@@ -360,7 +360,8 @@ fn has_open_sub_tasks() -> String {
     )
 }
 
-fn closed_types() -> String {
+/// The types of the closed statuses, as a list in SQL.
+pub(super) fn closed_types() -> String {
     let closed: Vec<_> = StatusType::ALL
         .into_iter()
         .filter(|status_type| status_type.is_closed())

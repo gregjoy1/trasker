@@ -71,18 +71,6 @@ const LINKS: &str = "WITH links AS (
         AND NOT (is_hidden AND link_type = ?6)
      ORDER BY is_hidden, place_time, place_name LIMIT ?5";
 
-/// Finds the open sub-tasks of a task. The second parameter has the types of
-/// closed statuses. `TASKS` can follow it.
-const OPEN_BELOW: &str = "WITH RECURSIVE below (id, depth) AS (
-        SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
-        WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
-        UNION ALL
-        SELECT tasks.id, depth + 1 FROM below
-        JOIN tasks ON parent_id = below.id
-        JOIN statuses ON statuses.id = status_id
-        WHERE type NOT IN (SELECT value FROM json_each(?2))
-     )";
-
 /// Selects the values of events. A `WHERE` can follow it.
 pub(super) const EVENTS: &str =
     "SELECT number, format_version, id, occurred_at, actor_id, session, token_id,
@@ -333,24 +321,39 @@ impl<T: HasConnection> Reader for T {
     }
 
     fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
+        let closed = tasks::closed_types();
+
         many(
             self.connection(),
             &format!(
-                "{OPEN_BELOW} {TASKS} JOIN below ON below.id = tasks.id
+                "WITH RECURSIVE below (id, depth) AS (
+                    SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
+                    WHERE parent_id = ?1 AND type NOT IN {closed}
+                    UNION ALL
+                    SELECT tasks.id, depth + 1 FROM below
+                    JOIN tasks ON parent_id = below.id
+                    JOIN statuses ON statuses.id = status_id
+                    WHERE type NOT IN {closed}
+                 )
+                 {TASKS} JOIN below ON below.id = tasks.id
                  ORDER BY depth, created_at, tasks.id"
             ),
-            params![task.to_string(), closed_types()],
+            params![task.to_string()],
             self::task,
         )
     }
 
     fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError> {
+        let closed = tasks::closed_types();
+
         many(
             self.connection(),
-            "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
-             WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
-             ORDER BY tasks.id",
-            params![task.to_string(), closed_types()],
+            &format!(
+                "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
+                 WHERE parent_id = ?1 AND type NOT IN {closed}
+                 ORDER BY tasks.id"
+            ),
+            params![task.to_string()],
             |row| Ok(TaskId::new(uuid(row, "id")?)),
         )
     }
@@ -649,14 +652,6 @@ fn link_kind(row: &Row<'_>) -> Result<LinkKind, StoreError> {
             is_source: row.get("is_source")?,
         },
     })
-}
-
-fn closed_types() -> String {
-    let closed = StatusType::ALL
-        .into_iter()
-        .filter(|status_type| status_type.is_closed());
-
-    json_list(closed.map(StoredName::stored_name))
 }
 
 fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
