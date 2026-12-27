@@ -132,7 +132,6 @@ pub fn create_task(
 ) -> Answer<TaskOrKey> {
     context.command(credentials, request, |reader, caller, request| {
         let (lane, permit) = caller.lane(reader, &request.lane)?;
-        let others = others_of_new_task(reader, caller, request.relations)?;
 
         if let Some(external_ref) = &request.external_ref
             && let Some(first) = reader.task_by_external_ref(external_ref)?
@@ -144,6 +143,7 @@ pub fn create_task(
             Some(parent) => Some(requested_parent(reader, caller, parent)?),
             None => None,
         };
+        let others = others_of_new_task(reader, caller, request.relations)?;
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
             id,
