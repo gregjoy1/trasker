@@ -1,20 +1,22 @@
 //! The contract of the artifact store. `docs/design/storage.md` gives its rules.
 
+mod clean_up;
 mod local;
 
+pub use clean_up::{find_unused, remove_unused};
 pub use local::LocalArtifactStore;
 
 use std::io::Read;
 
-use trasker_domain::{ActorId, UploadId, collaboration::FileHash};
+use trasker_domain::{ActorId, Timestamp, UploadId, collaboration::FileHash};
 
 use crate::store::StoreError;
 
 /// Holds the contents of the files of one workspace. The hash of a file is its
 /// name, so the same contents exist one time.
 ///
-/// Only the write thread can call [`keep`](Self::keep), so that no other command
-/// comes between it and the save of the artifact.
+/// Only the write thread can call [`keep`](Self::keep) and [`remove`](Self::remove),
+/// so that no other command comes between them and the save of the artifact.
 #[expect(
     clippy::missing_errors_doc,
     reason = "each method fails only if the store fails"
@@ -37,6 +39,34 @@ pub trait ArtifactStore: Send + Sync {
 
     /// Opens a file that an artifact uses.
     fn read(&self, file: FileHash) -> Result<Box<dyn Read + Send>, StoreError>;
+
+    /// All files, without the uploads in progress. Other calls can change the store
+    /// before this returns, so a file can be gone.
+    fn list(&self) -> Result<Vec<StoredFile>, StoreError>;
+
+    /// Deletes a file of the list. It succeeds if the file is already gone.
+    fn remove(&self, file: &StoredFile) -> Result<(), StoreError>;
+}
+
+/// A file in the artifact store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredFile {
+    /// An upload that can never finish, for example after a kill of the server.
+    Abandoned {
+        /// The identifier of the upload.
+        id: UploadId,
+        /// The actor that sent the file.
+        owner: ActorId,
+    },
+    /// A finished upload that no artifact uses.
+    Upload {
+        /// The values that name it.
+        upload: Upload,
+        /// The time when it became ready for use.
+        finished_at: Timestamp,
+    },
+    /// A file in its permanent place. The data store knows if an artifact uses it.
+    Kept(FileHash),
 }
 
 /// Receives the contents of one upload. If the caller drops it without `finish`,

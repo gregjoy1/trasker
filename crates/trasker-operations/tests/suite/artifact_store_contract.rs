@@ -4,7 +4,8 @@ use std::io::Read;
 
 use trasker_domain::{ActorId, UploadId, collaboration::FileHash};
 use trasker_operations::{
-    artifact_store::{ArtifactStore, Upload},
+    Clock, SystemClock,
+    artifact_store::{ArtifactStore, StoredFile, Upload},
     store::StoreError,
 };
 use uuid::Uuid;
@@ -153,5 +154,67 @@ fn a_file_can_be_empty() {
         assert_eq!(store.upload_size(&empty).unwrap(), Some(0));
         store.keep(&empty).unwrap();
         assert_eq!(contents(store, empty.hash), "");
+    });
+}
+
+#[test]
+fn the_list_has_the_state_of_each_stored_file() {
+    for_each_driver(|store| {
+        let start = SystemClock.now();
+        let kept = upload(store, 2, &["report"]);
+        let unused = upload(store, 3, &["report"]);
+
+        store.keep(&kept).unwrap();
+
+        let files = store.list().unwrap();
+
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&StoredFile::Kept(kept.hash)));
+        assert!(files.iter().any(|file| matches!(
+            file,
+            StoredFile::Upload { upload, finished_at }
+                if *upload == unused && (start..=SystemClock.now()).contains(finished_at)
+        )));
+    });
+}
+
+#[test]
+fn a_removed_file_is_gone_and_all_others_stay() {
+    for_each_driver(|store| {
+        let kept = upload(store, 2, &["report"]);
+        let unused = upload(store, 3, &["report"]);
+        let find = |wanted: fn(&StoredFile) -> bool| {
+            store.list().unwrap().into_iter().find(wanted).unwrap()
+        };
+
+        store.keep(&kept).unwrap();
+        store
+            .remove(&find(|file| matches!(file, StoredFile::Upload { .. })))
+            .unwrap();
+        assert_eq!(store.upload_size(&unused).unwrap(), None);
+        assert_eq!(contents(store, kept.hash), "report");
+
+        let file = find(|file| matches!(file, StoredFile::Kept(_)));
+
+        store.remove(&file).unwrap();
+        assert_eq!(store.list().unwrap(), []);
+
+        // Something else can remove it first.
+        store.remove(&file).unwrap();
+    });
+}
+
+#[test]
+fn an_upload_in_progress_is_not_in_the_list() {
+    for_each_driver(|store| {
+        let mut writer = store
+            .start_upload(UploadId::new(Uuid::from_u128(2)), OWNER)
+            .unwrap();
+
+        writer.write(b"report").unwrap();
+        assert_eq!(store.list().unwrap(), []);
+
+        writer.finish().unwrap();
+        assert_eq!(store.list().unwrap().len(), 1);
     });
 }

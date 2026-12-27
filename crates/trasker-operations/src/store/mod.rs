@@ -17,7 +17,7 @@ use trasker_domain::{
     access::{
         Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, Workspace,
     },
-    collaboration::{Artifact, ArtifactParent, Comment},
+    collaboration::{Artifact, ArtifactParent, Comment, FileHash},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     planning::Project,
@@ -226,6 +226,9 @@ pub trait Reader {
     /// The number of the artifacts of a task and of its comments, without the
     /// archived ones.
     fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError>;
+
+    /// If an artifact has this file. The artifact can be archived.
+    fn uses_file(&self, file: FileHash) -> Result<bool, StoreError>;
 
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.

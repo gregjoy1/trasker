@@ -2,7 +2,10 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::ShortText;
+use crate::{ShortText, Timestamp};
+
+/// How long an upload waits for its command: one day.
+const UPLOAD_LIFETIME_MILLIS: i64 = 24 * 60 * 60 * 1_000;
 
 /// The name that a file had. It can come from outside, so never use it as a path
 /// without a check.
@@ -95,6 +98,12 @@ impl FileLimit {
     }
 }
 
+/// If the tracker can remove a finished upload that no command used.
+#[must_use]
+pub const fn is_upload_expired(finished_at: Timestamp, now: Timestamp) -> bool {
+    now.unix_millis().saturating_sub(finished_at.unix_millis()) >= UPLOAD_LIFETIME_MILLIS
+}
+
 /// The file is above its limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("the file is above the limit of {limit} bytes")]
@@ -122,6 +131,25 @@ mod tests {
             format!("/{}", &text[1..]),
         ] {
             assert_eq!(FileHash::parse(&wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn an_upload_expires_after_one_day() {
+        let finished_at = Timestamp::from_unix_millis(1_000_000);
+
+        for (now, is_expired) in [
+            // A clock that went back.
+            (0, false),
+            (1_000_000, false),
+            (87_399_999, false),
+            (87_400_000, true),
+        ] {
+            assert_eq!(
+                is_upload_expired(finished_at, Timestamp::from_unix_millis(now)),
+                is_expired,
+                "{now}"
+            );
         }
     }
 
