@@ -195,6 +195,9 @@ pub struct TaskSelection<'a> {
     pub lanes: &'a [LaneId],
     /// The types of the statuses of the tasks.
     pub status_types: &'a [StatusType],
+    /// Selects only the tasks that this actor can start to work on: the rule of
+    /// `Task::is_free_for`.
+    pub free_for: Option<ActorId>,
     /// Selects only the tasks after this place.
     pub after: Option<TaskPlace>,
     /// The maximum number of tasks.

@@ -31,7 +31,7 @@ pub fn main() -> ExitCode {
     let output = Output::new(arguments.common.json);
 
     match commands::run(arguments, output) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(completion) => completion.into(),
         Err(error) => output.error(&error),
     }
 }

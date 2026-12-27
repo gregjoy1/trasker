@@ -1,0 +1,110 @@
+//! A store with a fault that no correct driver has.
+
+use trasker_domain::{
+    ActorId, LabelId, LaneId, Name, TaskId,
+    access::{Actor, Grant, Handle, Token, Workspace},
+    events::{Event, EventNumber, SavedRequest, TaskOfLane},
+    flow::{Lane, LaneKey, Status, StatusType},
+    work::{ExternalRef, Label, Relation, SavedTask, TaskKey, TaskNumber},
+};
+use trasker_operations::{
+    access::SecretHash,
+    store::{
+        Changes, EventSelection, LinkSelection, ListedLink, ListedTask, Position, Prepared, Reader,
+        Store, StoreError, TaskSelection, Writer,
+    },
+};
+
+/// In a write transaction, each list of tasks has only this task.
+pub(crate) struct WrongStore<'a> {
+    pub(crate) store: &'a dyn Store,
+    pub(crate) selects: TaskKey,
+}
+
+struct WrongWriter<'a> {
+    writer: Box<dyn Writer + 'a>,
+    selects: TaskKey,
+}
+
+impl Store for WrongStore<'_> {
+    fn reader(&self) -> Result<Box<dyn Reader + '_>, StoreError> {
+        self.store.reader()
+    }
+
+    fn writer(&self) -> Result<Box<dyn Writer + '_>, StoreError> {
+        Ok(Box::new(WrongWriter {
+            writer: self.store.writer()?,
+            selects: self.selects.clone(),
+        }))
+    }
+}
+
+impl Writer for WrongWriter<'_> {
+    fn prepare<'a>(self: Box<Self>, changes: Changes) -> Result<Box<dyn Prepared + 'a>, StoreError>
+    where
+        Self: 'a,
+    {
+        self.writer.prepare(changes)
+    }
+}
+
+/// Gives each of these methods of `Reader` to the correct store.
+macro_rules! correct {
+    ($($method:ident($($value:ident: $type:ty),*) -> $result:ty;)*) => {
+        $(
+            fn $method(&self, $($value: $type),*) -> Result<$result, StoreError> {
+                self.writer.$method($($value),*)
+            }
+        )*
+    };
+}
+
+impl Reader for WrongWriter<'_> {
+    fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError> {
+        let lanes: Vec<_> = self.lanes()?.iter().map(Lane::id).collect();
+        let all = TaskSelection {
+            lanes: &lanes,
+            status_types: &StatusType::ALL,
+            free_for: None,
+            limit: 1_000,
+            ..*selection
+        };
+        let mut tasks = self.writer.tasks(&all)?;
+
+        tasks.retain(|task| task.key == self.selects);
+
+        Ok(tasks)
+    }
+
+    correct! {
+        position() -> Position;
+        workspace() -> Option<Workspace>;
+        actor(id: ActorId) -> Option<Actor>;
+        actor_by_handle(handle: &Handle) -> Option<Actor>;
+        grants(actor: ActorId) -> Vec<Grant>;
+        token_by_hash(hash: &SecretHash) -> Option<Token>;
+        label(id: LabelId) -> Option<Label>;
+        labels() -> Vec<Label>;
+        lane(id: LaneId) -> Option<Lane>;
+        lane_by_key(key: &LaneKey) -> Option<Lane>;
+        lanes() -> Vec<Lane>;
+        lane_statuses(lane: LaneId) -> Vec<Status>;
+        next_task_number(lane: LaneId) -> TaskNumber;
+        task(id: TaskId) -> Option<SavedTask>;
+        task_by_key(key: &TaskKey) -> Option<SavedTask>;
+        tasks_by_keys(keys: &[TaskKey]) -> Vec<TaskOfLane>;
+        task_by_external_ref(external_ref: &ExternalRef) -> Option<TaskId>;
+        open_sub_tasks(task: TaskId) -> Vec<SavedTask>;
+        open_sub_task_ids(task: TaskId) -> Vec<TaskId>;
+        parents_above(task: TaskId) -> Vec<(TaskId, TaskId)>;
+        relations(task: TaskId) -> Vec<Relation>;
+        mentions_of(task: TaskId) -> Vec<(Relation, LaneId)>;
+        blocks_after(task: TaskId) -> Vec<(TaskId, TaskId)>;
+        blockers(task: TaskId) -> Vec<(TaskId, StatusType)>;
+        links(selection: &LinkSelection<'_>) -> Vec<ListedLink>;
+        request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
+        events_after(after: EventNumber, limit: u32) -> Vec<Event>;
+        task_events_after(task: TaskId, after: EventNumber) -> Vec<Event>;
+        events(selection: &EventSelection<'_>) -> Vec<Event>;
+    }
+}

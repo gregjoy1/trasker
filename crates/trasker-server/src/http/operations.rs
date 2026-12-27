@@ -19,7 +19,7 @@ use trasker_operations::{
     store::Store,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
-        list_relations, list_tasks, release_task, remove_relation, restore_label,
+        list_relations, list_tasks, next_task, release_task, remove_relation, restore_label,
         set_task_metadata, set_task_status, show_task, take_task, update_label, update_task,
     },
 };
@@ -65,6 +65,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),
+        Operation::TaskNext => command(next_task),
         Operation::TaskRelease => command(release_task),
         Operation::TaskSetMetadata => command(set_task_metadata),
         Operation::TaskSetStatus => command(set_task_status),

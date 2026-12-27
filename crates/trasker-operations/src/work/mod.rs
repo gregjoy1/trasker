@@ -5,6 +5,7 @@ mod changed_task;
 mod holder;
 mod label;
 mod metadata;
+mod next;
 mod relation;
 mod sub_tasks;
 mod task;
@@ -18,6 +19,7 @@ pub use label::{
     list_labels, restore_label, update_label,
 };
 pub use metadata::{ChangedMetadata, SetTaskMetadata, set_task_metadata};
+pub use next::{NextTask, next_task};
 pub use relation::{
     AddRelation, ListRelations, RemoveRelation, RequestedRelation, add_relation, list_relations,
     remove_relation,

@@ -7,11 +7,13 @@ use clap::{
 use serde_json::Value;
 use trasker_protocol::{
     AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
-    ListTasks, Origin, Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask,
-    StatusType, TakeTask, Task, TaskOrKey, TaskRow, UpdateTask,
+    ListTasks, NextTask, Origin, Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
+    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskOrKey, TaskRow, UpdateTask,
 };
 
-use super::{PageArguments, call, call_with, exchange, list, relation::RelationArguments};
+use super::{
+    Completion, PageArguments, call, call_with, exchange, list, relation::RelationArguments,
+};
 use crate::{
     arguments::CommonArguments,
     error::{ClientError, ReadValues},
@@ -29,6 +31,9 @@ pub(crate) enum TaskCommand {
     Create(CreateArguments),
     /// List the open tasks that you can read, by priority and then by age
     List(ListArguments),
+    /// Take the ready task with the highest priority, and then the oldest one, and
+    /// print it in full. The exit code 3 says that no task is ready
+    Next(NextArguments),
     /// Remove the assignee of a task, so that others can take it
     Release(ReleaseArguments),
     /// Set or remove metadata keys of a task. All changes succeed, or none do
@@ -131,6 +136,18 @@ pub(crate) struct ShowArguments {
 pub(crate) struct TakeArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct NextArguments {
+    /// The key of a lane. It can repeat. Without it, the lane of the directory,
+    /// or all lanes if there is none [variable: `TRASKER_LANE`]
+    #[arg(long, value_name = "KEY", conflicts_with = "all_lanes")]
+    lane: Vec<String>,
+
+    /// Look in all lanes, also in a directory with a lane
+    #[arg(long)]
+    all_lanes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -315,7 +332,7 @@ pub(super) fn run(
     command: TaskCommand,
     common: &CommonArguments,
     output: Output,
-) -> Result<(), ClientError> {
+) -> Result<Completion, ClientError> {
     match command {
         TaskCommand::Assign(arguments) => {
             let selection = Selection::find(common)?;
@@ -362,6 +379,7 @@ pub(super) fn run(
                 rows,
             )
         }
+        TaskCommand::Next(arguments) => return next(arguments, common, output),
         TaskCommand::Release(arguments) => {
             let selection = Selection::find(common)?;
             let ReleaseArguments {
@@ -394,13 +412,7 @@ pub(super) fn run(
         TaskCommand::Take(arguments) => {
             let selection = Selection::find(common)?;
 
-            if selection.session.is_none() {
-                output.notice(
-                    "no_session",
-                    "Without a session name, this hold belongs to no session, so you cannot take \
-                     the task again. Give a unique name with --session or TRASKER_SESSION.",
-                );
-            }
+            warn_without_session(&selection, output);
 
             let request = TakeTask {
                 task: key(&arguments.task),
@@ -414,6 +426,45 @@ pub(super) fn run(
 
             send_change(&selection, output, &request, read, changed)
         }
+    }
+    .map(|()| Completion::Done)
+}
+
+fn next(
+    arguments: NextArguments,
+    common: &CommonArguments,
+    output: Output,
+) -> Result<Completion, ClientError> {
+    let NextArguments { lane, all_lanes } = arguments;
+    let selection = Selection::find(common)?;
+    let request = NextTask {
+        lane: selected_lanes(lane, all_lanes, &selection),
+    };
+
+    warn_without_session(&selection, output);
+
+    let reply = exchange(&selection, output, &request)?;
+    let completion = match reply.get("task") {
+        Some(Value::Null) => Completion::NothingYet,
+        Some(_) => Completion::Done,
+        None => return Err(ClientError::ReplyNotKnown),
+    };
+
+    output.reply(reply, |TakenTask { task }| {
+        task.as_ref()
+            .map_or_else(|| "No task is ready.".to_owned(), taken)
+    })?;
+
+    Ok(completion)
+}
+
+fn warn_without_session(selection: &Selection, output: Output) {
+    if selection.session.is_none() {
+        output.notice(
+            "no_session",
+            "Without a session name, this hold belongs to no session, so you cannot take the task \
+             again. Give a unique name with --session or TRASKER_SESSION.",
+        );
     }
 }
 

@@ -91,7 +91,7 @@ A repeat shows only what the caller can see now. If the caller can no longer rea
 
 The same rules apply to a `create` with the [`external_ref`](events.md#rules-for-all-changes) of a task that exists. It is not a repeat, so its reply has no `repeated`.
 
-`next` with nothing to take is a success with `"task": null`.
+**Reply to `next`.** The reply contains the task in the field `task`. With nothing to take, it is a success with `"task": null`. `lane` limits the command to one or more lanes, and each of them needs `work`. Without it, `next` looks in all lanes where the caller has `work`.
 
 **An actor without grants.** Each reply of an operation to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. A reply that comes before the operation starts, such as `route_unknown` or a format mistake, does not have it, because the server did not read the store. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
 

@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 #[path = "../../../trasker-server/tests/suite/home.rs"]
 mod home;
 
+#[path = "../../../trasker-operations/tests/suite/takes.rs"]
+mod takes;
+
 mod assignment;
 mod client;
 mod client_home;
@@ -22,6 +25,7 @@ mod kill;
 mod label;
 mod lane;
 mod lost_reply;
+mod next;
 mod relation;
 mod sample;
 mod shared_repository;
