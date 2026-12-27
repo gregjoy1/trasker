@@ -267,3 +267,15 @@ fn a_human_answers_with_one_command_and_corrects_the_answer() {
         .run(&["comment", "edit", second, "Or 32?"])
         .assert_error(1, "answer_accepted");
 }
+
+#[test]
+fn an_agent_withdraws_its_question() {
+    let (client, _server) = with_task();
+    let asked = ask(&client, "build-1", "7 or 30 days?");
+    let withdraw = ["withdraw", id(&asked)];
+    let withdrawn = as_agent(&client, &withdraw).success();
+
+    assert!(withdrawn.contains(" (withdrawn)\n"), "{withdrawn}");
+    as_agent(&client, &withdraw).assert_error(1, "question_closed");
+    as_human(&client, &["question", "reply", id(&asked), "30"]).assert_error(1, "question_closed");
+}

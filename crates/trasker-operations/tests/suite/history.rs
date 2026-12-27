@@ -17,8 +17,8 @@ use trasker_domain::{
     events::{
         AssignmentChange, CommentAdded, CommentEdited, CommentMentioned, Event, EventData,
         EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, QuestionAnswered, QuestionAsked,
-        QuestionReplied, Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged,
-        TaskUpdated,
+        QuestionReplied, QuestionWithdrawn, Replaced, StatusUpdated, TaskLaneChanged,
+        TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -354,6 +354,7 @@ impl History {
             EventData::QuestionAsked(change) => self.ask(event, change),
             EventData::QuestionReplied(change) => self.reply_to_question(event, change),
             EventData::QuestionAnswered(change) => self.answer(event, change),
+            EventData::QuestionWithdrawn(change) => self.withdraw(event, change),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -647,12 +648,11 @@ impl History {
 
         let comment = self.comments.get_mut(&change.question).unwrap();
         let task = comment.task;
-        let old = comment
-            .question
-            .as_mut()
-            .unwrap()
-            .last_reply
-            .replace(last_reply);
+        let question = comment.question.as_mut().unwrap();
+
+        assert_ne!(question.state, QuestionState::Withdrawn, "{event:?}");
+
+        let old = question.last_reply.replace(last_reply);
 
         assert_eq!(old.map(|reply| reply.id), change.last_reply.old);
         self.assert_can_comment(task, change.lane);
@@ -675,6 +675,16 @@ impl History {
         assert_eq!(question.state, expected, "{event:?}");
         question.state = QuestionState::Answered;
         replace(&mut question.answer, &change.answer);
+        self.assert_can_comment(task, change.lane);
+    }
+
+    fn withdraw(&mut self, event: &Event, change: &QuestionWithdrawn) {
+        let comment = self.comments.get_mut(&change.question).unwrap();
+        let task = comment.task;
+        let question = comment.question.as_mut().unwrap();
+
+        assert_eq!(question.state, QuestionState::Open, "{event:?}");
+        question.state = QuestionState::Withdrawn;
         self.assert_can_comment(task, change.lane);
     }
 

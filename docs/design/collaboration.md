@@ -34,7 +34,7 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
-- The asker or the asked actor can mark the answer. The tracker refuses each other actor with `question_of_others`, also an admin, because only the two sides know if a reply answers the question. The answer can be any reply below the question, also one of a third actor or of the caller itself. The asker or a lane admin can withdraw the question.
+- The asker or the asked actor can mark the answer. The tracker refuses each other actor with `question_of_others`, also an admin, because only the two sides know if a reply answers the question. The answer can be any reply below the question, also one of a third actor or of the caller itself. The asker or a lane admin can withdraw the question. For each other actor, also the asked one, the error is `access_denied` with the level `admin`.
 - The named actor must be active and have `comment` on the task. Otherwise the tracker refuses with `actor_lacks_access`. An actor cannot ask itself.
 - The tracker checks the named actor only when someone asks. If an admin deactivates the actor or removes its access later, its open questions stay open. The asker can withdraw them.
 - Each actor with `comment` on the task can reply. The reply is a usual comment below the question, so `comment reply` does the same as `question reply`. `comment edit` changes the text of a question.
@@ -48,7 +48,8 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 - The caller must say that it wants to replace the answer. Otherwise the tracker refuses with `question_closed`, also if the reply is the answer already. With this choice, the same reply changes nothing, and an open question gets its first answer. Thus an agent that accepts a reply does not remove an answer that a human accepted at the same moment.
 - The state stays `answered`. A new `question.answered` event contains the old and the new answer.
 - The replacement does not add a row to an attention list. If the asker must react, mention it in the new reply.
-- A withdrawn question is final. It accepts no replies and no answer.
+- Only an open question can be withdrawn. An answered one gives `question_closed`, because work perhaps used its answer.
+- A withdrawn question is final. It accepts no replies, no answer, no edit and no second withdrawal. The tracker refuses with `question_closed`, also after `comment reply`. A reply below it is a comment of its own, so its author can still edit it.
 
 ## `Artifact` [first]
 

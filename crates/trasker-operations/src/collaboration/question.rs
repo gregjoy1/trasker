@@ -1,7 +1,7 @@
 use serde_json::Map;
 use trasker_domain::{
     CommentId, LongText, Name, TaskId, Timestamp,
-    access::{Access, Level, Origin},
+    access::{Access, Guarded, Level, Origin},
     collaboration::{
         AnswerError, AskError, Comment, LastReply, NewQuestion, OldAnswer, QuestionState,
     },
@@ -247,6 +247,46 @@ pub fn accept_reply(
         let mut changes = permit.changes();
 
         changes.add(context.ids, Change::Comment(answered));
+
+        Ok((changes, question.id()))
+    })
+}
+
+/// The checked form of [`protocol::WithdrawQuestion`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct WithdrawQuestion {
+    pub question: CommentId,
+}
+
+impl FromFields for WithdrawQuestion {
+    type Call = protocol::WithdrawQuestion;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            question: question_id(fields)?,
+        })
+    }
+}
+
+/// Ends an open question without an answer.
+pub fn withdraw_question(
+    context: Context<'_>,
+    sender: &Sender,
+    request: WithdrawQuestion,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let (question, task, permit) = caller.question(reader, request.question)?;
+
+        // An admin can end a question whose asker is gone.
+        if question.author() != caller.actor() {
+            let _permit = caller.check_level(reader, Level::Admin, task.scope())?;
+        }
+
+        let withdrawn = question.withdraw(task.task.lane())?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Comment(withdrawn));
 
         Ok((changes, question.id()))
     })
@@ -512,5 +552,6 @@ pub(super) fn reply_state(state: QuestionState) -> protocol::QuestionState {
     match state {
         QuestionState::Open => protocol::QuestionState::Open,
         QuestionState::Answered => protocol::QuestionState::Answered,
+        QuestionState::Withdrawn => protocol::QuestionState::Withdrawn,
     }
 }

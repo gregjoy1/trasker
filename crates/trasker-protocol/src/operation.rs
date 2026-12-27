@@ -45,6 +45,7 @@ pub enum Operation {
     QuestionList,
     QuestionReply,
     QuestionShow,
+    QuestionWithdraw,
     RelationAdd,
     RelationList,
     RelationRemove,
@@ -111,7 +112,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 62] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -149,6 +150,7 @@ impl Operation {
         Self::QuestionList,
         Self::QuestionReply,
         Self::QuestionShow,
+        Self::QuestionWithdraw,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
@@ -449,6 +451,14 @@ impl Operation {
                 path: "/v1/questions/{question}",
                 level: Some(Level::Read),
             },
+            // `admin` on the lane, if the caller is not the asker.
+            Self::QuestionWithdraw => Entry {
+                object: "question",
+                name: "withdraw",
+                method: Method::Post,
+                path: "/v1/questions/{question}/withdraw",
+                level: Some(Level::Comment),
+            },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {
                 object: "relation",
@@ -669,6 +679,7 @@ impl Operation {
             | Self::QuestionList
             | Self::QuestionReply
             | Self::QuestionShow
+            | Self::QuestionWithdraw
             | Self::RelationAdd
             | Self::RelationList
             | Self::RelationRemove

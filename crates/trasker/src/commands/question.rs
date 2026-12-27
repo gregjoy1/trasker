@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
     AcceptReply, AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question,
-    QuestionRow, ReplyToQuestion, ShowQuestion,
+    QuestionRow, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
 
 use super::{PageArguments, call, choices, comment, indented, key, list};
@@ -25,6 +25,9 @@ pub(crate) enum QuestionCommand {
     Reply(ReplyArguments),
     /// Show one question with all its replies
     Show(ShowArguments),
+    /// End an open question without an answer. The asker or an admin of the lane
+    /// can do this, and no one can undo it
+    Withdraw(WithdrawArguments),
 }
 
 #[derive(Debug, Args)]
@@ -98,6 +101,12 @@ pub(crate) struct ReplyArguments {
 
 #[derive(Debug, Args)]
 pub(crate) struct ShowArguments {
+    /// The identifier of the question
+    question: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct WithdrawArguments {
     /// The identifier of the question
     question: String,
 }
@@ -179,6 +188,11 @@ pub(super) fn run(
         }
         QuestionCommand::Show(ShowArguments { question }) => {
             call(common, output, &ShowQuestion { question }, full)
+        }
+        QuestionCommand::Withdraw(WithdrawArguments { question }) => {
+            call(common, output, &WithdrawQuestion { question }, |question| {
+                heading(&question.row)
+            })
         }
     }
 }

@@ -20,7 +20,7 @@ use trasker_operations::{
     },
     collaboration::{
         accept_reply, add_comment, ask_question, edit_comment, list_comments, list_questions,
-        reply_to_comment, reply_to_question, show_question,
+        reply_to_comment, reply_to_question, show_question, withdraw_question,
     },
     events::list_events,
     fields::{FromFields, ResponseTo},
@@ -112,6 +112,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::QuestionList => query(list_questions),
         Operation::QuestionReply => command(reply_to_question),
         Operation::QuestionShow => query(show_question),
+        Operation::QuestionWithdraw => command(withdraw_question),
         Operation::RelationAdd => command(add_relation),
         Operation::RelationList => query(list_relations),
         Operation::RelationRemove => command(remove_relation),

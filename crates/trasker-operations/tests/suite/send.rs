@@ -12,7 +12,7 @@ use trasker_operations::{
     },
     collaboration::{
         accept_reply, add_comment, ask_question, edit_comment, list_comments, list_questions,
-        reply_to_comment, reply_to_question, show_question,
+        reply_to_comment, reply_to_question, show_question, withdraw_question,
     },
     events::list_events,
     fields::FromFields,
@@ -81,6 +81,7 @@ pub(crate) fn send(
         Operation::QuestionList => run(workspace, sender, list_questions, request),
         Operation::QuestionReply => run(workspace, sender, reply_to_question, request),
         Operation::QuestionShow => run(workspace, sender, show_question, request),
+        Operation::QuestionWithdraw => run(workspace, sender, withdraw_question, request),
         Operation::RelationAdd => run(workspace, sender, add_relation, request),
         Operation::RelationList => run(workspace, sender, list_relations, request),
         Operation::RelationRemove => run(workspace, sender, remove_relation, request),

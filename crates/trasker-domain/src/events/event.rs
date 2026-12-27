@@ -132,6 +132,7 @@ pub enum EventData {
     QuestionAsked(QuestionAsked),
     QuestionReplied(QuestionReplied),
     QuestionAnswered(QuestionAnswered),
+    QuestionWithdrawn(QuestionWithdrawn),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -382,6 +383,15 @@ pub struct QuestionAnswered {
     pub answer: Replaced<Option<CommentId>>,
 }
 
+/// An open question that needs no answer now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionWithdrawn {
+    /// The comment that asks.
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -474,6 +484,7 @@ impl EventData {
             Self::QuestionAsked(_) => EventType::QuestionAsked,
             Self::QuestionReplied(_) => EventType::QuestionReplied,
             Self::QuestionAnswered(_) => EventType::QuestionAnswered,
+            Self::QuestionWithdrawn(_) => EventType::QuestionWithdrawn,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -535,6 +546,7 @@ impl EventData {
             Self::QuestionAsked(change) => Subject::Question(change.question.id()),
             Self::QuestionReplied(change) => Subject::Question(change.question),
             Self::QuestionAnswered(change) => Subject::Question(change.question),
+            Self::QuestionWithdrawn(change) => Subject::Question(change.question),
         }
     }
 
@@ -577,6 +589,7 @@ impl EventData {
             Self::QuestionAsked(change) => vec![change.lane],
             Self::QuestionReplied(change) => vec![change.lane],
             Self::QuestionAnswered(change) => vec![change.lane],
+            Self::QuestionWithdrawn(change) => vec![change.lane],
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -650,6 +663,7 @@ impl EventData {
             | Self::QuestionAsked(_)
             | Self::QuestionReplied(_)
             | Self::QuestionAnswered(_)
+            | Self::QuestionWithdrawn(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

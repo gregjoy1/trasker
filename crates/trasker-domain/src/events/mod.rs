@@ -7,10 +7,10 @@ mod request;
 pub use event::{
     ActorUpdated, AssignmentChange, Cause, CommentAdded, CommentEdited, CommentMentioned, Event,
     EventData, EventNumber, LabelArchiving, LabelUpdated, LaneUpdated, ProjectStatusChanged,
-    ProjectUpdated, QuestionAnswered, QuestionAsked, QuestionReplied, RelationChanged, Replaced,
-    SameTypeStatus, StatusArchiving, StatusUpdated, Subject, TaskLabelsChanged, TaskLaneChanged,
-    TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
-    TokenRevoked, WorkspaceUpdated,
+    ProjectUpdated, QuestionAnswered, QuestionAsked, QuestionReplied, QuestionWithdrawn,
+    RelationChanged, Replaced, SameTypeStatus, StatusArchiving, StatusUpdated, Subject,
+    TaskLabelsChanged, TaskLaneChanged, TaskMetadataChanged, TaskOfLane, TaskParentChanged,
+    TaskStatusChanged, TaskUpdated, TokenRevoked, WorkspaceUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

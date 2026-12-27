@@ -271,6 +271,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::QuestionAsked(change) => comment::encode_asked(change)?,
         EventData::QuestionReplied(change) => comment::encode_replied(change)?,
         EventData::QuestionAnswered(change) => comment::encode_answered(change)?,
+        EventData::QuestionWithdrawn(_) => comment::encode_withdrawn()?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
@@ -388,6 +389,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::QuestionAsked => comment::decode_asked(stored),
         EventType::QuestionReplied => comment::decode_replied(stored),
         EventType::QuestionAnswered => comment::decode_answered(stored),
+        EventType::QuestionWithdrawn => comment::decode_withdrawn(stored),
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),

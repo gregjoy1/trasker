@@ -129,6 +129,7 @@ event_types! {
         QuestionAsked = "question.asked",
         QuestionReplied = "question.replied",
         QuestionAnswered = "question.answered",
+        QuestionWithdrawn = "question.withdrawn",
     }
 }
 

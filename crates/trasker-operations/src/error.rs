@@ -182,7 +182,7 @@ pub enum OperationError {
          changed. Add a reply without --accept: trasker question reply {0} <text>"
     )]
     QuestionOfOthers(CommentId),
-    /// The question has an answer already.
+    /// The question has an answer already, or it is withdrawn.
     #[error("{}", closed_message(.0))]
     QuestionClosed(#[from] QuestionClosed),
     /// The comment is the answer, so its text stays.
@@ -254,10 +254,18 @@ pub enum OperationError {
 /// grant or an actor, there must be a different admin.
 fn closed_message(closed: &QuestionClosed) -> String {
     let QuestionClosed { question, answer } = closed;
+    let Some(answer) = answer else {
+        return format!(
+            "The question {question} is withdrawn, so nothing changed. This is final: it accepts \
+             no reply, no answer and no edit. Ask a new question: trasker question ask <task> \
+             <text> --to <actor>"
+        );
+    };
 
     format!(
         "The question {question} has the answer {answer} already, so nothing changed. Read it: \
-         trasker question show {question}. To correct a wrong answer, use --replace."
+         trasker question show {question}. To correct a wrong answer, accept \
+         a different reply with --replace."
     )
 }
 
@@ -517,10 +525,15 @@ impl OperationError {
                     .with("question", question.to_string())
             }
             Self::QuestionClosed(QuestionClosed { question, answer }) => {
+                let state = match answer {
+                    Some(_) => protocol::QuestionState::Answered,
+                    None => protocol::QuestionState::Withdrawn,
+                };
+
                 ErrorBody::new(ErrorClass::Refused, "question_closed", message)
                     .with("question", question.to_string())
-                    .with("state", protocol::QuestionState::Answered.name())
-                    .with("answer", json!({"id": answer.as_uuid()}))
+                    .with("state", state.name())
+                    .with("answer", answer.map(|id| json!({"id": id.as_uuid()})))
             }
             Self::AnswerAccepted { question, answer } => {
                 ErrorBody::new(ErrorClass::Refused, "answer_accepted", message)

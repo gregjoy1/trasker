@@ -11,7 +11,7 @@ use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
     collaboration::{
         ReplyToQuestion, accept_reply, add_comment, ask_question, edit_comment, list_comments,
-        list_questions, reply_to_comment, reply_to_question, show_question,
+        list_questions, reply_to_comment, reply_to_question, show_question, withdraw_question,
     },
     events::list_events,
     work::{create_task, next_task, set_task_status, show_task, take_task},
@@ -1065,5 +1065,165 @@ fn two_parallel_accepts_give_one_answer_and_one_refusal() {
             .filter(|event_type| **event_type == "question.answered")
             .count(),
         1
+    );
+}
+
+fn withdraw(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    question: &Question,
+) -> Result<Question, ErrorBody> {
+    let request = json!({"question": question.row.id});
+
+    run_with_request_id(workspace, sender, withdraw_question, &request)
+}
+
+#[test]
+fn the_asker_and_a_lane_admin_can_withdraw_an_open_question() {
+    let workspace = with_task();
+    let anna = add_third(&workspace);
+    let id = workspace.actor(&Handle::new("anna").unwrap());
+    let [agent, greg] = [workspace.agent(), workspace.human()];
+    let to_agent = ask_on(&workspace, &greg, "ENG-1", "agent");
+    let events = all_events(&workspace);
+
+    // The asked actor has no right of its own.
+    for sender in [&agent, &anna] {
+        let error = refused(withdraw(&workspace, sender, &to_agent), "access_denied");
+
+        assert_eq!(error.details["level"], "admin");
+        assert_eq!(error.details["scope"]["key"], "ENG");
+    }
+
+    assert_eq!(all_events(&workspace), events);
+    workspace.give(id, Level::Admin, workspace.lane_scope("ENG"));
+
+    let to_greg = ask(&workspace);
+
+    for (sender, question) in [(&anna, &to_agent), (&agent, &to_greg)] {
+        let withdrawn = withdraw(&workspace, sender, question).unwrap();
+
+        assert_eq!(withdrawn.row.state, QuestionState::Withdrawn);
+        assert_eq!(answer(&withdrawn), None);
+        assert_eq!(
+            newest_changes(&workspace, "question.withdrawn", question),
+            json!({"state": {"old": "open", "new": "withdrawn"}})
+        );
+    }
+
+    assert_eq!(list(&workspace, &greg, &json!({})).items, []);
+    explain(&workspace);
+}
+
+#[test]
+fn the_asker_can_withdraw_its_question_after_the_asked_actor_is_deactivated() {
+    let workspace = with_task();
+
+    add_third(&workspace);
+
+    let question = ask_on(&workspace, &workspace.agent(), "ENG-1", "anna");
+
+    workspace.deactivate("anna");
+
+    let withdrawn = withdraw(&workspace, &workspace.agent(), &question).unwrap();
+
+    assert_eq!(withdrawn.row.state, QuestionState::Withdrawn);
+    explain(&workspace);
+}
+
+#[test]
+fn a_withdrawn_question_is_final() {
+    let workspace = with_task();
+    let greg = workspace.human();
+    let agent = workspace.agent();
+    let question = reply(&workspace, &greg, &ask(&workspace), "30");
+    let [id, first] = [question.row.id, question.replies[0].id];
+
+    withdraw(&workspace, &agent, &question).unwrap();
+
+    let events = all_events(&workspace);
+    let below = |comment: uuid::Uuid| {
+        let request = json!({"comment": comment, "body": "Text"});
+
+        run(&workspace, &greg, reply_to_comment, &request)
+    };
+    let replied = |values: Value| {
+        let mut request = json!({"question": id, "body": "Text"});
+
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(values.as_object().unwrap().clone());
+
+        run(&workspace, &greg, reply_to_question, &request)
+    };
+    let edited = json!({"comment": id, "body": "Text"});
+    let errors = [
+        replied(json!({})).unwrap_err(),
+        replied(json!({"accept": true, "replace": true})).unwrap_err(),
+        below(id).unwrap_err(),
+        below(first).unwrap_err(),
+        accept(&workspace, &greg, &question, 0, false).unwrap_err(),
+        accept(&workspace, &greg, &question, 0, true).unwrap_err(),
+        withdraw(&workspace, &agent, &question).unwrap_err(),
+        withdraw(&workspace, &greg, &question).unwrap_err(),
+        run(&workspace, &agent, edit_comment, &edited).unwrap_err(),
+    ];
+
+    for error in errors {
+        assert_eq!(error.code, "question_closed");
+        assert_eq!(error.details["question"], json!(id));
+        assert_eq!(error.details["state"], "withdrawn");
+        assert_eq!(error.details["answer"], Value::Null);
+        assert!(!error.message.contains("--replace"), "{error:?}");
+    }
+
+    assert_eq!(all_events(&workspace), events);
+
+    // A reply is a comment of its own, so its author can still correct it.
+    let edited = json!({"comment": first, "body": "31"});
+
+    assert_eq!(human(&workspace, edit_comment, &edited).body, "31");
+    explain(&workspace);
+}
+
+#[test]
+fn an_answered_question_cannot_be_withdrawn() {
+    let workspace = with_task();
+    let greg = workspace.human();
+    let question = reply(&workspace, &greg, &ask(&workspace), "30");
+
+    accept(&workspace, &greg, &question, 0, false).unwrap();
+
+    let events = all_events(&workspace);
+
+    for sender in [workspace.agent(), greg] {
+        let error = refused(withdraw(&workspace, &sender, &question), "question_closed");
+
+        assert_eq!(error.details["state"], "answered");
+    }
+
+    assert_eq!(all_events(&workspace), events);
+}
+
+#[test]
+fn the_stored_events_of_a_closed_question_keep_their_form() {
+    let workspace = with_task();
+    let greg = workspace.human();
+    let question = reply(&workspace, &greg, &ask(&workspace), "30");
+    let stored = |event_type: &str| {
+        serde_json::from_str::<Value>(&stored_changes(&workspace, event_type)).unwrap()
+    };
+
+    accept(&workspace, &greg, &question, 0, false).unwrap();
+    withdraw(&workspace, &workspace.agent(), &ask(&workspace)).unwrap();
+
+    assert_eq!(
+        stored("question.answered"),
+        json!({"answer": {"old": null, "new": question.replies[0].id}})
+    );
+    assert_eq!(
+        stored("question.withdrawn"),
+        json!({"state": {"old": "open", "new": "withdrawn"}})
     );
 }

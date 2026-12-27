@@ -151,7 +151,7 @@ pub(super) fn add(
         created_at: caller.now,
     });
     let question = match parent_of(reader, comment.object())? {
-        Some(parent) => parent.record_reply(comment.object(), task.lane()),
+        Some(parent) => parent.record_reply(comment.object(), task.lane())?,
         None => None,
     };
     let answered = match (&question, accept) {
@@ -245,6 +245,7 @@ pub fn edit_comment(
                     question,
                     answer: comment.id(),
                 },
+                EditError::Closed(closed) => closed.into(),
             })?;
         let edited = mention_actors(reader, edited, Some(&comment), &task.task)?;
         let body_changes = edited.object().body() != comment.body();

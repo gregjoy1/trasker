@@ -166,6 +166,7 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
             replaced([("last_reply", both_comments(&change.last_reply))])
         }
         EventData::QuestionAnswered(change) => question_answered(change),
+        EventData::QuestionWithdrawn(_) => replaced([("state", closing(QuestionState::Withdrawn))]),
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }

@@ -49,7 +49,7 @@ pub use project::{
 };
 pub use question::{
     AcceptReply, AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState,
-    ReplyToQuestion, ShowQuestion,
+    ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,

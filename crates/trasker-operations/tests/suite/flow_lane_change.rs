@@ -451,6 +451,7 @@ fn changes_of(
             vec![json!({"comment": comment, "body": "Text"})]
         }
         Operation::QuestionAccept => vec![json!({"question": question, "reply": comment})],
+        Operation::QuestionWithdraw => vec![json!({"question": question})],
         Operation::QuestionAsk => {
             vec![json!({"task": "ENG-1", "asked_actor": "agent", "body": "Text"})]
         }

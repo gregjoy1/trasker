@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use super::Question;
+use super::{Question, QuestionClosed, QuestionState};
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
     access::{Handle, Origin},
@@ -53,6 +53,9 @@ pub enum EditError {
     /// The two sides agreed on the text. It gives the question.
     #[error("the comment is the accepted answer of the question {0}")]
     AcceptedAnswer(CommentId),
+    /// The comment is a question, and it is withdrawn.
+    #[error(transparent)]
+    Closed(#[from] QuestionClosed),
 }
 
 impl Comment {
@@ -94,7 +97,7 @@ impl Comment {
     /// # Errors
     ///
     /// Refuses each actor except the author, also an admin. Refuses the accepted
-    /// answer of a question, also for the same text.
+    /// answer of a question and a withdrawn question, also for the same text.
     pub fn edit(
         &self,
         editor: ActorId,
@@ -111,6 +114,13 @@ impl Comment {
             && parent.answer() == Some(self.id())
         {
             return Err(EditError::AcceptedAnswer(parent.id()));
+        }
+
+        if self
+            .question()
+            .is_some_and(|question| question.state == QuestionState::Withdrawn)
+        {
+            return Err(self.closed().into());
         }
 
         let mut edited = self.clone();

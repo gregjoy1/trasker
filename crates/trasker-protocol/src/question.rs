@@ -69,6 +69,20 @@ impl Call for AcceptReply {
     type Response = Question;
 }
 
+/// Ends an open question without an answer. The asker or an admin of the lane can
+/// do this, and no one can undo it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WithdrawQuestion {
+    /// The identifier of the question. It is a part of the path.
+    pub question: String,
+}
+
+impl Call for WithdrawQuestion {
+    const OPERATION: Operation = Operation::QuestionWithdraw;
+
+    type Response = Question;
+}
+
 /// Reads one question with all its replies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ShowQuestion {
@@ -164,5 +178,7 @@ choices! {
         Open = "open",
         /// One of the two sides accepted a reply.
         Answered = "answered",
+        /// No one needs an answer. This is final.
+        Withdrawn = "withdrawn",
     }
 }

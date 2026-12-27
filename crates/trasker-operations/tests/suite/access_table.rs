@@ -655,6 +655,15 @@ fn a_question_needs_read_and_a_new_one_needs_comment() {
     };
 
     readers.assert_each(Operation::QuestionAccept, ". .xooo .xooo", of);
+
+    // `greg` asks, and only an admin withdraws the question of a different actor.
+    let new = json!({"task": "ENG-1", "asked_actor": "all-admin", "body": "Why?"});
+
+    readers.assert_each(
+        Operation::QuestionWithdraw,
+        ". .xxxo .xxxo",
+        |_| json!({"question": readers.id(Operation::QuestionAsk, &new)}),
+    );
 }
 
 #[test]
