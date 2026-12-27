@@ -97,7 +97,7 @@ Metadata lets another program keep structured data on a task. For example, a sof
 | `github.pr_number` | `123` |
 
 - **Keys.** A key contains the letters `a` to `z` in any case, digits, `.`, `_` and `-`. The case matters. A key has a prefix that names the program that owns it. The prefix is a convention, and the tracker does not control who uses it.
-- **Values.** A value is text, a number, or true or false. A text obeys the rules for a [long text](text.md#text-that-the-tracker-refuses-first), so it cannot be empty. The number `1.0` is the same value as `1`, and the text `1` is a different one. The tracker refuses a number that it cannot keep exactly, such as a very large one. Send it as a text.
+- **Values.** A value is text, a number, or true or false. A text obeys the rules for a [long text](text.md#text-that-the-tracker-refuses-first), so it cannot be empty. The number `1.0` is the same value as `1`, and the text `1` is a different one. The tracker refuses a very large number, because it cannot keep it exactly. It rounds a decimal with more than about 15 digits. To keep all digits, send the number as a text.
 - **Limits.** A task has a maximum of 100 keys. A key has a maximum of 100 characters, and a value has a maximum of 4 KB. The limits are fixed.
 - **One key at a time.** A change to one key does not affect the other keys. If one command changes many keys, all changes succeed or none do.
 - **Conditional write.** A caller can set a key only if it is empty, or only if it still has an expected value. Thus a program can build its own claim or lock. The condition can also name a key that the command does not change. If one condition is false, the command changes nothing.

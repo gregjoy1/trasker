@@ -301,6 +301,18 @@ fn all_format_mistakes_come_together() {
     }
 }
 
+/// JSON gives no other sign that a decimal has too many digits.
+#[test]
+fn a_decimal_with_too_many_digits_is_rounded() {
+    let values = serde_json::from_str(r#"{"long": 0.12345678901234567890, "small": 1e-400}"#);
+    let (_, task) = with_metadata(&values.unwrap());
+
+    assert_eq!(
+        metadata(&task),
+        json!({"long": 0.123_456_789_012_345_68, "small": 0})
+    );
+}
+
 #[test]
 fn a_change_needs_work_and_a_reader_sees_the_metadata() {
     let (workspace, _) = with_metadata(&json!({"ci.run": 1}));
