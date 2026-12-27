@@ -54,8 +54,8 @@ fn create(arguments: CreateArguments) -> Result<CreateLane, ClientError> {
 
     Ok(CreateLane {
         key: key(&lane_key),
-        name: texts.read(name)?,
-        description: description.map(|text| texts.read(text)).transpose()?,
+        name: texts.one_line(name)?,
+        description: description.map(|text| texts.one_line(text)).transpose()?,
         // Only `trasker init` connects the local agent to a lane.
         local_agent_works: false,
     })

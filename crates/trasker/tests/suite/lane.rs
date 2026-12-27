@@ -173,6 +173,26 @@ fn a_text_of_a_lane_or_a_label_can_come_from_standard_input() {
         (vec!["label", "create", "-"], "name"),
         (vec!["label", "update", "from input", "--name", "-"], "name"),
         (
+            vec!["label", "create", "bug", "--description", "-"],
+            "description",
+        ),
+        (
+            vec!["label", "update", "from input", "--description", "-"],
+            "description",
+        ),
+        (
+            vec![
+                "lane",
+                "create",
+                "Web",
+                "--key",
+                "WEB",
+                "--description",
+                "-",
+            ],
+            "description",
+        ),
+        (
             vec![
                 "task",
                 "create",
@@ -185,6 +205,17 @@ fn a_text_of_a_lane_or_a_label_can_come_from_standard_input() {
             "external_ref",
         ),
     ] {
-        assert_eq!(send("from input", &arguments)[field], "from input");
+        assert_eq!(send("from input\n", &arguments)[field], "from input");
     }
+
+    // The reason is only in the event.
+    send("", &["task", "take", "SHOP-1"]);
+    send(
+        "from input\n",
+        &["task", "release", "SHOP-1", "--reason", "-"],
+    );
+
+    let events = send("", &["event", "list", "--type", "task.released"]);
+
+    assert_eq!(events["items"][0]["changes"]["reason"]["new"], "from input");
 }

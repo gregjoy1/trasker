@@ -513,7 +513,7 @@ pub(super) fn run(
             } = arguments;
             let task = key(&task);
             let mut texts = TextArguments::default();
-            let reason = reason.map(|text| texts.read(text)).transpose()?;
+            let reason = reason.map(|text| texts.one_line(text)).transpose()?;
             let (expected, read) = expected.holder(&task, &selection, output)?;
             let request = ReleaseTask {
                 task,
@@ -690,8 +690,8 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
 
     Ok(CreateTask {
         lane: key(&lane),
-        title: texts.read(title)?,
-        description: description.map(|text| texts.read(text)).transpose()?,
+        title: texts.one_line(title)?,
+        description: description.map(|text| texts.exact(text)).transpose()?,
         priority,
         due_at,
         status,
@@ -700,7 +700,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         relations: relations.by_type(),
         labels: label,
         origin,
-        external_ref: external_ref.map(|text| texts.read(text)).transpose()?,
+        external_ref: external_ref.map(|text| texts.one_line(text)).transpose()?,
         metadata: entries([metadata, metadata_json].concat())?,
     })
 }
@@ -843,8 +843,8 @@ fn update(
     } = arguments;
     let task = key(&task);
     let mut texts = TextArguments::default();
-    let title = title.map(|text| texts.read(text)).transpose()?;
-    let description = description.map(|text| texts.read(text)).transpose()?;
+    let title = title.map(|text| texts.one_line(text)).transpose()?;
+    let description = description.map(|text| texts.exact(text)).transpose()?;
     let clears = |field| clear.contains(&field);
     let description = edit(
         "--description",
