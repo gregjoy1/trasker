@@ -1,4 +1,5 @@
 //! The search for objects by their words: `docs/design/queries.md`, "Search".
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use serde_json::json;
 use trasker_domain::{SearchText, access::Origin};

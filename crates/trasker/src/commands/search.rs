@@ -1,3 +1,5 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
 use clap::Args;
 use trasker_protocol::{ArtifactParent, FoundObject, Origin, Page, Search, SearchRow};
 
