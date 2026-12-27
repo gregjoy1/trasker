@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Call, CommentedTask, Event, Operation, QuestionRow, TaskRow, choice::choices};
+use crate::{
+    Call, Comment, CommentedTask, Event, Operation, QuestionRow, TaskRow, choice::choices,
+};
+
+/// The largest maximum of mentions that a caller can ask for.
+pub const MAX_MENTIONS: u32 = 200;
 
 /// Reads what waits for the caller, the held tasks and the recent changes. All
 /// parts show one state of the store.
@@ -9,6 +14,8 @@ pub struct ShowSummary {
     /// Hides the questions that other sessions of the caller asked, and the tasks
     /// that other workers hold.
     pub session: Option<String>,
+    /// The maximum number of mentions, from 0 to [`MAX_MENTIONS`]. Without it, 20.
+    pub mentions: Option<u32>,
 }
 
 impl Call for ShowSummary {
@@ -29,7 +36,7 @@ pub struct Summary {
 }
 
 /// The groups of the attention list, in their order. In each one, the longest
-/// wait is first.
+/// wait is first, except for the mentions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {
     /// The open questions where it is the turn of the caller.
@@ -39,6 +46,17 @@ pub struct Attention {
     /// The tasks of the type `review` that are assigned to the caller, and that no
     /// one holds.
     pub reviews: SummaryPart<AttentionRow<TaskRow>>,
+    /// The comments that mention the caller, on tasks where it did nothing since
+    /// then. The newest mention is first.
+    pub mentions: MentionPart,
+}
+
+/// The newest mentions, one for each task. No command lists older ones, because
+/// they leave the attention list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionPart {
+    /// The rows.
+    pub items: Vec<AttentionRow<Comment>>,
 }
 
 /// The first rows of a list.
@@ -85,5 +103,7 @@ choices! {
         ReservedForYou = "reserved_for_you",
         /// The caller must review the task.
         ReviewAssignedToYou = "review_assigned_to_you",
+        /// A different actor mentioned the caller.
+        MentionedYou = "mentioned_you",
     }
 }

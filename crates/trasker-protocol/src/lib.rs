@@ -68,7 +68,8 @@ pub use status::{
     StatusOfLane, StatusType, UpdateStatus,
 };
 pub use summary::{
-    Attention, AttentionReason, AttentionRow, RecentChange, ShowSummary, Summary, SummaryPart,
+    Attention, AttentionReason, AttentionRow, MAX_MENTIONS, MentionPart, RecentChange, ShowSummary,
+    Summary, SummaryPart,
 };
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};

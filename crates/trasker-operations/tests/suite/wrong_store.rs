@@ -13,9 +13,10 @@ use trasker_operations::{
     access::SecretHash,
     store::{
         ArtifactSelection, Changes, CommentSelection, EventSelection, LinkSelection,
-        ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask, Position, Prepared,
-        QuestionSelection, QuestionWaitSelection, Reader, Store, StoreError, TaskSelection,
-        TokenSelection, WaitSelection, WaitingQuestion, WaitingTask, Writer,
+        ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask, MentionSelection,
+        Position, Prepared, QuestionSelection, QuestionWaitSelection, Reader, Store, StoreError,
+        TaskSelection, TokenSelection, WaitSelection, WaitingMention, WaitingQuestion, WaitingTask,
+        Writer,
     },
 };
 
@@ -125,6 +126,7 @@ impl Reader for WrongWriter<'_> {
         questions(selection: &QuestionSelection<'_>) -> Vec<ListedComment>;
         waiting_tasks(selection: &WaitSelection<'_>) -> Vec<WaitingTask>;
         waiting_questions(selection: &QuestionWaitSelection<'_>) -> Vec<WaitingQuestion>;
+        waiting_mentions(selection: &MentionSelection<'_>) -> Vec<WaitingMention>;
         open_questions(task: TaskId) -> Vec<ListedComment>;
         comment_count(task: TaskId) -> u32;
         artifact(id: ArtifactId) -> Option<ListedArtifact>;
