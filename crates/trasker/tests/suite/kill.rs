@@ -1,16 +1,24 @@
 //! A kill of the server while many clients write.
 
 use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::Write,
+    os::unix::net::UnixStream,
+    path::Path,
     sync::mpsc::{self, Sender},
     thread,
+    time::{Duration, SystemTime},
 };
 
 use rusqlite::Connection;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use trasker_domain::collaboration::FileHash;
 
 use crate::{
     client_home::{ClientHome, Finished},
-    home::request,
+    home::{request, wait_until},
 };
 
 /// The processes that write at the same time.
@@ -25,6 +33,17 @@ fn after_a_kill_each_confirmed_change_exists_and_none_is_half_saved() {
 #[ignore = "slow: 60 kills"]
 fn after_many_kills_each_confirmed_change_exists_and_none_is_half_saved() {
     kill_during_writes(60);
+}
+
+#[test]
+fn after_a_kill_during_uploads_each_confirmed_artifact_has_its_file() {
+    kill_during_uploads(3);
+}
+
+#[test]
+#[ignore = "slow: 40 kills"]
+fn after_many_kills_during_uploads_each_confirmed_artifact_has_its_file() {
+    kill_during_uploads(40);
 }
 
 /// Kills the server in each round, and starts it again on the same store.
@@ -89,6 +108,148 @@ fn kill_during_writes(rounds: usize) {
 
     assert!(has(|object| object["lane"]["key"] == MOVED), "no move");
     assert!(has(|object| object.get("scope").is_some()), "no grant");
+}
+
+/// Kills the server in each round while many clients send files. The clean-up of the
+/// next server then removes what stayed.
+fn kill_during_uploads(rounds: usize) {
+    let client = ClientHome::new();
+    let mut server = client.serve();
+    let data = client.home.path("data/trasker/personal/data");
+    let [uploads, files] = ["uploads", "files"].map(|name| data.join("artifacts").join(name));
+    let mut confirmed = Vec::new();
+
+    as_human(&client, &["lane", "create", "A lane", "--key", "ENG"]).success();
+    write_task(&client, "FIRST", &[]).success();
+
+    for round in 1..=rounds {
+        // This one can never end, so the kill always leaves at least one file.
+        let _open = start_upload(&client);
+
+        wait_until("an upload is in progress", || !names(&uploads).is_empty());
+
+        thread::scope(|scope| {
+            let (confirm, confirmations) = mpsc::channel();
+
+            for writer in 0..WRITERS {
+                let confirm = confirm.clone();
+                let client = &client;
+
+                scope.spawn(move || {
+                    let stopped = (1..).find_map(|number| {
+                        // Two writers always send the same contents.
+                        let contents = format!("{round} {} {number} ", writer / 2).repeat(20_000);
+                        let path = client.home.path(&format!("report-{writer}"));
+
+                        fs::write(&path, &contents).unwrap();
+
+                        let finished = add_file(client, &path);
+
+                        if finished.code != Some(0) {
+                            return Some(finished);
+                        }
+
+                        confirm.send((finished.json(), contents)).unwrap();
+
+                        None
+                    });
+
+                    assert_stopped_by_the_kill(&stopped.unwrap());
+                });
+            }
+
+            drop(confirm);
+
+            let before_kill = 20 + 7 * (round % 5);
+            let first: Vec<_> = confirmations.iter().take(before_kill).collect();
+
+            assert_eq!(first.len(), before_kill, "{}", server.log());
+            confirmed.extend(first);
+            server.kill();
+            confirmed.extend(confirmations);
+        });
+
+        let left = names(&uploads);
+
+        assert!(
+            left.iter()
+                .any(|name| name.split('.').next_back() == Some("part")),
+            "{left:?}"
+        );
+
+        // Otherwise the finished ones stay for one day.
+        for name in left {
+            File::open(uploads.join(name))
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_hours(48))
+                .unwrap();
+        }
+
+        server = client.serve();
+
+        let used: BTreeSet<String> = Connection::open(data.join("store.sqlite3"))
+            .unwrap()
+            .prepare("SELECT content_hash FROM artifacts")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        wait_until("the clean-up removed all unused files", || {
+            names(&uploads).is_empty() && names(&files).len() <= used.len()
+        });
+        assert_eq!(names(&files), used);
+
+        for (artifact, contents) in &confirmed {
+            let hash = artifact["content_hash"].as_str().unwrap();
+
+            assert_eq!(hash, hash_of(contents.as_bytes()));
+            assert!(used.contains(hash));
+        }
+
+        // Also those that no reply confirmed.
+        for hash in &used {
+            assert_eq!(&hash_of(&fs::read(files.join(hash)).unwrap()), hash);
+        }
+    }
+}
+
+/// Sends a part of a file, and keeps the connection open.
+fn start_upload(client: &ClientHome) -> UnixStream {
+    let mut stream = UnixStream::connect(client.home.socket("personal")).unwrap();
+    let secret = client.home.secret("personal", "human");
+
+    write!(
+        stream,
+        "POST /v1/uploads HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer {secret}\r\n\
+         Content-Length: 100\r\n\r\nstart"
+    )
+    .unwrap();
+
+    stream
+}
+
+fn add_file(client: &ClientHome, path: &Path) -> Finished {
+    let path = path.to_str().unwrap();
+
+    as_human(
+        client,
+        &[
+            "artifact", "add", "Report", "--task", "ENG-1", "--file", path, "--usage", "output",
+        ],
+    )
+}
+
+fn names(directory: &Path) -> BTreeSet<String> {
+    fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn hash_of(contents: &[u8]) -> String {
+    FileHash::new(Sha256::digest(contents).into()).to_string()
 }
 
 fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
