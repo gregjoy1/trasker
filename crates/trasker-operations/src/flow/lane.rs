@@ -8,6 +8,7 @@ use trasker_domain::{
 };
 use trasker_protocol::{self as protocol, LinkedStatus, Page};
 
+use super::status::{named_status, status_error};
 use crate::{
     Answer, Context, LaneReference, OperationError, PageRequest, Sender,
     caller::Caller,
@@ -15,7 +16,6 @@ use crate::{
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
-    work::{named_status, status_error},
 };
 
 /// The checked form of [`protocol::CreateLane`].

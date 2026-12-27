@@ -17,12 +17,13 @@ use super::{
     sub_tasks::{
         OpenWork, Refusal, check_cancel, new_parent, open_beside, parent_closed, status_facts,
     },
-    task::{requested_priority, status_choice, status_error, task_reference},
+    task::{requested_priority, status_choice, task_reference},
 };
 use crate::{
     Answer, Context, OperationError, Sender, TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
+    flow::status_error,
     store::{Change, Reader},
 };
 

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use trasker_domain::{
-    LongText, Name, StatusId, TaskId, TextError, Timestamp,
+    LongText, Name, TaskId, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
-    flow::{StatusChoice, StatusError, StatusType},
+    flow::{StatusChoice, StatusType},
     work::{
         CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
         MetadataValue, NewTask, Priority, SavedTask, Task, TaskOrder, TaskPlace, TaskSort,
@@ -24,12 +24,12 @@ use super::{
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
-    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
+    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Sender,
     TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
     fields::{Fields, FromFields, Problem},
-    flow::{linked_status, reply_type, requested_type},
+    flow::{linked_status, named_status, reply_type, requested_type, status_error},
     metadata,
     reply::Reply,
     store::{Change, ListedTask, OtherTask, Reader, StoreError, TaskSelection},
@@ -91,14 +91,6 @@ impl FromFields for CreateTask {
                 .collect(),
         })
     }
-}
-
-/// Reads the name or the identifier of a status.
-pub(crate) fn named_status(text: String) -> Result<StatusChoice, TextError> {
-    Ok(match Reference::parse(text, StatusId::new, Name::new)? {
-        Reference::Id(id) => StatusChoice::Id(id),
-        Reference::Name(name) => StatusChoice::Name(name),
-    })
 }
 
 /// Reads the status that a request selects, with its name or with its type.
@@ -610,29 +602,6 @@ pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     time_to_text(time).ok_or_else(|| {
         StoreError::Damaged(format!("no calendar has the time {}", time.unix_millis()))
     })
-}
-
-pub(crate) fn status_error(error: StatusError) -> OperationError {
-    const OBJECT: &str = "status";
-
-    let (object, name) = match error {
-        StatusError::Archived(name) => {
-            return OperationError::Archived {
-                object: OBJECT,
-                name: name.to_string(),
-            };
-        }
-        StatusError::Unknown(Some(StatusChoice::Id(id))) => (OBJECT, id.to_string()),
-        StatusError::Unknown(Some(StatusChoice::Name(name))) => (OBJECT, name.to_string()),
-        StatusError::Unknown(Some(StatusChoice::Type(status_type))) => {
-            ("status type", reply_type(status_type).name().to_owned())
-        }
-        StatusError::Unknown(None) => {
-            return StoreError::Damaged("a lane has no default status".to_owned()).into();
-        }
-    };
-
-    OperationError::NotFound { object, name }
 }
 
 fn priority(priority: Priority) -> protocol::Priority {

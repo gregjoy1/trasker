@@ -16,13 +16,12 @@ use trasker_domain::{
 use super::{
     label::{label_choices, label_error, visible_labels},
     sub_tasks::stored_parent,
-    task::{named_status, status_error},
 };
 use crate::{
     OperationError, TaskReference,
     caller::Caller,
     fields::{Fields, Problem},
-    flow::requested_type,
+    flow::{named_status, requested_type, status_error},
     metadata::value_from_json,
     page::ListIdentity,
     store::{Reader, StoreError},
