@@ -25,7 +25,7 @@ The rules for comments, questions and artifacts.
 
 **Questions.** A top-level comment can be a question to one actor. This lets an agent interview a human.
 
-1. The agent uses `ask` and names the actor. It can attach artifacts, such as a prototype.
+1. The agent uses `ask` and names the actor. It can attach [artifacts](#artifact-first), such as a prototype.
 2. The human finds the question in the list of open questions, and replies.
 3. The agent gets an event for the reply. It can reply again in the same thread.
 4. The agent or the human marks one reply as the answer. This resolves the thread. The asker can also withdraw the question.
@@ -74,7 +74,12 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 
 **Constraints**
 - A caller uploads a file first, and gets a temporary upload identifier. Only the same actor can use it in a command. The tracker removes unused uploads after one day.
-- An upload is for one command. A refused command does not use it, so the caller can correct the command and send only that again.
+- An upload is for one artifact. A refused command does not use it, so the caller can correct the command and send only that again.
+- **Together with a new object.** `create` for a task and `ask` for a question can add artifacts in the same command. The tracker saves the object, its artifacts and all events in one transaction. If it refuses one artifact, it saves nothing.
+- The caller sends the files first. If the command then fails, the uploads stay unused, and the tracker removes them.
+- In `create`, the right to create the task is sufficient for its artifacts. In `ask`, artifacts need `work` on the lane of the task, as in `add`. A caller with only `comment` can ask, but a question with an artifact gets `access_denied`.
+- If the new task or question is external, its artifacts are external too. A caller can also mark only one artifact as external.
+- A new object has no older artifacts, so `replaces` is only for `add`.
 - A file has a maximum size of 100 MB, which is 104,857,600 bytes. The limit is fixed. A file can be empty.
 - The content cannot change. To make a new version, add an artifact that `replaces` the old one.
 - The two artifacts belong to the same task, directly or through a comment on it, or to the same project. Thus they always have the same readers. The older one must not be archived.

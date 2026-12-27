@@ -4,7 +4,11 @@ use trasker_protocol::{
     QuestionRow, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
 
-use super::{PageArguments, call, choices, comment, indented, key, list};
+use super::{
+    PageArguments,
+    artifact::{AttachArguments, attach},
+    call, call_with, choices, comment, indented, key, list,
+};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments, time::local_time,
@@ -59,6 +63,9 @@ pub(crate) struct AskArguments {
     /// Mark the text as external, because it came from outside, such as an email
     #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
     origin: Option<ExternalOrigin>,
+
+    #[command(flatten)]
+    artifacts: AttachArguments,
 }
 
 #[derive(Debug, Args)]
@@ -137,15 +144,21 @@ pub(super) fn run(
             body,
             to,
             origin,
+            artifacts,
         }) => {
+            let selection = Selection::find(common)?;
             let request = AskQuestion {
                 task: key(&task),
                 asked_actor: to,
                 body: texts.exact(body)?,
                 origin,
+                // The last value, because a mistake in the text must send no file.
+                artifacts: attach(artifacts, &selection, output)?,
             };
 
-            call(common, output, &request, |question| heading(&question.row))
+            call_with(&selection, output, &request, |question| {
+                heading(&question.row)
+            })
         }
         QuestionCommand::List(ListArguments {
             my_turn,

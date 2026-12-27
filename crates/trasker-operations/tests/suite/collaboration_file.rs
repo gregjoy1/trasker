@@ -21,10 +21,10 @@ use crate::{
     history::assert_events_explain,
 };
 
-const HTML: &str = "<script>alert(1)</script>";
+pub(crate) const HTML: &str = "<script>alert(1)</script>";
 
 /// The tasks `ENG-1` and `ENG-2`. The agent has `work` on their lane.
-fn with_tasks() -> TestWorkspace {
+pub(crate) fn with_tasks() -> TestWorkspace {
     let workspace = TestWorkspace::new();
 
     workspace.add_lane("ENG");
@@ -62,7 +62,7 @@ fn send_file(
     receive().map_err(|error: OperationError| error.body())
 }
 
-fn upload(workspace: &TestWorkspace, contents: &str) -> Upload {
+pub(crate) fn upload(workspace: &TestWorkspace, contents: &str) -> Upload {
     send_file(workspace, &workspace.agent(), 1_000, None, &[contents]).unwrap()
 }
 
@@ -84,7 +84,7 @@ fn add(workspace: &TestWorkspace, contents: &str) -> Artifact {
     run(workspace, &workspace.agent(), add_artifact, &request).unwrap()
 }
 
-fn download(
+pub(crate) fn download(
     workspace: &TestWorkspace,
     sender: &Sender,
     artifact: &Artifact,
@@ -104,7 +104,7 @@ fn download(
 }
 
 /// The number of files with this place in the artifact store.
-fn count(workspace: &TestWorkspace, place: &str) -> usize {
+pub(crate) fn count(workspace: &TestWorkspace, place: &str) -> usize {
     let directory = workspace.test.directory.path().join("artifacts");
 
     fs::read_dir(directory.join(place)).unwrap().count()

@@ -68,10 +68,10 @@ A lane can represent a department. Roles then show who can see it:
 
 | Level | Permits |
 | --- | --- |
-| `submit` | Create tasks only. The caller gets the new key, but cannot read the lane. |
+| `submit` | Create tasks only, also with artifacts. The caller gets the new key, but cannot read the lane. |
 | `read` | Read objects and events. |
 | `comment` | `read`, plus add comments, questions and answers. |
-| `work` | `comment` and `submit`, plus change tasks, relations and artifacts. |
+| `work` | `comment` and `submit`, plus change tasks, relations and artifacts. A new question with artifacts needs it too. |
 | `admin` | `work`, plus change the setup and the grants of the scope. |
 
 **Scopes**

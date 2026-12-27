@@ -5,8 +5,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Call, LinkedActor, LinkedLabel, LinkedLane, LinkedProject, LinkedStatus, LinkedTask, Operation,
-    Page, PageRequest, QuestionRow, StatusType, choice::choices,
+    Call, LinkedActor, LinkedLabel, LinkedLane, LinkedProject, LinkedStatus, LinkedTask,
+    NewArtifact, Operation, Page, PageRequest, QuestionRow, StatusType, choice::choices,
 };
 
 /// Makes a task.
@@ -48,6 +48,10 @@ pub struct CreateTask {
     /// The keys and values of other programs. A value is a text, a number, or
     /// true or false.
     pub metadata: BTreeMap<String, Value>,
+    /// The links and the files that belong to it from the start. A file must be
+    /// an [`Upload`](crate::Upload) of the caller.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<NewArtifact>,
 }
 
 impl Call for CreateTask {

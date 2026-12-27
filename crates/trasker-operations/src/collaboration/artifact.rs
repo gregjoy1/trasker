@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use serde_json::json;
 use trasker_domain::{
-    ArtifactId, CommentId, LaneId, Name, Timestamp, UploadId,
+    ArtifactId, Changed, CommentId, LaneId, Name, Timestamp, UploadId,
     access::{Guarded, Origin},
     collaboration::{
         Artifact, ArtifactContent, ArtifactFile, ArtifactParent, ArtifactUsage, FileHash, FileName,
@@ -18,10 +20,10 @@ use crate::{
     access::{reply_origin, requested_origin},
     artifact_store::Upload,
     caller::Caller,
-    fields::{Fields, FromFields, Mistakes, Problem, UPLOAD},
+    fields::{ARTIFACTS, Fields, FromFields, Mistakes, Problem, UPLOAD},
     page::ListIdentity,
     reply::Reply,
-    store::{ArtifactSelection, ArtifactWork, Change, ListedArtifact, Reader, StoreError},
+    store::{ArtifactSelection, ArtifactWork, Change, Changes, ListedArtifact, Reader, StoreError},
     stored_name::StoredContent,
     work::time_text,
 };
@@ -53,16 +55,65 @@ pub enum RequestedContent {
     },
 }
 
-/// The checked form of [`protocol::AddArtifact`].
+/// The checked form of [`protocol::NewArtifact`].
 #[derive(Clone, Debug)]
 #[expect(missing_docs, reason = "the request type describes the values")]
-pub struct AddArtifact {
-    pub parent: ArtifactParentReference,
+pub struct RequestedArtifact {
     pub title: Title,
     pub content: RequestedContent,
     pub usage: ArtifactUsage,
     pub kind: Option<Name>,
     pub origin: Option<Origin>,
+}
+
+impl RequestedArtifact {
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let title = fields.required("title", Title::new);
+        let content = requested_content(fields);
+        let usage = fields.required_one_of("usage");
+        let kind = fields.optional("kind", Name::new);
+        let origin = fields.one_of("origin");
+
+        Some(Self {
+            title: title?,
+            content: content?,
+            usage: requested_usage(usage?),
+            kind: kind?,
+            origin: origin?.map(requested_origin),
+        })
+    }
+
+    /// The artifacts that come with a new task or a new question. An upload is for
+    /// one artifact, so no two of them can name the same one.
+    pub(crate) fn all_of_new_object(fields: &mut Fields) -> Option<Vec<Self>> {
+        let artifacts = fields.objects(ARTIFACTS, Self::from_fields)?;
+        let mut uploads = BTreeSet::new();
+        let repeated = artifacts
+            .iter()
+            .position(|artifact| match &artifact.content {
+                RequestedContent::Upload { id, .. } => !uploads.insert(id.as_uuid()),
+                RequestedContent::Link(_) => false,
+            });
+
+        if let Some(index) = repeated {
+            fields.refuse(
+                &format!("{ARTIFACTS}.{index}.{UPLOAD}"),
+                Problem::new("is the upload of a different artifact. Send the file again"),
+            );
+
+            return None;
+        }
+
+        Some(artifacts)
+    }
+}
+
+/// The checked form of [`protocol::AddArtifact`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct AddArtifact {
+    pub parent: ArtifactParentReference,
+    pub artifact: RequestedArtifact,
     pub replaces: Option<ArtifactId>,
 }
 
@@ -71,11 +122,7 @@ impl FromFields for AddArtifact {
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let parent = requested_parent(fields);
-        let title = fields.required("title", Title::new);
-        let content = requested_content(fields);
-        let usage = fields.required_one_of("usage");
-        let kind = fields.optional("kind", Name::new);
-        let origin = fields.one_of("origin");
+        let artifact = RequestedArtifact::from_fields(fields);
         let replaces = fields.optional("replaces", |text| {
             Uuid::try_parse(&text)
                 .map(ArtifactId::new)
@@ -84,11 +131,7 @@ impl FromFields for AddArtifact {
 
         Some(Self {
             parent: parent?,
-            title: title?,
-            content: content?,
-            usage: requested_usage(usage?),
-            kind: kind?,
-            origin: origin?.map(requested_origin),
+            artifact: artifact?,
             replaces: replaces?,
         })
     }
@@ -184,38 +227,17 @@ pub fn add_artifact(
     context.command(sender, request, |reader, caller, request| {
         let AddArtifact {
             parent,
-            title,
-            content,
-            usage,
-            kind,
-            origin,
+            artifact,
             replaces,
         } = request;
-        let id = ArtifactId::new(context.ids.next());
         let add = |parent| {
             let older = replaces
                 .map(|older| caller.readable_artifact(reader, older))
                 .transpose()?;
-            let (found, upload) = find_content(context, caller, content)?;
-            let new = NewArtifact {
-                id,
-                parent,
-                title,
-                content: found,
-                usage,
-                kind,
-                origin: caller.origin.of_new_object(origin),
-                replaces: older.as_ref().map(|older| &older.artifact),
-                created_by: caller.actor(),
-                created_at: caller.now,
-            };
-            let artifact = Artifact::add(new).map_err(not_replaced)?;
+            let older = older.as_ref().map(|older| &older.artifact);
+            let (artifact, upload) = new_artifact(context, caller, parent, artifact, older)?;
 
-            // After all checks, so that a refused command does not use the upload.
-            // This is before the save, so an artifact always has its file.
-            if let Some(upload) = upload {
-                context.artifacts.keep(&upload)?;
-            }
+            keep(context, upload)?;
 
             Ok::<_, OperationError>(artifact)
         };
@@ -240,12 +262,88 @@ pub fn add_artifact(
                 (add(NewArtifactParent::Project(&project))?, permit)
             }
         };
+        let id = artifact.object().id();
         let mut changes = permit.changes();
 
         changes.add(context.ids, Change::Artifact(artifact));
 
         Ok((changes, id))
     })
+}
+
+/// Adds the artifacts that come with a new task or a new question. An external
+/// object makes them external too. Call this after all checks of the command, so
+/// that a refused command uses no upload.
+pub(crate) fn add_artifacts(
+    context: Context<'_>,
+    caller: &Caller,
+    parent: NewArtifactParent<'_>,
+    origin: Origin,
+    artifacts: Vec<RequestedArtifact>,
+    changes: &mut Changes,
+) -> Result<(), OperationError> {
+    let artifacts: Result<Vec<_>, _> = artifacts
+        .into_iter()
+        .map(|artifact| {
+            let artifact = RequestedArtifact {
+                origin: Some(origin.of_new_object(artifact.origin)),
+                ..artifact
+            };
+
+            new_artifact(context, caller, parent, artifact, None)
+        })
+        .collect();
+    let (artifacts, uploads): (Vec<_>, Vec<_>) = artifacts?.into_iter().unzip();
+
+    keep(context, uploads.into_iter().flatten())?;
+
+    for artifact in artifacts {
+        changes.add(context.ids, Change::Artifact(artifact));
+    }
+
+    Ok(())
+}
+
+/// Checks a new artifact. For a file, it also gives the upload to keep.
+fn new_artifact(
+    context: Context<'_>,
+    caller: &Caller,
+    parent: NewArtifactParent<'_>,
+    requested: RequestedArtifact,
+    replaces: Option<&Artifact>,
+) -> Result<(Changed<Artifact>, Option<Upload>), OperationError> {
+    let RequestedArtifact {
+        title,
+        content,
+        usage,
+        kind,
+        origin,
+    } = requested;
+    let (found, upload) = find_content(context, caller, content)?;
+    let artifact = Artifact::add(NewArtifact {
+        id: ArtifactId::new(context.ids.next()),
+        parent,
+        title,
+        content: found,
+        usage,
+        kind,
+        origin: caller.origin.of_new_object(origin),
+        replaces,
+        created_by: caller.actor(),
+        created_at: caller.now,
+    })
+    .map_err(not_replaced)?;
+
+    Ok((artifact, upload))
+}
+
+/// Gives the files of new artifacts their permanent place. Call this after all
+/// checks, so that a refused command does not use an upload, and before the save, so
+/// that an artifact always has its file.
+fn keep(context: Context<'_>, uploads: impl IntoIterator<Item = Upload>) -> Result<(), StoreError> {
+    uploads
+        .into_iter()
+        .try_for_each(|upload| context.artifacts.keep(&upload))
 }
 
 /// Gives the content of a new artifact. For a file, it also gives the upload that

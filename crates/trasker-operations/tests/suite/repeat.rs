@@ -19,7 +19,7 @@ use crate::common::{FixedClock, NOW, TestWorkspace, all_events, full_answer as f
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
 /// Sends the JSON of a command, as the server receives it.
-fn send<Q: FromFields>(
+pub(crate) fn send<Q: FromFields>(
     context: Context<'_>,
     sender: &Sender,
     steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,

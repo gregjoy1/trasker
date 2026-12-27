@@ -19,6 +19,7 @@ mod takes;
 mod actor;
 mod artifact;
 mod assignment;
+mod attach;
 mod client;
 mod client_home;
 mod comment;
