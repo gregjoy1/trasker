@@ -6,11 +6,12 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use rusqlite::Connection;
 
-use crate::home::{Home, Server, StopAtEnd, is_ready, stderr, wait_until};
+use crate::home::{Home, Server, StopAtEnd, is_ready, output, output_within, stderr, wait_until};
 
 const CONFIGURATION: &str = "config/trasker/server/personal.toml";
 const STORE: &str = "data/trasker/personal/data/store.sqlite3";
@@ -22,6 +23,21 @@ fn initialized() -> Home {
     home.init("personal");
 
     home
+}
+
+/// Otherwise one program that hangs stops all tests without a message.
+#[test]
+fn the_helper_of_the_tests_kills_a_command_that_does_not_end() {
+    let start = Instant::now();
+    let mut command = Command::new("/bin/sh");
+
+    command.args(["-c", "echo started; exec sleep 600"]);
+
+    let killed = output_within(&mut command, Duration::from_secs(1)).unwrap_err();
+
+    assert_eq!(killed.stdout, b"started\n");
+    assert_eq!(killed.status.code(), None);
+    assert!(start.elapsed() < Duration::from_secs(60));
 }
 
 fn signal(name: &str, process: u32) {
@@ -341,11 +357,10 @@ fn the_server_refuses_a_wrong_configuration() {
 fn the_server_ignores_the_variable_of_the_client() {
     let home = initialized();
     let _stop = StopAtEnd(&home, "personal");
-    let output = home
-        .command(["start", "personal"])
-        .env("TRASKER_CONFIG", home.path("missing.toml"))
-        .output()
-        .unwrap();
+    let output = output(
+        home.command(["start", "personal"])
+            .env("TRASKER_CONFIG", home.path("missing.toml")),
+    );
 
     assert!(output.status.success(), "{}", stderr(&output));
 }
@@ -364,12 +379,11 @@ fn each_command_accepts_a_different_configuration_file() {
     assert!(stderr(&missing).contains("has no server configuration"));
 
     for command in ["start", "stop"] {
-        let output = home
+        let output = output(
             // A relative path belongs to the directory of the caller.
-            .command([command, "personal", "--config", "other.toml"])
-            .current_dir(home.path(""))
-            .output()
-            .unwrap();
+            home.command([command, "personal", "--config", "other.toml"])
+                .current_dir(home.path("")),
+        );
 
         assert!(output.status.success(), "{}", stderr(&output));
         assert_eq!(is_ready(&home.socket("personal")), command == "start");

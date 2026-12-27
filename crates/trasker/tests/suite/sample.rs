@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::{
     client_home::{Finished, finish},
-    home::Home,
+    home::{Home, LIMIT_OF_COMMAND, output_within},
     server_program,
 };
 
@@ -90,12 +90,14 @@ impl Drop for Samples {
         for sample in ["new", "busy"] {
             let directory = self.directory.join(sample);
 
-            self.home
-                .command(["stop", sample])
-                .env("XDG_CONFIG_HOME", directory.join("config"))
-                .env("XDG_DATA_HOME", directory.join("data"))
-                .output()
-                .ok();
+            output_within(
+                self.home
+                    .command(["stop", sample])
+                    .env("XDG_CONFIG_HOME", directory.join("config"))
+                    .env("XDG_DATA_HOME", directory.join("data")),
+                LIMIT_OF_COMMAND,
+            )
+            .ok();
         }
     }
 }

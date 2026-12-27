@@ -7,7 +7,7 @@
 use std::{
     ffi::OsStr,
     fs::{self, File},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -26,6 +26,10 @@ use crate::server_program;
 
 /// Long, because a test must not fail only because the computer is busy.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// Longer than each limit of the programs, so that a program can print its own
+/// error first. A command waits two times for 30 seconds.
+pub(crate) const LIMIT_OF_COMMAND: Duration = Duration::from_secs(90);
 
 pub(crate) struct Home(TempDir);
 
@@ -71,7 +75,7 @@ impl Home {
 
     /// Runs `trasker-server` without a terminal.
     pub(crate) fn run(&self, arguments: &[&str]) -> Output {
-        self.command(arguments).output().unwrap()
+        output(&mut self.command(arguments))
     }
 
     pub(crate) fn init(&self, workspace: &str) {
@@ -193,7 +197,8 @@ pub(crate) struct StopAtEnd<'home>(pub(crate) &'home Home, pub(crate) &'home str
 
 impl Drop for StopAtEnd<'_> {
     fn drop(&mut self) {
-        self.0.command(["stop", self.1]).output().ok();
+        // A panic after a failed test would end the whole test program.
+        output_within(&mut self.0.command(["stop", self.1]), LIMIT_OF_COMMAND).ok();
     }
 }
 
@@ -277,6 +282,62 @@ fn read_reply(mut stream: UnixStream) -> Option<Reply> {
     })
 }
 
+/// Runs a command until its end. The test fails after a long time limit.
+pub(crate) fn output(command: &mut Command) -> Output {
+    let output = output_within(command, LIMIT_OF_COMMAND);
+
+    assert!(
+        output.is_ok(),
+        "{} {:?} did not end in {LIMIT_OF_COMMAND:?}",
+        command.get_program().display(),
+        command.get_args(),
+    );
+
+    output.unwrap()
+}
+
+/// Runs a command, and kills it after the limit. The error then has all that it
+/// printed.
+pub(crate) fn output_within(command: &mut Command, limit: Duration) -> Result<Output, Output> {
+    // With pipes, a process that the command started could keep them open, and
+    // the wait for their end would have no limit.
+    let mut stdout = tempfile::tempfile().unwrap();
+    let mut stderr = tempfile::tempfile().unwrap();
+    let mut process = command
+        .stdout(stdout.try_clone().unwrap())
+        .stderr(stderr.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+
+    while process.try_wait().unwrap().is_none() && start.elapsed() < limit {
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let in_time = process.try_wait().unwrap().is_some();
+
+    if !in_time {
+        process.kill().unwrap();
+    }
+
+    let output = Output {
+        status: process.wait().unwrap(),
+        stdout: contents(&mut stdout),
+        stderr: contents(&mut stderr),
+    };
+
+    if in_time { Ok(output) } else { Err(output) }
+}
+
+fn contents(file: &mut File) -> Vec<u8> {
+    let mut contents = Vec::new();
+
+    file.rewind().unwrap();
+    file.read_to_end(&mut contents).unwrap();
+
+    contents
+}
+
 /// Runs a program with a terminal as its input, and types the lines.
 pub(crate) fn run_in_terminal(command: &mut Command, lines: &str) -> Output {
     let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
@@ -291,7 +352,7 @@ pub(crate) fn run_in_terminal(command: &mut Command, lines: &str) -> Output {
         .write_all(lines.as_bytes())
         .unwrap();
 
-    command.stdin(terminal).output().unwrap()
+    output(command.stdin(terminal))
 }
 
 /// Repeats a check until it is true. The test fails after a long time limit.
