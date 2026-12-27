@@ -2,64 +2,27 @@
 
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use std::fmt::Debug;
-
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
-    Answer, Context, Sender,
+    Sender,
     access::{give_grant, revoke_grant},
     events::list_events,
-    fields::{FromFields, ResponseTo},
     flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
         add_relation, create_label, create_task, list_labels, list_relations, list_tasks,
         remove_relation, set_task_status, show_task, take_task,
     },
 };
-use trasker_protocol::{ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
+use trasker_protocol::{ErrorClass, Lane, Operation, Task};
 
 use crate::{
-    common::{TestWorkspace, all_events, read, stored_changes},
+    common::{TestWorkspace, all_events, full, human, read, refused, run, stored_changes},
     send::send,
 };
 
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: Steps<Q>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
-
-/// Runs a step as the human, which must succeed.
-fn human<Q: FromFields>(
-    workspace: &TestWorkspace,
-    steps: Steps<Q>,
-    request: &Value,
-) -> ResponseTo<Q> {
-    run(workspace, &workspace.human(), steps, request).unwrap()
-}
-
-fn refused<T: Debug>(result: Result<T, ErrorBody>, code: &str) -> ErrorBody {
-    let error = result.unwrap_err();
-
-    assert_eq!(error.code, code, "{error:?}");
-
-    error
-}
-
 fn add_task(workspace: &TestWorkspace, request: &Value) -> Task {
-    let TaskOrKey::Task(task) = human(workspace, create_task, request) else {
-        unreachable!("the human can read each task");
-    };
-
-    *task
+    full(human(workspace, create_task, request))
 }
 
 /// Makes the lanes `ENG` and `OPS`. `ENG` has the label `ui` and the closed tasks

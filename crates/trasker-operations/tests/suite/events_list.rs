@@ -12,7 +12,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read};
+use crate::common::{TestWorkspace, all_events, read, types};
 
 fn list(
     workspace: &TestWorkspace,
@@ -96,13 +96,6 @@ fn version(workspace: &TestWorkspace, task: &str) -> i64 {
 
 fn numbers(events: &[Event]) -> Vec<i64> {
     events.iter().map(|event| event.number).collect()
-}
-
-fn types(events: &[Event]) -> Vec<&str> {
-    events
-        .iter()
-        .map(|event| event.event_type.as_str())
-        .collect()
 }
 
 fn subjects(events: &[Event]) -> Vec<String> {

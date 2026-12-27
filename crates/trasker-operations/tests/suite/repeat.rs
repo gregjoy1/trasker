@@ -12,9 +12,9 @@ use trasker_operations::{
     flow::create_lane,
     work::{CreateTask, create_task, move_task_lane, set_task_status, update_task},
 };
-use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
+use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, TaskOrKey};
 
-use crate::common::{FixedClock, NOW, TestWorkspace, all_events, path};
+use crate::common::{FixedClock, NOW, TestWorkspace, all_events, full_answer as full, path};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
@@ -37,14 +37,6 @@ fn create(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer
 
 fn task_request(request_id: &str) -> Value {
     json!({"lane": "ENG", "title": "Fix login", "request_id": request_id})
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the sender can read the task");
-    };
-
-    *task
 }
 
 fn error<T: std::fmt::Debug>(answer: Answer<T>) -> ErrorBody {

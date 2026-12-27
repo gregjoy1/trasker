@@ -17,7 +17,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Origin, Task, TaskOrKey};
 
-use crate::common::{NOW, TestWorkspace, all_events, read};
+use crate::common::{NOW, TestWorkspace, all_events, full_answer as full, read};
 
 fn create(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<TaskOrKey> {
     let mut request = json!({"lane": "ENG", "title": "Fix login"});
@@ -44,14 +44,6 @@ fn set(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<Tas
     let request: SetTaskMetadata = read(&request).unwrap();
 
     set_task_metadata(workspace.context(), sender, request)
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the caller can read the task");
-    };
-
-    *task
 }
 
 fn error(answer: Answer<TaskOrKey>) -> ErrorBody {

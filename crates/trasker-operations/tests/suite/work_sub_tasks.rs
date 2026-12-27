@@ -17,7 +17,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Page, Task, TaskLink, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, stored_changes, with_version};
 
 type Reply = Result<TaskOrKey, ErrorBody>;
 
@@ -70,14 +70,6 @@ fn show(workspace: &TestWorkspace, by: &Sender, task: &str) -> Task {
 
 fn status_type(workspace: &TestWorkspace, task: &str) -> Value {
     json!(show(workspace, &workspace.human(), task).status.status_type)
-}
-
-/// Adds the version that the task has now.
-fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Value {
-    request["task"] = task.into();
-    request["version"] = show(workspace, &workspace.human(), task).version.into();
-
-    request
 }
 
 fn set_parent(workspace: &TestWorkspace, by: &Sender, task: &str, parent: Option<&str>) -> Reply {

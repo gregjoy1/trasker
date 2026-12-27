@@ -14,15 +14,15 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
-    Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    Context, RandomIdentifiers, Sender, SystemClock,
     fields::{FromFields, ResponseTo},
     store::sqlite::SqliteStore,
     work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
 };
-use trasker_protocol::{TakenTask, Task, TaskOrKey};
+use trasker_protocol::TakenTask;
 
 use crate::{
-    common::{lock, open, path, read},
+    common::{Steps, full, lock, open, path, read},
     history::assert_events_explain,
     random_commands::show,
 };
@@ -160,8 +160,6 @@ struct Workspace<'a> {
     turn: Mutex<()>,
 }
 
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
-
 impl Workspace<'_> {
     /// Gives the times of each `task list` and of each `task next`.
     fn work(&self, agent: usize) -> (Vec<Duration>, Vec<Duration>) {
@@ -235,13 +233,6 @@ impl Workspace<'_> {
         let time = start.elapsed();
 
         (answer.result.unwrap(), time)
-    }
-}
-
-fn full(task: TaskOrKey) -> Task {
-    match task {
-        TaskOrKey::Task(task) => *task,
-        TaskOrKey::Key { key } => unreachable!("the agent cannot read {key}"),
     }
 }
 
