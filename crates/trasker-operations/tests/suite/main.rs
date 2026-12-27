@@ -1,0 +1,33 @@
+//! The tests of the operations and of the store.
+//!
+//! They are one program, so the helpers in `common` have no unused parts.
+#![expect(
+    clippy::unwrap_used,
+    reason = "clippy permits it only in a test itself"
+)]
+
+mod access_workspace;
+mod common;
+mod events_list;
+mod flow_lane;
+mod history;
+mod pages;
+mod random;
+mod random_commands;
+mod repeat;
+mod size;
+mod store_contract;
+mod store_sqlite;
+mod takes;
+mod work_assignment;
+mod work_filter;
+mod work_label;
+mod work_mention;
+mod work_metadata;
+mod work_next;
+mod work_relation;
+mod work_sub_tasks;
+mod work_task;
+mod work_task_change;
+mod work_task_label;
+mod wrong_store;

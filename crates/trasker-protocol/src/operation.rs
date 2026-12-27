@@ -1,0 +1,267 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use serde::{Serialize, de::DeserializeOwned};
+use trasker_domain::access::Level;
+
+/// A command or a query of the model. Each one has a route and a command in
+/// the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "the entry gives the name of each operation")]
+pub enum Operation {
+    EventList,
+    LabelArchive,
+    LabelCreate,
+    LabelList,
+    LabelRestore,
+    LabelUpdate,
+    LaneCreate,
+    LaneList,
+    RelationAdd,
+    RelationList,
+    RelationRemove,
+    TaskAssign,
+    TaskCreate,
+    TaskList,
+    TaskNext,
+    TaskRelease,
+    TaskSetMetadata,
+    TaskSetStatus,
+    TaskShow,
+    TaskTake,
+    TaskUpdate,
+}
+
+/// The facts about one operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The kind of object, as in the command line.
+    pub object: &'static str,
+    /// The name, as in the command line.
+    pub name: &'static str,
+    /// Whether the operation changes something. It selects the HTTP method.
+    pub method: Method,
+    /// The path of the route. A name in braces, such as `{task}`, is a field of
+    /// the request. `docs/design/api.md` says which values it accepts.
+    pub path: &'static str,
+    /// The level that the caller needs. The steps of the operation give the
+    /// scope. `None` is for a query that each valid token can use: it returns
+    /// only what the caller can read. A list with a level checks it only for the
+    /// lanes that the request names.
+    pub level: Option<Level>,
+}
+
+/// The HTTP method of an operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// A query. Its request is in the path and the query of the path.
+    Get,
+    /// A command. Its request is in the path and a JSON object in the body.
+    Post,
+}
+
+/// Connects a request to its operation and its reply. The request type
+/// implements it.
+pub trait Call: Serialize {
+    /// The operation that the request asks for.
+    const OPERATION: Operation;
+
+    /// The body of the reply.
+    type Response: Serialize + DeserializeOwned;
+}
+
+impl Operation {
+    /// Every operation. A test of the command line fails if one is missing.
+    pub const ALL: [Self; 21] = [
+        Self::EventList,
+        Self::LabelArchive,
+        Self::LabelCreate,
+        Self::LabelList,
+        Self::LabelRestore,
+        Self::LabelUpdate,
+        Self::LaneCreate,
+        Self::LaneList,
+        Self::RelationAdd,
+        Self::RelationList,
+        Self::RelationRemove,
+        Self::TaskAssign,
+        Self::TaskCreate,
+        Self::TaskList,
+        Self::TaskNext,
+        Self::TaskRelease,
+        Self::TaskSetMetadata,
+        Self::TaskSetStatus,
+        Self::TaskShow,
+        Self::TaskTake,
+        Self::TaskUpdate,
+    ];
+
+    /// The facts about this operation.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table with one entry for each operation"
+    )]
+    pub const fn entry(self) -> Entry {
+        match self {
+            Self::EventList => Entry {
+                object: "event",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/events",
+                level: Some(Level::Read),
+            },
+            Self::LabelArchive => Entry {
+                object: "label",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/labels/{label}/archive",
+                level: Some(Level::Admin),
+            },
+            Self::LabelCreate => Entry {
+                object: "label",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/labels/create",
+                level: Some(Level::Admin),
+            },
+            Self::LabelList => Entry {
+                object: "label",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/labels",
+                level: Some(Level::Read),
+            },
+            Self::LabelRestore => Entry {
+                object: "label",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/labels/{label}/restore",
+                level: Some(Level::Admin),
+            },
+            Self::LabelUpdate => Entry {
+                object: "label",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/labels/{label}/update",
+                level: Some(Level::Admin),
+            },
+            Self::LaneCreate => Entry {
+                object: "lane",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/lanes/create",
+                level: Some(Level::Admin),
+            },
+            Self::LaneList => Entry {
+                object: "lane",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/lanes",
+                level: None,
+            },
+            // `work` on one of the two tasks, or on the blocked one.
+            Self::RelationAdd => Entry {
+                object: "relation",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/relations/add",
+                level: Some(Level::Work),
+            },
+            Self::RelationList => Entry {
+                object: "relation",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/relations",
+                level: Some(Level::Read),
+            },
+            Self::RelationRemove => Entry {
+                object: "relation",
+                name: "remove",
+                method: Method::Post,
+                path: "/v1/relations/remove",
+                level: Some(Level::Work),
+            },
+            Self::TaskAssign => Entry {
+                object: "task",
+                name: "assign",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/assign",
+                level: Some(Level::Work),
+            },
+            Self::TaskCreate => Entry {
+                object: "task",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/tasks/create",
+                level: Some(Level::Submit),
+            },
+            Self::TaskList => Entry {
+                object: "task",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/tasks",
+                level: Some(Level::Read),
+            },
+            Self::TaskNext => Entry {
+                object: "task",
+                name: "next",
+                method: Method::Post,
+                path: "/v1/tasks/next",
+                level: Some(Level::Work),
+            },
+            Self::TaskRelease => Entry {
+                object: "task",
+                name: "release",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/release",
+                level: Some(Level::Work),
+            },
+            Self::TaskSetMetadata => Entry {
+                object: "task",
+                name: "set-metadata",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/set-metadata",
+                level: Some(Level::Work),
+            },
+            Self::TaskSetStatus => Entry {
+                object: "task",
+                name: "set-status",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/set-status",
+                level: Some(Level::Work),
+            },
+            Self::TaskShow => Entry {
+                object: "task",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/tasks/{task}",
+                level: Some(Level::Read),
+            },
+            Self::TaskTake => Entry {
+                object: "task",
+                name: "take",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/take",
+                level: Some(Level::Work),
+            },
+            Self::TaskUpdate => Entry {
+                object: "task",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/update",
+                level: Some(Level::Work),
+            },
+        }
+    }
+}
+
+impl Method {
+    /// The name in an HTTP request.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
+    }
+}

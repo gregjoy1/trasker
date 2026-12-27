@@ -54,7 +54,7 @@ trasker-domain/src/
 **Domain layer**
 - The attributes are private. Code can change an object only through its methods, such as `task.take(...)`.
 - Each identifier has its own type. Thus the compiler refuses a lane identifier in the place of a task identifier.
-- A method returns one or more events, or a specific error.
+- A method returns the changed object with its events, or a specific error. Without an event, the command changed nothing, and the store saves nothing.
 - Some rules need facts about many tasks, such as loops, unique names and open sub-tasks. The operations layer loads the facts, and the domain layer decides.
 - The caller supplies the current time and new identifiers. Thus tests need no database and no clock.
 
@@ -63,7 +63,17 @@ trasker-domain/src/
 2. Check the token and the access of the caller.
 3. Load the objects and all necessary facts.
 4. Call the domain method. It returns the changed objects and their events.
-5. Give them to `commit`, which saves everything or nothing.
+5. Give them to `prepare`, which writes them into the transaction.
+6. Read the reply from the same transaction. It contains the state after the changes.
+7. Call `commit`, which saves everything or nothing.
+
+Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Context::query` for a query. It opens the store, reads the clock, and finds the actor and its grants. The operation returns its changes and the identifier of the object in the reply, and the shared code saves them. Only this code can make an `Answer`, so a new operation cannot forget the token.
+
+`Context::command` also handles the [`request_id`](events.md#rules-for-all-changes). It looks for the `request_id` before step 3, and saves it in step 5. For a repeat, it does only step 6. Each response type of a command implements the trait `Reply`, which reads the object by its identifier and checks what the caller can see. Without it, the command does not compile. Thus each command can be repeated, and the first reply and the reply to a repeat come from the same code. A command that can find nothing to do, such as `next`, uses `Context::command_or_nothing`. If it finds nothing, it saves nothing, also not the `request_id`.
+
+The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. But the compiler does not know if the scope is correct, so a test of each operation must show it. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
+
+All operations share the type `OperationError`. It gives each error its class, code and message in one place.
 
 [The data store trait](#the-data-store-trait-first) describes the `Writer`.
 
@@ -74,16 +84,17 @@ trasker-domain/src/
 `trasker-protocol` has one list of operations. Each entry gives the name, the request and response types, the required access, the HTTP route and the use in MCP. The [command line](#commands-of-the-command-line-first) has its own code for flags and help text.
 
 Two Rust types hold the list:
-- The enum `Operation` has one case for each operation. A `match` gives the data of each case, such as its name, route and access.
-- The trait `Call` connects an operation to its types:
+- The enum `Operation` has one case for each operation. A `match` gives the data of each case: its name, route and level. The steps of the operation give the scope for that level.
+- The trait `Call` connects an operation to its types. The request type implements it:
 
   ```rust
-  trait Call {
+  trait Call: Serialize {
       const OPERATION: Operation;
-      type Request;
       type Response;
   }
   ```
+
+The server does not read JSON into the request type, because that stops at the first mistake. `trasker-operations` has a checked form of each request, with domain types. It reads one field at a time with `Fields`, which collects all mistakes before the operation starts. The checked form names its request type, and so its operation. Thus the route and the necessary level always belong to the same operation, and the steps do not name it.
 
 The server has a `match` on `Operation`. Thus a new case does not compile until the server handles it. For the command line, a test does this check.
 
@@ -94,6 +105,7 @@ The server has a `match` on `Operation`. Thus a new case does not compile until 
 | MCP [later] | The entry must say if MCP shows the operation. Too many tools fill the context of an agent. |
 | Steps in `trasker-operations` | The code does not compile until they exist. |
 | Drivers | The code does not compile until they have each new trait method. |
+| Events | The code does not compile until a new event has its type, its stored form and its form in the API. The type filter then accepts it. A new type of object also needs a rule that says who reads its events. |
 | Terminal UI | The code does not compile until it handles the new object. |
 | Web UI | The same, if it uses Rust or generated types. |
 
@@ -144,7 +156,7 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 2. The queue holds a maximum of 1,024 commands. If it is full, the caller gets `server_not_ready`.
 3. If the client is gone before its command starts, the thread skips the command. A command that started always finishes.
 4. Each command has its own commit.
-5. The thread reads the reply directly after the commit, before the next command starts. Thus the reply shows the result of this command, and not a later change.
+5. The command reads its reply in its own transaction, directly before the commit. Thus the reply shows the result of this command, and not a later change. If the read fails, nothing is saved. Thus an error never comes from a saved command, and the read does not wait for one of the read connections.
 6. If a command panics, the thread drops the `Writer`, so nothing is saved. The caller gets `internal_error`, and the thread continues with the next command.
 
 **Reads.** A `GET` of JSON uses one `Reader` for the token, the access, all queries and the position. The `Reader` sees one fixed state, and writes do not wait for it. `Trasker-Position` contains the highest event number in that state.
@@ -190,27 +202,34 @@ trait Store: Send + Sync {
 }
 
 trait Reader {
-    fn task(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+    fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError>;
     // One small method for each object, fact or list.
 }
 
 trait Writer: Reader {
-    fn commit(self: Box<Self>, changes: Changes) -> Result<Committed, StoreError>;
+    fn prepare<'a>(self: Box<Self>, changes: Changes) -> Result<Box<dyn Prepared + 'a>, StoreError>
+    where
+        Self: 'a;
+}
+
+trait Prepared: Reader {
+    fn commit(self: Box<Self>) -> Result<Committed, StoreError>;
 }
 ```
 
-- **One save.** `commit` is the only method that saves a command. A `Writer` that is dropped without it saves nothing.
-- **`Changes`** contains each changed object together with its events. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
+- **One save.** `commit` is the only method that saves a command. A `Writer` or a `Prepared` that is dropped without it saves nothing.
+- **Reply before the commit.** `Prepared` reads the state after the changes, which no other reader sees yet.
+- **`Changes`** contains each changed object together with its events. A domain method returns the two as one value, `Changed<T>`, and only the domain can make one. Thus code cannot save a change without its events (R1). The few values without an event have their own cases, such as the position of a subscription and a `request_id`.
 - **Copy.** `copy_to` writes a complete copy of the store at one event number, and returns that number. Writes continue. SQLite uses `VACUUM INTO`.
 - **Erase.** `erase_deleted` removes deleted text from the disk. It succeeds only if no deleted text remains. SQLite uses `VACUUM` and empties the WAL file.
-- **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `commit`.
+- **No method for an upgrade or a restore.** An upgrade is a part of opening a store, before the trait exists. A restore opens the copy and saves its changes with `prepare` and `commit`.
 - **All facts first.** An operation loads everything before it calls the domain. The domain calculates each further effect in memory, such as `task.unblocked` after many sub-tasks are canceled.
-- **Event numbers.** `commit` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. `Committed` gives the last number, which the write thread publishes.
+- **Event numbers.** `prepare` numbers the events in their order. Then it sets the `version` of each changed task. The domain says which events change the version. Thus a `Task` has no version, and a `Reader` gives it together with its version, as a `SavedTask`. `Committed` gives the last number, which the write thread publishes.
 - **Time and identifiers.** An operation gets a clock and a source of identifiers as arguments. It reads the clock one time, after the `Writer` opens. Thus the wait in the queue does not put the times of events in the wrong order. All events of one command have the same time.
 - **Larger loads.** Start with small methods. Add a method that loads many facts together only when a measurement shows the need.
 
 **Rules in queries.** The domain decides every rule, with one exception. The store must select the ready and readable tasks itself, because 10,000 open tasks are too many to load.
-- For `next`, the store finds the first candidate. The domain then checks it with the same rule as `take`. If the two disagree, the caller gets `internal_error`, and no task is taken.
+- For `next`, the store finds the first candidate. The domain then checks it with its own rules: the filter selects the task, and nothing stops the caller from starting it. If the two disagree, the caller gets `internal_error`, and no task is taken.
 - For a list, only the query decides.
 - The test suite of the driver makes workspaces with random contents. It compares each of these queries with the domain function.
 

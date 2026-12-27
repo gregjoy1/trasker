@@ -61,7 +61,8 @@ The tracker never cuts or repairs a text. It refuses the command. The error name
 
 - **All text** must be valid UTF-8 without the NUL character.
 - **Short text** is one line. It has no control characters, and no spaces at its start or end. A required one cannot be empty.
-- **Long text** is stored exactly as the caller sent it.
+- **Long text** is stored exactly as the caller sent it. It cannot be empty: a caller leaves out the field, or sends `null`.
+- **A color** is `#` and 6 hexadecimal digits, such as `#d73a4a`.
 
 An importer must thus shorten or clean a title before it creates a task. See [External content](external-content.md).
 

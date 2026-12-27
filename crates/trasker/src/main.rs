@@ -1,7 +1,7 @@
-//! The client: the command line, the listener and the client configuration.
+//! The program `trasker`.
 
-use std::io::{self, Write};
+use std::process::ExitCode;
 
-fn main() -> io::Result<()> {
-    writeln!(io::stdout(), "trasker {}", env!("CARGO_PKG_VERSION"))
+fn main() -> ExitCode {
+    trasker::main()
 }

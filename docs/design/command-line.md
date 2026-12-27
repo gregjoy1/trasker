@@ -21,8 +21,10 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 **Arguments**
 
 1. The object comes first, then a maximum of one main value. All other values are flags.
-2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. One command can do this only one time.
-3. `task set-status` takes a status name, or a type with `--type done`. A type selects the first status of that type in the lane, by position.
+2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
+
+   Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
+3. `task set-status` takes a status name, or a type with `--type done`. In `task create`, the name is a flag too: `--status Backlog`. A type selects the first status of that type in the lane, by position.
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
@@ -30,9 +32,15 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
 9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it. `--replace` permits a saved name that exists.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
-
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
+13. `--due-at` takes a date, which means the end of that day in the time zone of the user, or a time with an offset. If the client cannot find the time zone, it refuses a date.
+14. `label update`, `label archive` and `label restore` take the name of a label of the workspace. For a label of a lane, the caller also gives `--lane`. An identifier needs no lane. These commands and `label create` ignore the lane of the directory, because a label for the workspace and one for a lane are different.
+15. `task set-metadata` takes a text with `--set <key>=<text>`, and a number, true or false with `--set-json <key>=<value>`. `--remove <key>` removes a key. Thus `--set ci.version=1.10` never becomes the number `1.1`.
+16. The conditions of `task set-metadata` are `--if-empty <key>`, `--if-value <key>=<text>` and `--if-value-json <key>=<value>`. A caller can repeat each flag of the command, but it can use a key only one time for a change and one time for a condition.
+17. `task create` takes metadata with `--metadata <key>=<text>` and `--metadata-json <key>=<value>`. `--external-ref` gives the identifier in the other system. `--origin external` marks the text as external.
+18. `relation add` and `relation remove` take one task, and one flag with the other task, such as `relation add ENG-3 --blocked-by ENG-2`. The flags are the names in the [list of links](work.md#relation-first): `--blocks`, `--blocked-by`, `--duplicates`, `--duplicated-by`, `--relates-to`, `--spawned-from` and `--spawned`. `task create` accepts them too, and a caller can repeat them there.
+19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
 
 **Wrong arguments**
 
@@ -45,12 +53,23 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 | Command | In a [directory](running.md#directories) with a lane | In other places |
 | --- | --- | --- |
-| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
+| `task list`, `task next` | The lane of the directory. `--lane` selects a different one, and can repeat. `--all-lanes` selects all. | All lanes, unless the caller gives `--lane` |
 | `task create` | The lane of the directory, unless the caller gives `--lane` | Refused without `--lane` |
 
 `TRASKER_LANE` replaces the lane of the directory. A flag replaces both.
 
-`task list` shows only open tasks. `--closed` adds the closed ones.
+`task list` shows only open tasks. `--closed` adds the closed ones. `--status` and `--type` show exactly the tasks that they name, also closed ones.
+
+**Filters of tasks.** A task must match all [filters](queries.md#queries-first). A caller can repeat each flag with a value, except the flags with a time.
+
+| Flags | Commands |
+| --- | --- |
+| `--status`, `--type`, `--label`, `--without-label`, `--parent`, `--below`, `--metadata`, `--metadata-json` | `task list`, `task next` |
+| `--assignee`, `--assignee-session`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
+| `--created-after`, `--created-before`, `--updated-after`, `--updated-before`, `--due-after`, `--due-before` | `task list` |
+
+- The flags with a time also take a date. The day itself is then not a part of the result: `--due-before 2026-12-31` does not show a task that is due on that day.
+- The text of a row says if a task is blocked. `--json` gives all calculated values.
 
 **Order and pages**
 
@@ -63,9 +82,9 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 | `--after` | Continues after a cursor | Each list, and `search` |
 | `--all` | Gets all pages | Each list, and `search` |
 
-A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page.
+A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
@@ -77,8 +96,25 @@ trasker task set-status ENG-2 Done --version 4183
 
 - A command that replaces a title or a description needs `--version`.
 - For other changes, it is optional. Without it, the command line reads the current version itself and sends that. This does not protect the caller from a change that it did not see. Thus an agent must always give `--version`.
+- With `--request-id`, the command also needs `--version`. The version is a part of the content, so a version that the command line reads again would make a different command.
 - The command line never repeats a command after a version conflict. The other change can be a reason not to do this one.
 - `task show`, `task next`, `task take` and each command that changes a task print the version.
+- `task set-metadata` accepts `--version`, but it never needs one and never reads one itself.
+
+## Expected holder [first]
+
+`task release`, `task assign` and `task set-status --release` name the [holder](work.md#task-first) that the caller expects. If the task now has a different one, the server refuses.
+
+```sh
+trasker task release ENG-2 --expected-assignee agent --expected-session build-1 \
+  --expected-taken-at 2026-12-31T16:00:00.000Z
+```
+
+- The values come from `task show --json`. `--expected-unassigned` says that the task had no assignee.
+- The flags are optional. Without them, the command line reads the current holder itself and sends that.
+- **A release without the flags ends only a hold of the session of the caller, or a reservation.** If a different session holds the task, the command line refuses, because that hold can be newer than the one that the caller knows. A caller without a session name can end only a hold without one. To release the task of a session that stopped, give the flags.
+- `task assign` without the flags can end the hold of a different session, because that is a usual reason to assign a task.
+- With `--request-id`, the flags are necessary, for the same reason as `--version`.
 
 ## Wait for a reply [first]
 
@@ -161,6 +197,7 @@ Warning: the text is not in the store, but 7 old snapshots still contain it.
 - **JSON.** Only `--json` gives JSON, except for `event follow`, which always prints it. A script must use it, because the text format can change in each version.
 - **Full task.** `task next` and `task take` print the full task, with its description, parent, labels, version and open questions, and the number of its comments and artifacts. Thus an agent does not need a second command.
 - **Streams.** Results go to standard output. Errors and warnings go to standard error. With `--json`, an error is also JSON, and it still goes to standard error.
+- **Notices.** A notice is a fact beside the result, such as an actor without grants. It goes to standard error and does not change the exit code. With `--json`, it is one line of JSON, `{"notice": {"code": "no_grants", "message": "..."}}`. It comes before an error, which is on its own line.
 
 **Exit codes**
 
@@ -180,11 +217,13 @@ If the connection stops after the client sent a write, the command could have su
 
 1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
-3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`.
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags.
+
+A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 
 `token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
 
-**Time limit.** The command line waits 30 seconds for a reply. The caller can [change this](running.md#client-configuration).
+**Time limit.** The command line waits 30 seconds for a reply. This includes the time to connect. The repeat has its own 30 seconds, so a write stops after a maximum of 60 seconds. The caller can [change this](running.md#client-configuration).
 
 | Command | Default limit |
 | --- | --- |

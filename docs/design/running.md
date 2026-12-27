@@ -22,7 +22,7 @@ In the first version, one server is the only writer, so agents in many worktrees
 
 ### Offline commands
 
-Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store.
+Three commands of `trasker-server` open a store without a server: `init`, [`restore`](#restore-a-workspace-first) and [`reset-token`](#reset-a-lost-admin-token-first). They use the same lock as the server. Thus they refuse to operate while a server uses the store. The lock is on the file `store.lock`, next to the database. The operating system releases it when the process ends, and no program deletes the file.
 
 The `system` actor causes their events, and the events have no token. No token proves who ran the command, so the log does not name a person.
 
@@ -48,7 +48,7 @@ It does these steps:
 
 1. It checks that the path of the socket is short enough. If not, it refuses.
 2. It creates the [directory of the workspace](#files). Only the user of the computer can read it.
-3. It creates one human admin, one agent without grants, and the starter labels for the agent skills, such as `ready-for-agent`. It creates no lane.
+3. It creates the `system` actor, one human admin, one agent without grants, and the starter labels for the agent skills. It creates no lane. The starter labels are `ready-for-agent`, `wayfinder:map`, `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling` and `wayfinder:task`.
 4. It saves the two tokens under the names `human` and `agent`.
 5. It writes the [server configuration](#server-configuration) last, with the paths of the data and the snapshots.
 
@@ -63,23 +63,29 @@ If the workspace has a directory or a server configuration, `init` refuses and n
 | Exists | Adds the directory |
 | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
+The **local agent** is the actor with the handle `agent`, which `trasker-server init` creates. In the API, `lane create` has the optional field `local_agent_works` for this grant. Its default is `false`, and only `trasker init` sends `true`.
+
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 
-**The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory.
+**The directory.** In a repository, `init` adds the root of the main checkout, also when it runs in a linked worktree. In other places, it adds the current directory. A worktree of a bare repository has no main checkout, so `init` adds the worktree itself.
 
 **The values**
 
-| Value | Asked | Suggested value |
-| --- | --- | --- |
-| Workspace | Always | None. The prompt lists the workspaces in the client configuration and in the usual [location](#files). |
-| Lane name | Always | The name of the directory |
-| Lane key | For a new lane | Made from the lane name |
+| Value | Flag | Asked | Suggested value |
+| --- | --- | --- | --- |
+| Workspace | `--workspace` | Always | None. The prompt lists the workspaces in the client configuration and in the usual [location](#files). |
+| Lane name | `--lane` | Always | The name of the directory |
+| Lane key | `--key` | For a new lane | Made from the lane name |
 
-- Each value also has a flag.
+- `init` does not ask for a value that has a flag. With `--yes`, it uses the suggested values.
+- `init` ignores `TRASKER_WORKSPACE` and `TRASKER_LANE`. The entry stays after a variable is gone, so the caller must select the values for it.
+- `init` finds an existing lane by its name, or by its key in uppercase or lowercase. If more than one lane matches the name, it refuses, and the caller selects one with `--key`.
+- If the suggested key belongs to a lane with a different name, `init` refuses to use that lane. The caller must give `--key`.
 - Before it changes anything, `init` shows all values. It says if it creates the lane or uses it. Thus the user sees a spelling mistake.
 - Without a terminal, `init` refuses unless the caller gives `--workspace` and `--yes`.
 - If the workspace is not in the client configuration, `init` looks for its socket and its tokens in the usual location. It adds the workspace with the default token `agent`, and tells the user to act as the human with `--as human`.
 - If the workspace is not there either, `init` refuses and names `trasker-server init`.
+- `init` refuses a replaced connection, because it writes an entry for a workspace of the client configuration.
 
 **Access.** `init` sends its commands to the server with the selected token, as each other command does. The server decides:
 
@@ -87,7 +93,15 @@ If the configuration already has an entry for exactly this directory, `init` cha
 - The refusal says that the command needs a token with `admin`. It does not suggest `--as human`, because an agent could follow that suggestion without permission.
 - An agent that helps a human can use `--as human` when that human wants it. The history then shows the kind `human`. For a separate record, an admin can make a token of the kind `agent` for the human, and save it under its own name.
 
-**A failure.** `init` writes the configuration last. If only the lane exists, run `init` again. It finds the lane and adds the directory.
+**A failure.** `init` makes the lane only when the new text of the configuration is on the disk under a temporary name. Thus only a stop of `init`, or an edit at the same time, can leave the lane without its directory. Then run `init` again. It finds the lane and adds the directory. The server makes the lane and the grant of the local agent in one command, so a lane from `init` never exists without the grant.
+
+**The file.** `init` adds its text to the end of the client configuration, and keeps the text and the comments of the user. If the form of the file does not permit an addition, `init` makes no lane. It says how to correct the form, and prints the text that it adds then.
+
+- **Two commands at the same time.** A command that writes the file locks its directory, and reads the file again under the lock. Thus no command loses the entry of another one. A command waits a maximum of 10 seconds for the lock, and then refuses. `init` holds the lock while the server makes the lane.
+- **An edit at the same time.** A text editor does not use the lock. If the file changes while `init` prepares the new text, `init` does not write it, and tells the user to run it again. A very short time stays between this last check and the write. `init` can lose an edit that a user saves in that time.
+- **A link.** If the file is a symbolic link, `init` writes the file behind it. If that file does not exist, `init` refuses, and makes no lane.
+- **A read-only file or directory.** `init` refuses to write there, and makes no lane.
+- **A hard link.** `init` replaces the file, so another hard link to it keeps the old text.
 
 ### Remove a workspace
 
@@ -191,7 +205,7 @@ workspace = "personal"
 lane = "SHOP"
 ```
 
-The client finds each value separately, in this order: the flag, the variable, the configuration.
+The client finds each value separately, in this order: the flag, the variable, the configuration. Only `trasker init` ignores the variables for the workspace and the lane. See [Connect a directory](#connect-a-directory).
 
 | Value | Flag | Variable | In the configuration |
 | --- | --- | --- | --- |
@@ -209,10 +223,11 @@ The client finds each value separately, in this order: the flag, the variable, t
 - **Workspace names.** The name in this file is local. `--workspace` and the directories use only this name. It can differ from the name in the store, which is only for display. A change of the name in the store changes no file.
 - **Different setups.** A different file can hold a different setup, for example for a sandbox or to test one agent.
 - **Missing file.** If the caller names a configuration file that does not exist, the client refuses. It does not use the usual file. Only `trasker init` creates the missing file.
+- **Empty variable.** The client refuses a variable that is set but empty. Otherwise a mistake in a script selects a different workspace or token.
 - **Network.** A connection can later be `https://host:port`. The first version refuses it with a clear message.
 - **Replaced connection.** If a flag or a variable replaces the connection, the client refuses to send a saved token. The caller must also give `TRASKER_TOKEN`. Otherwise a wrong address could receive the secret of a different server.
 - **Session.** Without a session name, `take` and `next` print a warning.
-- **Expected values.** `--version` gives the task version that the caller read. See [Expected version](command-line.md#expected-version-first). The command line reads the expected holder itself, and sends it.
+- **Expected values.** `--version` gives the task version that the caller read. See [Expected version](command-line.md#expected-version-first). `--expected-assignee` and its related flags give the [expected holder](command-line.md#expected-holder-first). Without them, the command line reads the holder itself, and sends it. A release is then refused if a different session holds the task.
 
 ### Directories
 
@@ -220,8 +235,8 @@ The current directory selects the workspace and the lane. There is no default wo
 
 1. An entry matches its path and everything below it. The client resolves symbolic links first.
 2. The longest path that matches wins. The client does not merge entries.
-3. In a linked worktree, the client first looks for the same location in the main checkout. If no entry matches, it uses the path of the worktree itself. Thus all worktrees of a repository use the same lane.
-4. `lane` is optional. For example, an entry for `~/Sites` can give only a workspace.
+3. In a linked worktree, the client first looks for the same location in the main checkout. If no entry matches, it uses the path of the worktree itself. Thus all worktrees of a repository use the same lane. A worktree of a bare repository has no main checkout, so only its own path counts.
+4. A path is absolute, or starts with `~/`. `lane` is optional. For example, an entry for `~/Sites` can give only a workspace.
 5. If a flag or a variable selects a different workspace or replaces the connection, the client ignores the lane of the entry. That lane belongs to the workspace of the entry.
 6. If nothing selects a workspace, the client refuses and lists the workspaces. It does not need a workspace if the caller gives both a connection and `TRASKER_TOKEN`, because a server has only one.
 7. If the selected workspace is not in the configuration, the client refuses. It never uses a different one instead.
@@ -244,7 +259,8 @@ keep = 7                                # the default
 ```
 
 - **What belongs here.** This file holds the facts about the computer, such as paths. A rule about the content of the workspace belongs in the store. There, a change needs `admin` and makes an event, and a restore keeps it. The first version has no such setting.
-- **Changes.** A user edits the file and restarts the server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
+- **Changes.** A user stops the server, edits the file, and starts the server again. After an edit of `socket` while the server runs, `stop` still finds the server, and `start` says to stop it first. After an edit of `data_dir`, no command can know which server is the old one. `stop` and `start` then refuse, and name the process on the socket. If both changed, neither command finds the old server. The HTTP API cannot read or change it. Thus an admin token cannot make the server write to a different path.
+- **Paths.** Each path in the file is absolute, because the server does not run in the directory of the user.
 - **Unknown keys.** The server refuses to start, and names the key. Otherwise a spelling mistake in the snapshot settings has no visible effect.
 - **A different file.** Each command that takes a workspace name also accepts `--config` with a path. The server ignores `TRASKER_CONFIG`, which belongs to the client.
 
@@ -256,7 +272,7 @@ macOS and Linux use the same locations. Both programs obey `XDG_CONFIG_HOME` and
 | --- | --- |
 | `~/.config/trasker/cli/config.toml` | The [client configuration](#client-configuration), for all workspaces |
 | `~/.config/trasker/server/<workspace>.toml` | The [server configuration](#server-configuration) of one workspace |
-| `~/.local/share/trasker/<workspace>/data/` | The database and the artifacts. After a restore, the directory is `data-<time>/`. |
+| `~/.local/share/trasker/<workspace>/data/` | The database, its lock, the artifacts and `server.log`. After a restore, the directory is `data-<time>/`. |
 | `~/.local/share/trasker/<workspace>/snapshots/` | The snapshots |
 | `~/.local/share/trasker/<workspace>/tokens/` | One file for each secret, such as `human` and `agent` |
 | `~/.local/share/trasker/<workspace>/run/socket` | The socket |
@@ -304,7 +320,7 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
 | --- | --- |
 | `trasker-server start <workspace>` | Starts the server in the background, and returns when the server is [ready](api.md#state-of-the-server-first). If the server already runs, the command succeeds and changes nothing. |
 | `trasker-server run <workspace>` | Runs the server in the foreground, for `launchd`, `systemd` or a container |
-| `trasker-server stop <workspace>` | Stops the server |
+| `trasker-server stop <workspace>` | Stops the server, and returns when it no longer uses the store. If no server runs, the command succeeds and says so. |
 | `trasker-server list` | Lists the workspaces that have a server configuration |
 | `trasker-server snapshots <workspace>` | Lists the [snapshots](#restore-a-workspace-first) |
 | `trasker-server restore <workspace>` | Makes a new store from a [snapshot](#restore-a-workspace-first) |
@@ -317,6 +333,20 @@ The [guide](guide.md) teaches an agent how to use the commands, and what to do i
   | The socket file is missing (`ENOENT`), or no server listens on it (`ECONNREFUSED`) | No server answers. If it is on this computer, start it with `trasker-server start <workspace>`, outside any sandbox. `trasker-server list` shows the names. |
   | `EPERM` or `EACCES` | A sandbox or a file permission blocks the socket. A server can still be running. The message does not suggest a start. |
 
+- **The log.** `run` writes its log to standard error. `start` adds it to `server.log` in the data directory. If the server stops before it is ready, `start` shows the reason from the log.
+- **A store in use.** `run` stops with the exit code `3`. Thus `start` knows that a different server won, and waits for that one.
+- **How `stop` finds the server.** It sends `SIGTERM` only if two sources name the same process:
+
+  1. It connects to the socket, and the operating system names the process that listens. It uses the socket that the server wrote in `store.lock`, and then the one in the configuration.
+  2. It reads the process number in `store.lock`. The owner of the lock writes it there. The two values are valid only while the lock is held, because an old number could belong to a different program.
+
+  If no process holds the lock, no server uses the store. If a program still listens on the socket in the configuration, `stop` fails and names its process, but sends no signal. It can be the server of a different workspace, or the server of this one before an edit of `data_dir`. If the lock is held but the two numbers differ, or `store.lock` has no number, `stop` waits: the server starts or stops, or an offline command uses the store. After 30 seconds it fails, and sends no signal. It sends the signal immediately after the check of the lock. The operating system could give the number to a new process only in that short time.
+
+  The server first removes its socket file. It then gives open connections 10 seconds to end.
+- **How `start` finds the server.** It makes the same comparison, and accepts only an answer from the server of this workspace.
+- **Containers.** A container has its own process numbers. If the server runs in a container, use `start` and `stop` in the same container.
+- **A socket in use.** Before `run` removes an old socket file, it connects to it. If a process listens, `run` refuses with the exit code `1` and names the socket and the process. While it checks and replaces the file, it locks the directory of the socket. Thus two workspaces with the same socket path cannot remove the socket of each other. It waits a maximum of 10 seconds for this lock, and then refuses. The lock needs read permission on the directory.
+- **A full socket.** On macOS, a process that listens refuses a connection while its queue is full. `run` then sees an old socket file, and replaces it. This needs a different process with the same socket path and very many new connections at the same moment, so the design accepts it.
 - A stop leaves no mark. Any user of the computer account can start the server again, and an agent can too.
 - With SQLite, a lock permits only one server for each store. The server gets the lock before it removes an old socket file. Thus two callers can start it at the same time without damage.
 - `restore` holds the lock of the old store until it is complete. Thus no one can start the old server during a restore.

@@ -1,0 +1,709 @@
+//! Random commands of many workers at the same time, and the rules that need
+//! facts about many tasks: `docs/design/testing.md`, "Parallel work".
+
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, hash_map::RandomState},
+    env, fmt,
+    hash::BuildHasher,
+    io::{self, Write},
+    panic::{self, AssertUnwindSafe},
+    process,
+    sync::{
+        Barrier, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::Duration,
+};
+
+use proptest::{prelude::*, sample::Index};
+use serde_json::{Value, json};
+use trasker_domain::{
+    Name,
+    events::{EventType, ObjectType},
+    flow::StatusType,
+    work::{Label, TaskKey},
+};
+use trasker_operations::{
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    fields::{Fields, FromFields, ResponseTo},
+    store::Store,
+    work::{
+        add_relation, archive_label, assign_task, create_label, create_task, next_task,
+        release_task, remove_relation, restore_label, set_task_metadata, set_task_status,
+        show_task, take_task, update_label, update_task,
+    },
+};
+use trasker_protocol::{Call, Operation, Task, TaskOrKey};
+
+use crate::{
+    common::read,
+    history::assert_events_explain,
+    random::{Contents, LANES, check, contents},
+    work_next::{all_tasks, ready_in_domain, ready_in_store},
+};
+
+/// The errors that a correct tracker can give to these commands. For example, an
+/// internal error is not one of them.
+const REFUSALS: [&str; 16] = [
+    "access_denied",
+    "actor_lacks_access",
+    "archived",
+    "holder_changed",
+    "loop",
+    "metadata_changed",
+    "name_taken",
+    "not_found",
+    "parent_closed",
+    "relation_reversed",
+    "relation_to_self",
+    "sub_tasks_open",
+    "task_closed",
+    "task_held",
+    "task_reserved",
+    "version_conflict",
+];
+
+/// The type in the filter of some commands `next`.
+const REVIEW: &str = "review";
+
+/// For the commands of one workspace, which usually need a few seconds.
+const TIME_LIMIT: Duration = Duration::from_secs(120);
+
+/// A command before the worker selects its objects.
+#[derive(Clone, Debug)]
+struct Command {
+    operation: Operation,
+    /// Its texts can contain `TASK`, `OTHER` and `LABEL`. The worker replaces
+    /// them with the names of objects that exist when it sends the command.
+    request: Value,
+    task: Index,
+    other: Index,
+    label: Index,
+}
+
+fn command() -> impl Strategy<Value = Command> {
+    let request = prop_oneof![
+        3 => create(),
+        3 => update(content()),
+        6 => update(parent()),
+        1 => update(prop_oneof![content(), parent()]),
+        8 => new_status(),
+        3 => Just((Operation::TaskTake, json!({"task": "TASK"}))),
+        2 => next(),
+        2 => prop::option::of(Just("Later")).prop_map(|reason| {
+            (Operation::TaskRelease, json!({"task": "TASK", "reason": reason}))
+        }),
+        2 => prop::sample::select(vec!["greg", "agent"]).prop_map(|assignee| {
+            (Operation::TaskAssign, json!({"task": "TASK", "assignee": assignee}))
+        }),
+        5 => relation(Operation::RelationAdd),
+        2 => relation(Operation::RelationRemove),
+        2 => metadata(),
+        4 => label(),
+    ];
+    let index = any::<Index>;
+
+    (request, index(), index(), index()).prop_map(|((operation, request), task, other, label)| {
+        Command {
+            operation,
+            request,
+            task,
+            other,
+            label,
+        }
+    })
+}
+
+type Request = (Operation, Value);
+
+/// Half of the values, so that a request is often small.
+fn maybe(value: impl Strategy<Value = Value>) -> impl Strategy<Value = Value> {
+    prop::option::of(value).prop_map(Value::from)
+}
+
+fn one_of(values: &[&'static str]) -> impl Strategy<Value = Value> + use<> {
+    prop::sample::select(values.to_vec()).prop_map(Value::from)
+}
+
+fn priority() -> impl Strategy<Value = Value> {
+    one_of(&["low", "medium", "high", "urgent"])
+}
+
+fn description() -> impl Strategy<Value = Value> {
+    one_of(&["See #TASK and #OTHER .", "See #OTHER .", "Nothing"])
+}
+
+fn status_type() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        3 => one_of(&["triage", "backlog", "active", "review"]),
+        5 => one_of(&["todo"]),
+        1 => one_of(&["done"]),
+        2 => one_of(&["canceled"]),
+    ]
+}
+
+fn create() -> impl Strategy<Value = Request> {
+    let external = prop::option::weighted(0.3, (one_of(&["mail 1", "mail 2"]), any::<bool>()));
+
+    (
+        one_of(&LANES),
+        status_type(),
+        priority(),
+        maybe(one_of(&["OTHER"])),
+        maybe(description()),
+        prop::option::of(prop::sample::select(vec!["blocks", "blocked_by"])),
+        prop::option::weighted(0.2, Just("LABEL")),
+        external,
+    )
+        .prop_map(
+            |(lane, status_type, priority, parent, description, relation, label, external)| {
+                let mut request = json!({
+                    "lane": lane,
+                    "title": "New work",
+                    "status_type": status_type,
+                    "priority": priority,
+                    "parent": parent,
+                    "description": description,
+                    "labels": Vec::from_iter(label),
+                });
+
+                if let Some(relation) = relation {
+                    request[relation] = json!(["TASK"]);
+                }
+
+                if let Some((external_ref, is_external)) = external {
+                    request["external_ref"] = external_ref;
+                    request["origin"] = json!(is_external.then_some("external"));
+                }
+
+                (Operation::TaskCreate, request)
+            },
+        )
+}
+
+/// Changes one to three values.
+fn update(change: impl Strategy<Value = (&'static str, Value)>) -> impl Strategy<Value = Request> {
+    prop::collection::vec(change, 1..=3).prop_map(|changes| {
+        let mut request = json!({"task": "TASK"});
+
+        for (field, value) in changes {
+            request[field] = value;
+        }
+
+        // The tracker refuses to add and remove the same label.
+        if request.get("add_labels").is_some() {
+            request.as_object_mut().unwrap().remove("remove_labels");
+        }
+
+        (Operation::TaskUpdate, request)
+    })
+}
+
+fn content() -> impl Strategy<Value = (&'static str, Value)> {
+    prop_oneof![
+        one_of(&["One", "Two"]).prop_map(|title| ("title", title)),
+        maybe(description()).prop_map(|text| ("description", text)),
+        priority().prop_map(|priority| ("priority", priority)),
+        maybe(one_of(&["2027-01-01T12:00:00Z"])).prop_map(|due_at| ("due_at", due_at)),
+        Just(("add_labels", json!(["LABEL"]))),
+        Just(("remove_labels", json!(["LABEL"]))),
+    ]
+}
+
+fn parent() -> impl Strategy<Value = (&'static str, Value)> {
+    prop::option::weighted(0.9, Just("OTHER")).prop_map(|parent| ("parent", json!(parent)))
+}
+
+fn new_status() -> impl Strategy<Value = Request> {
+    (status_type(), any::<bool>(), prop::bool::weighted(0.2)).prop_map(
+        |(status_type, cancel_sub_tasks, release)| {
+            let request = json!({
+                "task": "TASK",
+                "status_type": status_type,
+                "cancel_sub_tasks": cancel_sub_tasks,
+                "release": release,
+            });
+
+            (Operation::TaskSetStatus, request)
+        },
+    )
+}
+
+fn next() -> impl Strategy<Value = Request> {
+    // Without a lane, an actor without grants also gets an answer.
+    let requests = vec![
+        json!({}),
+        json!({"lane": LANES}),
+        json!({"status_type": REVIEW}),
+    ];
+
+    prop::sample::select(requests).prop_map(|request| (Operation::TaskNext, request))
+}
+
+/// Most of them can make a loop.
+fn relation(operation: Operation) -> impl Strategy<Value = Request> {
+    let relation_type = prop_oneof![
+        5 => one_of(&["blocks", "blocked_by"]),
+        2 => one_of(&["duplicates", "duplicated_by", "relates_to", "spawned_from", "spawned"]),
+    ];
+
+    relation_type.prop_map(move |relation_type| {
+        let request = json!({"task": "TASK", "type": relation_type, "other": "OTHER"});
+
+        (operation, request)
+    })
+}
+
+fn metadata() -> impl Strategy<Value = Request> {
+    let values = || {
+        let key = prop::sample::select(vec!["test.run", "test.branch"]).prop_map(str::to_owned);
+        let value = prop::sample::select(vec![json!("one"), json!(2), json!(true), json!(null)]);
+
+        prop::collection::btree_map(key, value, 1..=2)
+    };
+
+    (values(), prop::option::weighted(0.5, values())).prop_map(|(metadata, expected)| {
+        let expected = expected.unwrap_or_default();
+        let request = json!({"task": "TASK", "metadata": metadata, "expected": expected});
+
+        (Operation::TaskSetMetadata, request)
+    })
+}
+
+fn label() -> impl Strategy<Value = Request> {
+    let name = || one_of(&["red", "blue", "green"]);
+    let lane = maybe(one_of(&LANES));
+
+    prop_oneof![
+        3 => (name(), lane).prop_map(|(name, lane)| {
+            (Operation::LabelCreate, json!({"name": name, "lane": lane}))
+        }),
+        1 => (name(), maybe(one_of(&["#ff0000"]))).prop_map(|(name, color)| {
+            let request = json!({"label": "LABEL", "name": name, "color": color});
+
+            (Operation::LabelUpdate, request)
+        }),
+        2 => Just((Operation::LabelArchive, json!({"label": "LABEL"}))),
+        2 => Just((Operation::LabelRestore, json!({"label": "LABEL"}))),
+    ]
+}
+
+/// What the workers of one workspace share.
+struct Work<'a> {
+    store: &'a dyn Store,
+    /// Reads the facts that a command needs, because it can read everything.
+    human: Sender,
+    /// The tasks that exist. A worker can use the tasks of the others.
+    tasks: Mutex<Vec<String>>,
+    sent: Mutex<Vec<Sent>>,
+    /// All workers stop after a loop of parents, because some queries of
+    /// sub-tasks never end then.
+    has_loop: AtomicBool,
+}
+
+/// A command that a worker sent.
+struct Sent {
+    /// Its `request_id`, which its events have too.
+    id: Name,
+    operation: Operation,
+    request: Value,
+    /// The code of its error.
+    refusal: Option<String>,
+}
+
+impl fmt::Display for Sent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            operation,
+            request,
+            refusal,
+        } = self;
+        let outcome = refusal.as_deref().unwrap_or("done");
+
+        write!(formatter, "{id} {operation:?} {request}: {outcome}")
+    }
+}
+
+impl Work<'_> {
+    fn context(&self) -> Context<'_> {
+        Context {
+            store: self.store,
+            clock: &SystemClock,
+            ids: &RandomIdentifiers,
+        }
+    }
+
+    fn show(&self, task: &str) -> Task {
+        let request = read(&json!({"task": task})).unwrap();
+
+        show_task(self.context(), &self.human, request)
+            .result
+            .unwrap()
+    }
+
+    /// Puts the names of real objects into a request, and the facts that a
+    /// careful client reads immediately before it.
+    fn complete(&self, command: &Command, id: &Name) -> Value {
+        let (task, other) = {
+            let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+
+            (
+                command.task.get(&tasks).clone(),
+                command.other.get(&tasks).clone(),
+            )
+        };
+        let mut labels = self.store.reader().unwrap().labels().unwrap();
+
+        if command.operation == Operation::LabelRestore && labels.iter().any(Label::is_archived) {
+            labels.retain(Label::is_archived);
+        }
+
+        let text = command
+            .request
+            .to_string()
+            .replace("TASK", &task)
+            .replace("OTHER", &other)
+            .replace("LABEL", &command.label.get(&labels).id().to_string());
+        let mut request: Value = serde_json::from_str(&text).unwrap();
+        let has_version = [Operation::TaskUpdate, Operation::TaskSetStatus];
+        let has_holder = [Operation::TaskRelease, Operation::TaskAssign];
+
+        if has_version.contains(&command.operation) {
+            request["version"] = self.show(&task).version.into();
+        }
+
+        if has_holder.contains(&command.operation) || request["release"] == true {
+            let task = self.show(&task);
+
+            request["expected_assignee"] = json!(task.assignee.map(|assignee| assignee.handle));
+            request["expected_assignee_session"] = json!(task.assignee_session);
+            request["expected_taken_at"] = json!(task.taken_at);
+        }
+
+        request["request_id"] = id.as_str().into();
+
+        request
+    }
+
+    fn send_all(&self, sender: &Sender, worker: usize, commands: &[Command]) {
+        for (place, command) in commands.iter().enumerate() {
+            if self.has_loop.load(Ordering::Relaxed) {
+                return;
+            }
+
+            let id = Name::new(format!("{worker}-{place}")).unwrap();
+            let sent = self.send(sender, command, id);
+
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(sent);
+        }
+    }
+
+    fn send(&self, sender: &Sender, command: &Command, id: Name) -> Sent {
+        let request = self.complete(command, &id);
+        let result = match command.operation {
+            Operation::TaskCreate => self.create(sender, &request),
+            Operation::TaskUpdate => self.update(sender, &request),
+            Operation::TaskSetStatus => self.run(sender, set_task_status, &request).map(drop),
+            Operation::TaskTake => self.run(sender, take_task, &request).map(drop),
+            Operation::TaskNext => self.run(sender, next_task, &request).map(drop),
+            Operation::TaskRelease => self.run(sender, release_task, &request).map(drop),
+            Operation::TaskAssign => self.run(sender, assign_task, &request).map(drop),
+            Operation::RelationAdd => self.run(sender, add_relation, &request).map(drop),
+            Operation::RelationRemove => self.run(sender, remove_relation, &request).map(drop),
+            Operation::TaskSetMetadata => self.run(sender, set_task_metadata, &request).map(drop),
+            Operation::LabelCreate => self.run(sender, create_label, &request).map(drop),
+            Operation::LabelUpdate => self.run(sender, update_label, &request).map(drop),
+            Operation::LabelArchive => self.run(sender, archive_label, &request).map(drop),
+            Operation::LabelRestore => self.run(sender, restore_label, &request).map(drop),
+            other => unreachable!("no random command is {other:?}"),
+        };
+
+        Sent {
+            id,
+            operation: command.operation,
+            request,
+            refusal: result.err(),
+        }
+    }
+
+    fn create(&self, sender: &Sender, request: &Value) -> Result<(), String> {
+        let key = match self.run(sender, create_task, request)? {
+            TaskOrKey::Task(task) => task.key,
+            TaskOrKey::Key { key } => key,
+        };
+        let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // The second `create` with one `external_ref` gives the first task.
+        if !tasks.contains(&key) {
+            tasks.push(key);
+        }
+
+        Ok(())
+    }
+
+    fn update(&self, sender: &Sender, request: &Value) -> Result<(), String> {
+        self.run(sender, update_task, request)?;
+
+        let reader = self.store.reader().unwrap();
+        let task = TaskKey::parse(request["task"].as_str().unwrap()).unwrap();
+        let task = reader.task_by_key(&task).unwrap().unwrap().task.id();
+        let above = reader.parents_above(task).unwrap();
+
+        if above.iter().any(|(_, parent)| *parent == task) {
+            self.has_loop.store(true, Ordering::Relaxed);
+        }
+
+        Ok(())
+    }
+
+    /// Sends the JSON of a command, as the server receives it, and gives the
+    /// code of its error.
+    fn run<Q: FromFields>(
+        &self,
+        sender: &Sender,
+        steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
+        request: &Value,
+    ) -> Result<ResponseTo<Q>, String> {
+        let mut fields = Fields::new(request.as_object().unwrap().clone());
+        let sent = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
+        let sender = Sender {
+            session: sender.session.clone(),
+            ..sent
+        };
+
+        steps(self.context(), &sender, fields.read().unwrap())
+            .result
+            .map_err(|error| error.body().code)
+    }
+}
+
+/// Runs random commands, and counts them.
+struct Trial {
+    seed: u64,
+    /// The number of commands of each operation with each outcome.
+    commands: RefCell<BTreeMap<(String, String), u32>>,
+    events: RefCell<BTreeSet<EventType>>,
+}
+
+impl Trial {
+    fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            commands: RefCell::default(),
+            events: RefCell::default(),
+        }
+    }
+
+    /// Makes this number of workspaces, each with its own workers.
+    fn run(&self, workspaces: u32, workers: usize, commands: usize) {
+        let commands = prop::collection::vec(command(), commands);
+        let workers = prop::collection::vec(commands, workers..=workers);
+
+        check(
+            self.seed,
+            workspaces,
+            &(contents(4..=10), workers),
+            |(contents, workers)| self.assert_no_rule_breaks(&contents, &workers),
+        );
+    }
+
+    /// Runs the commands of each worker in its own thread, and then checks all
+    /// rules.
+    fn assert_no_rule_breaks(&self, contents: &Contents, workers: &[Vec<Command>]) {
+        let workspace = contents.make();
+        let senders = [workspace.human(), workspace.agent()];
+        let store = &workspace.test.store;
+        let tasks = all_tasks(&*store.reader().unwrap());
+        let work = Work {
+            store,
+            human: workspace.human(),
+            tasks: Mutex::new(tasks.iter().map(|task| task.key().to_string()).collect()),
+            sent: Mutex::default(),
+            has_loop: AtomicBool::new(false),
+        };
+
+        self.run_workers(&work, &senders, workers);
+
+        let sent = work.sent.into_inner().unwrap();
+        let rules = panic::catch_unwind(AssertUnwindSafe(|| {
+            let events = assert_rules(store, &sent);
+
+            for sender in &senders {
+                assert_eq!(
+                    ready_in_store(&workspace, sender),
+                    ready_in_domain(&workspace, sender)
+                );
+            }
+
+            events
+        }));
+        let broken = rules.as_ref().err().map(|panic| {
+            let text = panic.downcast_ref::<String>().map(String::as_str);
+
+            text.or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("a panic without a text")
+        });
+
+        assert!(
+            broken.is_none(),
+            "{}\n{}",
+            broken.unwrap_or_default(),
+            list(&sent)
+        );
+        self.events.borrow_mut().extend(rules.unwrap_or_default());
+
+        for Sent {
+            operation, refusal, ..
+        } in sent
+        {
+            let outcome = refusal.unwrap_or_else(|| "done".to_owned());
+            let command = (format!("{operation:?}"), outcome);
+
+            *self.commands.borrow_mut().entry(command).or_default() += 1;
+        }
+    }
+
+    /// If a rule breaks, a query can run forever, and nothing can stop its
+    /// thread. The program then ends, so that the commands still appear.
+    fn run_workers(&self, work: &Work<'_>, senders: &[Sender; 2], workers: &[Vec<Command>]) {
+        let start = Barrier::new(workers.len());
+        let (finished, all_finished) = mpsc::channel::<()>();
+
+        thread::scope(|scope| {
+            for (number, commands) in workers.iter().enumerate() {
+                // The two actors have two sessions each, so many workers also
+                // share a session.
+                let sender = Sender {
+                    session: Some(Name::new(format!("session {}", number % 4)).unwrap()),
+                    ..senders[number % 2].clone()
+                };
+                let start = &start;
+                let finished = finished.clone();
+
+                scope.spawn(move || {
+                    // It goes at the end of the thread, also after a panic.
+                    let _finished = finished;
+
+                    start.wait();
+                    work.send_all(&sender, number, commands);
+                });
+            }
+
+            drop(finished);
+
+            if all_finished.recv_timeout(TIME_LIMIT) == Err(RecvTimeoutError::Timeout) {
+                show(&format!(
+                    "seed {}: the commands did not end after {TIME_LIMIT:?}\n{}",
+                    self.seed,
+                    list(&work.sent.lock().unwrap_or_else(PoisonError::into_inner))
+                ));
+                process::abort();
+            }
+        });
+    }
+}
+
+/// Writes to the terminal, also if the test passes or the program ends early.
+pub(crate) fn show(text: &str) {
+    io::stderr()
+        .write_all(format!("{text}\n").as_bytes())
+        .unwrap();
+}
+
+/// The text of all commands, in the order of their replies.
+fn list(sent: &[Sent]) -> String {
+    let lines: Vec<_> = sent.iter().map(ToString::to_string).collect();
+
+    format!(
+        "The commands, as worker-place, in the order of their replies:\n{}",
+        lines.join("\n")
+    )
+}
+
+/// Gives the types of all events.
+fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
+    let nexts = sent
+        .iter()
+        .filter(|sent| sent.operation == Operation::TaskNext)
+        .map(|sent| {
+            let status_type = if sent.request["status_type"] == REVIEW {
+                StatusType::Review
+            } else {
+                StatusType::Todo
+            };
+
+            (sent.id.to_string(), status_type)
+        })
+        .collect();
+    let events = assert_events_explain(store, &nexts);
+    let with_events: BTreeSet<_> = events
+        .iter()
+        .filter_map(|event| event.cause.request_id.as_ref())
+        .map(Name::as_str)
+        .collect();
+
+    for sent in sent {
+        if let Some(code) = &sent.refusal {
+            assert!(REFUSALS.contains(&code.as_str()), "{sent}");
+            assert!(!with_events.contains(sent.id.as_str()), "{sent} has events");
+        }
+    }
+
+    events.iter().map(|event| event.data.event_type()).collect()
+}
+
+/// One worker has the same result each time, so a failure here gives a small
+/// example that repeats.
+#[test]
+fn random_commands_of_one_worker_break_no_rule_and_cause_each_event() {
+    let trial = Trial::new(43);
+
+    trial.run(4, 1, 100);
+
+    let objects = [ObjectType::Task, ObjectType::Relation, ObjectType::Label];
+    let events = trial.events.borrow();
+    let missing: Vec<_> = EventType::ALL
+        .iter()
+        .filter(|event| objects.contains(&event.object()) && !events.contains(event))
+        .collect();
+
+    assert!(missing.is_empty(), "no command caused {missing:?}");
+}
+
+#[test]
+fn random_commands_of_many_workers_break_no_rule() {
+    Trial::new(44).run(2, 8, 40);
+}
+
+/// The long form for `make check-slow`. Each run has a new seed. To repeat one,
+/// give its seed in the variable `RANDOM_SEED`.
+#[test]
+#[ignore = "slow: thousands of random commands with a new seed"]
+fn many_random_commands_with_a_new_seed_break_no_rule() {
+    let seed = env::var("RANDOM_SEED").map_or_else(
+        |_| RandomState::new().hash_one(()),
+        |seed| seed.parse().unwrap(),
+    );
+    let trial = Trial::new(seed);
+
+    show(&format!("seed {seed}"));
+
+    for (workspaces, workers, commands) in [(60, 1, 200), (25, 8, 100), (15, 32, 20)] {
+        trial.run(workspaces, workers, commands);
+    }
+
+    let commands = trial.commands.borrow();
+
+    show(&format!("{} commands", commands.values().sum::<u32>()));
+
+    for ((operation, outcome), count) in &*commands {
+        show(&format!("{count:>6} {operation} {outcome}"));
+    }
+}

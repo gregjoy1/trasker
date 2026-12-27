@@ -46,7 +46,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
-The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation.
+The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 
@@ -88,6 +88,9 @@ A subscription, the plain event stream and the list of events accept the same fi
 
 - A caller can repeat each filter. A repeated filter means "one of these".
 - An event must match each kind of filter that the caller gives. Without a filter, all events match.
+- A lane in the filter needs `read`, as in the [list of tasks](api.md#lists-first).
+- A `subject` is an identifier, the key of a task or a lane, or the handle of an actor. A key has uppercase letters and a handle has lowercase ones, so the server can tell them apart. For all other objects, give the identifier.
+- If the caller cannot read the events of a `subject`, the server refuses it. For an identifier, a hidden object and a missing one get the same `not_found`.
 
 **Values of `type`**
 
@@ -115,18 +118,18 @@ A subscription, the plain event stream and the list of events accept the same fi
 
 - **R1. One transaction.** A change and its events are saved together, or not at all.
 - **R2. Current state is the source of truth.** In usual operation, the tracker does not calculate the state from the events. Only the later journal does this.
-- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. `set_metadata` does not need one, because it changes each key separately.
+- **R3. No silent replacement.** A command that changes a task must supply the version that the caller read. The tracker refuses an old version and changes nothing. `take`, `release` and `assign` check the holder instead. A `set_status` that also releases checks both. `set_metadata` does not need one, because it changes each key separately. If a caller gives one, the tracker checks it.
   - The version is the number of the last event that changed the title, description, priority, `due_at`, parent, project, milestone, labels, status or lane. If one command causes many such events, the last number counts.
   - The version does not change for the holder, metadata, comments, relations or artifacts. Thus an agent can read a task, take it and then change it.
   - Any newer version is a conflict, also if the two changes are to different fields. The tracker cannot know if a new label is important to the caller.
   - A caller must only copy a version and send it back. It must not calculate with it.
   - Each task command returns the current version.
   - Other objects have no version. The last change is used, and the events keep the old value.
-- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. If the caller cannot read that task, it gets only the key.
+- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
 - **R5. No loops.** Parent links and `blocks` relations cannot make loops.
 - **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
 - **R7. Events do not change.** `redact` is the only exception.
-- **R8. Safe retries.** The command line sends a `request_id` with each write. See [Lost replies](command-line.md#lost-replies-first). A command can carry a `request_id`, which is unique for each actor. A repeat with the same content changes nothing, and [returns the object as it is now](api.md#replies-first). For `take` and `next`, the caller must check the holder, because the task can have a new one. The tracker stores only a hash of the content and the identifier of the result. A repeat with different content is refused. The tracker forgets a `request_id` after 7 days. `token.create` does not accept one, because the tracker does not keep the secret.
+- **R8. Safe retries.** The command line sends a `request_id` with each write. See [Lost replies](command-line.md#lost-replies-first). A command can carry a `request_id`, which is unique for each actor. A repeat with the same content changes nothing, and [returns the object as it is now](api.md#replies-first). For `take` and `next`, the caller must check the holder, because the task can have a new one. A `next` that finds nothing changes nothing, so the tracker does not remember its `request_id`. A repeat of it looks again, and can take a task. The tracker stores only a hash of the content and the identifier of the result. A repeat with different content is refused. The session is not a part of the content, so a new session can repeat the command of an old one. The tracker forgets a `request_id` after 7 days, and the next write removes it from the store. The events of the command keep it. `token.create` does not accept one, because the tracker does not keep the secret.
 - **R9. All checks are in the transaction.** The tracker starts the write transaction first. Then it checks access, loads the objects, applies the rules and saves. Thus two commands at the same time cannot both pass a check and together break a rule.
 
 ## Remove objects and text

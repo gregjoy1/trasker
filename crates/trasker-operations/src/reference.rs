@@ -1,0 +1,64 @@
+use std::fmt;
+
+use trasker_domain::{
+    ActorId, LaneId, TaskId,
+    access::Handle,
+    flow::{LaneKey, LaneKeyError},
+    work::{TaskKey, TaskKeyError},
+};
+use uuid::Uuid;
+
+/// How a request names an object: with its permanent identifier, or with its
+/// visible name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "each name is the kind of the name")]
+pub enum Reference<I, N> {
+    Id(I),
+    Name(N),
+}
+
+/// Names a lane.
+pub type LaneReference = Reference<LaneId, LaneKey>;
+
+/// Names a task.
+pub type TaskReference = Reference<TaskId, TaskKey>;
+
+/// Names an actor.
+pub type ActorReference = Reference<ActorId, Handle>;
+
+impl LaneReference {
+    /// Reads the key or the identifier of a lane.
+    pub(crate) fn of_lane(text: String) -> Result<Self, LaneKeyError> {
+        Self::parse(text, LaneId::new, LaneKey::new)
+    }
+}
+
+impl TaskReference {
+    /// Reads the key or the identifier of a task.
+    pub(crate) fn of_task(text: String) -> Result<Self, TaskKeyError> {
+        Self::parse(text, TaskId::new, |key| TaskKey::parse(&key))
+    }
+}
+
+impl<I, N> Reference<I, N> {
+    /// Reads a value in the form of a UUID always as an identifier.
+    pub(crate) fn parse<E>(
+        text: String,
+        id: impl FnOnce(Uuid) -> I,
+        name: impl FnOnce(String) -> Result<N, E>,
+    ) -> Result<Self, E> {
+        match Uuid::try_parse(&text) {
+            Ok(uuid) => Ok(Self::Id(id(uuid))),
+            Err(_) => name(text).map(Self::Name),
+        }
+    }
+}
+
+impl<I: fmt::Display, N: fmt::Display> fmt::Display for Reference<I, N> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Id(id) => id.fmt(formatter),
+            Self::Name(name) => name.fmt(formatter),
+        }
+    }
+}

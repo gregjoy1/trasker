@@ -1,0 +1,330 @@
+use std::{fmt, io, path::PathBuf, process::ExitCode};
+
+use thiserror::Error;
+use trasker_protocol::{ErrorBody, ErrorClass, ExpectedHolder};
+
+use crate::configuration::ConfigurationError;
+
+/// The values that the client read itself for a command. A repeat must send the
+/// same ones, but a caller knows only the values that it gave.
+#[derive(Debug, Default)]
+pub(crate) struct ReadValues {
+    pub(crate) version: Option<i64>,
+    pub(crate) holder: Option<ExpectedHolder>,
+}
+
+impl ReadValues {
+    fn add_to(&self, mut body: ErrorBody) -> ErrorBody {
+        if let Some(version) = self.version {
+            body = body.with("version", version);
+        }
+
+        if let Some(holder) = &self.holder {
+            body = body
+                .with("expected_assignee", holder.expected_assignee.clone())
+                .with(
+                    "expected_assignee_session",
+                    holder.expected_assignee_session.clone(),
+                )
+                .with("expected_taken_at", holder.expected_taken_at.clone());
+        }
+
+        body
+    }
+}
+
+/// Writes the flags that send the same values again.
+impl fmt::Display for ReadValues {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(version) = self.version {
+            write!(formatter, " --version {version}")?;
+        }
+
+        let Some(ExpectedHolder {
+            expected_assignee,
+            expected_assignee_session,
+            expected_taken_at,
+        }) = &self.holder
+        else {
+            return Ok(());
+        };
+
+        if expected_assignee.is_none() {
+            return formatter.write_str(" --expected-unassigned");
+        }
+
+        for (flag, value) in [
+            ("--expected-assignee", expected_assignee),
+            ("--expected-session", expected_assignee_session),
+            ("--expected-taken-at", expected_taken_at),
+        ] {
+            if let Some(value) = value {
+                write!(formatter, " {flag}={}", shell_word(value))?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// A session name can contain any letter, and a caller copies it into a shell.
+fn shell_word(text: &str) -> String {
+    let is_plain = |character: char| {
+        character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | ':' | '/')
+    };
+
+    if text.chars().all(is_plain) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// The reason that a command did not succeed. The command line finds each one
+/// itself, except `Server`.
+#[derive(Debug, Error)]
+pub(crate) enum ClientError {
+    #[error("{0}")]
+    Argument(String),
+    #[error("The variable {variable} {problem}. Correct it, or remove it.")]
+    Variable {
+        variable: &'static str,
+        problem: &'static str,
+    },
+    #[error("The connection {address} is wrong: {problem}.")]
+    Connection {
+        address: String,
+        problem: &'static str,
+    },
+    #[error(
+        "TRASKER_AS and TRASKER_TOKEN are both set. Remove one of them, or select a saved token \
+         with --as."
+    )]
+    TwoIdentities,
+    #[error(transparent)]
+    Configuration(#[from] ConfigurationError),
+    #[error(
+        "Nothing selects a workspace. Give --workspace or TRASKER_WORKSPACE. {}",
+        list("The client configuration has these workspaces", .known)
+    )]
+    WorkspaceNotSelected { known: Vec<String> },
+    #[error(
+        "Nothing selects a lane. Give --lane or TRASKER_LANE, or connect this directory with \
+         trasker init."
+    )]
+    LaneNotSelected,
+    #[error(
+        "{} has the name {name}, or you cannot read it. For a label of a lane, give --lane with \
+         its key.",
+        .lane.as_ref().map_or_else(
+            || "No label of the workspace".to_owned(),
+            |lane| format!("No label of the lane {lane}"),
+        )
+    )]
+    LabelNotFound { name: String, lane: Option<String> },
+    #[error(
+        "A change to a title or a description needs --version, because it replaces the text that \
+         you read. Read the task first: trasker task show {task}"
+    )]
+    VersionRequired { task: String },
+    #[error(
+        "With --request-id, a change to a task needs --version too, because a repeat must send the \
+         same version. Read the task first: trasker task show {task}"
+    )]
+    RepeatNeedsVersion { task: String },
+    #[error(
+        "With --request-id, this command also needs the holder that you read, because a repeat \
+         must send the same one. Give --expected-assignee, --expected-session and \
+         --expected-taken-at, or --expected-unassigned. Read the task first: trasker task show \
+         {task} --json"
+    )]
+    RepeatNeedsHolder { task: String },
+    #[error(
+        "A different session holds {task}, so nothing changed. That hold can be newer than the one \
+         that you know. Read the holder: trasker task show {task} --json. Only if its work \
+         stopped, release the task with --expected-assignee, --expected-session and \
+         --expected-taken-at."
+    )]
+    OtherSessionHolds { task: String },
+    #[error(
+        "No saved token of the workspace {workspace} has the name {name}. {}",
+        list("The saved names are", .saved)
+    )]
+    SavedTokenUnknown {
+        workspace: String,
+        name: String,
+        saved: Vec<String>,
+    },
+    #[error(
+        "The connection is replaced, so the client does not send a saved token to it. Give the \
+         secret for this server in TRASKER_TOKEN."
+    )]
+    TokenRequired,
+    #[error(
+        "No server answers on {}. If it is on this computer, start it with \
+         trasker-server start <workspace>, outside any sandbox. trasker-server list shows the \
+         names.",
+        .0.display()
+    )]
+    ServerUnreachable(PathBuf),
+    #[error("The server on {} did not complete its reply. Repeat the command later.", .0.display())]
+    NoReply(PathBuf),
+    #[error(
+        "A sandbox or a file permission blocks the socket {}. A server can still be running. \
+         Ask a human to permit this socket.",
+        .0.display()
+    )]
+    ConnectionBlocked(PathBuf),
+    #[error("Cannot use the socket {}: {source}.", socket.display())]
+    Socket { socket: PathBuf, source: io::Error },
+    #[error(
+        "The reply to the command was lost, and {}, so the command could have succeeded. To learn \
+         the result, run the same command again with --request-id {request_id}{}. The server \
+         never does it two times. It remembers this request_id for 7 days.",
+        .repeat_error.as_ref().map_or_else(
+            || "its repeat got no reply".to_owned(),
+            |code| format!("its repeat got the error {code}"),
+        ),
+        .read
+    )]
+    OutcomeUnknown {
+        request_id: String,
+        /// The code of the error that the repeat got.
+        repeat_error: Option<String>,
+        read: Box<ReadValues>,
+    },
+    #[error(
+        "The reply of the server is not known. Use trasker and trasker-server of the same \
+         version, then restart the server."
+    )]
+    ReplyNotKnown,
+    #[error(
+        "Without a terminal, this command needs {0}. The caller must agree with the values first."
+    )]
+    ConfirmationRequired(&'static str),
+    #[error("Stopped, and changed nothing.")]
+    Declined,
+    #[error(
+        "trasker init needs a workspace of the client configuration, so it does not operate with \
+         a replaced connection. Remove --connection or TRASKER_CONNECTION."
+    )]
+    ConnectionReplaced,
+    #[error("Cannot find the current directory: {0}.")]
+    CurrentDirectory(#[source] io::Error),
+    #[error("Cannot read standard input: {0}.")]
+    Input(#[source] io::Error),
+    #[error("Cannot start the network code: {0}.")]
+    Runtime(#[source] io::Error),
+    #[error("Cannot write the output: {0}.")]
+    Output(#[source] io::Error),
+    #[error("{}", .0.message)]
+    Server(ErrorBody),
+}
+
+impl ClientError {
+    /// The error in the form that the server also uses.
+    pub(crate) fn body(&self) -> ErrorBody {
+        use ErrorClass::{Internal, Invalid, NotFound, Refused, Unavailable};
+
+        let new = |class, code| ErrorBody::new(class, code, self.to_string());
+
+        match self {
+            Self::Argument(_)
+            | Self::Variable { .. }
+            | Self::Connection { .. }
+            | Self::TwoIdentities
+            | Self::LaneNotSelected
+            | Self::ConnectionReplaced
+            | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
+            Self::Configuration(_) => new(Invalid, "config_invalid"),
+            Self::WorkspaceNotSelected { known } => {
+                new(Invalid, "workspace_not_selected").with("workspaces", known.clone())
+            }
+            Self::SavedTokenUnknown { saved, .. } => {
+                new(Invalid, "saved_token_unknown").with("saved", saved.clone())
+            }
+            Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
+                .with("object", "label")
+                .with("name", name.as_str()),
+            Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
+                new(Invalid, "version_required")
+            }
+            Self::RepeatNeedsHolder { .. } | Self::OtherSessionHolds { .. } => {
+                new(Invalid, "holder_required")
+            }
+            Self::TokenRequired => new(Invalid, "token_required"),
+            Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
+                new(Unavailable, "server_unreachable")
+            }
+            Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
+            Self::OutcomeUnknown {
+                request_id,
+                repeat_error,
+                read,
+            } => {
+                let body = new(Unavailable, "outcome_unknown")
+                    .with("request_id", request_id.as_str())
+                    .with("repeat_error", repeat_error.clone());
+
+                read.add_to(body)
+            }
+            Self::ConfirmationRequired(_) | Self::Declined => new(Refused, "confirmation_required"),
+            Self::ReplyNotKnown | Self::Runtime(_) | Self::Input(_) | Self::Output(_) => {
+                new(Internal, "internal_error")
+            }
+            Self::Server(body) => body.clone(),
+        }
+    }
+
+    /// The table is in `docs/design/errors.md`.
+    pub(crate) fn exit_code(&self) -> ExitCode {
+        match self.body().class {
+            ErrorClass::Invalid => 2,
+            ErrorClass::Unavailable => 4,
+            ErrorClass::Unauthenticated
+            | ErrorClass::Denied
+            | ErrorClass::NotFound
+            | ErrorClass::Conflict
+            | ErrorClass::Refused
+            | ErrorClass::Internal => 1,
+        }
+        .into()
+    }
+}
+
+pub(crate) fn list(title: &str, names: &[String]) -> String {
+    let names = if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    };
+
+    format!("{title}: {names}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flags_of_the_read_values_are_safe_in_a_shell() {
+        let read = |session: Option<&str>| ReadValues {
+            version: Some(41),
+            holder: Some(ExpectedHolder {
+                expected_assignee: Some("greg".to_owned()),
+                expected_assignee_session: session.map(ToOwned::to_owned),
+                expected_taken_at: Some("2026-12-31T16:00:00.000Z".to_owned()),
+            }),
+        };
+
+        assert_eq!(
+            read(Some("-it's; $HOME")).to_string(),
+            " --version 41 --expected-assignee=greg --expected-session='-it'\\''s; $HOME' \
+             --expected-taken-at=2026-12-31T16:00:00.000Z"
+        );
+        assert_eq!(
+            read(None).to_string(),
+            " --version 41 --expected-assignee=greg --expected-taken-at=2026-12-31T16:00:00.000Z"
+        );
+    }
+}

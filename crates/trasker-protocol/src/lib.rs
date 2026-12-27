@@ -1,2 +1,60 @@
 //! The list of operations, with the request and response types that the server
 //! and the clients share.
+
+mod access;
+mod choice;
+mod error;
+mod event;
+mod flow;
+mod label;
+mod operation;
+mod page;
+mod relation;
+mod reply;
+mod server;
+mod time;
+mod work;
+
+pub use access::LinkedActor;
+pub use choice::Choice;
+pub use error::{ErrorBody, ErrorClass, ErrorReply};
+pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
+pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
+pub use label::{
+    ArchiveLabel, CreateLabel, Label, LinkedLabel, ListLabels, RestoreLabel, UpdateLabel,
+};
+pub use operation::{Call, Entry, Method, Operation};
+pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use relation::{
+    AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,
+    RelationType, RemoveRelation, TaskLink,
+};
+pub use reply::Reply;
+pub use server::ServerState;
+pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
+pub use work::{
+    AssignTask, CalculatedValues, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks,
+    NextTask, Origin, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask,
+    TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort, UpdateTask,
+};
+
+/// The version of the HTTP API. It is also the first part of each path, such as
+/// `/v1`.
+pub const API_VERSION: u32 = 1;
+
+/// The header of each reply that gives the version of the server program.
+pub const SERVER_VERSION_HEADER: &str = "trasker-server-version";
+
+/// The header of a reply to an actor that has no grants. An empty list or a
+/// refusal otherwise looks like a fault.
+pub const GRANTS_HEADER: &str = "trasker-grants";
+
+/// The only value of `GRANTS_HEADER`.
+pub const NO_GRANTS: &str = "none";
+
+/// The header of the reply to a query. It gives the position in the event log
+/// at which the server read the data.
+pub const POSITION_HEADER: &str = "trasker-position";
+
+/// The maximum size of a JSON body, in bytes.
+pub const MAX_BODY_BYTES: usize = 4 * 1_024 * 1_024;

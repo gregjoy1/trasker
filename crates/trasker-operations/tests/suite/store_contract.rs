@@ -1,0 +1,376 @@
+//! The contract of the data store. Each driver must pass every test here.
+
+use std::sync::mpsc;
+use std::thread;
+
+use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
+use trasker_domain::{
+    ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
+    access::{Handle, Origin, Scope},
+    events::{Cause, EventData, EventNumber},
+    flow::{Lane, LaneKey, StatusChoice, StatusType},
+    work::{
+        Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
+        OpenSubTasks, Priority, SavedTask, StatusFacts, SubTaskChoice, Task, TaskNumber,
+        TaskUpdate, Title,
+    },
+};
+use trasker_operations::{
+    Identifiers,
+    store::{Change, Changes, Reader, Store, Writer},
+};
+
+/// Runs a test with an initialized store of each driver.
+fn for_each_driver(test: impl Fn(&dyn Store)) {
+    let sqlite = initialized();
+
+    test(&sqlite.store);
+}
+
+fn add_label(ids: &FixedIdentifiers, writer: &dyn Writer, name: &str) -> Changes {
+    let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
+    let new = NewLabel {
+        id: LabelId::new(ids.next()),
+        scope: Scope::Workspace,
+        name: Name::new(name).unwrap(),
+        color: None,
+        description: None,
+    };
+    let label = Label::create(new, &writer.labels().unwrap()).unwrap();
+    let mut changes = Changes::new(Cause::system(system.id()), NOW);
+
+    changes.add(ids, Change::Label(label));
+
+    changes
+}
+
+fn has_label(reader: &dyn Reader, name: &str) -> bool {
+    let labels = reader.labels().unwrap();
+
+    labels.iter().any(|label| label.name().as_str() == name)
+}
+
+#[test]
+fn a_commit_saves_a_change_with_its_event() {
+    for_each_driver(|store| {
+        let before = store.reader().unwrap().position().unwrap();
+        let writer = store.writer().unwrap();
+        let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
+        let committed = writer.prepare(changes).unwrap().commit().unwrap();
+
+        let reader = store.reader().unwrap();
+        let events = reader.events_after(before.event, 10).unwrap();
+
+        assert!(has_label(&*reader, "urgent"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].number, committed.last_event);
+        assert_eq!(reader.position().unwrap().event, committed.last_event);
+        assert_eq!(reader.position().unwrap().history, before.history);
+        assert!(matches!(
+            &events[0].data,
+            EventData::LabelCreated(label) if label.name().as_str() == "urgent"
+        ));
+    });
+}
+
+/// Saves two new tasks in one lane, and gives their identifiers.
+fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [TaskId; 2] {
+    let lane = Lane::create(
+        LaneId::new(ids.next()),
+        LaneKey::new("ENG").unwrap(),
+        Name::new("Engineering").unwrap(),
+        None,
+        [(); 7].map(|()| StatusId::new(ids.next())),
+        false,
+    )
+    .unwrap();
+    let statuses: Vec<_> = lane
+        .statuses
+        .iter()
+        .map(|new| new.object().clone())
+        .collect();
+    let mut changes = Changes::new(Cause::system(creator), NOW);
+    let tasks = [1, 2].map(|number| {
+        let new = NewTask {
+            id: TaskId::new(ids.next()),
+            number: TaskNumber::new(number).unwrap(),
+            title: Title::new("Fix login").unwrap(),
+            description: None,
+            status: None,
+            parent: None,
+            priority: Priority::Medium,
+            labels: Vec::new(),
+            due_at: None,
+            origin: Origin::Internal,
+            external_ref: None,
+            metadata: Metadata::default(),
+            created_by: creator,
+            created_at: NOW,
+        };
+
+        Task::create(lane.lane.object(), &statuses, &[], new).unwrap()
+    });
+    let task_ids = tasks.each_ref().map(|task| task.object().id());
+
+    changes.add_new_lane(ids, lane);
+
+    for task in tasks {
+        changes.add(ids, Change::Task(task));
+    }
+
+    let writer = store.writer().unwrap();
+
+    writer.prepare(changes).unwrap().commit().unwrap();
+
+    task_ids
+}
+
+#[test]
+fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let later = Timestamp::from_unix_millis(NOW.unix_millis() + 1);
+        let system = store.reader().unwrap().actor_by_handle(&Handle::system());
+        let system = system.unwrap().unwrap().id();
+        let [id, other] = add_tasks(&ids, store, system);
+        let before = store.reader().unwrap().task(id).unwrap().unwrap();
+        let unchanged = store.reader().unwrap().task(other).unwrap();
+
+        let writer = store.writer().unwrap();
+        let statuses = writer.lane_statuses(before.task.lane()).unwrap();
+        let mut changes = Changes::new(Cause::system(system), later);
+        let update = TaskUpdate {
+            title: Some(Title::new("Fix the login").unwrap()),
+            priority: Some(Priority::High),
+            ..TaskUpdate::default()
+        };
+        let updated = before
+            .update(before.version, update, &[], OpenSubTasks::default(), later)
+            .unwrap();
+        let updated_task = SavedTask {
+            task: updated.object().clone(),
+            version: before.version,
+        };
+        let active = StatusChoice::Type(StatusType::Active);
+        let moved = updated_task
+            .set_status(
+                before.version,
+                active,
+                SubTaskChoice::Keep,
+                StatusFacts {
+                    statuses: [(before.task.lane(), statuses)].into(),
+                    ..StatusFacts::default()
+                },
+                later,
+            )
+            .unwrap()
+            .task;
+        let session = Some(Name::new("worker 1").unwrap());
+        let taken = moved.object().take(system, session, later).unwrap();
+        let expected = taken.object().clone();
+
+        changes.add(&ids, Change::Task(updated));
+        changes.add(&ids, Change::Task(moved));
+        changes.add(&ids, Change::Task(taken));
+
+        let committed = writer.prepare(changes).unwrap().commit().unwrap();
+        let reader = store.reader().unwrap();
+        let after = reader.task(id).unwrap().unwrap();
+        let events = reader.task_events_after(id, before.version).unwrap();
+
+        assert_eq!(after.task, expected);
+        assert_eq!(reader.task(other).unwrap(), unchanged);
+        assert!(matches!(
+            events.iter().map(|event| &event.data).collect::<Vec<_>>()[..],
+            [
+                EventData::TaskUpdated(_),
+                EventData::TaskStatusChanged(_),
+                EventData::TaskTaken(_)
+            ]
+        ));
+        // A take gives no version.
+        assert_eq!(events[1].number, after.version);
+        assert_eq!(events[2].number, committed.last_event);
+        assert_eq!(
+            reader.events_after(before.version, 10).unwrap()[1..],
+            events
+        );
+        assert_eq!(
+            reader.task_events_after(id, after.version).unwrap(),
+            events[2..]
+        );
+    });
+}
+
+#[test]
+fn metadata_changes_without_a_new_version_and_only_on_its_task() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let system = store.reader().unwrap().actor_by_handle(&Handle::system());
+        let system = system.unwrap().unwrap().id();
+        let [id, other] = add_tasks(&ids, store, system);
+        let load = |id| store.reader().unwrap().task(id).unwrap().unwrap();
+        let set = |id, values: &[(&str, Option<MetadataValue>)]| {
+            let values = values
+                .iter()
+                .map(|(key, value)| (MetadataKey::new(*key).unwrap(), value.clone()))
+                .collect();
+            let update = MetadataUpdate {
+                values,
+                ..MetadataUpdate::default()
+            };
+            let new_state = load(id).set_metadata(None, update, NOW).unwrap();
+            let expected = new_state.object().clone();
+            let mut changes = Changes::new(Cause::system(system), NOW);
+
+            changes.add(&ids, Change::Task(new_state));
+
+            let writer = store.writer().unwrap();
+
+            writer.prepare(changes).unwrap().commit().unwrap();
+            assert_eq!(load(id).task, expected);
+        };
+        let text = |text: &str| Some(MetadataValue::text(text).unwrap());
+        let version = load(id).version;
+
+        set(other, &[("a", text("other"))]);
+        // The text `1` and the number 1 are different values.
+        set(
+            id,
+            &[
+                ("a", text("1")),
+                ("b", Some(MetadataValue::integer(i64::MIN))),
+                ("c", Some(MetadataValue::decimal(0.1 + 0.2).unwrap())),
+                ("d", Some(MetadataValue::truth(false))),
+            ],
+        );
+        set(id, &[("a", Some(MetadataValue::integer(1))), ("b", None)]);
+
+        assert_eq!(load(id).version, version);
+        assert_eq!(
+            load(other).task.metadata().iter().next().unwrap().1,
+            &text("other").unwrap()
+        );
+    });
+}
+
+#[test]
+fn a_writer_that_is_dropped_saves_nothing() {
+    for_each_driver(|store| {
+        let before = store.reader().unwrap().position().unwrap();
+        let writer = store.writer().unwrap();
+        let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
+
+        drop(changes);
+        drop(writer);
+
+        assert_eq!(store.reader().unwrap().position().unwrap(), before);
+        // The next command must not wait for the dropped one.
+        assert!(store.writer().is_ok());
+    });
+}
+
+#[test]
+fn only_the_writer_sees_its_changes_before_the_commit() {
+    for_each_driver(|store| {
+        let before = store.reader().unwrap().position().unwrap();
+        let writer = store.writer().unwrap();
+        let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
+        let prepared = writer.prepare(changes).unwrap();
+
+        assert!(has_label(&*prepared, "urgent"));
+        assert!(!has_label(&*store.reader().unwrap(), "urgent"));
+
+        drop(prepared);
+
+        assert_eq!(store.reader().unwrap().position().unwrap(), before);
+        assert!(!has_label(&*store.writer().unwrap(), "urgent"));
+    });
+}
+
+#[test]
+fn a_reader_sees_one_fixed_state() {
+    for_each_driver(|store| {
+        let reader = store.reader().unwrap();
+        let writer = store.writer().unwrap();
+        let changes = add_label(&FixedIdentifiers::starting_at(1_000), &*writer, "urgent");
+
+        writer.prepare(changes).unwrap().commit().unwrap();
+
+        assert!(!has_label(&*reader, "urgent"));
+        assert!(has_label(&*store.reader().unwrap(), "urgent"));
+    });
+}
+
+#[test]
+fn a_command_waits_for_the_one_before_it() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let first = store.writer().unwrap();
+        let (started, has_started) = mpsc::channel();
+
+        thread::scope(|scope| {
+            let second = scope.spawn(move || {
+                started.send(()).unwrap();
+
+                has_label(&*store.writer().unwrap(), "urgent")
+            });
+
+            has_started.recv().unwrap();
+
+            let changes = add_label(&ids, &*first, "urgent");
+
+            first.prepare(changes).unwrap().commit().unwrap();
+
+            assert!(second.join().unwrap(), "the second command saw old data");
+        });
+    });
+}
+
+#[test]
+fn more_readers_than_connections_all_get_a_turn() {
+    for_each_driver(|store| {
+        thread::scope(|scope| {
+            for _ in 0..50 {
+                scope.spawn(|| assert!(store.reader().unwrap().workspace().unwrap().is_some()));
+            }
+        });
+    });
+}
+
+#[test]
+fn events_come_in_order_from_any_position() {
+    for_each_driver(|store| {
+        let reader = store.reader().unwrap();
+        let all = reader.events_after(EventNumber::START, 1_000).unwrap();
+
+        assert!(all.is_sorted_by(|one, next| one.number < next.number));
+
+        let mut in_pages = Vec::new();
+        let mut position = EventNumber::START;
+
+        loop {
+            let page = reader.events_after(position, 2).unwrap();
+            let Some(last) = page.last() else { break };
+
+            position = last.number;
+            in_pages.extend(page);
+        }
+
+        assert_eq!(in_pages, all);
+    });
+}
+
+#[test]
+fn a_store_keeps_its_contents_after_it_closes() {
+    let TestStore { store, directory } = initialized();
+    let before = store.reader().unwrap().position().unwrap();
+
+    drop(store);
+
+    let store = open(&directory);
+    let reader = store.reader().unwrap();
+
+    assert_eq!(reader.position().unwrap(), before);
+    assert!(reader.workspace().unwrap().is_some());
+}

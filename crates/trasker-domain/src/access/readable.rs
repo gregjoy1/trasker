@@ -1,0 +1,82 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use super::{Access, Level, Scope};
+use crate::{ActorId, LaneId, events::ObjectType};
+
+/// The objects of one type that an actor can read, together with their events.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Readable {
+    /// Every object of the type.
+    All,
+    /// Each object that has one of these facts now.
+    Only {
+        /// It belongs to this actor, or is this actor.
+        actor: Option<ActorId>,
+        /// It belongs to one of these lanes, or is one of them.
+        lanes: Vec<LaneId>,
+    },
+    /// Each object between two tasks that are both in one of these lanes now.
+    BetweenTasksIn(Vec<LaneId>),
+    /// Each object of the workspace itself, and each one that belongs to one of
+    /// these lanes now.
+    WorkspaceAnd {
+        /// The lanes.
+        lanes: Vec<LaneId>,
+    },
+}
+
+impl Readable {
+    /// Says if the selection has this actor. The objects must be actors.
+    #[must_use]
+    pub fn has_actor(&self, actor: ActorId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only {
+                actor: readable, ..
+            } => *readable == Some(actor),
+            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+        }
+    }
+}
+
+impl Access {
+    /// The objects of a type whose events the actor `reader` can read, if it has
+    /// this access. `lanes` is all lanes of the workspace.
+    ///
+    /// `docs/design/access.md` gives the rules, in "Who can read and create
+    /// other objects".
+    #[must_use]
+    pub fn readable(&self, object: ObjectType, reader: ActorId, lanes: &[LaneId]) -> Readable {
+        let is_admin = self.permits(Level::Admin, Scope::Workspace);
+        let lanes_with = |level| {
+            lanes
+                .iter()
+                .copied()
+                .filter(|lane| self.permits(level, Scope::Lane(*lane)))
+                .collect()
+        };
+
+        match object {
+            ObjectType::Workspace => Readable::All,
+            ObjectType::Label => Readable::WorkspaceAnd {
+                lanes: lanes_with(Level::Read),
+            },
+            // `submit` shows a part of a lane, but its events have all of it.
+            ObjectType::Lane | ObjectType::Status | ObjectType::Task => Readable::Only {
+                actor: None,
+                lanes: lanes_with(Level::Read),
+            },
+            ObjectType::Relation => Readable::BetweenTasksIn(lanes_with(Level::Read)),
+            ObjectType::Actor | ObjectType::Token | ObjectType::Grant if is_admin => Readable::All,
+            // Each actor knows the names of the others, but not their events.
+            ObjectType::Actor | ObjectType::Token => Readable::Only {
+                actor: Some(reader),
+                lanes: Vec::new(),
+            },
+            ObjectType::Grant => Readable::Only {
+                actor: Some(reader),
+                lanes: lanes_with(Level::Admin),
+            },
+        }
+    }
+}

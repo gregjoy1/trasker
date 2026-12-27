@@ -62,24 +62,29 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A task of each status type.
 - A new hold, and a hold that is three days old.
 - A reserved, a blocked and a ready task, and a sub-task in a different lane.
+- A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
 - A task mention, an actor mention, an artifact and external text.
 - An actor that can read only one lane, a stopped subscription and a complete redaction.
 
 Each build step adds its own objects to `busy`.
 
-**How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/`, so no release contains it. Tests include it by its path.
+**How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/sample/`, so no release contains it. Tests include its directory `contents/` by its path.
 
+- **Copies in `large`.** One commit for each command would need more than an hour. Thus the real operations make only the first 200 tasks and their 2,000 events. SQL then copies these rows 499 times, each time one day later, with new identifiers, keys and event numbers.
 - The names, the text and the order are always the same. Only the secrets of the tokens are random.
 - All dates count back from a base time. By hand, it is the current time. In a test, it is fixed.
 
 **By hand.** `make sample NAME=busy` does these steps:
 1. It builds both binaries.
-2. It stops the server of the old sample and deletes its directory, `target/samples/busy/`.
+2. It stops the server of the old sample and deletes its directory, `target/samples/busy/`. In a copied clone, the old configuration names the server of the original clone, and that server stays. If the step cannot read the old configuration, it says which directory to delete.
 3. It makes the sample there, starts its server and connects the client.
 4. It prints a `source` command for the file `env` in that directory.
 
 The file `env` sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `PATH` for one shell, and removes each `TRASKER_*` variable. Thus both programs find only the sample, and not the real workspace.
+
+- **Each directory selects the sample.** The client configuration of the sample has one entry, for `/`, without a lane. Give `--lane` to create a task.
+- **The socket** is `target/samples/<name>/run/socket`. In its usual place below the data, the path is too long for a socket if the repository is a worktree in a deep directory.
 
 **In tests**
 
@@ -95,9 +100,9 @@ A state that lasts only until the next start, such as an incomplete redaction, i
 
 ## Failures and crashes [first]
 
-**A failed save.** The test adds a trigger to its temporary database. The trigger refuses each insert into the last table that `commit` writes. Everything that `commit` wrote before must then disappear.
+**A failed save.** The test adds a trigger to its temporary database. The trigger refuses each insert into the last table that `prepare` writes. Everything that `prepare` wrote before must then disappear.
 
-**A panic.** The test gives the write thread a closure that opens a `Writer` and then panics. The store must not change, and the next command must operate.
+**A panic.** The test gives the write thread a closure that opens a `Writer`, calls `prepare`, and then panics before the commit. The store must not change, and the next command must operate.
 
 **A stop during a redaction.** The steps are a [fixed list](events.md#an-incomplete-redaction-first), and each is safe to repeat. For each number of steps, the test does this:
 1. Run that number of steps, then close the store.
@@ -140,6 +145,7 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 
 - `make check` uses a fixed seed and few cases. Thus a new random case never stops a change that did not cause it.
 - `make check-slow` uses a new seed each time, and prints it.
+- To repeat a slow run, give its seed in the variable `RANDOM_SEED`.
 - When a random case fails, add it as a normal test with its own name, together with the correction.
 - A test with threads cannot repeat a failure exactly, because the operating system selects the order. It prints its seed and its commands.
 
@@ -157,9 +163,11 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 | Test | Passes if |
 | --- | --- |
 | The [size to support](../first-version.md#size-to-support), with 50 simulated agents that read and write | 95% of the calls take less than 100 ms, separately for `task next` and for one page of `task list` |
+| A replay of the events of a small `large`, which has only two copies | Its tasks agree with its events, and each step obeys the rules |
 | Long runs of the random tests and the kill test | The same checks as in `make check` |
 | A quiet stream with the real time limits | It stays open for longer than 30 seconds |
 
 - The time of a call starts when its operation starts, and ends with its reply. The wait in the queue does not count. The test also prints the median and the maximum.
 - Mark each slow test with `#[ignore = "slow: ..."]`. Thus `make check` still compiles it.
-- CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass.
+- The slow tests run one after the other, because a second test would change the times.
+- CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass, so the release workflow runs it again for the commit of the tag.

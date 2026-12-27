@@ -1,0 +1,32 @@
+//! The commands and queries for tasks and labels.
+
+mod assignment;
+mod changed_task;
+mod filter;
+mod holder;
+mod label;
+mod metadata;
+mod next;
+mod relation;
+mod sub_tasks;
+mod task;
+mod task_change;
+
+pub use assignment::{AssignTask, ReleaseTask, TakeTask, assign_task, release_task, take_task};
+pub use changed_task::ChangedTask;
+pub use filter::RequestedFilter;
+pub use holder::{ExpectedHolder, TaskHolder};
+pub use label::{
+    ArchiveLabel, CreateLabel, ListLabels, RestoreLabel, UpdateLabel, archive_label, create_label,
+    list_labels, restore_label, update_label,
+};
+pub use metadata::{ChangedMetadata, SetTaskMetadata, set_task_metadata};
+pub use next::{NextTask, next_task};
+pub use relation::{
+    AddRelation, ListRelations, RemoveRelation, RequestedRelation, add_relation, list_relations,
+    remove_relation,
+};
+pub use sub_tasks::OpenWork;
+pub(crate) use task::time_text;
+pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};
+pub use task_change::{SetTaskStatus, UpdateTask, set_task_status, update_task};

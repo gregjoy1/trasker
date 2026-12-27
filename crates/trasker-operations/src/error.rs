@@ -1,0 +1,392 @@
+use std::fmt;
+
+use serde_json::{Value, json};
+use thiserror::Error;
+use trasker_domain::{
+    ActorId, LaneId, TaskId,
+    access::{Handle, Level, Scope, TokenInvalid},
+    events::RequestIdReused,
+    flow::{LaneKey, LaneKeyTaken},
+    work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
+};
+use trasker_protocol::{ErrorBody, ErrorClass};
+
+use crate::{
+    fields::Mistakes,
+    store::{Reader, StoreError},
+    work::{ChangedMetadata, ChangedTask, OpenWork, TaskHolder},
+};
+
+/// The reason that an operation did not succeed.
+///
+/// All operations share this type, so each error has its class and code in one
+/// place. `docs/design/errors.md` gives them.
+#[derive(Debug, Error)]
+pub enum OperationError {
+    /// The request has a wrong format.
+    #[error("The request is wrong: {0}. Correct it.")]
+    Format(Mistakes),
+    /// The token does not prove an actor.
+    #[error("The token is not accepted: {0}. Stop, and tell a human.")]
+    TokenInvalid(#[from] TokenInvalid),
+    /// The object does not exist, or the caller cannot read it. The two cases
+    /// give the same error, because a difference shows that the object exists.
+    #[error("The {object} {name} does not exist, or you cannot read it. Check the name.")]
+    NotFound {
+        /// The type of the object.
+        object: &'static str,
+        /// The name in the request.
+        name: String,
+    },
+    /// The caller sees the object, but cannot do this to it.
+    #[error(
+        "This command needs the level {} on {}. Stop, and ask an admin.",
+        level_name(*level), scope
+    )]
+    AccessDenied {
+        /// The level that the operation needs.
+        level: Level,
+        /// The scope in which the caller needs it.
+        scope: DeniedScope,
+    },
+    /// The key belongs to a lane.
+    #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
+    LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The name belongs to a label. A lane and the workspace share their names.
+    #[error(
+        "The label name {} is not available, because each name must mean one label for a task. \
+         Select a different one.",
+        .0.0
+    )]
+    LabelNameTaken(#[from] LabelNameTaken),
+    /// New data cannot use an archived object.
+    #[error("The {object} {name} is archived. Restore it, or use a different one.")]
+    Archived {
+        /// The type of the object.
+        object: &'static str,
+        /// Its name.
+        name: String,
+    },
+    /// The caller read an old version of the task.
+    #[error("{0}")]
+    VersionConflict(Box<ChangedTask>),
+    /// Both sides of a relation are the same task.
+    #[error("{0} cannot have a relation to itself. Select a different task.")]
+    RelationToSelf(TaskKey),
+    /// The two tasks have the relation in the other direction.
+    #[error(
+        "{task} and {other} have a relation of this type in the other direction, and a pair has \
+         only one of each type. Remove it first, if it is wrong."
+    )]
+    RelationReversed {
+        /// The task in the request.
+        task: TaskKey,
+        /// The other task.
+        other: TaskKey,
+    },
+    /// The link would make work wait for itself. It names only the tasks that
+    /// the caller can read.
+    #[error(
+        "This link would make a loop: {}. The loop can also contain tasks that you cannot read. \
+         Remove one of its links first.",
+        key_list(.0)
+    )]
+    Loop(Vec<(TaskId, TaskKey)>),
+    /// A worker holds the task.
+    #[error("{0}. To get other work, use: trasker task next")]
+    TaskHeld(Box<TaskHolder>),
+    /// The task is assigned to a different actor.
+    #[error("{0}. Only this actor can take it. To get other work, use: trasker task next")]
+    TaskReserved(Box<TaskHolder>),
+    /// The caller expected a different holder.
+    #[error(
+        "The holder is not the one that you expected. Now {0}. Read the task again before you \
+         decide: trasker task show {key}",
+        key = .0.key()
+    )]
+    HolderChanged(Box<TaskHolder>),
+    /// The work on the task ended.
+    #[error(
+        "{0} is closed, so it cannot have an assignee. To get other work, use: trasker task next"
+    )]
+    TaskClosed(TaskKey),
+    /// The new assignee cannot do the task.
+    #[error(
+        "The actor {handle} does not have the level work on the lane {lane}. Select a different \
+         actor."
+    )]
+    ActorLacksAccess {
+        /// The permanent identifier of the actor.
+        actor: ActorId,
+        /// The visible name of the actor.
+        handle: Handle,
+        /// The lane of the task.
+        lane: LaneKey,
+    },
+    /// The task closes, but its sub-tasks are open.
+    #[error("{0}")]
+    SubTasksOpen(Box<OpenWork>),
+    /// An open task would be below a closed one. It gives the closed parent.
+    #[error("{0} is closed, so it cannot have an open sub-task. Reopen {0} first.")]
+    ParentClosed(TaskKey),
+    /// A metadata key does not have the value that the caller expected.
+    #[error(
+        "The metadata of {key} does not have the expected value of {}. Read the task again before \
+         you change it: trasker task show {key}",
+        key_names(&.0.metadata_keys), key = .0.key
+    )]
+    MetadataChanged(ChangedMetadata),
+    /// The task would have too many metadata keys.
+    #[error(
+        "The task would have {} metadata keys, and the maximum is {}. Remove a key first.",
+        .0.actual, Metadata::MAX_KEYS
+    )]
+    MetadataFull(#[from] MetadataFull),
+    /// The actor used the `request_id` for a different command.
+    #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
+    RequestIdReused(#[from] RequestIdReused),
+    /// The cursor comes from a list with other filters or another order.
+    #[error(
+        "The cursor belongs to a list with other filters or another order. Start this list again \
+         without it."
+    )]
+    CursorMismatch,
+    /// The position belongs to the event log of a different store, or of this
+    /// one before a restore.
+    #[error(
+        "The position belongs to a different history: the store was restored. Read the state \
+         again, and continue from its position."
+    )]
+    HistoryChanged,
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// A [`Scope`] with the name that a person knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeniedScope {
+    /// The complete workspace.
+    Workspace,
+    /// One lane.
+    Lane {
+        /// The permanent identifier.
+        id: LaneId,
+        /// The visible name.
+        key: LaneKey,
+    },
+}
+
+impl DeniedScope {
+    pub(crate) fn load(reader: &dyn Reader, scope: Scope) -> Result<Self, StoreError> {
+        let Scope::Lane(id) = scope else {
+            return Ok(Self::Workspace);
+        };
+        let lane = reader
+            .lane(id)?
+            .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+
+        Ok(Self::Lane {
+            id,
+            key: lane.key().clone(),
+        })
+    }
+}
+
+impl fmt::Display for DeniedScope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Workspace => formatter.write_str("the workspace"),
+            Self::Lane { key, .. } => write!(formatter, "the lane {key}"),
+        }
+    }
+}
+
+impl From<Mistakes> for OperationError {
+    fn from(mistakes: Mistakes) -> Self {
+        Self::Format(mistakes)
+    }
+}
+
+impl OperationError {
+    /// The error that the caller gets. The log of the server must keep the
+    /// cause of a failed store, because this does not contain it.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is a table with one entry for each error"
+    )]
+    pub fn body(&self) -> ErrorBody {
+        let message = self.to_string();
+
+        match self {
+            Self::Format(mistakes) => {
+                let code = if mistakes.are_all_sizes() {
+                    "too_large"
+                } else {
+                    "invalid_value"
+                };
+
+                ErrorBody::new(ErrorClass::Invalid, code, message)
+                    .with("mistakes", mistakes.details())
+            }
+            Self::TokenInvalid(_) => {
+                ErrorBody::new(ErrorClass::Unauthenticated, "token_invalid", message)
+            }
+            Self::NotFound { object, name } => {
+                ErrorBody::new(ErrorClass::NotFound, "not_found", message)
+                    .with("object", *object)
+                    .with("name", name.as_str())
+            }
+            Self::AccessDenied { level, scope } => {
+                let scope = match scope {
+                    DeniedScope::Workspace => json!({"type": "workspace"}),
+                    DeniedScope::Lane { id, key } => {
+                        json!({"type": "lane", "id": id.to_string(), "key": key.as_str()})
+                    }
+                };
+
+                ErrorBody::new(ErrorClass::Denied, "access_denied", message)
+                    .with("level", level_name(*level))
+                    .with("scope", scope)
+            }
+            Self::LaneKeyTaken(LaneKeyTaken(key)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "lane")
+                    .with("key", key.as_str())
+            }
+            Self::LabelNameTaken(LabelNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "label")
+                    .with("name", name.as_str())
+            }
+            Self::Archived { object, name } => {
+                ErrorBody::new(ErrorClass::Refused, "archived", message)
+                    .with("object", *object)
+                    .with("name", name.as_str())
+            }
+            Self::VersionConflict(changed) => {
+                let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);
+
+                with_details(body, changed.details())
+            }
+            Self::RelationToSelf(key) => {
+                ErrorBody::new(ErrorClass::Refused, "relation_to_self", message)
+                    .with("task", key.to_string())
+            }
+            Self::RelationReversed { task, other } => {
+                ErrorBody::new(ErrorClass::Refused, "relation_reversed", message)
+                    .with("task", task.to_string())
+                    .with("other", other.to_string())
+            }
+            Self::Loop(tasks) => {
+                let tasks: Vec<_> = tasks
+                    .iter()
+                    .map(|(id, key)| json!({"id": id.to_string(), "key": key.to_string()}))
+                    .collect();
+
+                ErrorBody::new(ErrorClass::Refused, "loop", message).with("tasks", tasks)
+            }
+            Self::TaskHeld(holder) => conflict_of_holder("task_held", message, holder),
+            Self::TaskReserved(holder) => conflict_of_holder("task_reserved", message, holder),
+            Self::HolderChanged(holder) => conflict_of_holder("holder_changed", message, holder),
+            Self::TaskClosed(key) => ErrorBody::new(ErrorClass::Refused, "task_closed", message)
+                .with("key", key.to_string()),
+            Self::ActorLacksAccess {
+                actor,
+                handle,
+                lane,
+            } => ErrorBody::new(ErrorClass::Refused, "actor_lacks_access", message)
+                .with(
+                    "actor",
+                    json!({"id": actor.as_uuid(), "handle": handle.as_str()}),
+                )
+                .with("lane", lane.as_str())
+                .with("level", level_name(Level::Work)),
+            Self::SubTasksOpen(open) => {
+                let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
+
+                with_details(body, open.details())
+            }
+            Self::ParentClosed(parent) => {
+                ErrorBody::new(ErrorClass::Refused, "parent_closed", message)
+                    .with("parent", parent.to_string())
+            }
+            Self::MetadataChanged(ChangedMetadata {
+                task,
+                key,
+                metadata_keys,
+            }) => {
+                let metadata_keys: Vec<_> = metadata_keys.iter().map(MetadataKey::as_str).collect();
+
+                ErrorBody::new(ErrorClass::Conflict, "metadata_changed", message)
+                    .with(
+                        "task",
+                        json!({"id": task.to_string(), "key": key.to_string()}),
+                    )
+                    .with("metadata_keys", metadata_keys)
+            }
+            Self::MetadataFull(MetadataFull { actual }) => {
+                ErrorBody::new(ErrorClass::Refused, "metadata_full", message)
+                    .with("limit", Metadata::MAX_KEYS)
+                    .with("actual", *actual)
+            }
+            Self::RequestIdReused(RequestIdReused(id)) => {
+                ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
+                    .with("request_id", id.as_str())
+            }
+            Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
+            Self::HistoryChanged => {
+                ErrorBody::new(ErrorClass::Conflict, "history_changed", message)
+            }
+            Self::Store(StoreError::Failed(_)) => ErrorBody::new(
+                ErrorClass::Unavailable,
+                "storage_failed",
+                "The server cannot use its store. The disk can be full. Tell a human, and \
+                 repeat the command after the correction.",
+            ),
+            Self::Store(
+                StoreError::InUse
+                | StoreError::NotAStore
+                | StoreError::NewerFormat { .. }
+                | StoreError::Damaged(_),
+            ) => ErrorBody::internal(),
+        }
+    }
+}
+
+fn key_list(tasks: &[(TaskId, TaskKey)]) -> String {
+    let keys: Vec<_> = tasks.iter().map(|(_, key)| key.to_string()).collect();
+
+    keys.join(", ")
+}
+
+fn conflict_of_holder(code: &str, message: String, holder: &TaskHolder) -> ErrorBody {
+    with_details(
+        ErrorBody::new(ErrorClass::Conflict, code, message),
+        holder.details(),
+    )
+}
+
+fn with_details<const N: usize>(body: ErrorBody, details: [(&str, Value); N]) -> ErrorBody {
+    details
+        .into_iter()
+        .fold(body, |body, (name, value)| body.with(name, value))
+}
+
+fn key_names(keys: &[MetadataKey]) -> String {
+    let names: Vec<_> = keys.iter().map(MetadataKey::as_str).collect();
+
+    names.join(", ")
+}
+
+/// The names in the API do not change if the code changes.
+fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::Submit => "submit",
+        Level::Read => "read",
+        Level::Comment => "comment",
+        Level::Work => "work",
+        Level::Admin => "admin",
+    }
+}

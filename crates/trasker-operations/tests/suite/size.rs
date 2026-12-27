@@ -1,0 +1,262 @@
+//! The size to support, with 50 agents at the same time:
+//! `docs/design/testing.md`, "Slow tests".
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Mutex, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use trasker_domain::{Name, Timestamp};
+use trasker_operations::{
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    access::Initialized,
+    fields::{FromFields, ResponseTo},
+    store::sqlite::SqliteStore,
+    work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
+};
+use trasker_protocol::{TakenTask, Task, TaskOrKey};
+
+use crate::{
+    common::{lock, open, path, read},
+    history::assert_events_explain,
+    random_commands::show,
+};
+
+#[path = "../../../trasker-server/examples/sample/contents/mod.rs"]
+#[expect(dead_code, reason = "these tests use only the sample `large`")]
+mod contents;
+
+const AGENTS: usize = 50;
+
+/// The number of times that each agent looks for work.
+const ROUNDS: usize = 20;
+
+const TARGET: Duration = Duration::from_millis(100);
+
+const BASE: Timestamp = Timestamp::from_unix_millis(1_700_000_000_000);
+
+fn make(blocks: u32) -> (TempDir, Initialized) {
+    let directory = tempfile::tempdir().unwrap();
+    let secrets = contents::make_large(lock(&path(&directory)), BASE, blocks).unwrap();
+
+    (directory, secrets)
+}
+
+/// The full sample is too large for this check, but each of its blocks is a copy
+/// of the same one.
+#[test]
+#[ignore = "slow: a replay of thousands of events"]
+fn the_copies_in_large_obey_the_rules() {
+    let (directory, _) = make(3);
+
+    assert_store_is_correct(&path(&directory), 3);
+    assert_events_explain(&open(&directory), &BTreeMap::new());
+}
+
+#[test]
+#[ignore = "slow: 100,000 tasks, 1 million events and 50 agents"]
+fn the_size_to_support_meets_the_time_target() {
+    let (directory, secrets) = make(contents::BLOCKS_OF_LARGE);
+
+    assert_store_is_correct(&path(&directory), 500);
+
+    let store = open(&directory);
+    let workspace = Workspace {
+        store: &store,
+        secrets: &secrets,
+        turn: Mutex::new(()),
+    };
+    let mut lists = Vec::new();
+    let mut nexts = Vec::new();
+
+    thread::scope(|scope| {
+        let agents: Vec<_> = (0..AGENTS)
+            .map(|agent| {
+                let workspace = &workspace;
+
+                scope.spawn(move || workspace.work(agent))
+            })
+            .collect();
+
+        for agent in agents {
+            let (list, next) = agent.join().unwrap();
+
+            lists.extend(list);
+            nexts.extend(next);
+        }
+    });
+
+    let slow: Vec<_> = [("task list", lists), ("task next", nexts)]
+        .into_iter()
+        .filter(|(name, times)| {
+            assert_eq!(times.len(), AGENTS * ROUNDS);
+
+            report(name, times.clone()) >= TARGET
+        })
+        .map(|(name, _)| name)
+        .collect();
+
+    assert!(slow.is_empty(), "{slow:?} did not meet the time target");
+}
+
+/// `size` is the number of blocks.
+fn assert_store_is_correct(store: &Path, size: i64) {
+    let store = Connection::open(store).unwrap();
+    let count = |query: &str| -> i64 { store.query_row(query, [], |row| row.get(0)).unwrap() };
+
+    assert_eq!(count("SELECT count(*) FROM tasks"), size * 200);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM tasks JOIN statuses ON statuses.id = status_id
+             WHERE type NOT IN ('done', 'canceled')"
+        ),
+        size * 20
+    );
+    assert_eq!(
+        count(
+            "SELECT count(DISTINCT tasks.lane_id) FROM tasks
+             JOIN statuses ON statuses.id = status_id
+             WHERE type NOT IN ('done', 'canceled')"
+        ),
+        5,
+        "each lane has open tasks"
+    );
+
+    // The rest is for the workspace, its lanes and its labels.
+    let events = count("SELECT count(*) FROM events");
+
+    assert!(
+        (size * 2_000..size * 2_000 + 100).contains(&events),
+        "{events}"
+    );
+    assert_eq!(count("SELECT max(number) FROM events"), events);
+    assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM tasks JOIN events ON events.number = version
+             WHERE subject_id <> tasks.id"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM lanes
+             WHERE next_task_number <> (SELECT max(number) + 1 FROM tasks WHERE lane_id = lanes.id)"
+        ),
+        0
+    );
+}
+
+struct Workspace<'a> {
+    store: &'a SqliteStore,
+    secrets: &'a Initialized,
+    /// The server has one thread for all commands. Here an agent waits for its
+    /// turn, so that this wait is not a part of the time.
+    turn: Mutex<()>,
+}
+
+type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
+
+impl Workspace<'_> {
+    /// Gives the times of each `task list` and of each `task next`.
+    fn work(&self, agent: usize) -> (Vec<Duration>, Vec<Duration>) {
+        let agent = Sender {
+            token: self.secrets.agent.hash(),
+            session: Some(Name::new(format!("agent {agent}")).unwrap()),
+            request: None,
+        };
+        let mut lists = Vec::new();
+        let mut nexts = Vec::new();
+
+        for round in 0..ROUNDS {
+            let (page, time) = self.call(list_tasks, &agent, &json!({}));
+
+            assert_eq!(page.items.len(), 50);
+            lists.push(time);
+
+            let (TakenTask { task }, time) = self.command(next_task, &agent, &json!({}));
+
+            nexts.push(time);
+
+            let task = full(task.unwrap());
+            let active = json!({
+                "task": task.key, "version": task.version, "status_type": "active",
+            });
+            let task = full(self.command(set_task_status, &agent, &active).0);
+            let metadata = json!({"task": task.key, "metadata": {"ci.run": round}});
+
+            self.command(set_task_metadata, &agent, &metadata);
+
+            let done = json!({
+                "task": task.key, "version": task.version, "status_type": "done",
+            });
+
+            self.command(set_task_status, &agent, &done);
+
+            let new = json!({"lane": task.lane.key, "title": "Look at the result"});
+
+            self.command(create_task, &agent, &new);
+        }
+
+        (lists, nexts)
+    }
+
+    /// Runs a command when no other one runs.
+    fn command<Q: FromFields>(
+        &self,
+        steps: Steps<Q>,
+        agent: &Sender,
+        request: &Value,
+    ) -> (ResponseTo<Q>, Duration) {
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+
+        self.call(steps, agent, request)
+    }
+
+    fn call<Q: FromFields>(
+        &self,
+        steps: Steps<Q>,
+        agent: &Sender,
+        request: &Value,
+    ) -> (ResponseTo<Q>, Duration) {
+        let request = read(request).unwrap();
+        let context = Context {
+            store: self.store,
+            clock: &SystemClock,
+            ids: &RandomIdentifiers,
+        };
+        let start = Instant::now();
+        let answer = steps(context, agent, request);
+        let time = start.elapsed();
+
+        (answer.result.unwrap(), time)
+    }
+}
+
+fn full(task: TaskOrKey) -> Task {
+    match task {
+        TaskOrKey::Task(task) => *task,
+        TaskOrKey::Key { key } => unreachable!("the agent cannot read {key}"),
+    }
+}
+
+/// Prints the times, and gives the time that 95% of the calls do not pass.
+fn report(name: &str, mut times: Vec<Duration>) -> Duration {
+    times.sort_unstable();
+
+    let part = |percent: usize| times[(times.len() * percent).div_ceil(100) - 1];
+    let [median, target, maximum] = [50, 95, 100].map(part);
+
+    show(&format!(
+        "{name}: median {median:.1?}, 95% {target:.1?}, maximum {maximum:.1?}, {} calls",
+        times.len()
+    ));
+
+    target
+}

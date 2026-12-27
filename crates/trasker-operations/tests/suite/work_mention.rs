@@ -1,0 +1,391 @@
+//! The `mentions` relations that the tracker makes from the text of a task.
+
+use serde_json::{Value, json};
+use trasker_domain::access::Level;
+use trasker_operations::{
+    Sender,
+    events::list_events,
+    work::{add_relation, create_task, list_relations, show_task, update_task},
+};
+use trasker_protocol::{ErrorBody, Page, Task, TaskLink, TaskOrKey};
+
+use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
+
+/// The lanes `ENG` and `OPS`. `OPS` has one task.
+fn with_lanes() -> TestWorkspace {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("ENG");
+    workspace.add_lane("OPS");
+    create(&workspace, "OPS", "A target");
+
+    workspace
+}
+
+fn task(reply: TaskOrKey) -> Task {
+    match reply {
+        TaskOrKey::Task(task) => *task,
+        TaskOrKey::Key { key } => unreachable!("the caller can read {key}"),
+    }
+}
+
+fn create_as(
+    workspace: &TestWorkspace,
+    by: &Sender,
+    lane: &str,
+    values: &Value,
+) -> Result<Task, ErrorBody> {
+    let mut request = values.clone();
+
+    request["lane"] = lane.into();
+    request["title"] = "Fix login".into();
+
+    create_task(workspace.context(), by, read(&request).unwrap())
+        .result
+        .map(task)
+        .map_err(|error| error.body())
+}
+
+fn create(workspace: &TestWorkspace, lane: &str, description: &str) -> Task {
+    let values = json!({"description": description});
+
+    create_as(workspace, &workspace.human(), lane, &values).unwrap()
+}
+
+fn show(workspace: &TestWorkspace, key: &str) -> Task {
+    let request = read(&json!({"task": key})).unwrap();
+
+    show_task(workspace.context(), &workspace.human(), request)
+        .result
+        .unwrap()
+}
+
+fn update_as(
+    workspace: &TestWorkspace,
+    by: &Sender,
+    key: &str,
+    values: &Value,
+) -> Result<Task, ErrorBody> {
+    let mut request = values.clone();
+
+    request["task"] = key.into();
+    request["version"] = show(workspace, key).version.into();
+
+    update_task(workspace.context(), by, read(&request).unwrap())
+        .result
+        .map(task)
+        .map_err(|error| error.body())
+}
+
+fn describe(workspace: &TestWorkspace, key: &str, description: &str) -> Task {
+    let values = json!({"description": description});
+
+    update_as(workspace, &workspace.human(), key, &values).unwrap()
+}
+
+fn page(workspace: &TestWorkspace, by: &Sender, request: &Value) -> Page<TaskLink> {
+    list_relations(workspace.context(), by, read(request).unwrap())
+        .result
+        .unwrap()
+}
+
+fn links_as(workspace: &TestWorkspace, by: &Sender, key: &str) -> Vec<String> {
+    page(workspace, by, &json!({"task": key}))
+        .items
+        .iter()
+        .map(|link| format!("{} {}", link.link_type.name(), link.task.key))
+        .collect()
+}
+
+fn links(workspace: &TestWorkspace, key: &str) -> Vec<String> {
+    links_as(workspace, &workspace.human(), key)
+}
+
+fn relation_events(workspace: &TestWorkspace, by: &Sender, filter: &Value) -> Vec<String> {
+    let mut request = filter.clone();
+
+    request["type"] = "relation".into();
+
+    list_events(workspace.context(), by, read(&request).unwrap())
+        .result
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect()
+}
+
+#[test]
+fn many_mentions_make_one_relation_that_goes_with_the_last_one() {
+    let workspace = with_lanes();
+    let steps = [
+        ("#OPS-1 and again #ops-1", &["mentions OPS-1"][..]),
+        ("Only one is left: #OPS-1", &["mentions OPS-1"]),
+        ("Nothing", &[]),
+        ("Back: #OPS-1", &["mentions OPS-1"]),
+    ];
+
+    create(&workspace, "ENG", "Nothing");
+
+    for (description, expected) in steps {
+        describe(&workspace, "ENG-1", description);
+
+        assert_eq!(links(&workspace, "ENG-1"), expected, "{description}");
+    }
+
+    assert_eq!(links(&workspace, "OPS-1"), ["mentioned_by ENG-1"]);
+    assert_eq!(
+        relation_events(&workspace, &workspace.human(), &json!({})),
+        ["relation.added", "relation.removed", "relation.added"]
+    );
+
+    // A removed description has no mentions.
+    update_as(
+        &workspace,
+        &workspace.human(),
+        "ENG-1",
+        &json!({"description": null}),
+    )
+    .unwrap();
+    assert_eq!(links(&workspace, "ENG-1"), [""; 0]);
+}
+
+#[test]
+fn a_new_task_mentions_the_tasks_in_its_text() {
+    let workspace = with_lanes();
+
+    create(&workspace, "OPS", "Another target");
+    create(&workspace, "ENG", "See #OPS-1 and #OPS-2.");
+
+    assert_eq!(
+        links(&workspace, "ENG-1"),
+        ["mentions OPS-1", "mentions OPS-2"]
+    );
+    assert!(
+        stored_changes(&workspace, "relation.added")
+            .starts_with(r#"{"type":{"old":null,"new":"mentions"},"#)
+    );
+}
+
+#[test]
+fn code_missing_keys_the_task_itself_and_external_text_make_no_relation() {
+    let workspace = with_lanes();
+    let external = json!({"description": "#OPS-1", "origin": "external"});
+
+    // The next key is the one of the new task.
+    create(&workspace, "ENG", "#ENG-1");
+    describe(
+        &workspace,
+        "ENG-1",
+        "#ENG-1 #OPS-9 #NONE-1 `#OPS-1` page#OPS-1",
+    );
+    assert_eq!(links(&workspace, "ENG-1"), [""; 0]);
+
+    create_as(&workspace, &workspace.human(), "ENG", &external).unwrap();
+    describe(&workspace, "ENG-2", "A person changed the text: #OPS-1");
+    assert_eq!(links(&workspace, "ENG-2"), [""; 0]);
+    assert_eq!(links(&workspace, "OPS-1"), [""; 0]);
+}
+
+#[test]
+fn a_text_and_its_relations_are_saved_together_or_not_at_all() {
+    let workspace = with_lanes();
+
+    create(&workspace, "ENG", "Before");
+
+    let events = all_events(&workspace).len();
+
+    change_store(
+        &workspace,
+        "CREATE TRIGGER fail BEFORE INSERT ON relations BEGIN SELECT raise(ABORT, 'no'); END",
+    );
+
+    let values = json!({"description": "After #OPS-1"});
+
+    for failed in [
+        update_as(&workspace, &workspace.human(), "ENG-1", &values),
+        create_as(&workspace, &workspace.human(), "ENG", &values),
+    ] {
+        assert_eq!(failed.unwrap_err().code, "storage_failed");
+    }
+
+    assert_eq!(all_events(&workspace).len(), events);
+    assert_eq!(
+        show(&workspace, "ENG-1").description.as_deref(),
+        Some("Before")
+    );
+}
+
+/// The two workspaces are equal, so each difference in the replies comes from
+/// the hidden task.
+#[test]
+fn the_reply_does_not_tell_the_author_if_the_task_exists() {
+    let reply = |mentioned: &str, is_new: bool| {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+        let values = json!({"description": format!("See {mentioned}")});
+
+        workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+
+        let replied = if is_new {
+            create_as(&workspace, &agent, "ENG", &values)
+        } else {
+            create(&workspace, "ENG", "Nothing");
+            update_as(&workspace, &agent, "ENG-1", &values)
+        };
+        let has_relation = !links(&workspace, "ENG-1").is_empty();
+
+        assert_eq!(links_as(&workspace, &agent, "ENG-1"), [""; 0]);
+
+        let reply = Task {
+            description: None,
+            ..replied.unwrap()
+        };
+
+        (has_relation, reply)
+    };
+
+    for is_new in [true, false] {
+        let (found, with_task) = reply("#OPS-1", is_new);
+        let (not_found, without_task) = reply("#OPS-2", is_new);
+
+        assert_eq!((found, not_found), (true, false));
+        assert_eq!(with_task, without_task);
+    }
+}
+
+/// The relation has events of its own, and the conflict must not count them.
+#[test]
+fn a_conflict_after_an_edit_does_not_tell_if_the_mentioned_task_exists() {
+    let conflict = |mentioned: &str| {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+
+        workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+
+        let old = create(&workspace, "ENG", "Nothing").version;
+
+        describe(&workspace, "ENG-1", &format!("See {mentioned}"));
+
+        let has_relation = !links(&workspace, "ENG-1").is_empty();
+        let request = json!({"task": "ENG-1", "version": old, "priority": "low"});
+        let refused = update_task(workspace.context(), &agent, read(&request).unwrap());
+
+        (has_relation, refused.result.unwrap_err().body())
+    };
+    let (found, with_task) = conflict("#OPS-1");
+    let (not_found, without_task) = conflict("#OPS-2");
+
+    assert_eq!((found, not_found), (true, false));
+    assert_eq!(with_task.code, "version_conflict");
+    assert_eq!(with_task.details["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(with_task, without_task);
+}
+
+#[test]
+fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
+    let workspace = with_lanes();
+    let agent = workspace.agent();
+
+    create(&workspace, "ENG", "#OPS-1");
+    create(&workspace, "ENG", "A task that both can read");
+    describe(&workspace, "ENG-1", "#OPS-1 #ENG-2");
+
+    // The agent reads the source, and then only the target.
+    for (lane, task, expected) in [
+        ("ENG", "ENG-1", &["mentions ENG-2"][..]),
+        ("OPS", "OPS-1", &[]),
+    ] {
+        change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+        workspace.give_agent(Level::Admin, workspace.lane_scope(lane));
+
+        assert_eq!(links_as(&workspace, &agent, task), expected);
+
+        // The hidden relation is older, and does not take a place in a page.
+        let first = page(&workspace, &agent, &json!({"task": task, "limit": 1}));
+
+        assert_eq!(
+            (first.items.len(), first.next_cursor),
+            (expected.len(), None)
+        );
+
+        let events = relation_events(&workspace, &agent, &json!({}));
+
+        assert_eq!(events.len(), expected.len());
+        assert_eq!(
+            relation_events(&workspace, &agent, &json!({"lane": [lane]})).len(),
+            expected.len()
+        );
+    }
+
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+
+    assert_eq!(
+        links_as(&workspace, &agent, "ENG-1"),
+        ["mentions OPS-1", "mentions ENG-2"]
+    );
+    assert_eq!(
+        links_as(&workspace, &agent, "OPS-1"),
+        ["mentioned_by ENG-1"]
+    );
+    assert_eq!(relation_events(&workspace, &agent, &json!({})).len(), 2);
+}
+
+/// No command moves a task yet, so the test does it in the store.
+#[test]
+fn an_old_key_finds_the_task_and_the_relation_survives_the_move() {
+    let workspace = with_lanes();
+    let target = show(&workspace, "OPS-1").id;
+
+    create(&workspace, "ENG", "#OPS-1");
+    change_store(
+        &workspace,
+        "INSERT INTO old_task_keys (lane_id, number, task_id)
+             SELECT lane_id, number, id FROM tasks WHERE number = 1
+             AND lane_id = (SELECT id FROM lanes WHERE key = 'OPS');
+         UPDATE tasks SET number = 7, lane_id = todo.lane_id, status_id = todo.id
+             FROM (SELECT statuses.id, lane_id FROM statuses JOIN lanes ON lanes.id = lane_id
+                   WHERE key = 'ENG' AND type = 'todo') AS todo
+             WHERE tasks.id IN (SELECT task_id FROM old_task_keys);",
+    );
+
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    assert_eq!(show(&workspace, "OPS-1").id, target);
+    assert_eq!(show(&workspace, "OPS-1").key, "ENG-7");
+
+    // The old key and the new one name the same task.
+    let events = all_events(&workspace).len();
+
+    describe(&workspace, "ENG-1", "#ENG-7 was #OPS-1");
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    assert_eq!(all_events(&workspace).len(), events + 1);
+
+    create(&workspace, "OPS", "A text with an old key: #OPS-1");
+    assert_eq!(links(&workspace, "OPS-2"), ["mentions ENG-7"]);
+}
+
+#[test]
+fn two_tasks_can_mention_each_other_and_have_other_relations() {
+    let workspace = with_lanes();
+    let before = show(&workspace, "OPS-1");
+
+    create(&workspace, "ENG", "#OPS-1");
+    assert_eq!(show(&workspace, "OPS-1"), before);
+
+    describe(&workspace, "OPS-1", "#ENG-1");
+
+    let relation = json!({"task": "ENG-1", "type": "relates_to", "other": "OPS-1"});
+
+    add_relation(
+        workspace.context(),
+        &workspace.human(),
+        read(&relation).unwrap(),
+    )
+    .result
+    .unwrap();
+
+    assert_eq!(
+        links(&workspace, "ENG-1"),
+        ["mentions OPS-1", "mentioned_by OPS-1", "relates_to OPS-1"]
+    );
+}

@@ -15,7 +15,7 @@ Each operation has one route. The code makes the routes from the [list of operat
 
 - An operation has the same name as in the [command line](command-line.md#form-of-a-command-first), with hyphens.
 - Paths are never deeper. To add a comment, use `POST /v1/comments/add` with `"task": "ENG-40"`. To list the comments, use `GET /v1/comments?task=ENG-40`.
-- The server refuses an unknown path or a wrong method with `route_unknown`. The message names the correct routes of that object.
+- The server refuses an unknown path or a wrong method with `route_unknown`. The message names the correct routes of that object. For an unknown object, it names the objects that exist.
 
 These routes have a different form:
 
@@ -45,33 +45,56 @@ The number in the path is the version of the API.
 - The number increases only for a change that breaks callers. A new operation, a new optional field, a new field in a reply and a new error code do not increase it. Thus a client must ignore fields that it does not know in a reply.
 - A server serves one version. It refuses a different one with `protocol_mismatch`, and the error gives the version of the server.
 - Each reply has the header `Trasker-Server-Version`, with the version of the program. If an older server refuses a field of a newer client, the client can explain why.
+- The HTTP code answers a request itself if it is not correct HTTP, or if its path is too long. This reply has no body and no header of trasker.
 
 ## Requests [first]
 
-- **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it.
+- **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
-- **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". In a `create`, a missing optional field gets its default value.
+- **Expected holder.** A command that checks the holder has the fields `expected_assignee`, `expected_assignee_session` and `expected_taken_at`, copied from the task. `expected_assignee` is always necessary, and is `null` if the task had no assignee. Otherwise a forgotten field would look like a task without an assignee.
+- **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
+- **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
+- **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
+
+**Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
+
+**Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
+
+```json
+{"metadata": {"ci.lock": "worker 2", "ci.result": null}, "expected": {"ci.lock": null}}
+```
+
+The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
+
+**Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 
 - **Field names** use `snake_case`.
-- **Empty values.** Each field is always present. An empty one is `null`.
-- **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
-- **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
+- **Empty values.** Each field is always present. An empty one is `null`, and an empty list is `[]`.
+- **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
+- **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
-**Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone.
+**Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are three exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are four exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
+| The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
-| A repeat with a known `request_id` | The object as it is now, with `"repeated": true` |
+| A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
-`next` with nothing to take is a success with `"task": null`.
+A repeat shows only what the caller can see now. If the caller can no longer read the task but has `submit` in its lane, it gets only the key. If it can no longer see the lane of the task, or a different object, it gets `not_found` with the `id` of that object. Otherwise the current key could name a hidden lane, after another actor moved the task. The first command still succeeded.
+
+The same rules apply to a `create` with the [`external_ref`](events.md#rules-for-all-changes) of a task that exists. It is not a repeat, so its reply has no `repeated`.
+
+**Reply to `next`.** The reply contains the task in the field `task`. With nothing to take, it is a success with `"task": null`. `lane` limits the command to one or more lanes, and each of them needs `work`. Without it, `next` looks in all lanes where the caller has `work`. `next` also accepts some [filters of the task list](#lists-first).
+
+**An actor without grants.** Each reply of an operation to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. A reply that comes before the operation starts, such as `route_unknown` or a format mistake, does not have it, because the server did not read the store. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
 
 ## Lists [first]
 
@@ -82,7 +105,33 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 ```
 
 - A task must match all filters.
-- A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones. With `status` or `status_type`, the list has exactly the tasks with these statuses, also closed ones.
+- A lane in the filter needs `read`, and the server refuses it like a lane in a command. Otherwise a hidden lane would look like one without tasks. Without a lane, the list has the tasks of all lanes that the caller can read.
+- A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels. A repeated `without_label` means that it has none of them.
+
+`GET /v1/tasks` has these filters. [Queries](queries.md#queries-first) gives their rules.
+
+| Parameters | Value | Also in `next` |
+| --- | --- | --- |
+| `lane` | A key or an `id` | Yes |
+| `status`, `label`, `without_label` | A name or an `id` | Yes |
+| `status_type` | A type | Yes |
+| `parent`, `below` | A task. `parent` selects its direct sub-tasks, and `below` the tasks at all levels below it. | Yes |
+| `metadata` | A key and a text, such as `ci.version=1.10` | Yes |
+| `metadata_json` | A key and a value in JSON, such as `github.pr_number=123` | Yes |
+| `assignee` | The actor that holds the task, or for which it is reserved | No |
+| `assignee_session` | The session of the hold | No |
+| `held`, `ready`, `blocked`, `waits_for_review` | `true` or `false`. Without the parameter, the value has no effect. `ready` is for the caller. | No |
+| `priority` | A priority | No |
+| `created_after`, `created_before`, `updated_after`, `updated_before`, `due_after`, `due_before` | A time. The limit is not a part of the range. | No |
+
+- In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
+- `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
+- `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
+- `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
+- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
+- A row of a task list has `has_description`, and not the description.
+- A row and a full task have the [calculated values](work.md#task-first) `is_ready`, `is_blocked` and `waits_for_review`. `is_ready` is for the caller.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 
 ## Errors [first]
@@ -107,6 +156,20 @@ Each [class](errors.md#classes-first) has one HTTP status. If the server finds m
 ## Event stream [first]
 
 The stream uses [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html). The command [`event follow`](command-line.md#follow-events-first) prints it as one line of JSON for each event, so scripts do not read this format.
+
+### Form of an event
+
+An event has the same form in a list and in a stream:
+
+```json
+{"format_version": 1, "number": 4207, "id": "...", "occurred_at": "2026-12-31T16:00:00.000Z",
+ "actor": {"id": "..."}, "session": "worker 1", "token": {"id": "..."}, "token_kind": "agent",
+ "type": "task.created", "subject": {"id": "..."}, "lanes": [{"id": "..."}],
+ "changes": {"title": {"old": null, "new": "Fix login"}, "lane": {"old": null, "new": {"id": "..."}}},
+ "caused_by": null, "request_id": null}
+```
+
+`changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
 
 ### Positions
 

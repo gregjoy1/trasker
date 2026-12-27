@@ -1,0 +1,149 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use trasker_domain::{
+    ActorId, Changed, EventId, Timestamp,
+    access::{Actor, Grant, Token, Workspace},
+    events::{Cause, EventData, SavedRequest},
+    flow::{Lane, NewLane, Status},
+    work::{Label, Relation, Task},
+};
+
+use crate::{Identifiers, access::SecretHash};
+
+/// Everything that one command saves. All its events have the same time, and all
+/// except the calculated ones have the same cause.
+#[derive(Debug)]
+pub struct Changes {
+    cause: Cause,
+    /// The actor that causes the calculated events.
+    system: ActorId,
+    pub(super) occurred_at: Timestamp,
+    pub(super) objects: Vec<Change>,
+    pub(super) events: Vec<NewEvent>,
+    pub(super) request: Option<SavedRequest>,
+}
+
+/// A changed object, together with its events.
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "each name is the type of the object")]
+pub enum Change {
+    Workspace(Changed<Workspace>),
+    Actor(Changed<Actor>),
+    Grant(Changed<Grant>),
+    /// The hash is not a part of the token, so no event can contain it.
+    Token(Changed<Token>, SecretHash),
+    Label(Changed<Label>),
+    Lane(Changed<Lane>),
+    Status(Changed<Status>),
+    Task(Changed<Task>),
+    Relation(Changed<Relation>),
+}
+
+/// An event that has no number yet.
+#[derive(Clone, Debug)]
+pub struct NewEvent {
+    pub(super) id: EventId,
+    pub(super) data: EventData,
+    /// The event that started the calculation of this one. The events of the
+    /// caller have none.
+    pub(super) calculated_from: Option<EventId>,
+}
+
+impl Changes {
+    /// Starts the changes of one command of the `system` actor.
+    #[must_use]
+    pub fn new(cause: Cause, occurred_at: Timestamp) -> Self {
+        let system = cause.actor;
+
+        Self::of_caller(cause, system, occurred_at)
+    }
+
+    /// Starts the changes of a command that an actor sent. `system` is the
+    /// `system` actor, which causes the calculated events.
+    pub(crate) fn of_caller(cause: Cause, system: ActorId, occurred_at: Timestamp) -> Self {
+        Self {
+            cause,
+            system,
+            occurred_at,
+            objects: Vec::new(),
+            events: Vec::new(),
+            request: None,
+        }
+    }
+
+    /// Adds a change after the others. The events get their numbers in this
+    /// order, and each calculated event comes directly after its cause. A change
+    /// without an event changed nothing, so the store does not get it.
+    pub fn add(&mut self, ids: &dyn Identifiers, change: Change) {
+        let events = match &change {
+            Change::Workspace(changed) => new_events(ids, changed),
+            Change::Actor(changed) => new_events(ids, changed),
+            Change::Grant(changed) => new_events(ids, changed),
+            Change::Token(changed, _) => new_events(ids, changed),
+            Change::Label(changed) => new_events(ids, changed),
+            Change::Lane(changed) => new_events(ids, changed),
+            Change::Status(changed) => new_events(ids, changed),
+            Change::Task(changed) => new_events(ids, changed),
+            Change::Relation(changed) => new_events(ids, changed),
+        };
+
+        if !events.is_empty() {
+            self.events.extend(events);
+            self.objects.push(change);
+        }
+    }
+
+    /// Says that the command changes no object.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// The cause of one of the events. A calculated event has only the event
+    /// that started it: the session, the token and the `request_id` are there.
+    pub(super) fn cause_of(&self, event: &NewEvent) -> Cause {
+        match event.calculated_from {
+            Some(cause) => Cause {
+                caused_by: Some(cause),
+                ..Cause::system(self.system)
+            },
+            None => self.cause.clone(),
+        }
+    }
+
+    /// Saves the `request_id` of the command, and names it in all its events
+    /// except the calculated ones.
+    pub fn remember(&mut self, request: SavedRequest) {
+        self.cause.request_id = Some(request.sent.id.clone());
+        self.request = Some(request);
+    }
+
+    /// Adds a new lane together with its statuses.
+    pub fn add_new_lane(&mut self, ids: &dyn Identifiers, new: NewLane) {
+        self.add(ids, Change::Lane(new.lane));
+
+        for status in new.statuses {
+            self.add(ids, Change::Status(status));
+        }
+    }
+}
+
+fn new_events<T>(ids: &dyn Identifiers, changed: &Changed<T>) -> Vec<NewEvent> {
+    let new = |data: &EventData, calculated_from| NewEvent {
+        id: EventId::new(ids.next()),
+        data: data.clone(),
+        calculated_from,
+    };
+
+    changed
+        .events_with_effects()
+        .flat_map(|(data, effects)| {
+            let event = new(data, None);
+            let effects: Vec<_> = effects
+                .into_iter()
+                .map(|effect| new(effect, Some(event.id)))
+                .collect();
+
+            [event].into_iter().chain(effects)
+        })
+        .collect()
+}

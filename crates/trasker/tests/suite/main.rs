@@ -1,0 +1,52 @@
+//! The tests that need both real programs.
+#![expect(
+    clippy::unwrap_used,
+    reason = "clippy permits it only in a test itself"
+)]
+
+use std::path::{Path, PathBuf};
+
+#[expect(
+    dead_code,
+    reason = "the tests of the server use the parts that no test here uses yet"
+)]
+#[path = "../../../trasker-server/tests/suite/home.rs"]
+mod home;
+
+#[path = "../../../trasker-operations/tests/suite/takes.rs"]
+mod takes;
+
+mod assignment;
+mod client;
+mod client_home;
+mod event;
+mod guide;
+mod init;
+mod kill;
+mod label;
+mod lane;
+mod lost_reply;
+mod next;
+mod relation;
+mod sample;
+mod shared_repository;
+mod story;
+mod sub_tasks;
+mod task;
+mod task_change;
+mod task_filter;
+mod task_metadata;
+
+/// `home` finds the server with this function. Cargo gives a test only the path
+/// of the programs of its own crate.
+fn server_program() -> PathBuf {
+    let program = Path::new(env!("CARGO_BIN_EXE_trasker")).with_file_name("trasker-server");
+
+    assert!(
+        program.is_file(),
+        "{} is missing. Build both programs with: cargo test --workspace",
+        program.display()
+    );
+
+    program
+}

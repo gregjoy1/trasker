@@ -28,6 +28,10 @@ _Avoid_: Finished, resolved, completed (when canceled Tasks are included)
 A typed link between two **Tasks**: `blocks`, `duplicates`, `relates_to`, `spawned_from` or `mentions`. A parent link is not a Relation.
 _Avoid_: Link, dependency, edge
 
+**Task Link**:
+One entry in the list of what a **Task** connects to: a **Relation**, its parent or a **Sub-task**.
+_Avoid_: Connection, edge
+
 **Task Mention**:
 A **Task Key** in the text of a **Task** or **Comment**, such as `#EMAIL-12`. It makes one `mentions` **Relation**.
 _Avoid_: Reference, backlink
@@ -174,6 +178,10 @@ _Avoid_: Role, user type
 Trasker itself, as the cause of calculated **Events** and of offline commands.
 _Avoid_: Admin, root
 
+**Local Agent**:
+The **Actor** with the **Handle** `agent`, which exists from the start of a **Workspace**.
+_Avoid_: Default agent, bot
+
 **Token**:
 A secret that proves which **Actor** sends a command.
 _Avoid_: API key, password, credential
@@ -251,6 +259,10 @@ To make a new store from a **Snapshot**. It never overwrites a store.
 _Avoid_: Rollback, import
 
 ## Errors
+
+**Notice**:
+A message next to a successful or failed result, such as a missing **Session**. It never changes the result.
+_Avoid_: Warning, hint
 
 **Error Class**:
 One of the fixed groups of errors, such as `conflict`. It tells the caller what kind of action can help.

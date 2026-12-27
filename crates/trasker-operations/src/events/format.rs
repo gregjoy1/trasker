@@ -1,0 +1,416 @@
+//! The format of the events in a store, for all drivers.
+//!
+//! The names and the form here are permanent. A change that an old program
+//! cannot read needs a new `FORMAT_VERSION`, and `decode` must still read each
+//! older version.
+#![warn(clippy::wildcard_enum_match_arm)]
+
+mod label;
+pub(crate) mod relation;
+mod task;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use thiserror::Error;
+use trasker_domain::{
+    ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
+    access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
+    events::{EventData, EventType, Replaced, Subject},
+    flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
+};
+use uuid::Uuid;
+
+use crate::stored_name::{StoredName, scope_name, stored_scope};
+
+/// The version of the format that this program writes.
+pub(crate) const FORMAT_VERSION: i64 = 1;
+
+/// The place of the new status type in the changes of `task.status_changed`. A
+/// filter reads it there.
+pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
+
+/// The stored form of what changed.
+#[derive(Debug)]
+pub(crate) struct StoredData {
+    pub(crate) event_type: String,
+    pub(crate) subject: Uuid,
+    /// The lanes that the change concerns.
+    pub(crate) lanes: Vec<Uuid>,
+    /// A JSON object. It gives each field an `old` and a `new` value.
+    pub(crate) changes: String,
+}
+
+/// A stored event that this program cannot read.
+#[derive(Debug, Error)]
+pub(crate) enum FormatError {
+    #[error("the event format {0} is not known")]
+    Version(i64),
+    #[error("the event type {0} is not known")]
+    Type(String),
+    #[error("the field {0} is missing or wrong")]
+    Field(&'static str),
+    #[error("the changes are not correct JSON")]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Values<T> {
+    old: Option<T>,
+    new: Option<T>,
+}
+
+impl<T> Values<T> {
+    fn created(new: T) -> Self {
+        Self::created_optional(Some(new))
+    }
+
+    fn created_optional(new: Option<T>) -> Self {
+        Self { old: None, new }
+    }
+
+    fn removed(old: T) -> Self {
+        Self::created(old).reversed()
+    }
+
+    fn reversed(self) -> Self {
+        Self {
+            old: self.new,
+            new: self.old,
+        }
+    }
+
+    /// The new value, changed to its domain type.
+    fn read<U>(
+        self,
+        field: &'static str,
+        convert: impl FnOnce(T) -> Option<U>,
+    ) -> Result<U, FormatError> {
+        self.new.and_then(convert).ok_or(FormatError::Field(field))
+    }
+
+    /// Both values, changed to their domain type.
+    fn read_both<U>(
+        self,
+        field: &'static str,
+        convert: impl Fn(T) -> Option<U>,
+    ) -> Result<Replaced<U>, FormatError> {
+        let read = |value: Option<T>| value.and_then(&convert).ok_or(FormatError::Field(field));
+
+        Ok(Replaced {
+            old: read(self.old)?,
+            new: read(self.new)?,
+        })
+    }
+
+    /// The same for a value that the object does not need.
+    fn read_both_optional<U>(
+        self,
+        field: &'static str,
+        convert: impl Fn(T) -> Option<U>,
+    ) -> Result<Replaced<Option<U>>, FormatError> {
+        let read = |value: Option<T>| {
+            value
+                .map(|value| convert(value).ok_or(FormatError::Field(field)))
+                .transpose()
+        };
+
+        Ok(Replaced {
+            old: read(self.old)?,
+            new: read(self.new)?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WorkspaceChanges {
+    name: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ActorChanges {
+    handle: Values<String>,
+    display_name: Values<String>,
+    kind: Values<String>,
+    origin: Values<String>,
+    state: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct GrantChanges {
+    actor: Values<Uuid>,
+    level: Values<String>,
+    scope: Values<String>,
+    lane: Values<Uuid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct TokenChanges {
+    name: Values<String>,
+    actor: Values<Uuid>,
+    kind: Values<String>,
+    created_at: Values<i64>,
+    expires_at: Values<i64>,
+    revoked_at: Values<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LaneChanges {
+    key: Values<String>,
+    name: Values<String>,
+    description: Values<String>,
+    default_status: Values<Uuid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StatusChanges {
+    lane: Values<Uuid>,
+    name: Values<String>,
+    #[serde(rename = "type")]
+    status_type: Values<String>,
+    position: Values<u32>,
+}
+
+/// Changes an event to its stored form.
+pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
+    let changes = match data {
+        EventData::WorkspaceInitialized(workspace) => serde_json::to_string(&WorkspaceChanges {
+            name: Values::created(workspace.name().to_string()),
+        })?,
+        EventData::ActorCreated(actor) => serde_json::to_string(&ActorChanges {
+            handle: Values::created(actor.handle().to_string()),
+            display_name: Values::created(actor.display_name().to_string()),
+            kind: created_name(actor.kind()),
+            origin: created_name(actor.origin()),
+            state: created_name(actor.state()),
+        })?,
+        EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges {
+            actor: Values::created(grant.actor().as_uuid()),
+            level: created_name(grant.level()),
+            scope: Values::created(scope_name(grant.scope()).to_owned()),
+            lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
+        })?,
+        EventData::TokenCreated(token) => serde_json::to_string(&TokenChanges {
+            name: Values::created(token.name().to_string()),
+            actor: Values::created(token.actor().as_uuid()),
+            kind: created_name(token.kind()),
+            created_at: Values::created(token.created_at().unix_millis()),
+            expires_at: Values::created_optional(token.expires_at().map(Timestamp::unix_millis)),
+            revoked_at: Values::created_optional(token.revoked_at().map(Timestamp::unix_millis)),
+        })?,
+        EventData::LabelCreated(label) => label::encode_created(label)?,
+        EventData::LabelUpdated(change) => label::encode_updated(change)?,
+        EventData::LabelArchived(_) => label::encode_archiving(true)?,
+        EventData::LabelRestored(_) => label::encode_archiving(false)?,
+        EventData::LaneCreated(lane) => serde_json::to_string(&LaneChanges {
+            key: Values::created(lane.key().to_string()),
+            name: Values::created(lane.name().to_string()),
+            description: Values::created_optional(lane.description().map(ToString::to_string)),
+            default_status: Values::created(lane.default_status().as_uuid()),
+        })?,
+        EventData::StatusCreated(status) => serde_json::to_string(&StatusChanges {
+            lane: Values::created(status.lane().as_uuid()),
+            name: Values::created(status.name().to_string()),
+            status_type: created_name(status.status_type()),
+            position: Values::created(status.position()),
+        })?,
+        EventData::TaskCreated(task) => task::encode_created(task)?,
+        EventData::TaskUpdated(change) => task::encode_updated(change)?,
+        EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
+        EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
+        EventData::TaskBlocked(_) => task::encode_blocked(true)?,
+        EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
+        EventData::TaskSubTasksClosed(_) => task::encode_sub_tasks_closed()?,
+        EventData::RelationAdded(change) => relation::encode_added(change)?,
+        EventData::RelationRemoved(change) => relation::encode_removed(change)?,
+        EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
+        EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
+            task::encode_assignment(change)?
+        }
+        EventData::TaskReleased(change, reason) => task::encode_released(change, reason.as_ref())?,
+        EventData::TaskMetadataChanged(change) => task::encode_metadata_changed(change)?,
+    };
+
+    Ok(StoredData {
+        event_type: data.event_type().name().to_owned(),
+        subject: subject_id(data.subject()),
+        lanes: data.lanes().into_iter().map(LaneId::as_uuid).collect(),
+        changes,
+    })
+}
+
+/// Reads an event of any known version.
+pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, FormatError> {
+    if version != FORMAT_VERSION {
+        return Err(FormatError::Version(version));
+    }
+
+    let subject = stored.subject;
+
+    let event_type = EventType::from_name(&stored.event_type)
+        .ok_or_else(|| FormatError::Type(stored.event_type.clone()))?;
+
+    match event_type {
+        EventType::WorkspaceInitialized => {
+            let changes: WorkspaceChanges = parse(stored)?;
+
+            Ok(EventData::WorkspaceInitialized(Workspace::from_stored(
+                WorkspaceId::new(subject),
+                changes
+                    .name
+                    .read("name", |name| WorkspaceName::new(name).ok())?,
+            )))
+        }
+        EventType::ActorCreated => {
+            let changes: ActorChanges = parse(stored)?;
+
+            Ok(EventData::ActorCreated(Actor::from_stored(StoredActor {
+                id: ActorId::new(subject),
+                handle: changes
+                    .handle
+                    .read("handle", |handle| Handle::new(handle).ok())?,
+                display_name: changes
+                    .display_name
+                    .read("display_name", |name| Name::new(name).ok())?,
+                kind: read_name(changes.kind, "kind")?,
+                origin: read_name(changes.origin, "origin")?,
+                state: read_name(changes.state, "state")?,
+            })))
+        }
+        EventType::GrantGiven => {
+            let changes: GrantChanges = parse(stored)?;
+            let lane = changes.lane.new.map(LaneId::new);
+
+            Ok(EventData::GrantGiven(Grant::from_stored(
+                GrantId::new(subject),
+                changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
+                read_name(changes.level, "level")?,
+                changes
+                    .scope
+                    .read("scope", |name| stored_scope(&name, lane))?,
+            )))
+        }
+        EventType::TokenCreated => decode_token(stored),
+        EventType::LabelCreated => label::decode_created(stored),
+        EventType::LabelUpdated => label::decode_updated(stored),
+        EventType::LabelArchived => Ok(EventData::LabelArchived(label::decode_archiving(stored)?)),
+        EventType::LabelRestored => Ok(EventData::LabelRestored(label::decode_archiving(stored)?)),
+        EventType::LaneCreated => {
+            let changes: LaneChanges = parse(stored)?;
+
+            Ok(EventData::LaneCreated(Lane::from_stored(StoredLane {
+                id: LaneId::new(subject),
+                key: changes.key.read("key", |key| LaneKey::new(key).ok())?,
+                name: changes.name.read("name", |name| Name::new(name).ok())?,
+                description: read_optional_text(changes.description, "description")?,
+                default_status: changes
+                    .default_status
+                    .read("default_status", |id| Some(StatusId::new(id)))?,
+            })))
+        }
+        EventType::StatusCreated => {
+            let changes: StatusChanges = parse(stored)?;
+
+            Ok(EventData::StatusCreated(Status::from_stored(
+                StoredStatus {
+                    id: StatusId::new(subject),
+                    lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
+                    name: changes.name.read("name", |name| Name::new(name).ok())?,
+                    status_type: read_name(changes.status_type, "type")?,
+                    position: changes.position.read("position", Some)?,
+                },
+            )))
+        }
+        EventType::TaskCreated => task::decode_created(stored),
+        EventType::TaskUpdated => task::decode_updated(stored),
+        EventType::TaskParentChanged => task::decode_parent_changed(stored),
+        EventType::TaskStatusChanged => task::decode_status_changed(stored),
+        EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),
+        EventType::TaskUnblocked => task::decode_task_of_lane(stored).map(EventData::TaskUnblocked),
+        EventType::TaskSubTasksClosed => {
+            task::decode_task_of_lane(stored).map(EventData::TaskSubTasksClosed)
+        }
+        EventType::RelationAdded => relation::decode_added(stored).map(EventData::RelationAdded),
+        EventType::RelationRemoved => {
+            relation::decode_removed(stored).map(EventData::RelationRemoved)
+        }
+        EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
+        EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
+        EventType::TaskReleased => task::decode_released(stored),
+        EventType::TaskAssigned => Ok(EventData::TaskAssigned(task::decode_assignment(stored)?)),
+        EventType::TaskMetadataChanged => task::decode_metadata_changed(stored),
+    }
+}
+
+fn decode_token(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TokenChanges = parse(stored)?;
+
+    Ok(EventData::TokenCreated(Token::from_stored(StoredToken {
+        id: TokenId::new(stored.subject),
+        name: changes.name.read("name", |name| Name::new(name).ok())?,
+        actor: changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
+        kind: read_name(changes.kind, "kind")?,
+        created_at: changes.created_at.read("created_at", |millis| {
+            Some(Timestamp::from_unix_millis(millis))
+        })?,
+        expires_at: changes.expires_at.new.map(Timestamp::from_unix_millis),
+        revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
+    })))
+}
+
+/// The lane of an event that concerns exactly one.
+fn only_lane(stored: &StoredData) -> Result<LaneId, FormatError> {
+    match stored.lanes[..] {
+        [lane] => Ok(LaneId::new(lane)),
+        _ => Err(FormatError::Field("lanes")),
+    }
+}
+
+fn parse<T: DeserializeOwned>(stored: &StoredData) -> Result<T, FormatError> {
+    Ok(serde_json::from_str(&stored.changes)?)
+}
+
+fn created_name(value: impl StoredName) -> Values<String> {
+    Values::created(value.stored_name().to_owned())
+}
+
+fn replaced<T, U>(values: &Replaced<T>, convert: impl Fn(&T) -> U) -> Values<U> {
+    Values {
+        old: Some(convert(&values.old)),
+        new: Some(convert(&values.new)),
+    }
+}
+
+fn replaced_optional<T, U>(values: &Replaced<Option<T>>, convert: impl Fn(&T) -> U) -> Values<U> {
+    Values {
+        old: values.old.as_ref().map(&convert),
+        new: values.new.as_ref().map(&convert),
+    }
+}
+
+fn read_name<T: StoredName>(values: Values<String>, field: &'static str) -> Result<T, FormatError> {
+    values.read(field, |name| T::from_stored_name(&name))
+}
+
+fn read_optional_text<const MAX: usize>(
+    values: Values<String>,
+    field: &'static str,
+) -> Result<Option<ShortText<MAX>>, FormatError> {
+    values
+        .new
+        .map(ShortText::new)
+        .transpose()
+        .map_err(|_| FormatError::Field(field))
+}
+
+pub(crate) fn subject_id(subject: Subject) -> Uuid {
+    match subject {
+        Subject::Workspace(id) => id.as_uuid(),
+        Subject::Actor(id) => id.as_uuid(),
+        Subject::Grant(id) => id.as_uuid(),
+        Subject::Token(id) => id.as_uuid(),
+        Subject::Label(id) => id.as_uuid(),
+        Subject::Lane(id) => id.as_uuid(),
+        Subject::Status(id) => id.as_uuid(),
+        Subject::Task(id) => id.as_uuid(),
+        Subject::Relation(id) => id.as_uuid(),
+    }
+}

@@ -1,0 +1,687 @@
+//! The steps that all operations share: open the store, check the token and
+//! find the access of the caller.
+
+use std::{collections::BTreeSet, fmt::Display};
+
+use trasker_domain::{
+    ActorId, LabelId, LaneId, Name, Timestamp,
+    access::{Access, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
+    events::{Cause, SavedRequest, SentRequest},
+    flow::Lane,
+    work::{Label, SavedTask},
+};
+use trasker_protocol::{Call, Operation};
+use uuid::Uuid;
+
+use crate::{
+    Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
+    access::SecretHash,
+    error::DeniedScope,
+    fields::{Fields, FromFields, ResponseTo},
+    reply::Reply,
+    store::{Changes, Position, Reader, Store, StoreError, Writer},
+};
+
+/// What an operation uses from outside.
+#[expect(missing_debug_implementations, reason = "the traits do not have it")]
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    /// Holds the state and the events.
+    pub store: &'a dyn Store,
+    /// Gives the time of the command.
+    pub clock: &'a dyn Clock,
+    /// Gives the identifiers of new objects and events.
+    pub ids: &'a dyn Identifiers,
+}
+
+/// What a request says about its sender. No one checked it yet.
+#[derive(Clone, Debug)]
+pub struct Sender {
+    /// The hash of the secret.
+    pub token: SecretHash,
+    /// The worker that sends the request. It proves nothing.
+    pub session: Option<Name>,
+    /// Makes a repeat of the command safe. A query has none.
+    pub request: Option<SentRequest>,
+}
+
+impl Sender {
+    /// Takes the values that each command can have from its fields. Call this
+    /// after the fields are complete, because the content of the command is all
+    /// that remains. `read` then reports a wrong value.
+    pub fn of_command(token: SecretHash, operation: Operation, fields: &mut Fields) -> Self {
+        // A new session can repeat the command of an old one, so the session is
+        // not a part of the content.
+        let session = fields.optional("session", Name::new).flatten();
+        let request_id = fields.optional("request_id", Name::new).flatten();
+
+        Self {
+            token,
+            session,
+            request: request_id.map(|id| SentRequest {
+                id,
+                content: fields.content_hash(operation),
+            }),
+        }
+    }
+
+    /// A query has only a token.
+    #[must_use]
+    pub fn of_query(token: SecretHash) -> Self {
+        Self {
+            token,
+            session: None,
+            request: None,
+        }
+    }
+}
+
+/// The result of an operation, together with the facts that each reply gives.
+#[derive(Debug)]
+#[must_use]
+pub struct Answer<T> {
+    /// The reply, or the reason that there is none.
+    pub result: Result<T, OperationError>,
+    /// Says that the actor has no grants. It is false if the token is not
+    /// valid.
+    pub has_no_grants: bool,
+    /// The state that a query read. A command has none.
+    pub position: Option<Position>,
+    /// Private, so that only this module can make an answer. Thus no operation
+    /// can go around the steps that all commands share.
+    is_repeat: bool,
+}
+
+/// The identifier of the object in the reply to a command.
+type ResultOf<Q> = <ResponseTo<Q> as Reply>::Id;
+
+/// The actor that sent a request, in the transaction of its operation.
+pub(crate) struct Caller {
+    pub(crate) operation: Operation,
+    pub(crate) access: Access,
+    /// The origin of the actor.
+    pub(crate) origin: Origin,
+    token: Token,
+    session: Option<Name>,
+    /// The `system` actor, which causes the calculated events.
+    system: ActorId,
+    /// The time of the command.
+    pub(crate) now: Timestamp,
+}
+
+/// Proves that the access of the caller was checked. Only a permit starts the
+/// changes of a command, so a command cannot save without a check.
+#[must_use]
+pub(crate) struct Permit<'a>(&'a Caller);
+
+/// What the steps of a command found.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "each command makes one, and uses it immediately"
+)]
+pub(crate) enum Outcome<R: Reply> {
+    /// The changes, and the identifier of the object that the reply shows.
+    Object(Changes, R::Id),
+    /// There was nothing to do, and this is the reply. No object exists that a
+    /// repeat could show, so the store does not get the `request_id`. A repeat
+    /// runs the steps again, which is safe because this command did nothing.
+    Nothing(R),
+}
+
+impl Context<'_> {
+    /// Runs a command in one write transaction, and saves it.
+    ///
+    /// The steps only read. They return the changes, and the identifier of the
+    /// object that the reply shows. If the caller sent the same command before,
+    /// the steps do not run, and the reply shows the object as it is now.
+    ///
+    /// The reply is read before the commit, so an error always means that
+    /// nothing is saved.
+    pub(crate) fn command<Q>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, ResultOf<Q>), OperationError>,
+    ) -> Answer<ResponseTo<Q>>
+    where
+        Q: FromFields,
+        ResponseTo<Q>: Reply,
+    {
+        self.command_or_nothing(sender, request, |reader, caller, request| {
+            steps(reader, caller, request).map(|(changes, id)| Outcome::Object(changes, id))
+        })
+    }
+
+    /// The same for a command that can find nothing to do.
+    pub(crate) fn command_or_nothing<Q>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<Outcome<ResponseTo<Q>>, OperationError>,
+    ) -> Answer<ResponseTo<Q>>
+    where
+        Q: FromFields,
+        ResponseTo<Q>: Reply,
+    {
+        let opened = self.store.writer().map_err(OperationError::from);
+        // After the transaction starts, so a wait does not make the time old.
+        let now = self.clock.now();
+        let started = opened.and_then(|writer| {
+            let caller = Caller::find(Q::Call::OPERATION, &*writer, sender, now)?;
+
+            Ok((writer, caller))
+        });
+        let (writer, caller) = match started {
+            Ok(started) => started,
+            Err(error) => return Answer::failed(error),
+        };
+
+        let sent = sender.request.as_ref();
+        let (result, is_repeat) = match first_result(&*writer, &caller, sent) {
+            Ok(Some(id)) => (reply_to_repeat(&*writer, &caller, id), true),
+            Ok(None) => {
+                let run = |reader: &dyn Reader, caller: &Caller| steps(reader, caller, request);
+
+                (save(writer, &caller, sent, run), false)
+            }
+            Err(error) => (Err(error), false),
+        };
+
+        Answer {
+            result,
+            has_no_grants: caller.access.is_empty(),
+            position: None,
+            is_repeat,
+        }
+    }
+
+    /// Runs the steps of a query on one fixed state.
+    pub(crate) fn query<Q: FromFields>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<ResponseTo<Q>, OperationError>,
+    ) -> Answer<ResponseTo<Q>> {
+        let started = self
+            .store
+            .reader()
+            .map_err(OperationError::from)
+            .and_then(|reader| {
+                let now = self.clock.now();
+                let caller = Caller::find(Q::Call::OPERATION, &*reader, sender, now)?;
+                let position = reader.position()?;
+
+                Ok((reader, caller, position))
+            });
+
+        match started {
+            Ok((reader, caller, position)) => Answer {
+                result: steps(&*reader, &caller, request),
+                has_no_grants: caller.access.is_empty(),
+                position: Some(position),
+                is_repeat: false,
+            },
+            Err(error) => Answer::failed(error),
+        }
+    }
+}
+
+impl<T> Answer<T> {
+    fn failed(error: OperationError) -> Self {
+        Self {
+            result: Err(error),
+            has_no_grants: false,
+            position: None,
+            is_repeat: false,
+        }
+    }
+
+    /// Says that the caller sent the same command before, so this one changed
+    /// nothing.
+    #[must_use]
+    pub fn is_repeat(&self) -> bool {
+        self.is_repeat
+    }
+}
+
+/// The result of the same command, if the caller sent it before.
+fn first_result(
+    reader: &dyn Reader,
+    caller: &Caller,
+    sent: Option<&SentRequest>,
+) -> Result<Option<Uuid>, OperationError> {
+    let Some(sent) = sent else {
+        return Ok(None);
+    };
+
+    match reader.request(caller.actor(), &sent.id)? {
+        Some(saved) => Ok(saved.result_for(&sent.content, caller.now)?),
+        None => Ok(None),
+    }
+}
+
+fn reply_to_repeat<R: Reply>(
+    reader: &dyn Reader,
+    caller: &Caller,
+    result: Uuid,
+) -> Result<R, OperationError> {
+    let id = R::Id::from(result);
+
+    R::read(reader, caller, id)?.ok_or_else(|| hidden::<R>(id))
+}
+
+/// The error for an object that exists, and that the caller cannot see.
+fn hidden<R: Reply>(id: R::Id) -> OperationError {
+    OperationError::NotFound {
+        object: R::OBJECT,
+        name: id.to_string(),
+    }
+}
+
+/// Runs the steps of a new command, and saves its changes together with its
+/// `request_id`.
+fn save<R: Reply>(
+    writer: Box<dyn Writer + '_>,
+    caller: &Caller,
+    sent: Option<&SentRequest>,
+    steps: impl FnOnce(&dyn Reader, &Caller) -> Result<Outcome<R>, OperationError>,
+) -> Result<R, OperationError> {
+    let (mut changes, id) = match steps(&*writer, caller)? {
+        Outcome::Object(changes, id) => (changes, id),
+        Outcome::Nothing(reply) => return Ok(reply),
+    };
+    let changes_nothing = changes.is_empty();
+
+    if let Some(sent) = sent {
+        changes.remember(SavedRequest {
+            actor: caller.actor(),
+            sent: sent.clone(),
+            result: id.into(),
+            saved_at: caller.now,
+        });
+    }
+
+    let prepared = writer.prepare(changes)?;
+    let reply = R::read(&*prepared, caller, id)?.ok_or_else(|| {
+        if changes_nothing {
+            // The object is an older one, such as the task with an
+            // `external_ref`, and the caller cannot see it.
+            return hidden::<R>(id);
+        }
+
+        StoreError::Damaged(format!("the {} {id} of a command is missing", R::OBJECT)).into()
+    })?;
+
+    prepared.commit()?;
+
+    Ok(reply)
+}
+
+impl Caller {
+    fn find(
+        operation: Operation,
+        reader: &dyn Reader,
+        sender: &Sender,
+        now: Timestamp,
+    ) -> Result<Self, OperationError> {
+        let token = reader.token_by_hash(&sender.token)?.ok_or(TokenInvalid)?;
+        let actor = reader
+            .actor(token.actor())?
+            .ok_or_else(|| StoreError::Damaged("a token has no actor".to_owned()))?;
+
+        token.check(&actor, now)?;
+
+        let system = reader
+            .actor_by_handle(&Handle::system())?
+            .ok_or_else(|| StoreError::Damaged("the system actor is missing".to_owned()))?;
+
+        Ok(Self {
+            operation,
+            access: Access::new(reader.grants(actor.id())?),
+            origin: actor.origin(),
+            token,
+            session: sender.session.clone(),
+            system: system.id(),
+            now,
+        })
+    }
+
+    /// The actor that sent the request.
+    pub(crate) fn actor(&self) -> ActorId {
+        self.token.actor()
+    }
+
+    /// The session that the request names.
+    pub(crate) fn session(&self) -> Option<&Name> {
+        self.session.as_ref()
+    }
+
+    /// Checks that the caller has the level of the operation in this scope.
+    ///
+    /// For an object that the request names, use a method such as `lane`. This
+    /// one gives `access_denied`, which shows that the object exists.
+    pub(crate) fn check(
+        &self,
+        reader: &dyn Reader,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        match self.operation.entry().level {
+            Some(level) => self.check_level(reader, level, scope),
+            None => Ok(Permit(self)),
+        }
+    }
+
+    /// The same for a part of a command that needs a different level.
+    pub(crate) fn check_level(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        if self.access.permits(level, scope) {
+            return Ok(Permit(self));
+        }
+
+        let scope = DeniedScope::load(reader, scope)?;
+
+        Err(OperationError::AccessDenied { level, scope })
+    }
+
+    /// Loads the lane that a request names, for a caller with the level of the
+    /// operation.
+    pub(crate) fn lane(
+        &self,
+        reader: &dyn Reader,
+        lane: &LaneReference,
+    ) -> Result<(Lane, Permit<'_>), OperationError> {
+        let loaded = match lane {
+            Reference::Id(id) => reader.lane(*id)?,
+            Reference::Name(key) => reader.lane_by_key(key)?,
+        };
+
+        self.permit_object(reader, "lane", lane, loaded)
+    }
+
+    /// The same for the task that a request names.
+    pub(crate) fn task(
+        &self,
+        reader: &dyn Reader,
+        task: &TaskReference,
+    ) -> Result<(SavedTask, Permit<'_>), OperationError> {
+        let loaded = find_task(reader, task)?;
+
+        self.permit_object(reader, "task", task, loaded)
+    }
+
+    /// Loads a task that a request names, for a caller that can read it. The
+    /// steps must check each other level.
+    pub(crate) fn readable_task(
+        &self,
+        reader: &dyn Reader,
+        task: &TaskReference,
+    ) -> Result<SavedTask, OperationError> {
+        self.visible("task", task, find_task(reader, task)?)
+    }
+
+    /// The same for the label that a request names.
+    pub(crate) fn label(
+        &self,
+        reader: &dyn Reader,
+        id: LabelId,
+    ) -> Result<(Label, Permit<'_>), OperationError> {
+        let loaded = reader.label(id)?;
+
+        self.permit_object(reader, "label", &id, loaded)
+    }
+
+    /// The lanes that the filter of a list names, or `None` without a filter.
+    /// Each one needs the level of the operation, because an empty list would look
+    /// like a lane without contents.
+    pub(crate) fn named_lanes(
+        &self,
+        reader: &dyn Reader,
+        references: &[LaneReference],
+    ) -> Result<Option<Vec<LaneId>>, OperationError> {
+        if references.is_empty() {
+            return Ok(None);
+        }
+
+        let lanes: Result<BTreeSet<_>, _> = references
+            .iter()
+            .map(|reference| {
+                let (lane, _permit) = self.lane(reader, reference)?;
+
+                Ok::<_, OperationError>(lane.id())
+            })
+            .collect();
+
+        Ok(Some(Vec::from_iter(lanes?)))
+    }
+
+    /// The lanes whose contents the caller can read.
+    pub(crate) fn readable_lanes(&self, reader: &dyn Reader) -> Result<Vec<LaneId>, StoreError> {
+        self.lanes_with(reader, Level::Read)
+    }
+
+    /// The lanes in which the caller has this level.
+    pub(crate) fn lanes_with(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+    ) -> Result<Vec<LaneId>, StoreError> {
+        let lanes = reader.lanes()?;
+
+        Ok(lanes
+            .iter()
+            .map(Lane::id)
+            .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
+            .collect())
+    }
+
+    /// Gives a loaded object to the caller. `object` is its type, and `name` is
+    /// the text in the request. A hidden object gets the error of a missing one.
+    fn permit_object<T: Guarded>(
+        &self,
+        reader: &dyn Reader,
+        object: &'static str,
+        name: &impl Display,
+        loaded: Option<T>,
+    ) -> Result<(T, Permit<'_>), OperationError> {
+        let found = self.visible(object, name, loaded)?;
+        let permit = self.check(reader, found.scope())?;
+
+        Ok((found, permit))
+    }
+
+    fn visible<T: Guarded>(
+        &self,
+        object: &'static str,
+        name: &impl Display,
+        loaded: Option<T>,
+    ) -> Result<T, OperationError> {
+        loaded
+            .filter(|found| found.is_visible(&self.access))
+            .ok_or_else(|| OperationError::NotFound {
+                object,
+                name: name.to_string(),
+            })
+    }
+}
+
+/// Loads a task that a request names, also if the caller cannot read it. Use it
+/// only if a rule needs the hidden task, and never show that it exists.
+pub(crate) fn find_task(
+    reader: &dyn Reader,
+    task: &TaskReference,
+) -> Result<Option<SavedTask>, StoreError> {
+    match task {
+        Reference::Id(id) => reader.task(*id),
+        Reference::Name(key) => reader.task_by_key(key),
+    }
+}
+
+impl Permit<'_> {
+    /// Starts the changes of the command. The caller is their cause.
+    pub(crate) fn changes(&self) -> Changes {
+        let Caller {
+            token,
+            session,
+            system,
+            now,
+            ..
+        } = self.0;
+        let cause = Cause {
+            actor: token.actor(),
+            session: session.clone(),
+            token: Some((token.id(), token.kind())),
+            caused_by: None,
+            // `Changes::remember` sets it.
+            request_id: None,
+        };
+
+        Changes::of_caller(cause, *system, *now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+    use trasker_domain::{
+        GrantId, HistoryId, LaneId,
+        access::{Grant, Handle, Level, WorkspaceName},
+        flow::LaneKey,
+    };
+    use trasker_protocol::{ErrorBody, ErrorClass};
+
+    use super::*;
+    use crate::{
+        RandomIdentifiers, SystemClock,
+        access::{Secret, initialize},
+        flow::{CreateLane, create_lane},
+        store::{
+            Change,
+            sqlite::{SqliteStore, StoreLock},
+        },
+    };
+
+    /// A query of the test. `lane create` needs `admin`, so each lower level is
+    /// too low.
+    struct LoadLane(LaneReference);
+
+    impl FromFields for LoadLane {
+        type Call = LoadLaneCall;
+
+        fn from_fields(_: &mut Fields) -> Option<Self> {
+            None
+        }
+    }
+
+    #[derive(Serialize)]
+    struct LoadLaneCall;
+
+    impl Call for LoadLaneCall {
+        const OPERATION: Operation = Operation::LaneCreate;
+
+        type Response = String;
+    }
+
+    fn sender(secret: &Secret) -> Sender {
+        Sender::of_query(secret.hash())
+    }
+
+    /// Gives the key of the lane.
+    fn load_lane(context: Context<'_>, agent: &Sender, key: &str) -> Result<String, ErrorBody> {
+        let request = LoadLane(Reference::Name(LaneKey::new(key).unwrap()));
+
+        context
+            .query(agent, request, |reader, caller, LoadLane(lane)| {
+                let (lane, _permit) = caller.lane(reader, &lane)?;
+
+                Ok(lane.key().to_string())
+            })
+            .result
+            .map_err(|error| error.body())
+    }
+
+    fn give_agent(context: Context<'_>, level: Level, scope: Scope) {
+        let writer = context.store.writer().unwrap();
+        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
+        let grant = Grant::give(
+            GrantId::new(context.ids.next()),
+            actor(Handle::first_agent()),
+            level,
+            scope,
+        );
+        let mut changes = Changes::new(Cause::system(actor(Handle::system())), context.clock.now());
+
+        changes.add(context.ids, Change::Grant(grant));
+        writer.prepare(changes).unwrap().commit().unwrap();
+    }
+
+    #[test]
+    fn a_hidden_lane_looks_missing_and_a_visible_one_can_be_denied() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+        let store = SqliteStore::create(lock, HistoryId::new(Uuid::now_v7())).unwrap();
+        let context = Context {
+            store: &store,
+            clock: &SystemClock,
+            ids: &RandomIdentifiers,
+        };
+        let secrets = initialize(
+            &store,
+            context.clock,
+            context.ids,
+            WorkspaceName::new("personal").unwrap(),
+            Handle::new("greg").unwrap(),
+        )
+        .unwrap();
+        let agent = sender(&secrets.agent);
+        let load = |key| load_lane(context, &agent, key);
+
+        let missing = load("SHOP").unwrap_err();
+
+        assert_eq!(
+            (missing.class, missing.code.as_str()),
+            (ErrorClass::NotFound, "not_found")
+        );
+        assert_eq!(missing.details["object"], "lane");
+        assert_eq!(missing.details["name"], "SHOP");
+        assert!(
+            missing
+                .message
+                .contains("does not exist, or you cannot read it")
+        );
+
+        let [shop, eng] = ["SHOP", "ENG"].map(|key| {
+            let request = CreateLane {
+                key: LaneKey::new(key).unwrap(),
+                name: Name::new("A lane").unwrap(),
+                description: None,
+                local_agent_works: false,
+            };
+            let created = create_lane(context, &sender(&secrets.human), request);
+
+            Scope::Lane(LaneId::new(created.result.unwrap().id))
+        });
+
+        give_agent(context, Level::Admin, eng);
+        assert_eq!(load("SHOP").unwrap_err(), missing);
+        assert_eq!(load("ENG").unwrap(), "ENG");
+
+        // `submit` shows the lane, so the caller can learn the level it needs.
+        for level in [Level::Submit, Level::Read, Level::Work] {
+            give_agent(context, level, shop);
+
+            let denied = load("SHOP").unwrap_err();
+
+            assert_eq!(denied.code, "access_denied", "{level:?}");
+            assert_eq!(denied.details["level"], "admin");
+            assert_eq!(denied.details["scope"]["key"], "SHOP");
+            assert!(denied.message.contains("admin on the lane SHOP."));
+        }
+
+        give_agent(context, Level::Admin, shop);
+        assert_eq!(load("SHOP").unwrap(), "SHOP");
+    }
+}
