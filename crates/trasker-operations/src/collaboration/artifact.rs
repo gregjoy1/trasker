@@ -13,7 +13,6 @@ use trasker_domain::{
 use trasker_protocol::{
     self as protocol, CommentedTask, LinkedActor, LinkedProject, ObjectId, Page,
 };
-use uuid::Uuid;
 
 use crate::{
     Answer, Context, OperationError, PageRequest, ProjectReference, Sender, TaskReference,
@@ -123,11 +122,7 @@ impl FromFields for AddArtifact {
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let parent = requested_parent(fields);
         let artifact = RequestedArtifact::from_fields(fields);
-        let replaces = fields.optional("replaces", |text| {
-            Uuid::try_parse(&text)
-                .map(ArtifactId::new)
-                .map_err(|_| Problem::new("must be the identifier of an artifact"))
-        });
+        let replaces = fields.optional_identifier("replaces", "an artifact", ArtifactId::new);
 
         Some(Self {
             parent: parent?,
@@ -144,11 +139,7 @@ fn requested_content(fields: &mut Fields) -> Option<RequestedContent> {
     const MEDIA_TYPE: &str = "media_type";
 
     let uri = fields.optional("uri", Uri::new);
-    let upload = fields.optional(UPLOAD, |text| {
-        Uuid::try_parse(&text)
-            .map(UploadId::new)
-            .map_err(|_| Problem::new("must be the identifier of an upload"))
-    });
+    let upload = fields.optional_identifier(UPLOAD, "an upload", UploadId::new);
     let hash = fields.optional(HASH, |text| {
         FileHash::parse(&text)
             .ok_or_else(|| Problem::new("must be the hash in the reply to the upload"))
@@ -196,11 +187,7 @@ fn requested_content(fields: &mut Fields) -> Option<RequestedContent> {
 /// Reads the object that has the artifacts. The request must have exactly one.
 fn requested_parent(fields: &mut Fields) -> Option<ArtifactParentReference> {
     let task = fields.optional("task", TaskReference::of_task);
-    let comment = fields.optional("comment", |text| {
-        Uuid::try_parse(&text)
-            .map(CommentId::new)
-            .map_err(|_| Problem::new("must be the identifier of a comment"))
-    });
+    let comment = fields.optional_identifier("comment", "a comment", CommentId::new);
     let project = fields.optional("project", ProjectReference::of_project);
 
     let (field, problem) = match (task?, comment?, project?) {

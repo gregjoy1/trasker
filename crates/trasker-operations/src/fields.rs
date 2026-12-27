@@ -170,10 +170,19 @@ impl Fields {
     /// The identifier of an object, in the field with the name of its type.
     pub fn identifier<T>(&mut self, object: &str, new: impl FnOnce(Uuid) -> T) -> Option<T> {
         self.required(object, |text| {
-            Uuid::try_parse(&text)
-                .map(new)
-                .map_err(|_| Problem::new(format!("must be the identifier of a {object}")))
+            identifier_of(&format!("a {object}"), &text, new)
         })
+    }
+
+    /// An identifier that the request can have. `object` is for the message, such
+    /// as `an artifact`.
+    pub fn optional_identifier<T>(
+        &mut self,
+        field: &str,
+        object: &str,
+        new: impl FnOnce(Uuid) -> T,
+    ) -> Option<Option<T>> {
+        self.optional(field, |text| identifier_of(object, &text, new))
     }
 
     /// A text that the request can have. The outer `None` says that it is
@@ -454,6 +463,12 @@ impl Fields {
             problem,
         });
     }
+}
+
+fn identifier_of<T>(object: &str, text: &str, new: impl FnOnce(Uuid) -> T) -> Result<T, Problem> {
+    Uuid::try_parse(text)
+        .map(new)
+        .map_err(|_| Problem::new(format!("must be the identifier of {object}")))
 }
 
 fn choice_from<T: Choice>(text: &str) -> Result<T, Problem> {
