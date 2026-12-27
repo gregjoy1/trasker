@@ -10,7 +10,10 @@ use trasker_operations::{
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
-    collaboration::{add_comment, edit_comment, list_comments, reply_to_comment},
+    collaboration::{
+        add_comment, ask_question, edit_comment, list_comments, list_questions, reply_to_comment,
+        reply_to_question, show_question,
+    },
     events::list_events,
     fields::FromFields,
     flow::{
@@ -73,6 +76,10 @@ pub(crate) fn send(
         Operation::ProjectSetStatus => run(workspace, sender, set_project_status, request),
         Operation::ProjectShow => run(workspace, sender, show_project, request),
         Operation::ProjectUpdate => run(workspace, sender, update_project, request),
+        Operation::QuestionAsk => run(workspace, sender, ask_question, request),
+        Operation::QuestionList => run(workspace, sender, list_questions, request),
+        Operation::QuestionReply => run(workspace, sender, reply_to_question, request),
+        Operation::QuestionShow => run(workspace, sender, show_question, request),
         Operation::RelationAdd => run(workspace, sender, add_relation, request),
         Operation::RelationList => run(workspace, sender, list_relations, request),
         Operation::RelationRemove => run(workspace, sender, remove_relation, request),

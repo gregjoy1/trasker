@@ -1,16 +1,18 @@
-//! The format of the events of a comment.
+//! The format of the events of a comment and of a question.
 
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
     ActorId, CommentId, LongText, TaskId, Timestamp,
-    collaboration::{Comment, StoredComment},
-    events::{CommentAdded, CommentEdited, CommentMentioned, EventData},
+    collaboration::{Comment, Question, StoredComment},
+    events::{
+        CommentAdded, CommentEdited, CommentMentioned, EventData, QuestionAsked, QuestionReplied,
+    },
 };
 use uuid::Uuid;
 
 use super::{
-    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, replaced,
-    replaced_optional,
+    FormatError, StoredData, Values, created_name, only_lane, parse, read_name, read_optional_text,
+    replaced, replaced_optional,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,17 +36,55 @@ struct CommentMentionChanges {
     actor: Values<Uuid>,
 }
 
-pub(super) fn encode_added(change: &CommentAdded) -> serde_json::Result<String> {
-    let comment = &change.comment;
+/// The values of the comment that asks, and those that only a question has.
+#[derive(Debug, Serialize, Deserialize)]
+struct QuestionChanges {
+    #[serde(flatten)]
+    comment: CommentChanges,
+    asked_actor: Values<Uuid>,
+    session: Values<String>,
+    state: Values<String>,
+}
 
-    serde_json::to_string(&CommentChanges {
+#[derive(Debug, Serialize, Deserialize)]
+struct ReplyChanges {
+    last_reply: Values<Uuid>,
+}
+
+pub(super) fn encode_added(change: &CommentAdded) -> serde_json::Result<String> {
+    serde_json::to_string(&created(&change.comment))
+}
+
+pub(super) fn encode_asked(change: &QuestionAsked) -> Result<String, FormatError> {
+    let question = change
+        .question
+        .question()
+        .ok_or(FormatError::Field("asked_actor"))?;
+    let session = question.session.as_ref().map(ToString::to_string);
+
+    Ok(serde_json::to_string(&QuestionChanges {
+        comment: created(&change.question),
+        asked_actor: Values::created(question.asked.as_uuid()),
+        session: Values::created_optional(session),
+        state: created_name(question.state),
+    })?)
+}
+
+pub(super) fn encode_replied(change: &QuestionReplied) -> serde_json::Result<String> {
+    serde_json::to_string(&ReplyChanges {
+        last_reply: replaced_optional(&change.last_reply, |reply| reply.as_uuid()),
+    })
+}
+
+fn created(comment: &Comment) -> CommentChanges {
+    CommentChanges {
         task: Values::created(comment.task().as_uuid()),
         parent: Values::created_optional(comment.parent().map(CommentId::as_uuid)),
         body: Values::created(comment.body().to_string()),
         author: Values::created(comment.author().as_uuid()),
         origin: created_name(comment.origin()),
         created_at: Values::created(comment.created_at().unix_millis()),
-    })
+    }
 }
 
 pub(super) fn encode_edited(change: &CommentEdited) -> serde_json::Result<String> {
@@ -61,23 +101,60 @@ pub(super) fn encode_mentioned(change: &CommentMentioned) -> serde_json::Result<
 }
 
 pub(super) fn decode_added(stored: &StoredData) -> Result<EventData, FormatError> {
-    let changes: CommentChanges = parse(stored)?;
-
     Ok(EventData::CommentAdded(CommentAdded {
-        comment: Comment::from_stored(StoredComment {
-            id: CommentId::new(stored.subject),
-            task: changes.task.read("task", |id| Some(TaskId::new(id)))?,
-            parent: changes.parent.new.map(CommentId::new),
-            body: changes.body.read("body", |text| LongText::new(text).ok())?,
-            author: changes.author.read("author", |id| Some(ActorId::new(id)))?,
-            origin: read_name(changes.origin, "origin")?,
-            created_at: changes.created_at.read("created_at", |millis| {
+        comment: parse::<CommentChanges>(stored)?.read(stored.subject, None)?,
+        lane: only_lane(stored)?,
+    }))
+}
+
+pub(super) fn decode_asked(stored: &StoredData) -> Result<EventData, FormatError> {
+    let QuestionChanges {
+        comment,
+        asked_actor,
+        session,
+        state,
+    } = parse(stored)?;
+    let question = Question {
+        asked: asked_actor.read("asked_actor", |id| Some(ActorId::new(id)))?,
+        session: read_optional_text(session, "session")?,
+        state: read_name(state, "state")?,
+        last_reply: None,
+    };
+
+    Ok(EventData::QuestionAsked(QuestionAsked {
+        question: comment.read(stored.subject, Some(question))?,
+        lane: only_lane(stored)?,
+    }))
+}
+
+pub(super) fn decode_replied(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: ReplyChanges = parse(stored)?;
+
+    Ok(EventData::QuestionReplied(QuestionReplied {
+        question: CommentId::new(stored.subject),
+        lane: only_lane(stored)?,
+        last_reply: changes
+            .last_reply
+            .read_both_optional("last_reply", |id| Some(CommentId::new(id)))?,
+    }))
+}
+
+impl CommentChanges {
+    fn read(self, id: Uuid, question: Option<Question>) -> Result<Comment, FormatError> {
+        Ok(Comment::from_stored(StoredComment {
+            id: CommentId::new(id),
+            task: self.task.read("task", |id| Some(TaskId::new(id)))?,
+            parent: self.parent.new.map(CommentId::new),
+            body: self.body.read("body", |text| LongText::new(text).ok())?,
+            author: self.author.read("author", |id| Some(ActorId::new(id)))?,
+            origin: read_name(self.origin, "origin")?,
+            created_at: self.created_at.read("created_at", |millis| {
                 Some(Timestamp::from_unix_millis(millis))
             })?,
             edited_at: None,
-        }),
-        lane: only_lane(stored)?,
-    }))
+            question,
+        }))
+    }
 }
 
 pub(super) fn decode_edited(stored: &StoredData) -> Result<EventData, FormatError> {

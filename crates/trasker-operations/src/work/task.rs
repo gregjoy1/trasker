@@ -28,6 +28,7 @@ use crate::{
     TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
+    collaboration::open_questions,
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, named_status, reply_type, requested_type, status_error},
     metadata,
@@ -568,6 +569,7 @@ fn reply(
         external_ref: task.external_ref().map(ToString::to_string),
         metadata: metadata::to_json(task.metadata()).into_iter().collect(),
         comment_count: reader.comment_count(task.id())?,
+        open_questions: open_questions(reader, caller, task.id())?,
         calculated: reply_values(calculated),
         created_by: creator
             .map(|actor| LinkedActor {

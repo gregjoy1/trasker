@@ -268,7 +268,12 @@ mod tests {
         ] {
             let access = access(&[(level, scope)]);
 
-            for object in [ObjectType::Task, ObjectType::Relation, ObjectType::Comment] {
+            for object in [
+                ObjectType::Task,
+                ObjectType::Relation,
+                ObjectType::Comment,
+                ObjectType::Question,
+            ] {
                 assert_eq!(
                     access.shows_lane_in_event(object, HERE),
                     visible,

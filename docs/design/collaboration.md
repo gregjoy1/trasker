@@ -35,11 +35,13 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 - The states are `open` → `answered` or `withdrawn`.
 - A `reply` can also mark itself as the answer, in the same transaction. Thus a human can answer with one command.
 - The asker or the asked actor can mark the answer. The asker or a lane admin can withdraw the question.
-- The named actor must have access to comment on the task. An actor cannot ask itself.
+- The named actor must be active and have `comment` on the task. Otherwise the tracker refuses with `actor_lacks_access`. An actor cannot ask itself.
+- The tracker checks the named actor only when someone asks. If an admin deactivates the actor or removes its access later, its open questions stay open. The asker can withdraw them.
+- Each actor with `comment` on the task can reply. The reply is a usual comment below the question, so `comment reply` does the same as `question reply`. `comment edit` changes the text of a question.
 - A question records the session that asked it. Thus sessions that share one actor can find their own questions.
-- It is the **turn** of the asker or the asked actor if the question is open and a different actor wrote last.
+- It is the **turn** of the asker or the asked actor if the question is open and a different actor wrote last. The question itself counts as the first text of the asker. A reply of a third actor gives the turn to both. An edit changes no turn.
 - An open question has no effect on whether a task is ready. The question can be unimportant for the work, and a forgotten question must not hide a task. An agent that cannot continue keeps its hold, or asks the question on a sub-task.
-- The list of open questions shows only questions on open tasks. It also shows who replied last, so an actor can see whose turn it is.
+- A closed task accepts a question, as it accepts a comment. The list of open questions shows only questions on open tasks. If a task opens again, its open questions are in the list again. It also shows who replied last, so an actor can see whose turn it is.
 
 **Correct a wrong answer.** An answered question still accepts replies. The asker or the asked actor can accept a different reply, which replaces the answer.
 

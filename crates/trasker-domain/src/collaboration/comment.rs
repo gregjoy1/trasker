@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
+use super::Question;
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
     access::{Handle, Origin},
@@ -12,7 +13,7 @@ use crate::{
 
 /// A message on one task. No command deletes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Comment(StoredComment);
+pub struct Comment(pub(super) StoredComment);
 
 /// The values of a comment, for code that loads one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct StoredComment {
     pub origin: Origin,
     pub created_at: Timestamp,
     pub edited_at: Option<Timestamp>,
+    pub question: Option<Question>,
 }
 
 /// The values of a comment that does not exist yet.
@@ -70,6 +72,7 @@ impl Comment {
             origin,
             created_at,
             edited_at: None,
+            question: None,
         });
         let event = EventData::CommentAdded(CommentAdded {
             comment: comment.clone(),
@@ -197,6 +200,12 @@ impl Comment {
     pub fn edited_at(&self) -> Option<Timestamp> {
         self.0.edited_at
     }
+
+    /// The values of a question, if the comment is one.
+    #[must_use]
+    pub fn question(&self) -> Option<&Question> {
+        self.0.question.as_ref()
+    }
 }
 
 impl Changed<Comment> {
@@ -238,6 +247,7 @@ mod tests {
             origin: Origin::External,
             created_at: Timestamp::from_unix_millis(1),
             edited_at: None,
+            question: None,
         })
     }
 

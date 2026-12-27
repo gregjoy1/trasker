@@ -59,7 +59,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
 | | `last_one` | A command that would leave no [usable workspace admin](access.md#actor-first). Also the removal of a necessary status or the default status. | Add or select another one first. For a token, make a new one first. |
-| | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
+| | `actor_lacks_access` | A new assignee or an asked actor without the necessary access, or a deactivated one | Select a different actor |
 | | `not_author` | An edit of the comment of a different actor. No level permits it, so the class is not `denied`. | Add a reply |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
@@ -86,7 +86,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
 | | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
-| | `question_ambiguous` | The task has no open question for the caller, or more than one |
+| | `question_ambiguous` | The task has no open question to or from the caller, or more than one. The error lists them. |
 | `refused` | `secret_not_saved` | `token create --save` could not save the secret after the server made the token. The message gives the token to revoke. |
 | | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
