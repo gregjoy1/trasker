@@ -131,7 +131,17 @@ A parent is different: `task.created` and `task.parent_changed` show its `id`, a
 
 A list of grants shows the grants of the caller, and those in each scope that it administers. After a revoke, the actor and these admins can still read the two events of the grant. The events have only the `id` of the lane, but the grant itself shows its key. Thus an actor that can no longer see the lane finds the events, and the grant is hidden.
 
-An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
+An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show the text of an object that the reader cannot read.
+
+**Hidden lanes in an event.** A reader of the current lane of a task sees the full history of the task: the contents, old texts, and each change of the status, the labels and the assignee. But the history does not say which lane the task was in, if the reader does not have `read` on that lane now.
+
+- The reply [hides](api.md#form-of-an-event) the `id` of the lane, also in `lanes`, and the key that the task had there. For example, a task moves from ENG to HR and then to OPS. A reader of only OPS sees that the task moved two times, and sees the key `OPS-1`. It does not see `ENG-1`, `HR-1` or the two lanes.
+- `submit` on the old lane is not sufficient, because it shows no task of the lane.
+- The access at the time of the read decides. After a new grant, the reader sees the values. After a revoke, they are hidden again.
+- All other values stay. The `id` of a status or a label of the old lane shows only that the object exists. A text that a person wrote does not change, also if it contains an old key.
+- An event of a relation also hides the old lanes of its two tasks.
+- An event of a grant always shows the `id` of its lane. Otherwise the actor could not know which access it got or lost.
+- An old key continues to find the task. Thus a reader that already knows `HR-1` can use it.
 
 **Access by status [later]**
 1. An actor with a grant for some statuses can move a task to any status of that lane. This is how it hands the task to the next actor.

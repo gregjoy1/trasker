@@ -12,7 +12,7 @@ use trasker_operations::{
     store::Store,
     work::{create_task, release_task, show_task, take_task},
 };
-use trasker_protocol::{ErrorBody, ErrorClass, Grant, TaskOrKey};
+use trasker_protocol::{ErrorBody, ErrorClass, EventLane, Grant, TaskOrKey};
 
 use crate::common::{TestWorkspace, all_events, read, run, stored_changes};
 
@@ -312,6 +312,9 @@ fn a_revoke_keeps_both_events_for_the_actor_and_the_admins_of_the_scope() {
         .unwrap()
         .items[0];
     let changes = serde_json::to_value(&event.changes).unwrap();
+    let EventLane::Visible(lane) = event.lanes[0] else {
+        panic!("{event:?}");
+    };
 
     assert_eq!(
         changes["actor"],
@@ -320,7 +323,7 @@ fn a_revoke_keeps_both_events_for_the_actor_and_the_admins_of_the_scope() {
     assert_eq!(changes["level"], json!({"old": "read", "new": null}));
     assert_eq!(
         changes["scope"],
-        json!({"old": {"type": "lane", "id": event.lanes[0].id}, "new": null})
+        json!({"old": {"type": "lane", "id": lane.id}, "new": null})
     );
     assert_eq!(
         serde_json::from_str::<Value>(&stored_changes(&workspace, "grant.revoked")).unwrap(),
@@ -328,7 +331,7 @@ fn a_revoke_keeps_both_events_for_the_actor_and_the_admins_of_the_scope() {
             "actor": {"old": grant.actor.id, "new": null},
             "level": {"old": "read", "new": null},
             "scope": {"old": "lane", "new": null},
-            "lane": {"old": event.lanes[0].id, "new": null},
+            "lane": {"old": lane.id, "new": null},
         })
     );
 

@@ -104,7 +104,10 @@ pub fn list_events(
         })?;
 
         let Page { items, next_cursor } = page.page(list, events, |event| event.number.get());
-        let items: Result<_, StoreError> = items.iter().map(reply).collect();
+        let items: Result<_, StoreError> = items
+            .iter()
+            .map(|event| reply(event, &caller.access))
+            .collect();
 
         Ok(Page {
             items: items?,

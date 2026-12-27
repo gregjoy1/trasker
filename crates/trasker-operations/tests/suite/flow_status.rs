@@ -603,7 +603,7 @@ fn an_archive_and_a_restore_have_one_event_each() {
     assert!(
         page.items
             .iter()
-            .all(|event| event.lanes[0].id == lane(&workspace).id)
+            .all(|event| json!(event.lanes) == json!([{"id": lane(&workspace).id}]))
     );
     assert_events_explain(&workspace.test.store, &BTreeMap::new());
 }

@@ -25,7 +25,9 @@ pub use actor::{
 };
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
-pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
+pub use event::{
+    Change, EVENT_FORMAT_VERSION, Event, EventLane, HiddenValue, ListEvents, ObjectId,
+};
 pub use grant::{GiveGrant, Grant, GrantScope, Level, ListGrants, RevokeGrant};
 pub use label::{
     ArchiveLabel, CreateLabel, Label, LinkedLabel, ListLabels, RestoreLabel, UpdateLabel,

@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     client_home::{ClientHome, Finished},
@@ -142,4 +142,48 @@ fn a_wrong_type_and_a_hidden_object_are_refused() {
         client.run(&["event", "list", "--type", "task"]).success(),
         "No events.\n"
     );
+}
+
+#[test]
+fn a_row_says_that_a_lane_is_hidden() {
+    let (client, _server) = with_tasks();
+
+    as_human(&client, &["lane", "create", "People", "--key", "HR"]).success();
+
+    for lane in ["HR", "OPS"] {
+        as_human(&client, &["task", "move-lane", "ENG-1", lane, "--yes"]).success();
+    }
+
+    as_human(
+        &client,
+        &["grant", "give", "agent", "read", "--lane", "OPS"],
+    )
+    .success();
+
+    let arguments = ["event", "list", "--subject", "OPS-2"];
+    let text = client.run(&arguments).success();
+    let ends: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("  Changed: key") || line.starts_with("  Hidden: "))
+        .collect();
+
+    assert_eq!(
+        ends,
+        [
+            "  Hidden: 1 lane that you cannot read",
+            "  Changed: key, lane, status",
+            "  Hidden: 2 lanes that you cannot read",
+            "  Changed: key, lane, status",
+            "  Hidden: 1 lane that you cannot read",
+        ]
+    );
+
+    let reply = client.run(&[&arguments[..], &["--json"]].concat()).json();
+    let hidden = json!({"hidden": true});
+
+    assert_eq!(
+        reply["items"][2]["changes"]["key"],
+        json!({"old": hidden, "new": "OPS-2"})
+    );
+    assert_eq!(reply["items"][1]["lanes"], json!([hidden, hidden]));
 }

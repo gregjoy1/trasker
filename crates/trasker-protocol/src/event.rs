@@ -64,7 +64,7 @@ pub struct Event {
     /// The object that changed.
     pub subject: ObjectId,
     /// The lanes that the change concerns.
-    pub lanes: Vec<ObjectId>,
+    pub lanes: Vec<EventLane>,
     /// The fields of the object that the event gives.
     pub changes: BTreeMap<String, Change>,
     /// The event that made the caller act.
@@ -80,7 +80,31 @@ pub struct ObjectId {
     pub id: Uuid,
 }
 
-/// The values of one field. A new object has no old values.
+/// A lane that an event concerns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EventLane {
+    /// The caller can know which lane it is.
+    Visible(ObjectId),
+    /// The caller cannot read the lane.
+    Hidden(HiddenValue),
+}
+
+/// It is in the place of a value that the caller cannot see. Thus the value is
+/// different from an empty one, which is `null`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenValue {
+    /// Always true.
+    pub hidden: bool,
+}
+
+impl HiddenValue {
+    /// The only form of a hidden value.
+    pub const HIDDEN: Self = Self { hidden: true };
+}
+
+/// The values of one field. A new object has no old values. In the events of a
+/// task, the fields `lane` and `key` can have a [`HiddenValue`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     /// The value before the event.
