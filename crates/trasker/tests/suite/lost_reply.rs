@@ -350,6 +350,25 @@ fn next_with_a_lost_reply_takes_only_one_task() {
     assert_eq!(list["items"][1]["assignee"], Value::Null);
 }
 
+/// The server cannot give the secret again, so a repeat would make a second
+/// token.
+#[test]
+fn after_a_lost_reply_the_client_does_not_make_a_second_token() {
+    let (client, _server) = with_lane();
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let lost = as_human(&client, &socket.address, &["token", "create", "agent"]);
+
+    lost.assert_error(4, "outcome_unknown");
+    assert!(lost.stderr.contains("trasker token list"), "{lost:?}");
+    assert!(lost.stderr.contains("trasker token revoke"), "{lost:?}");
+    assert!(!lost.stderr.contains("request-id"), "{lost:?}");
+    assert_eq!(socket.connections.try_iter().count(), 1);
+
+    let all = as_human(&client, &socket.address, &["token", "list"]).success();
+
+    assert_eq!(all.lines().count(), 3);
+}
+
 #[test]
 fn the_caller_can_name_a_command_from_the_start() {
     let (client, _server) = with_lane();

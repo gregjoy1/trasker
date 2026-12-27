@@ -194,6 +194,17 @@ pub(crate) enum ClientError {
         read: Box<ReadValues>,
     },
     #[error(
+        "The reply to the command was lost, so the server could have made a token. No one can read \
+         its secret again, and trasker never repeats this command. List the tokens: trasker token \
+         list. Then revoke one that is not wanted: trasker token revoke <id>"
+    )]
+    TokenOutcomeUnknown,
+    #[error(
+        "This command does not accept --request-id, because the server does not keep the secret of \
+         a token for a repeat. Send the command without it."
+    )]
+    NotRepeatable,
+    #[error(
         "The reply of the server is not known. Use trasker and trasker-server of the same \
          version, then restart the server."
     )]
@@ -235,6 +246,7 @@ impl ClientError {
             | Self::TwoIdentities
             | Self::LaneNotSelected
             | Self::ConnectionReplaced
+            | Self::NotRepeatable
             | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
             Self::Configuration(_) => new(Invalid, "config_invalid"),
             Self::WorkspaceNotSelected { known } => {
@@ -257,6 +269,7 @@ impl ClientError {
                 new(Unavailable, "server_unreachable")
             }
             Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
+            Self::TokenOutcomeUnknown => new(Unavailable, "outcome_unknown"),
             Self::OutcomeUnknown {
                 request_id,
                 repeat_error,

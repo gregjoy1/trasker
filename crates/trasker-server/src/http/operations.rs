@@ -14,7 +14,8 @@ use axum::{
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
     access::{
-        create_actor, list_actors, show_actor, show_workspace, update_actor, update_workspace,
+        create_actor, create_token, list_actors, list_tokens, revoke_token, show_actor,
+        show_workspace, update_actor, update_workspace,
     },
     events::list_events,
     fields::{FromFields, ResponseTo},
@@ -86,6 +87,9 @@ fn handler(operation: Operation) -> Handler {
         Operation::TaskShow => query(show_task),
         Operation::TaskTake => command(take_task),
         Operation::TaskUpdate => command(update_task),
+        Operation::TokenCreate => command(create_token),
+        Operation::TokenList => query(list_tokens),
+        Operation::TokenRevoke => command(revoke_token),
         Operation::WorkspaceShow => query(show_workspace),
         Operation::WorkspaceUpdate => command(update_workspace),
     }
@@ -229,7 +233,7 @@ mod tests {
         shared: Arc<Shared>,
         human: Secret,
         runtime: Runtime,
-        directory: TempDir,
+        _directory: TempDir,
     }
 
     impl Service {
@@ -253,7 +257,7 @@ mod tests {
                 }),
                 human: secrets.human,
                 runtime: Builder::new_multi_thread().build().unwrap(),
-                directory,
+                _directory: directory,
             }
         }
 
@@ -263,14 +267,18 @@ mod tests {
 
         /// Prepares a command to create a lane. It starts at its first poll.
         fn create_lane(&self, path: &str, key: &str) -> PendingReply {
+            let lane = json!({"key": key, "name": "A lane"});
+
+            self.post(path, self.human.expose(), &lane)
+        }
+
+        fn post(&self, path: &str, secret: &str, body: &Value) -> PendingReply {
             let routes = routes()
                 .route(PANIC, command(prepare_and_panic).1)
                 .with_state(Arc::clone(&self.shared));
             let request = Request::post(path)
-                .header("Authorization", format!("Bearer {}", self.human.expose()))
-                .body(Body::from(
-                    json!({"key": key, "name": "A lane"}).to_string(),
-                ))
+                .header("Authorization", format!("Bearer {secret}"))
+                .body(Body::from(body.to_string()))
                 .unwrap();
 
             Box::pin(async { routes.oneshot(request).await.unwrap() })
@@ -376,24 +384,29 @@ mod tests {
     #[test]
     fn a_token_that_is_revoked_while_its_command_waits_does_not_operate() {
         let service = Service::new();
+        let human = service.human.expose();
+        let create = service.post("/v1/tokens/create", human, &json!({"actor": "greg"}));
+        let (_, token) = service.finish(create);
         let before = service.position();
         let release = service.hold_write_thread();
-        let mut waiting = service.create_lane("/v1/lanes/create", "SHOP");
+        let revoke = format!("/v1/tokens/{}/revoke", token["id"].as_str().unwrap());
+        let lane = json!({"key": "SHOP", "name": "A lane"});
+        let mut revoked = service.post(&revoke, human, &json!({}));
+        let mut waiting =
+            service.post("/v1/lanes/create", token["secret"].as_str().unwrap(), &lane);
 
+        put_in_queue(&mut revoked);
         put_in_queue(&mut waiting);
-
-        // No operation can revoke a token yet.
-        rusqlite::Connection::open(service.directory.path().join("store.sqlite3"))
-            .unwrap()
-            .execute("UPDATE tokens SET revoked_at = created_at", [])
-            .unwrap();
         drop(release);
+
+        assert_eq!(service.finish(revoked).0, 200);
 
         let (status, body) = service.finish(waiting);
 
         assert_eq!(status, 401);
         assert_eq!(body["error"]["code"], "token_invalid");
-        assert_eq!(service.position(), before);
+        // Only the end of the token.
+        assert_eq!(service.position().event.get(), before.event.get() + 1);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 )]
 
 mod access_actor;
+mod access_token;
 mod access_workspace;
 mod common;
 mod events_list;

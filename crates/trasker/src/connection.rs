@@ -27,10 +27,19 @@ pub(crate) struct Reply {
 ///
 /// If the reply to a command is lost, the command could have succeeded. This
 /// then sends the same command one more time, and its `request_id` prevents that
-/// the server does the work two times.
+/// the server does the work two times. A command that accepts no `request_id` is
+/// never sent again.
 pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply, ClientError> {
+    let is_command = matches!(C::OPERATION.entry().method, Method::Post);
+    let accepts_request_id = C::OPERATION.accepts_request_id();
+
+    if is_command && !accepts_request_id && selection.request_id.is_some() {
+        return Err(ClientError::NotRepeatable);
+    }
+
     let request_id = match C::OPERATION.entry().method {
         Method::Get => None,
+        Method::Post if !accepts_request_id => None,
         Method::Post => Some(
             selection
                 .request_id
@@ -47,8 +56,15 @@ pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply,
         .block_on(async {
             let first = attempt(selection, request.clone()).await;
 
-            let (Err(ClientError::NoReply(_)), Some(request_id)) = (&first, request_id) else {
+            let Err(ClientError::NoReply(_)) = &first else {
                 return first;
+            };
+            let Some(request_id) = request_id else {
+                return if is_command {
+                    Err(ClientError::TokenOutcomeUnknown)
+                } else {
+                    first
+                };
             };
 
             let repeat_error = match attempt(selection, request).await {

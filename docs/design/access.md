@@ -28,8 +28,13 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `name`, `actor`, `kind`, `created_at`, `expires_at`, `revoked_at`.
 - **Commands.** `create`, `revoke`, `redact`.
 - **Constraints.** The tracker shows the secret one time and stores only a hash of it. The command line can [save it](running.md#identity) and not print it.
+- **Name.** It is optional, and tells the tokens of an actor apart. The usual name is that of the kind, `human` or `agent`. It is not unique, so `revoke` needs the `id` of the token.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
+- **Time limit.** `create` accepts an optional `expires_at`. The token does not operate from that time. Without it, only `revoke` stops the token.
+- **Revoke.** The token does not operate from the next command, also for a command that already waits. No one can start it again. A second `revoke` changes nothing.
+- **Last admin token.** The tracker refuses to revoke the last token that an active workspace admin can use, with the code `last_one`. An expired or revoked token does not count. A token that expires later counts until then. Make a new token first.
+- **Usable.** A reply says in `is_usable` if the token operates now: it is not expired or revoked, and its actor is active.
 - **Lost token.** An admin makes a new token for any other actor. If the admin token itself is lost, `trasker-server reset-token` replaces it. This offline command needs access to the data directory. See [Reset a lost admin token](running.md#reset-a-lost-admin-token-first).
 
 ## `Role` [later]

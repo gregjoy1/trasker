@@ -9,14 +9,14 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp, TokenId,
-    access::{Grant, Handle, Level, NewToken, Scope, Token, WorkspaceName},
+    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp,
+    access::{Grant, Handle, Level, Scope, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::LaneKey,
 };
 use trasker_operations::{
     Clock, Context, Identifiers, Sender,
-    access::{Initialized, Secret, create_actor, initialize},
+    access::{Initialized, SecretHash, create_actor, create_token, initialize, revoke_token},
     fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
     store::{
@@ -24,6 +24,7 @@ use trasker_operations::{
         sqlite::{SqliteStore, StoreLock},
     },
 };
+use trasker_protocol::{CreatedToken, Token};
 use uuid::Uuid;
 
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_millis(1_800_000_000_000);
@@ -132,12 +133,12 @@ impl TestWorkspace {
 
     /// The workspace admin `greg`.
     pub(crate) fn human(&self) -> Sender {
-        sender(&self.secrets.human)
+        sender(self.secrets.human.hash())
     }
 
     /// The actor `agent`, which has no grants yet.
     pub(crate) fn agent(&self) -> Sender {
-        sender(&self.secrets.agent)
+        sender(self.secrets.agent.hash())
     }
 
     /// Makes a lane, and gives the scope of its grants.
@@ -185,25 +186,31 @@ impl TestWorkspace {
         let created = create_actor(self.context(), &self.human(), read(&request).unwrap());
         let actor = ActorId::new(created.result.unwrap().id);
 
-        (actor, self.add_token(actor))
+        (actor, self.add_token(handle, &json!({})).1)
     }
 
-    /// No operation makes a token yet.
-    fn add_token(&self, actor: ActorId) -> Sender {
-        let secret = Secret::generate().unwrap();
-        let actor = self.test.store.reader().unwrap().actor(actor).unwrap();
-        let new = NewToken {
-            id: TokenId::new(self.ids.next()),
-            name: None,
-            kind: None,
-            created_at: NOW,
-            expires_at: None,
-        };
-        let token = Token::create(new, &actor.unwrap()).unwrap();
+    /// Makes a token with `token create`. `values` can have the other fields of the
+    /// request.
+    pub(crate) fn add_token(&self, actor: &str, values: &Value) -> (Token, Sender) {
+        let mut request = json!({"actor": actor});
 
-        self.save_as_system(Change::NewToken(token, secret.hash()));
+        for (field, value) in values.as_object().unwrap() {
+            request[field] = value.clone();
+        }
 
-        sender(&secret)
+        let created = create_token(self.context(), &self.human(), read(&request).unwrap());
+        let CreatedToken { token, secret } = created.result.unwrap();
+
+        (token, sender(SecretHash::of(secret.expose())))
+    }
+
+    /// Stops a token with `token revoke`, as the human.
+    pub(crate) fn revoke_token(&self, token: &str) {
+        let request = read(&json!({"token": token})).unwrap();
+
+        revoke_token(self.context(), &self.human(), request)
+            .result
+            .unwrap();
     }
 
     pub(crate) fn give(&self, actor: ActorId, level: Level, scope: Scope) {
@@ -222,10 +229,10 @@ impl TestWorkspace {
     }
 }
 
-fn sender(secret: &Secret) -> Sender {
+fn sender(token: SecretHash) -> Sender {
     Sender {
         request: None,
-        token: secret.hash(),
+        token,
         session: Some(Name::new("worker 1").unwrap()),
     }
 }

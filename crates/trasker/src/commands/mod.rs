@@ -9,6 +9,7 @@ pub(crate) mod label;
 pub(crate) mod lane;
 pub(crate) mod relation;
 pub(crate) mod task;
+pub(crate) mod token;
 pub(crate) mod workspace;
 
 use std::process::ExitCode;
@@ -58,6 +59,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
+        Command::Token(command) => token::run(command, &common, output),
         Command::Workspace(command) => workspace::run(command, &common, output),
     }
     .map(|()| Completion::Done)

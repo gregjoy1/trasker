@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    LaneId, Name, Summary,
+    LaneId, Name, Summary, Timestamp,
     access::{Level, Scope, TokenKind},
     events::EventData,
     flow::LaneKey,
@@ -165,11 +165,9 @@ fn an_event_records_the_kind_of_the_token_and_not_of_the_actor() {
     workspace.give_agent(Level::Admin, Scope::Workspace);
 
     for (kind, name) in [(TokenKind::Agent, "agent"), (TokenKind::Human, "human")] {
-        change_store(
-            &workspace,
-            &format!("UPDATE tokens SET kind = '{name}' WHERE name = 'agent'"),
-        );
-        create(&workspace, &workspace.agent(), &name.to_uppercase())
+        let (_, sender) = workspace.add_token("agent", &json!({"kind": name}));
+
+        create(&workspace, &sender, &name.to_uppercase())
             .result
             .unwrap();
 
@@ -318,11 +316,11 @@ fn the_list_has_only_the_lanes_that_the_caller_can_read_by_key() {
 
 #[test]
 fn a_token_that_does_not_operate_is_refused() {
-    let workspace = TestWorkspace::new();
+    let mut workspace = TestWorkspace::new();
     let unknown = Sender::of_query(SecretHash::of("trasker_wrong"));
-    let refused = |sender: &Sender| {
-        let created = create(&workspace, sender, "ENG");
-        let listed = list(&workspace, sender);
+    let refused = |workspace: &TestWorkspace, sender: &Sender| {
+        let created = create(workspace, sender, "ENG");
+        let listed = list(workspace, sender);
 
         for error in [created.result.unwrap_err(), listed.result.unwrap_err()] {
             assert!(matches!(error, OperationError::TokenInvalid(_)));
@@ -330,16 +328,24 @@ fn a_token_that_does_not_operate_is_refused() {
         }
     };
 
-    refused(&unknown);
+    refused(&workspace, &unknown);
 
-    for (column, value) in [("revoked_at", "1"), ("expires_at", "1800000000000")] {
-        change_store(&workspace, &format!("UPDATE tokens SET {column} = {value}"));
-        refused(&workspace.human());
-        change_store(&workspace, &format!("UPDATE tokens SET {column} = NULL"));
+    let (revoked, by_revoked) = workspace.add_token("greg", &json!({}));
+    let expires = json!({"expires_at": "2027-01-15T08:00:00.001Z"});
+    let (_, by_expired) = workspace.add_token("greg", &expires);
+
+    for sender in [&by_revoked, &by_expired] {
+        list(&workspace, sender).result.unwrap();
     }
 
+    workspace.revoke_token(&revoked.id.to_string());
+    refused(&workspace, &by_revoked);
+    list(&workspace, &by_expired).result.unwrap();
+    workspace.set_time(Timestamp::from_unix_millis(NOW.unix_millis() + 1));
+    refused(&workspace, &by_expired);
+
     change_store(&workspace, "UPDATE actors SET state = 'deactivated'");
-    refused(&workspace.human());
+    refused(&workspace, &workspace.human());
 }
 
 #[test]

@@ -57,7 +57,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `name_taken` | A name, key or handle that is not available | Select a different one |
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
-| | `last_one` | Removal of the last workspace admin, a necessary status or the default status | Add or select another one first |
+| | `last_one` | Removal of the last workspace admin, a necessary status or the default status. Also a revoke of the last [token](access.md#token-first) that a workspace admin can use. | Add or select another one first. For a token, make a new one first. |
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
