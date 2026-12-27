@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use super::{Question, QuestionClosed, QuestionState};
+use super::{Question, QuestionClosed};
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
     access::{Handle, Origin},
@@ -116,10 +116,7 @@ impl Comment {
             return Err(EditError::AcceptedAnswer(parent.id()));
         }
 
-        if self
-            .question()
-            .is_some_and(|question| question.state == QuestionState::Withdrawn)
-        {
+        if self.is_withdrawn() {
             return Err(self.closed().into());
         }
 

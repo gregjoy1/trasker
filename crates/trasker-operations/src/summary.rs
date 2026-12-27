@@ -4,7 +4,6 @@
 use trasker_domain::{
     LaneId, Name,
     access::{Handle, Level},
-    collaboration::{Comment, QuestionState},
     flow::StatusType,
     work::{TaskFilter, TaskWait},
 };
@@ -237,23 +236,18 @@ fn mentions(
 /// The command that writes back to the author of a comment. A withdrawn question
 /// accepts no reply, also not below one of its replies.
 fn answer_to(reader: &dyn Reader, listed: &ListedComment) -> Result<String, StoreError> {
-    let is_withdrawn = |comment: &Comment| {
-        comment
-            .question()
-            .is_some_and(|question| question.state == QuestionState::Withdrawn)
-    };
     let ListedComment { comment, task, .. } = listed;
-    let accepts_no_reply = match comment.parent() {
+    let accepts_replies = match comment.parent() {
         Some(parent) => reader
             .comment(parent)?
-            .is_some_and(|parent| is_withdrawn(&parent.comment)),
-        None => is_withdrawn(comment),
+            .is_none_or(|parent| parent.comment.accepts_replies()),
+        None => comment.accepts_replies(),
     };
 
-    Ok(if accepts_no_reply {
-        format!("trasker comment add {task} \"<your comment>\"")
-    } else {
+    Ok(if accepts_replies {
         format!("trasker comment reply {} \"<your reply>\"", comment.id())
+    } else {
+        format!("trasker comment add {task} \"<your comment>\"")
     })
 }
 

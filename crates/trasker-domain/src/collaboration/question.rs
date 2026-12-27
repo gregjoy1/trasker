@@ -187,14 +187,14 @@ impl Comment {
         reply: &Self,
         lane: LaneId,
     ) -> Result<Option<Changed<Self>>, QuestionClosed> {
+        if !self.accepts_replies() {
+            return Err(self.closed());
+        }
+
         let mut replied = self.clone();
         let Some(question) = replied.0.question.as_mut() else {
             return Ok(None);
         };
-
-        if question.state == QuestionState::Withdrawn {
-            return Err(self.closed());
-        }
 
         let new = LastReply {
             id: reply.id(),
@@ -313,6 +313,18 @@ impl Comment {
             question: self.id(),
             answer: self.answer(),
         }
+    }
+
+    /// Says if a caller can write a reply below this top-level comment. Only a
+    /// withdrawn question refuses it.
+    #[must_use]
+    pub fn accepts_replies(&self) -> bool {
+        !self.is_withdrawn()
+    }
+
+    pub(super) fn is_withdrawn(&self) -> bool {
+        self.question()
+            .is_some_and(|question| question.state == QuestionState::Withdrawn)
     }
 
     /// The accepted reply, if this is an answered question.
@@ -452,5 +464,26 @@ mod tests {
         for actor in [ASKED, THIRD] {
             assert_eq!(withdraw(actor, Level::Work), Err(WithdrawError::NeedsAdmin));
         }
+    }
+
+    #[test]
+    fn only_a_withdrawn_question_accepts_no_reply() {
+        let reply = comment(11, ASKED, None);
+        let withdrawn = question()
+            .withdraw(ASKER, &Access::new(Vec::new()), LANE)
+            .unwrap()
+            .object()
+            .clone();
+
+        assert!(comment(10, ASKER, None).accepts_replies());
+        assert!(question().accepts_replies());
+        assert!(!withdrawn.accepts_replies());
+        assert_eq!(
+            withdrawn.record_reply(&reply, LANE),
+            Err(QuestionClosed {
+                question: withdrawn.id(),
+                answer: None,
+            })
+        );
     }
 }
