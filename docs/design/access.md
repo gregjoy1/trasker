@@ -21,7 +21,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
 - **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The `system` actor cannot be deactivated.
 - **Last admin.** The tracker refuses a command that would leave no usable workspace admin, with the code `last_one`. A usable admin is an active actor that has `admin` on the workspace and a token that operates. This one rule applies to `grant revoke`, `actor deactivate` and `token revoke`. A token that expires later counts until then.
-- **Deactivate.** All tokens of the actor stop from the next command. The same command [releases](work.md#task-first) each task that the actor holds or that is reserved for it, in all lanes. Thus no task waits for an actor that cannot work. This release needs no other access. The actor keeps its grants and its tokens. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. It gives no task back. A repeat of either command changes nothing.
+- **Deactivate.** All tokens of the actor stop from the next command. The same command [releases](work.md#task-first) each task that the actor holds or that is reserved for it, in all lanes. Thus no task waits for an actor that cannot work. This release needs no other access. The actor keeps its grants and its tokens. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. It gives no task back. Each release has the reason `assignee deactivated`, which [all readers of the task see](events.md#event-first). Thus they learn that this actor was deactivated then. They still cannot read its `state` or its events. A repeat of either command changes nothing.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]
@@ -110,7 +110,7 @@ The same rules apply to an object and to its events.
 | Object | Who can read it | Who can create or change it |
 | --- | --- | --- |
 | Handle, display name and kind of an actor | Each actor with a token | Workspace admin |
-| Other data and events of an actor | The actor and workspace admins | Workspace admin |
+| Other data and events of an actor | The actor and workspace admins. The [release of a task](#actor-first) shows a deactivation to the readers of the task. | Workspace admin |
 | Name of the workspace, and labels of the workspace | Each actor with a token | Workspace admin |
 | `Lane`, `Status` and the labels of a lane | `read` on the lane. `submit` shows only the lane name, key and statuses. | `admin` on the lane. A new lane needs `admin` on the workspace. |
 | `Relation` of the type `mentions` | `read` on the current lanes of both tasks | The tracker |

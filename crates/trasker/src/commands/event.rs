@@ -84,7 +84,8 @@ fn rows(page: &Page<Event>) -> String {
 }
 
 /// Shows the names of the fields and not their values, because a text can have
-/// 64 KB.
+/// 64 KB. Only the reason of a release has a line, because it is short and
+/// nothing else shows it.
 fn row(event: &Event) -> String {
     let fields: Vec<_> = event
         .changes
@@ -98,15 +99,25 @@ fn row(event: &Event) -> String {
         .map_or_default(|session| format!(" in the session {session}"));
 
     format!(
-        "{}  {}  {}  {}\n  By: {}{session}\n  Changed: {}{}",
+        "{}  {}  {}  {}\n  By: {}{session}\n  Changed: {}{}{}",
         event.number,
         local_time(&event.occurred_at),
         event.event_type,
         event.subject.id,
         event.actor.id,
         fields.join(", "),
+        reason(event),
         hidden_lanes(event)
     )
+}
+
+/// A line for the reason of a release, or nothing.
+fn reason(event: &Event) -> String {
+    event
+        .changes
+        .get("reason")
+        .and_then(|change| change.new.as_str())
+        .map_or_default(|reason| format!("\n  Reason: {reason}"))
 }
 
 /// Two hidden values look equal. But an event has only one for each side of a

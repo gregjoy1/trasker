@@ -7,6 +7,7 @@ use trasker_domain::{
     TaskId,
     access::{Level, Scope},
     events::{Event, EventData, EventType},
+    work::ReleaseReason,
 };
 use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
@@ -68,7 +69,11 @@ fn released_task(event: &Event) -> TaskId {
         unreachable!("{event:?} is not a release");
     };
 
-    assert_eq!((&change.assignment.new, reason), (&None, &None));
+    assert_eq!(change.assignment.new, None);
+    assert_eq!(
+        reason.as_ref().map(ReleaseReason::as_str),
+        Some("assignee deactivated")
+    );
 
     change.of.task
 }
@@ -229,9 +234,12 @@ fn a_move_never_keeps_the_hold_of_a_deactivated_actor() {
 }
 
 #[test]
-fn a_reader_of_the_lane_sees_the_release_but_not_the_deactivation() {
+fn a_reader_of_the_lane_sees_why_the_task_is_free_but_not_the_deactivation() {
     let workspace = with_lanes();
-    let task = add_held(&workspace, &workspace.agent(), "ENG");
+    let tasks = [
+        add_held(&workspace, &workspace.agent(), "ENG"),
+        add_reserved(&workspace, "agent", "ENG"),
+    ];
     let (reader, sender) = workspace.add_actor("reader", "agent", &json!({}));
 
     workspace.give(reader, Level::Read, workspace.lane_scope("ENG"));
@@ -242,11 +250,23 @@ fn a_reader_of_the_lane_sees_the_release_but_not_the_deactivation() {
             .unwrap()
             .items
     };
-    let releases = list(json!({"subject": task, "type": "task.released"}));
 
-    assert_eq!(releases.len(), 1);
-    assert!(releases[0].caused_by.is_some());
+    for task in tasks {
+        let releases = list(json!({"subject": task, "type": "task.released"}));
+
+        assert_eq!(releases.len(), 1);
+        assert!(releases[0].caused_by.is_some());
+        assert_eq!(
+            json!(releases[0].changes["reason"]),
+            json!({"old": null, "new": "assignee deactivated"})
+        );
+    }
+
     assert_eq!(list(json!({"type": "actor.deactivated"})), []);
+
+    let agent = run(&workspace, &sender, show_actor, &json!({"actor": "agent"})).unwrap();
+
+    assert_eq!(agent.state, None);
 }
 
 /// Each command runs in one write transaction, so the second one sees the first.

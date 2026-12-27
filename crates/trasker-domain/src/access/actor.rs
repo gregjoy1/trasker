@@ -200,7 +200,7 @@ impl Actor {
             actor,
             released: assigned
                 .iter()
-                .map(|task| task.without_assignment(None, now))
+                .map(|task| task.release_from_deactivated(now))
                 .collect(),
         })
     }

@@ -195,7 +195,14 @@ impl Task {
         }
     }
 
-    pub(crate) fn without_assignment(
+    /// Releases the task of an actor that an admin deactivates. The reason shows
+    /// the deactivation to all readers of the task, also to those that cannot
+    /// read the state of the actor.
+    pub(crate) fn release_from_deactivated(&self, now: Timestamp) -> Changed<Self> {
+        self.without_assignment(Some(ReleaseReason::fixed("assignee deactivated")), now)
+    }
+
+    pub(super) fn without_assignment(
         &self,
         reason: Option<ReleaseReason>,
         now: Timestamp,
@@ -374,7 +381,7 @@ mod tests {
                             new: None,
                         },
                     },
-                    None,
+                    Some(ReleaseReason::new("assignee deactivated").unwrap()),
                 )]
             );
         }
