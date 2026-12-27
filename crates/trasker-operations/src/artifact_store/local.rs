@@ -179,6 +179,8 @@ fn failed(error: io::Error) -> StoreError {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use uuid::Uuid;
 
     use super::*;
@@ -201,5 +203,32 @@ mod tests {
 
         assert!(matches!(upload.finish(), Err(StoreError::Failed(_))));
         assert_eq!(uploads().count(), 0);
+    }
+
+    #[test]
+    fn only_the_owner_can_read_the_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LocalArtifactStore::open(&directory.path().join("store.sqlite3")).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let id = UploadId::new(Uuid::from_u128(2));
+        let owner = ActorId::new(Uuid::from_u128(1));
+        let writer = store.start_upload(id, owner).unwrap();
+        let part = fs::read_dir(&store.uploads).unwrap().next().unwrap();
+
+        assert_eq!(mode(&part.unwrap().path()), 0o600);
+
+        let hash = writer.finish().unwrap();
+
+        store.keep(&Upload { id, owner, hash }).unwrap();
+
+        assert_eq!(mode(&store.file(hash)), 0o600);
+
+        for path in [
+            &directory.path().join("artifacts"),
+            &store.files,
+            &store.uploads,
+        ] {
+            assert_eq!(mode(path), 0o700);
+        }
     }
 }
