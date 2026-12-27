@@ -13,6 +13,7 @@ pub(crate) mod lane;
 pub(crate) mod project;
 pub(crate) mod question;
 pub(crate) mod relation;
+pub(crate) mod search;
 pub(crate) mod status;
 pub(crate) mod summary;
 pub(crate) mod task;
@@ -70,6 +71,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Project(command) => project::run(command, &common, output),
         Command::Question(command) => question::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
+        Command::Search(arguments) => search::run(arguments, &common, output),
         Command::Status(command) => status::run(command, &common, output),
         Command::Summary(arguments) => summary::run(&arguments, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
