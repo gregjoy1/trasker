@@ -9,6 +9,9 @@ pub use artifact::{
     Artifact, ArtifactContent, ArtifactParent, ArtifactUsage, NewArtifact, NewArtifactParent,
     ReplaceArtifactError, StoredArtifact, Uri,
 };
-pub use comment::{Comment, NewComment, NotAuthor, StoredComment};
+pub use comment::{Comment, EditError, NewComment, StoredComment};
 pub use file::{ArtifactFile, FileHash, FileLimit, FileName, FileTooLarge, MediaType};
-pub use question::{AskError, LastReply, NewQuestion, Question, QuestionState};
+pub use question::{
+    AnswerError, AskError, LastReply, NewQuestion, OldAnswer, Question, QuestionClosed,
+    QuestionState,
+};

@@ -130,7 +130,6 @@ These commands do more than send one request:
 | `question wait`, `event follow`, `listener run` | Follow a stream |
 | `artifact add`, `artifact download` | Send or get a file |
 | `token create --save` | Writes the secret and the client configuration |
-| `question reply` | Finds the question from a task key |
 | `label update`, `label archive`, `label restore` | Find the label from its name |
 | The commands of `project`, except `create` and `list` | Find the project from its name |
 | `status update`, `status archive`, `status restore` | Find the status from its name and its lane |

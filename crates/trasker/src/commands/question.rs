@@ -1,11 +1,10 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question, QuestionRow,
-    ReplyToQuestion, ShowQuestion,
+    AcceptReply, AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question,
+    QuestionRow, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
-use uuid::Uuid;
 
-use super::{PageArguments, all_rows, call, call_with, choices, comment, indented, key, list};
+use super::{PageArguments, call, choices, comment, indented, key, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments, time::local_time,
@@ -13,6 +12,9 @@ use crate::{
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum QuestionCommand {
+    /// Make a reply the answer of a question. Only the asker and the asked actor
+    /// can do this
+    Accept(AcceptArguments),
     /// Ask one actor a question on a task, and print its identifier. An open
     /// question does not stop the work on the task
     Ask(AskArguments),
@@ -23,6 +25,22 @@ pub(crate) enum QuestionCommand {
     Reply(ReplyArguments),
     /// Show one question with all its replies
     Show(ShowArguments),
+    /// End an open question without an answer. The asker or an admin of the lane
+    /// can do this, and no one can undo it
+    Withdraw(WithdrawArguments),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AcceptArguments {
+    /// The identifier of the question
+    question: String,
+
+    /// The identifier of the reply
+    reply: String,
+
+    /// Replace the answer that the question already has
+    #[arg(long)]
+    replace: bool,
 }
 
 #[derive(Debug, Args)]
@@ -70,10 +88,25 @@ pub(crate) struct ReplyArguments {
     /// Mark the text as external, because it came from outside, such as an email
     #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
     origin: Option<ExternalOrigin>,
+
+    /// Also make the reply the answer. Only the asker and the asked actor can do
+    /// this
+    #[arg(long)]
+    accept: bool,
+
+    /// Replace the answer that the question already has
+    #[arg(long, requires = "accept")]
+    replace: bool,
 }
 
 #[derive(Debug, Args)]
 pub(crate) struct ShowArguments {
+    /// The identifier of the question
+    question: String,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct WithdrawArguments {
     /// The identifier of the question
     question: String,
 }
@@ -86,6 +119,19 @@ pub(super) fn run(
     let mut texts = TextArguments::default();
 
     match command {
+        QuestionCommand::Accept(AcceptArguments {
+            question,
+            reply,
+            replace,
+        }) => {
+            let request = AcceptReply {
+                question,
+                reply,
+                replace,
+            };
+
+            call(common, output, &request, |question| heading(&question.row))
+        }
         QuestionCommand::Ask(AskArguments {
             task,
             body,
@@ -127,46 +173,27 @@ pub(super) fn run(
             question,
             body,
             origin,
+            accept,
+            replace,
         }) => {
-            let selection = Selection::find(common)?;
             let request = ReplyToQuestion {
+                question: key(&question),
                 body: texts.exact(body)?,
-                question: identifier(question, &selection, output)?,
                 origin,
+                accept,
+                replace,
             };
 
-            call_with(&selection, output, &request, |question| {
-                heading(&question.row)
-            })
+            call(common, output, &request, |question| heading(&question.row))
         }
         QuestionCommand::Show(ShowArguments { question }) => {
             call(common, output, &ShowQuestion { question }, full)
         }
-    }
-}
-
-/// Finds the question if the caller gave the key of its task. It never selects
-/// between two questions, because a reply to the wrong one would look correct.
-fn identifier(
-    question: String,
-    selection: &Selection,
-    output: Output,
-) -> Result<String, ClientError> {
-    if Uuid::try_parse(&question).is_ok() {
-        return Ok(question);
-    }
-
-    let task = key(&question);
-    let questions = all_rows(selection, output, |page| ListQuestions {
-        task: Some(task.clone()),
-        my_turn: false,
-        session: None,
-        page,
-    })?;
-
-    match questions.as_slice() {
-        [only] => Ok(only.id.to_string()),
-        _ => Err(ClientError::QuestionAmbiguous { task, questions }),
+        QuestionCommand::Withdraw(WithdrawArguments { question }) => {
+            call(common, output, &WithdrawQuestion { question }, |question| {
+                heading(&question.row)
+            })
+        }
     }
 }
 
@@ -224,6 +251,12 @@ fn heading(question: &QuestionRow) -> String {
         ),
         None => "  Last reply: none".to_owned(),
     });
+
+    facts.extend(
+        question
+            .answer
+            .map(|answer| format!("  Answer: {}", answer.id)),
+    );
 
     if question.is_my_turn {
         facts.push("  Your turn: yes".to_owned());

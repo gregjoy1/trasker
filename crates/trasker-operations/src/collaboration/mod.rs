@@ -1,10 +1,12 @@
 //! The commands and queries for comments, questions, artifacts and their files.
 
+mod ambiguous;
 mod artifact;
 mod comment;
 mod file;
 mod question;
 
+pub use ambiguous::AmbiguousQuestions;
 pub use artifact::{
     AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RequestedContent,
     RestoreArtifact, ShowArtifact, add_artifact, archive_artifact, list_artifacts,
@@ -18,6 +20,7 @@ pub use comment::{
 pub use file::{ArtifactContents, ReceivedFile, read_artifact_file};
 pub(crate) use question::open_questions;
 pub use question::{
-    AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, ask_question, list_questions,
-    reply_to_question, show_question,
+    AcceptReply, AskQuestion, ListQuestions, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
+    accept_reply, ask_question, list_questions, reply_to_question, show_question,
+    withdraw_question,
 };

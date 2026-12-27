@@ -4,7 +4,10 @@ use super::{Comment, StoredComment};
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Name, Timestamp,
     access::{Access, Actor, ActorState, Level, Origin, Scope},
-    events::{EventData, QuestionAsked, QuestionReplied, Replaced},
+    edit::replace,
+    events::{
+        EventData, QuestionAnswered, QuestionAsked, QuestionReplied, QuestionWithdrawn, Replaced,
+    },
     work::Task,
 };
 
@@ -20,6 +23,8 @@ pub struct Question {
     pub state: QuestionState,
     /// The newest comment below the question.
     pub last_reply: Option<LastReply>,
+    /// The accepted reply. Only an answered question has one.
+    pub answer: Option<CommentId>,
 }
 
 /// How far a question is.
@@ -27,6 +32,19 @@ pub struct Question {
 pub enum QuestionState {
     /// It still needs an answer.
     Open,
+    /// One of the two sides accepted a reply.
+    Answered,
+    /// No one needs an answer. This is final.
+    Withdrawn,
+}
+
+/// What a new answer does with an older one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldAnswer {
+    /// The older one stays, so the tracker refuses the new one.
+    Keep,
+    /// The new one replaces it.
+    Replace,
 }
 
 /// The newest reply to a question.
@@ -63,6 +81,31 @@ pub enum AskError {
     /// The actor could not reply.
     #[error("the asked actor cannot comment on the task")]
     ActorLacksAccess,
+}
+
+/// The question has an answer, or it is withdrawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("the question {question} is closed")]
+pub struct QuestionClosed {
+    /// The question.
+    pub question: CommentId,
+    /// The answer. A withdrawn question has none.
+    pub answer: Option<CommentId>,
+}
+
+/// The reason that a reply does not become the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum AnswerError {
+    /// Only the two sides know if a reply answers the question.
+    #[error("only the asker and the asked actor can accept a reply")]
+    OtherActor,
+    /// The comment is not below this question.
+    #[error("the comment is not a reply to the question")]
+    NotReply,
+    /// The question is withdrawn, or the caller did not say that it wants to
+    /// replace the answer.
+    #[error(transparent)]
+    Closed(#[from] QuestionClosed),
 }
 
 impl Comment {
@@ -111,6 +154,7 @@ impl Comment {
                 session,
                 state: QuestionState::Open,
                 last_reply: None,
+                answer: None,
             }),
         });
         let event = EventData::QuestionAsked(QuestionAsked {
@@ -123,15 +167,30 @@ impl Comment {
 
     /// Records a new reply below this comment. Only a question needs this, so
     /// each other comment gives `None`. `lane` is the lane of the task now.
-    #[must_use]
-    pub fn record_reply(&self, reply: &Self, lane: LaneId) -> Option<Changed<Self>> {
-        let mut question = self.clone();
+    ///
+    /// # Errors
+    ///
+    /// Refuses a reply to a withdrawn question.
+    pub fn record_reply(
+        &self,
+        reply: &Self,
+        lane: LaneId,
+    ) -> Result<Option<Changed<Self>>, QuestionClosed> {
+        let mut replied = self.clone();
+        let Some(question) = replied.0.question.as_mut() else {
+            return Ok(None);
+        };
+
+        if question.state == QuestionState::Withdrawn {
+            return Err(self.closed());
+        }
+
         let new = LastReply {
             id: reply.id(),
             author: reply.author(),
             created_at: reply.created_at(),
         };
-        let old = question.0.question.as_mut()?.last_reply.replace(new);
+        let old = question.last_reply.replace(new);
         let event = EventData::QuestionReplied(QuestionReplied {
             question: self.id(),
             lane,
@@ -141,7 +200,103 @@ impl Comment {
             },
         });
 
-        Some(Changed::existing(question, [event]))
+        Ok(Some(Changed::existing(replied, [event])))
+    }
+
+    /// Makes a reply the answer of this question. `lane` is the lane of the task
+    /// now.
+    ///
+    /// The answer that the question has changes nothing with
+    /// [`OldAnswer::Replace`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses each actor except the asker and the asked one, also an admin.
+    /// Refuses a comment that is not below this question, and an answered
+    /// question with [`OldAnswer::Keep`]. A withdrawn question gets no answer.
+    pub fn accept(
+        &self,
+        reply: &Self,
+        actor: ActorId,
+        old_answer: OldAnswer,
+        lane: LaneId,
+    ) -> Result<Changed<Self>, AnswerError> {
+        let mut answered = self.clone();
+        let Some(question) = answered.0.question.as_mut() else {
+            return Err(AnswerError::NotReply);
+        };
+
+        // Before the check of the actor, which would show that a hidden comment exists.
+        if reply.parent() != Some(self.id()) {
+            return Err(AnswerError::NotReply);
+        }
+
+        if ![self.author(), question.asked].contains(&actor) {
+            return Err(AnswerError::OtherActor);
+        }
+
+        let can_change = match question.state {
+            QuestionState::Open => true,
+            QuestionState::Answered => old_answer == OldAnswer::Replace,
+            QuestionState::Withdrawn => false,
+        };
+
+        if !can_change {
+            return Err(self.closed().into());
+        }
+
+        question.state = QuestionState::Answered;
+
+        let event = replace(&mut question.answer, Some(reply.id())).map(|answer| {
+            EventData::QuestionAnswered(QuestionAnswered {
+                question: self.id(),
+                lane,
+                answer,
+            })
+        });
+
+        Ok(Changed::existing(answered, event))
+    }
+
+    /// Ends this open question without an answer. A comment that asks nothing
+    /// stays the same. `lane` is the lane of the task now.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an answered question, because work perhaps used its answer, and a
+    /// withdrawn one.
+    pub fn withdraw(&self, lane: LaneId) -> Result<Changed<Self>, QuestionClosed> {
+        let mut withdrawn = self.clone();
+        let Some(question) = withdrawn.0.question.as_mut() else {
+            return Ok(Changed::existing(withdrawn, []));
+        };
+
+        if question.state != QuestionState::Open {
+            return Err(self.closed());
+        }
+
+        question.state = QuestionState::Withdrawn;
+
+        let event = EventData::QuestionWithdrawn(QuestionWithdrawn {
+            question: self.id(),
+            lane,
+        });
+
+        Ok(Changed::existing(withdrawn, [event]))
+    }
+
+    /// The error for a change that this question refuses.
+    pub(super) fn closed(&self) -> QuestionClosed {
+        QuestionClosed {
+            question: self.id(),
+            answer: self.answer(),
+        }
+    }
+
+    /// The accepted reply, if this is an answered question.
+    #[must_use]
+    pub fn answer(&self) -> Option<CommentId> {
+        self.question().and_then(|question| question.answer)
     }
 
     /// Says if an actor must react: it asked or was asked, the question is open,
@@ -192,6 +347,7 @@ mod tests {
             session: None,
             state: QuestionState::Open,
             last_reply: None,
+            answer: None,
         };
 
         comment(10, ASKER, Some(question))
@@ -215,6 +371,7 @@ mod tests {
             let replied = new
                 .record_reply(&comment(11, author, None), LANE)
                 .unwrap()
+                .unwrap()
                 .object()
                 .clone();
 
@@ -226,8 +383,8 @@ mod tests {
     fn a_reply_gives_the_old_and_the_new_last_reply() {
         let first = comment(11, ASKED, None);
         let second = comment(12, ASKER, None);
-        let once = question().record_reply(&first, LANE).unwrap();
-        let twice = once.object().record_reply(&second, LANE).unwrap();
+        let once = question().record_reply(&first, LANE).unwrap().unwrap();
+        let twice = once.object().record_reply(&second, LANE).unwrap().unwrap();
 
         assert_eq!(
             twice.events(),
@@ -247,6 +404,9 @@ mod tests {
         let usual = comment(10, ASKER, None);
 
         assert_eq!(turns(&usual), [false; 3]);
-        assert_eq!(usual.record_reply(&comment(11, ASKED, None), LANE), None);
+        assert_eq!(
+            usual.record_reply(&comment(11, ASKED, None), LANE),
+            Ok(None)
+        );
     }
 }

@@ -487,3 +487,84 @@ fn the_time_limit_stops_a_command_whose_server_does_not_reply() {
     configure("0");
     run(&[], None).0.assert_error(2, "config_invalid");
 }
+
+/// The key of a task names a question only while exactly one is open, so the
+/// server must look for the `request_id` before it looks for the question.
+#[test]
+fn a_repeated_reply_to_a_task_key_gives_the_saved_reply() {
+    let (client, _server) = with_lane();
+    let usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    usual(&CREATE[..5]);
+    usual(&["grant", "give", "agent", "work", "--lane", "ENG"]);
+
+    let ask = ["question", "ask", "ENG-1", "7 or 30 days?", "--to", "agent"];
+    let first = usual(&ask);
+    let reply = ["question", "reply", "eng-1", "30", "--json"];
+    // The client repeats the first command itself.
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let replied = as_human(&client, &socket.address, &reply).json();
+
+    assert_eq!(replied["repeated"], true);
+    assert_eq!(replied["replies"].as_array().unwrap().len(), 1);
+
+    let socket = LossySocket::new(&client, "very-lossy", 0..2);
+    let lost = as_human(&client, &socket.address, &reply);
+
+    lost.assert_error_json(4, "outcome_unknown");
+
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let request_id = error["error"]["details"]["request_id"].as_str().unwrap();
+
+    usual(&ask);
+    as_human(&client, &socket.address, &reply).assert_error_json(2, "question_ambiguous");
+
+    let again = [&reply[..], &["--request-id", request_id]].concat();
+    let replied = as_human(&client, &socket.address, &again).json();
+
+    assert_eq!(replied["repeated"], true);
+    assert_eq!(replied["id"], first["id"]);
+    assert_eq!(replied["replies"].as_array().unwrap().len(), 2);
+}
+
+/// The answer closes the question, so the task then has no open one.
+#[test]
+fn a_repeated_answer_to_a_task_key_gives_the_saved_answer() {
+    let (client, _server) = with_lane();
+    let usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    usual(&CREATE[..5]);
+    usual(&["grant", "give", "agent", "work", "--lane", "ENG"]);
+    usual(&["question", "ask", "ENG-1", "7 or 30 days?", "--to", "agent"]);
+
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let answer = [
+        "question",
+        "reply",
+        "ENG-1",
+        "30",
+        "--accept",
+        "--json",
+        "--request-id",
+        "answer",
+    ];
+
+    // The client repeats the first command itself, and the caller repeats it again.
+    for _ in 0..2 {
+        let answered = as_human(&client, &socket.address, &answer).json();
+        let replies = answered["replies"].as_array().unwrap();
+
+        assert_eq!(answered["repeated"], true);
+        assert_eq!(answered["state"], "answered");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(answered["answer"]["id"], replies[0]["id"]);
+    }
+}

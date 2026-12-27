@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Call, Comment, CommentedTask, ExternalOrigin, LinkedActor, Operation, Origin, Page,
+    Call, Comment, CommentedTask, ExternalOrigin, LinkedActor, ObjectId, Operation, Origin, Page,
     PageRequest, choice::choices,
 };
 
@@ -31,17 +31,54 @@ impl Call for AskQuestion {
 /// Adds a comment below a question.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ReplyToQuestion {
-    /// The identifier of the question. It is a part of the path.
+    /// The identifier of the question, or the key of a task with exactly one open
+    /// question to or from the caller. It is a part of the path.
     pub question: String,
     /// The message, in Markdown.
     pub body: String,
     /// Marks the text as external. Without it, the reply has the origin of the
     /// actor that writes it.
     pub origin: Option<ExternalOrigin>,
+    /// Makes the reply the answer of the question, in the same command.
+    pub accept: bool,
+    /// With `accept`, replaces an answer that the question already has.
+    pub replace: bool,
 }
 
 impl Call for ReplyToQuestion {
     const OPERATION: Operation = Operation::QuestionReply;
+
+    type Response = Question;
+}
+
+/// Makes a reply the answer of a question. Only the asker and the asked actor can
+/// do this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AcceptReply {
+    /// The identifier of the question. It is a part of the path.
+    pub question: String,
+    /// The identifier of the reply.
+    pub reply: String,
+    /// Replaces an answer that the question already has.
+    pub replace: bool,
+}
+
+impl Call for AcceptReply {
+    const OPERATION: Operation = Operation::QuestionAccept;
+
+    type Response = Question;
+}
+
+/// Ends an open question without an answer. The asker or an admin of the lane can
+/// do this, and no one can undo it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WithdrawQuestion {
+    /// The identifier of the question. It is a part of the path.
+    pub question: String,
+}
+
+impl Call for WithdrawQuestion {
+    const OPERATION: Operation = Operation::QuestionWithdraw;
 
     type Response = Question;
 }
@@ -110,6 +147,8 @@ pub struct QuestionRow {
     pub asked_actor: LinkedActor,
     /// The newest reply.
     pub last_reply: Option<LastReply>,
+    /// The accepted reply. Only an answered question has one.
+    pub answer: Option<ObjectId>,
     /// Says that the caller asked or was asked, that the question is open, and
     /// that a different actor wrote last.
     pub is_my_turn: bool,
@@ -137,5 +176,9 @@ choices! {
     QuestionState {
         /// It still needs an answer.
         Open = "open",
+        /// One of the two sides accepted a reply.
+        Answered = "answered",
+        /// No one needs an answer. This is final.
+        Withdrawn = "withdrawn",
     }
 }

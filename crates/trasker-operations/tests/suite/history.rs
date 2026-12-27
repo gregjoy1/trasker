@@ -13,12 +13,14 @@ use trasker_domain::{
     ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId,
     StatusId, TaskId, Timestamp, TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
-    collaboration::{Artifact, ArtifactParent, Comment, LastReply, StoredArtifact, StoredComment},
+    collaboration::{
+        Artifact, ArtifactParent, Comment, LastReply, QuestionState, StoredArtifact, StoredComment,
+    },
     events::{
         ArtifactAdded, ArtifactArchiving, AssignmentChange, CommentAdded, CommentEdited,
         CommentMentioned, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated,
-        QuestionAsked, QuestionReplied, Replaced, StatusUpdated, TaskLaneChanged,
-        TaskMetadataChanged, TaskUpdated,
+        QuestionAnswered, QuestionAsked, QuestionReplied, QuestionWithdrawn, Replaced,
+        StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -361,6 +363,8 @@ impl History {
             EventData::CommentMentioned(change) => self.mention_actor(event, *change),
             EventData::QuestionAsked(change) => self.ask(event, change),
             EventData::QuestionReplied(change) => self.reply_to_question(event, change),
+            EventData::QuestionAnswered(change) => self.answer(event, change),
+            EventData::QuestionWithdrawn(change) => self.withdraw(event, change),
             EventData::ArtifactAdded(change) => self.artifact(event, change),
             EventData::ArtifactArchived(change) => self.set_archived(*change, true),
             EventData::ArtifactRestored(change) => self.set_archived(*change, false),
@@ -668,18 +672,58 @@ impl History {
 
         let comment = self.comments.get_mut(&change.question).unwrap();
         let task = comment.task;
-        let old = comment
-            .question
-            .as_mut()
-            .unwrap()
-            .last_reply
-            .replace(last_reply);
+        let question = comment.question.as_mut().unwrap();
+
+        assert_ne!(question.state, QuestionState::Withdrawn, "{event:?}");
+
+        let old = question.last_reply.replace(last_reply);
 
         assert_eq!(old.map(|reply| reply.id), change.last_reply.old);
         self.assert_can_comment(task, change.lane);
     }
 
+    fn answer(&mut self, event: &Event, change: &QuestionAnswered) {
+        let reply = &self.comments[&change.answer.new.unwrap()];
+
+        assert_eq!(reply.parent, Some(change.question), "{event:?}");
+
+        let comment = self.comments.get_mut(&change.question).unwrap();
+        let task = comment.task;
+        let question = comment.question.as_mut().unwrap();
+        let expected = match change.answer.old {
+            Some(_) => QuestionState::Answered,
+            None => QuestionState::Open,
+        };
+
+        assert!([comment.author, question.asked].contains(&event.cause.actor));
+        assert_eq!(question.state, expected, "{event:?}");
+        question.state = QuestionState::Answered;
+        replace(&mut question.answer, &change.answer);
+        self.assert_can_comment(task, change.lane);
+    }
+
+    fn withdraw(&mut self, event: &Event, change: &QuestionWithdrawn) {
+        let comment = self.comments.get_mut(&change.question).unwrap();
+        let task = comment.task;
+        let question = comment.question.as_mut().unwrap();
+
+        assert_eq!(question.state, QuestionState::Open, "{event:?}");
+        question.state = QuestionState::Withdrawn;
+        self.assert_can_comment(task, change.lane);
+    }
+
     fn edit_comment(&mut self, event: &Event, change: &CommentEdited) {
+        let comment = &self.comments[&change.comment];
+        let question = comment
+            .parent
+            .and_then(|parent| self.comments[&parent].question.as_ref());
+
+        assert_ne!(
+            question.and_then(|question| question.answer),
+            Some(change.comment),
+            "{event:?}"
+        );
+
         let comment = self.comments.get_mut(&change.comment).unwrap();
         let task = comment.task;
 

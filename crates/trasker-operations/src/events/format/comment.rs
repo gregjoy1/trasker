@@ -3,9 +3,10 @@
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
     ActorId, CommentId, LongText, TaskId, Timestamp,
-    collaboration::{Comment, Question, StoredComment},
+    collaboration::{Comment, Question, QuestionState, StoredComment},
     events::{
-        CommentAdded, CommentEdited, CommentMentioned, EventData, QuestionAsked, QuestionReplied,
+        CommentAdded, CommentEdited, CommentMentioned, EventData, QuestionAnswered, QuestionAsked,
+        QuestionReplied, QuestionWithdrawn, Replaced,
     },
 };
 use uuid::Uuid;
@@ -14,6 +15,7 @@ use super::{
     FormatError, StoredData, Values, created_name, only_lane, parse, read_name, read_optional_text,
     replaced, replaced_optional,
 };
+use crate::stored_name::StoredName;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CommentChanges {
@@ -51,6 +53,17 @@ struct ReplyChanges {
     last_reply: Values<Uuid>,
 }
 
+/// The state of the question follows from the old answer.
+#[derive(Debug, Serialize, Deserialize)]
+struct AnswerChanges {
+    answer: Values<Uuid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StateChanges {
+    state: Values<String>,
+}
+
 pub(super) fn encode_added(change: &CommentAdded) -> serde_json::Result<String> {
     serde_json::to_string(&created(&change.comment))
 }
@@ -73,6 +86,23 @@ pub(super) fn encode_asked(change: &QuestionAsked) -> Result<String, FormatError
 pub(super) fn encode_replied(change: &QuestionReplied) -> serde_json::Result<String> {
     serde_json::to_string(&ReplyChanges {
         last_reply: replaced_optional(&change.last_reply, |reply| reply.as_uuid()),
+    })
+}
+
+pub(super) fn encode_answered(change: &QuestionAnswered) -> serde_json::Result<String> {
+    serde_json::to_string(&AnswerChanges {
+        answer: replaced_optional(&change.answer, |answer| answer.as_uuid()),
+    })
+}
+
+pub(super) fn encode_withdrawn() -> serde_json::Result<String> {
+    let state = Replaced {
+        old: QuestionState::Open,
+        new: QuestionState::Withdrawn,
+    };
+
+    serde_json::to_string(&StateChanges {
+        state: replaced(&state, |state| state.stored_name().to_owned()),
     })
 }
 
@@ -119,6 +149,7 @@ pub(super) fn decode_asked(stored: &StoredData) -> Result<EventData, FormatError
         session: read_optional_text(session, "session")?,
         state: read_name(state, "state")?,
         last_reply: None,
+        answer: None,
     };
 
     Ok(EventData::QuestionAsked(QuestionAsked {
@@ -136,6 +167,25 @@ pub(super) fn decode_replied(stored: &StoredData) -> Result<EventData, FormatErr
         last_reply: changes
             .last_reply
             .read_both_optional("last_reply", |id| Some(CommentId::new(id)))?,
+    }))
+}
+
+pub(super) fn decode_answered(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: AnswerChanges = parse(stored)?;
+
+    Ok(EventData::QuestionAnswered(QuestionAnswered {
+        question: CommentId::new(stored.subject),
+        lane: only_lane(stored)?,
+        answer: changes
+            .answer
+            .read_both_optional("answer", |id| Some(CommentId::new(id)))?,
+    }))
+}
+
+pub(super) fn decode_withdrawn(stored: &StoredData) -> Result<EventData, FormatError> {
+    Ok(EventData::QuestionWithdrawn(QuestionWithdrawn {
+        question: CommentId::new(stored.subject),
+        lane: only_lane(stored)?,
     }))
 }
 
