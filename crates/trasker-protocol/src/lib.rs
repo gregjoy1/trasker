@@ -1,13 +1,13 @@
 //! The list of operations, with the request and response types that the server
 //! and the clients share.
 
-mod access;
+mod actor;
 mod choice;
 mod error;
 mod event;
-mod flow;
 mod grant;
 mod label;
+mod lane;
 mod operation;
 mod page;
 mod relation;
@@ -19,20 +19,19 @@ mod token;
 mod work;
 mod workspace;
 
-pub use access::{
+pub use actor::{
     Actor, ActorKind, ActorState, CreateActor, DeactivateActor, LinkedActor, ListActors,
     NewActorKind, ReactivateActor, ShowActor, UpdateActor,
 };
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
-pub use flow::{
-    ArchiveLane, CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, RestoreLane, ShowLane,
-    Status, StatusType, UpdateLane,
-};
 pub use grant::{GiveGrant, Grant, GrantScope, Level, ListGrants, RevokeGrant};
 pub use label::{
     ArchiveLabel, CreateLabel, Label, LinkedLabel, ListLabels, RestoreLabel, UpdateLabel,
+};
+pub use lane::{
+    ArchiveLane, CreateLane, Lane, LinkedLane, ListLanes, RestoreLane, ShowLane, UpdateLane,
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
@@ -43,7 +42,8 @@ pub use relation::{
 pub use reply::Reply;
 pub use server::ServerState;
 pub use status::{
-    ArchiveStatus, CreateStatus, ReorderStatuses, RestoreStatus, StatusOfLane, UpdateStatus,
+    ArchiveStatus, CreateStatus, LinkedStatus, ReorderStatuses, RestoreStatus, Status,
+    StatusOfLane, StatusType, UpdateStatus,
 };
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};

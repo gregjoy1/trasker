@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use crate::{Call, Edit, Lane, LinkedLane, Operation, Status, StatusType};
+use crate::{Call, Edit, Lane, LinkedLane, Operation, choice::choices};
 
 /// Makes a status in a lane. It comes after all others of the lane.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -89,6 +90,26 @@ impl Call for RestoreStatus {
     type Response = StatusOfLane;
 }
 
+/// A step in the workflow of a lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The name in the words of the lane.
+    pub name: String,
+    /// The meaning, which is the same in all lanes.
+    #[serde(rename = "type")]
+    pub status_type: StatusType,
+    /// The place in the workflow, from 1.
+    pub position: u32,
+    /// The color for display.
+    pub color: Option<String>,
+    /// What the status means in this lane.
+    pub description: Option<String>,
+    /// Says that no task can get the status now.
+    pub archived: bool,
+}
+
 /// A status in a reply of its own. It has the same fields as in its lane, and
 /// also names this lane.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,4 +119,30 @@ pub struct StatusOfLane {
     pub status: Status,
     /// The lane that owns the status.
     pub lane: LinkedLane,
+}
+
+/// A status in the reply for a different object.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedStatus {
+    /// The permanent identifier.
+    pub id: Uuid,
+    /// The name in the words of the lane.
+    pub name: String,
+    /// The meaning, which is the same in all lanes.
+    #[serde(rename = "type")]
+    pub status_type: StatusType,
+}
+
+choices! {
+    /// The meaning of a status. `docs/design/flow.md` describes each one.
+    #[expect(missing_docs, reason = "the design describes the types")]
+    StatusType {
+        Triage = "triage",
+        Backlog = "backlog",
+        Todo = "todo",
+        Active = "active",
+        Review = "review",
+        Done = "done",
+        Canceled = "canceled",
+    }
 }
