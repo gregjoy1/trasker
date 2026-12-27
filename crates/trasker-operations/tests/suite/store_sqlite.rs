@@ -161,6 +161,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
                 MetadataValue::integer(12),
             )]
             .into(),
+            artifacts: Vec::new(),
         },
     );
 
@@ -277,6 +278,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
                 origin: None,
                 external_ref: None,
                 metadata: BTreeMap::new(),
+                artifacts: Vec::new(),
             },
         )
         .result

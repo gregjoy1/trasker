@@ -766,6 +766,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         origin,
         external_ref: external_ref.map(|text| texts.one_line(text)).transpose()?,
         metadata: entries([metadata, metadata_json].concat())?,
+        artifacts: Vec::new(),
     })
 }
 

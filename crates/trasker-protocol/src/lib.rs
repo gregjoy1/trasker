@@ -30,7 +30,7 @@ pub use actor::{
 };
 pub use artifact::{
     AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, ListArtifacts,
-    RestoreArtifact, ShowArtifact, Upload,
+    NewArtifact, RestoreArtifact, ShowArtifact, Upload,
 };
 pub use choice::Choice;
 pub use comment::{

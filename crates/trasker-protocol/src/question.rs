@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Call, Comment, CommentedTask, ExternalOrigin, LinkedActor, ObjectId, Operation, Origin, Page,
-    PageRequest, choice::choices,
+    Call, Comment, CommentedTask, ExternalOrigin, LinkedActor, NewArtifact, ObjectId, Operation,
+    Origin, Page, PageRequest, choice::choices,
 };
 
 /// Asks one actor a question on a task. The session of the command is the
@@ -20,6 +20,10 @@ pub struct AskQuestion {
     /// Marks the text as external. Without it, the question has the origin of
     /// the actor that asks it.
     pub origin: Option<ExternalOrigin>,
+    /// The links and the files that belong to it from the start. They need `work`
+    /// on the task. A file must be an [`Upload`](crate::Upload) of the caller.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<NewArtifact>,
 }
 
 impl Call for AskQuestion {

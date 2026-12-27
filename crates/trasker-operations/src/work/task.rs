@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use trasker_domain::{
     LongText, Name, ProjectId, TaskId, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
+    collaboration::NewArtifactParent,
     flow::{StatusChoice, StatusType},
     work::{
         CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
@@ -28,7 +29,7 @@ use crate::{
     Sender, TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
-    collaboration::open_questions,
+    collaboration::{RequestedArtifact, add_artifacts, open_questions},
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, named_status, reply_type, requested_type, status_error},
     metadata,
@@ -55,6 +56,7 @@ pub struct CreateTask {
     pub origin: Option<Origin>,
     pub external_ref: Option<ExternalRef>,
     pub metadata: BTreeMap<MetadataKey, MetadataValue>,
+    pub artifacts: Vec<RequestedArtifact>,
 }
 
 impl FromFields for CreateTask {
@@ -74,6 +76,7 @@ impl FromFields for CreateTask {
         let origin = fields.one_of("origin");
         let external_ref = fields.optional("external_ref", ExternalRef::new);
         let metadata = metadata_values(fields, "metadata");
+        let artifacts = RequestedArtifact::all_of_new_object(fields);
 
         Some(Self {
             lane: lane?,
@@ -93,6 +96,7 @@ impl FromFields for CreateTask {
                 .into_iter()
                 .filter_map(|(key, value)| Some((key, value?)))
                 .collect(),
+            artifacts: artifacts?,
         })
     }
 }
@@ -191,6 +195,16 @@ pub fn create_task(
 
             changes.add(context.ids, Change::Relation(relation));
         }
+
+        // The right to create the task is sufficient for them.
+        add_artifacts(
+            context,
+            caller,
+            NewArtifactParent::Task(task.object()),
+            task.object().origin(),
+            request.artifacts,
+            &mut changes,
+        )?;
 
         Ok((changes, id))
     })

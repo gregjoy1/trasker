@@ -143,6 +143,7 @@ pub(super) fn run(
                 asked_actor: to,
                 body: texts.exact(body)?,
                 origin,
+                artifacts: Vec::new(),
             };
 
             call(common, output, &request, |question| heading(&question.row))

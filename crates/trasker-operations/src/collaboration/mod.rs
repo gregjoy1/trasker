@@ -7,10 +7,11 @@ mod file;
 mod question;
 
 pub use ambiguous::AmbiguousQuestions;
+pub(crate) use artifact::add_artifacts;
 pub use artifact::{
-    AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RequestedContent,
-    RestoreArtifact, ShowArtifact, add_artifact, archive_artifact, list_artifacts,
-    restore_artifact, show_artifact,
+    AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RequestedArtifact,
+    RequestedContent, RestoreArtifact, ShowArtifact, add_artifact, archive_artifact,
+    list_artifacts, restore_artifact, show_artifact,
 };
 pub(crate) use comment::keys_in_comments;
 pub use comment::{

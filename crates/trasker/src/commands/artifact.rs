@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use trasker_protocol::{
     AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, Choice, ExternalOrigin,
-    ListArtifacts, Origin, Page, RestoreArtifact, ShowArtifact, Upload,
+    ListArtifacts, NewArtifact, Origin, Page, RestoreArtifact, ShowArtifact, Upload,
 };
 
 use super::{PageArguments, accept, archived_mark, call, call_with, choices, key, list};
@@ -217,33 +217,62 @@ fn add(
         replaces,
     } = arguments;
     let title = TextArguments::default().one_line(title)?;
-    let (upload, file_name, media_type) = match file {
-        Some(path) => {
-            let name = file_name.map_or_else(|| name_of(&path), Ok)?;
-            let media_type = media_type.unwrap_or_else(|| media_type_of(&name).to_owned());
-            let reply = accept(output, transfer::upload(selection, &path)?)?;
-            let upload: Upload =
-                serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+    let artifact = NewArtifact {
+        kind,
+        origin,
+        ..match file {
+            Some(path) => {
+                let name = file_name.map_or_else(|| name_of(&path), Ok)?;
 
-            (Some(upload), Some(name), Some(media_type))
+                new_file(selection, output, title, usage, &path, name, media_type)?
+            }
+            None => new_link(title, usage, uri),
         }
-        None => (None, None, None),
     };
 
     Ok(AddArtifact {
         task: task.as_deref().map(key),
         comment,
         project,
+        artifact,
+        replaces,
+    })
+}
+
+fn new_link(title: String, usage: ArtifactUsage, uri: Option<String>) -> NewArtifact {
+    NewArtifact {
         title,
         uri,
-        upload: upload.as_ref().map(|upload| upload.id.to_string()),
-        content_hash: upload.map(|upload| upload.content_hash),
-        file_name,
-        media_type,
+        upload: None,
+        content_hash: None,
+        file_name: None,
+        media_type: None,
         usage,
-        kind,
-        origin,
-        replaces,
+        kind: None,
+        origin: None,
+    }
+}
+
+/// Sends a file, and gives the artifact that uses it.
+fn new_file(
+    selection: &Selection,
+    output: Output,
+    title: String,
+    usage: ArtifactUsage,
+    path: &Path,
+    name: String,
+    media_type: Option<String>,
+) -> Result<NewArtifact, ClientError> {
+    let media_type = media_type.unwrap_or_else(|| media_type_of(&name).to_owned());
+    let reply = accept(output, transfer::upload(selection, path)?)?;
+    let upload: Upload = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+
+    Ok(NewArtifact {
+        upload: Some(upload.id.to_string()),
+        content_hash: Some(upload.content_hash),
+        file_name: Some(name),
+        media_type: Some(media_type),
+        ..new_link(title, usage, None)
     })
 }
 

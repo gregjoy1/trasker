@@ -83,7 +83,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
 
-**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin`. `POST /v1/questions/<question>/reply` has `body`, and optionally `origin`. Here `<question>` is the `id` of the question, or the key of a task with exactly one open question to or from the caller. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
+**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin` and [`artifacts`](#requests-first). `POST /v1/questions/<question>/reply` has `body`, and optionally `origin`. Here `<question>` is the `id` of the question, or the key of a task with exactly one open question to or from the caller. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
 
 - `POST /v1/questions/<question>/reply` also takes `accept`, which makes the reply the answer. `POST /v1/questions/<id>/accept` has the `id` of an older reply in `reply`. For a comment that is not a reply to this question, the error is `not_found`. Both take `replace`, which replaces an answer. Without `accept`, a `reply` with `replace` gives `invalid_value`.
 - `POST /v1/questions/<id>/withdraw` has no values of its own.
@@ -94,6 +94,14 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 - The full task has the list `open_questions`.
 
 **Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title` and `usage`, and either `uri` or a [file](#files-first). It optionally has `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
+
+**Artifacts of a new object.** `POST /v1/tasks/create` and `POST /v1/questions/ask` accept the list `artifacts`. Each one has the fields of `POST /v1/artifacts/add`, without the parent and `replaces`:
+
+```json
+{"artifacts": [{"title": "Pull request 7", "usage": "input", "uri": "https://example.com/7"}]}
+```
+
+An error names the place of a wrong value, such as `artifacts.0.title`. The first artifact has the number 0. Two artifacts cannot have the same `upload`.
 
 **Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks` and `reviews`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them.
 
@@ -106,7 +114,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 The fields of the attention list are `reason` (`your_turn`, `reserved_for_you` or `review_assigned_to_you`), `waiting_since` and `command`. With `session`, the summary is [only for this session](queries.md#attention-list-first).
 
-**Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor. The artifacts of a new external object are external too.
 
 ## Replies [first]
 
@@ -276,16 +284,16 @@ data: {"error": {"class": "unavailable", "code": "server_not_ready", ...}}
 ## Files [first]
 
 1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, its `size` in bytes and its `content_hash`.
-2. `POST /v1/artifacts/add` gives the `id` as `upload`, and the same `content_hash`. It also has the `file_name` and the `media_type`.
+2. `POST /v1/artifacts/add` gives the `id` as `upload`, and the same `content_hash`. It also has the `file_name` and the `media_type`. An artifact of a new task or a new question does the same.
 3. `GET /v1/artifacts/<id>/content` returns the file. For a link, it gives `invalid_value`.
 
 **Uploads**
 
 - Each valid token can send a file. The access is checked in the second step, because the first one does not name a parent.
 - The server refuses a file above the limit with `too_large`. If the request gives its size, the server refuses it before it reads the file. If not, the error has no actual size.
-- An upload of a different actor, one with a different hash and one that a command used all look missing: `not_found`, with the object `upload`.
-- The `upload` is not a part of the content that a [`request_id`](events.md#rules-for-all-changes) protects, but the `content_hash` is. Thus a client that lost all replies can send the same file again, and then repeat the command with the new `upload`.
-- If the store fails while it saves the artifact, the upload can be gone. The client then sends the file again.
+- An upload of a different actor, one with a different hash and one that an artifact uses already all look missing: `not_found`, with the object `upload`.
+- The `upload`, also one in `artifacts`, is not a part of the content that a [`request_id`](events.md#rules-for-all-changes) protects, but the `content_hash` is. Thus a client that lost all replies can send the same files again, and then repeat the command with each new `upload`. If the first command succeeded, the repeat adds nothing, and the new uploads stay unused.
+- If the store fails while it saves the artifacts, their uploads can be gone. The client then sends the files again.
 
 **Downloads.** A download needs the same access as `artifact show`. A client must compare the number of bytes with `Content-Length`, because a connection can stop in the middle.
 
