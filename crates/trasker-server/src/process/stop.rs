@@ -88,13 +88,20 @@ struct Wait<'a> {
 
 impl Wait<'_> {
     fn next(&self) -> Result<(), StopError> {
-        if self.start.elapsed() > self.limit
-            && let Some(owner) = StoreLock::owner(self.store)?
-        {
-            return Err(StopError::StillRuns {
-                process: owner.process,
-                limit: self.limit,
-            });
+        if self.start.elapsed() > self.limit {
+            let limit = self.limit;
+
+            if let Some(owner) = StoreLock::owner(self.store)? {
+                return Err(StopError::StillRuns {
+                    process: owner.process,
+                    limit,
+                });
+            }
+
+            // Without a number, the owner can also have ended just now.
+            if StoreLock::is_held(self.store)? {
+                return Err(StopError::OwnerUnknown { limit });
+            }
         }
 
         thread::sleep(CHECK_INTERVAL);
@@ -116,12 +123,20 @@ pub(crate) enum StopError {
     Signal(#[source] io::Error),
     #[error("the process {process} still uses the store after {} seconds", limit.as_secs())]
     StillRuns { process: u32, limit: Duration },
+    #[error(
+        "the store is still in use after {} seconds, and store.lock does not name the process that \
+         uses it. Find that process, and stop it yourself",
+        limit.as_secs()
+    )]
+    OwnerUnknown { limit: Duration },
     #[error("cannot use the terminal")]
     Terminal(#[source] io::Error),
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, os::unix::net::UnixListener};
+
     use super::*;
 
     #[test]
@@ -135,5 +150,22 @@ mod tests {
             stop_server(&socket, &store, Duration::from_millis(5)),
             Err(StopError::StillRuns { process, .. }) if process == std::process::id()
         ));
+    }
+
+    /// The owner is this test, so a signal would end it.
+    #[test]
+    fn the_wait_for_an_owner_without_a_number_has_a_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store.sqlite3");
+        let socket = directory.path().join("socket");
+        let _lock = StoreLock::acquire(&store).unwrap();
+        let _listener = UnixListener::bind(&socket).unwrap();
+
+        fs::write(store.with_extension("lock"), "").unwrap();
+
+        let error = stop_server(&socket, &store, Duration::from_millis(5)).unwrap_err();
+
+        assert!(matches!(error, StopError::OwnerUnknown { .. }));
+        assert!(error.to_string().contains("does not name the process"));
     }
 }
