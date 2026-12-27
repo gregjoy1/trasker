@@ -42,6 +42,18 @@ The attention list shows what waits for the caller. It is the same for humans an
 
 The tracker calculates the list for each request. It stores no list and no "seen" mark.
 
+**Start of the wait**
+
+| Group | The wait starts |
+| --- | --- |
+| Questions | When a different actor wrote first after the last text of the caller. Thus a second reply does not make the wait shorter. |
+| Reserved tasks | At the last event that made the task reserved or ready: an assignment, a new status type, or the end of the last blocker or open sub-task |
+| Tasks in `review` | At the last assignment or new status type |
+
+Other changes, such as a new priority or a different status of the same type, do not change the wait. If two waits are equal, the older object is first.
+
+**Commands.** The command for a question is `question reply` for the asked actor. For the asker it is `question accept` with the last reply. If this reply is not the answer, the asker replies again. For a task, the command is `task take`.
+
 **Mentions**
 
 1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label.
@@ -50,7 +62,7 @@ The tracker calculates the list for each request. It stores no list and no "seen
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
 5. An actor that mentions itself gets no row.
 
-**Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions asked, and the tasks that they hold. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
+**Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions of the caller asked. Of the held tasks, only those of this session stay. The questions to the actor, and the tasks that are assigned to it, stay too, because they wait for each of its sessions. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 
 ## Order [first]
 
@@ -79,7 +91,7 @@ The other lists have a fixed order. Equal rows also use the `id`.
 | Snapshots | Newest first |
 | Search results | Best match first |
 
-In the summary, the held tasks with the longest wait are first, and the newest changes are first. The [attention list](#attention-list-first) has its own order.
+In the summary, the held tasks with the longest hold are first, and the newest changes are first. The [attention list](#attention-list-first) has its own order.
 
 ## Pages [first]
 

@@ -16,6 +16,7 @@ mod reference;
 mod reply;
 pub mod store;
 mod stored_name;
+pub mod summary;
 pub mod work;
 
 pub use caller::{Answer, Context, Sender};

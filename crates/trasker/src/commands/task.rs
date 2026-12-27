@@ -1196,7 +1196,7 @@ fn rows(page: &Page<TaskRow>) -> String {
     page.items.iter().map(row).collect::<Vec<_>>().join("\n")
 }
 
-fn row(task: &TaskRow) -> String {
+pub(super) fn row(task: &TaskRow) -> String {
     let mut facts = vec![task.status.name.clone()];
 
     facts.extend(

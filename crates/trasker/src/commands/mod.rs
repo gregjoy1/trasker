@@ -14,6 +14,7 @@ pub(crate) mod project;
 pub(crate) mod question;
 pub(crate) mod relation;
 pub(crate) mod status;
+pub(crate) mod summary;
 pub(crate) mod task;
 pub(crate) mod token;
 pub(crate) mod workspace;
@@ -70,6 +71,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Question(command) => question::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
         Command::Status(command) => status::run(command, &common, output),
+        Command::Summary(arguments) => summary::run(&arguments, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
         Command::Token(command) => token::run(command, &common, output),
         Command::Workspace(command) => workspace::run(command, &common, output),

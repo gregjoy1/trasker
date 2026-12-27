@@ -95,6 +95,17 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title`, `uri` and `usage`, and optionally `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
 
+**Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks` and `reviews`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them.
+
+| Rows of | Fields |
+| --- | --- |
+| `questions` | Those of the list of questions, and the fields of the attention list |
+| `reserved_tasks`, `reviews` | Those of the list of tasks, and the fields of the attention list |
+| `held_tasks` | Those of the list of tasks. `taken_at` gives the age of the hold. |
+| `recent_changes` | Those of an event, `actor_handle`, and `task` with the `id` and the `key`. `task` is `null` if the object does not belong to exactly one task. |
+
+The fields of the attention list are `reason` (`your_turn`, `reserved_for_you` or `review_assigned_to_you`), `waiting_since` and `command`. With `session`, the summary is [only for this session](queries.md#attention-list-first).
+
 **Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]

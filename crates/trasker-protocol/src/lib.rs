@@ -18,6 +18,7 @@ mod relation;
 mod reply;
 mod server;
 mod status;
+mod summary;
 mod time;
 mod token;
 mod work;
@@ -65,6 +66,9 @@ pub use server::ServerState;
 pub use status::{
     ArchiveStatus, CreateStatus, LinkedStatus, ReorderStatuses, RestoreStatus, Status,
     StatusOfLane, StatusType, UpdateStatus,
+};
+pub use summary::{
+    Attention, AttentionReason, AttentionRow, RecentChange, ShowSummary, Summary, SummaryPart,
 };
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};
