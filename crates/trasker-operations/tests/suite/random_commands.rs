@@ -19,39 +19,53 @@ use std::{
 };
 
 use proptest::{prelude::*, sample::Index};
+use rusqlite::Connection;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use trasker_domain::{
-    Name,
+    CommentId, Name, ProjectId,
+    collaboration::{Artifact, ArtifactParent, Comment, FileHash, FileLimit},
     events::{EventType, ObjectType},
     flow::StatusType,
     work::{SavedTask, TaskKey},
 };
 use trasker_operations::{
-    Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    Answer, Context, OperationError, RandomIdentifiers, Sender, SystemClock,
     access::{deactivate_actor, give_grant, reactivate_actor, revoke_grant},
+    artifact_store::ArtifactStore,
+    collaboration::{
+        ReceivedFile, accept_reply, add_artifact, add_comment, archive_artifact, ask_question,
+        edit_comment, reply_to_comment, reply_to_question, restore_artifact, withdraw_question,
+    },
     fields::{Fields, FromFields, ResponseTo},
     flow::{archive_lane, archive_status, restore_lane, restore_status},
-    store::{Reader, Store},
+    planning::{
+        archive_project, create_project, restore_project, set_project_status, update_project,
+    },
+    store::{ArtifactSelection, CommentSelection, Reader, Store},
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, move_task_lane,
         next_task, release_task, remove_relation, restore_label, set_task_metadata,
         set_task_status, take_task, update_label, update_task,
     },
 };
-use trasker_protocol::{Call, Operation, TaskOrKey, time_to_text};
+use trasker_protocol::{Call, Operation, TaskOrKey, Upload, time_to_text};
+use uuid::Uuid;
 
 use crate::{
+    common::{assert_search_is_complete, path},
     history::{Next, assert_events_explain},
-    random::{Contents, LANES, check, contents},
+    random::{Contents, LANES, PROJECTS, check, contents},
     work_next::{all_tasks, ready_in_domain, ready_in_store},
 };
 
 /// The errors that a correct tracker can give to these commands. For example, an
 /// internal error is not one of them.
-const REFUSALS: [&str; 20] = [
+const REFUSALS: [&str; 26] = [
     "access_denied",
     "actor_lacks_access",
     "already_in_lane",
+    "answer_accepted",
     "archived",
     "holder_changed",
     "in_use",
@@ -59,8 +73,13 @@ const REFUSALS: [&str; 20] = [
     "loop",
     "metadata_changed",
     "name_taken",
+    "not_author",
     "not_found",
     "parent_closed",
+    "question_ambiguous",
+    "question_closed",
+    "question_of_others",
+    "question_to_self",
     "relation_reversed",
     "relation_to_self",
     "sub_tasks_open",
@@ -76,6 +95,9 @@ const QUIET_LANE: &str = "DOCS";
 
 const ACTORS: [&str; 2] = ["greg", "agent"];
 
+/// The contents of the files. Two artifacts often have the same one.
+const FILES: [&str; 2] = ["one", "two"];
+
 /// The type in the filter of some commands `next`.
 const REVIEW: &str = "review";
 
@@ -86,14 +108,17 @@ const TIME_LIMIT: Duration = Duration::from_secs(120);
 #[derive(Clone, Debug)]
 struct Command {
     operation: Operation,
-    /// Its texts can contain `TASK`, `OTHER`, `LABEL`, `LANE`, `STATUS` and
-    /// `GRANT`. The worker replaces them with the names of objects that exist when
-    /// it sends the command.
+    /// Its texts can contain `TASK`, `OTHER`, and the word of one more object, such
+    /// as `LABEL` or `COMMENT`. The worker replaces them with the names of objects
+    /// that exist when it sends the command.
     request: Value,
     task: Index,
     other: Index,
-    /// Selects the label, the lane, the status or the grant.
+    /// Selects the object of the third word.
     object: Index,
+    /// Selects something that belongs to this object: a reply to the question, or
+    /// an artifact of the same work.
+    part: Index,
 }
 
 fn command() -> impl Strategy<Value = Command> {
@@ -118,18 +143,23 @@ fn command() -> impl Strategy<Value = Command> {
         4 => label(),
         4 => archive(),
         5 => access(),
+        4 => project(),
+        7 => comment(),
+        10 => question(),
+        6 => artifact(),
     ];
     let index = any::<Index>;
 
-    (request, index(), index(), index()).prop_map(|((operation, request), task, other, object)| {
-        Command {
+    (request, index(), index(), index(), index()).prop_map(
+        |((operation, request), task, other, object, part)| Command {
             operation,
             request,
             task,
             other,
             object,
-        }
-    })
+            part,
+        },
+    )
 }
 
 type Request = (Operation, Value);
@@ -179,10 +209,21 @@ fn create() -> impl Strategy<Value = Request> {
         maybe(description()),
         prop::option::of(prop::sample::select(vec!["blocks", "blocked_by"])),
         prop::option::weighted(0.2, Just("LABEL")),
+        prop::option::weighted(0.2, new_link()),
         external,
     )
         .prop_map(
-            |(lane, status_type, priority, parent, description, relation, label, external)| {
+            |(
+                lane,
+                status_type,
+                priority,
+                parent,
+                description,
+                relation,
+                label,
+                link,
+                external,
+            )| {
                 let mut request = json!({
                     "lane": lane,
                     "title": "New work",
@@ -191,6 +232,7 @@ fn create() -> impl Strategy<Value = Request> {
                     "parent": parent,
                     "description": description,
                     "labels": Vec::from_iter(label),
+                    "artifacts": Vec::from_iter(link),
                 });
 
                 if let Some(relation) = relation {
@@ -231,6 +273,7 @@ fn content() -> impl Strategy<Value = (&'static str, Value)> {
         maybe(description()).prop_map(|text| ("description", text)),
         priority().prop_map(|priority| ("priority", priority)),
         maybe(one_of(&["2027-01-01T12:00:00Z"])).prop_map(|due_at| ("due_at", due_at)),
+        maybe(one_of(&PROJECTS)).prop_map(|project| ("project", project)),
         Just(("add_labels", json!(["LABEL"]))),
         Just(("remove_labels", json!(["LABEL"]))),
     ]
@@ -361,9 +404,138 @@ fn access() -> impl Strategy<Value = Request> {
     ]
 }
 
+/// The names of the projects of each workspace, and a new one.
+fn project_name() -> impl Strategy<Value = Value> {
+    one_of(&[PROJECTS[0], PROJECTS[1], "Third"])
+}
+
+fn project() -> impl Strategy<Value = Request> {
+    let of_project = |operation| Just((operation, json!({"project": "PROJECT"})));
+
+    prop_oneof![
+        1 => project_name().prop_map(|name| (Operation::ProjectCreate, json!({"name": name}))),
+        2 => (project_name(), maybe(one_of(&["One", "Two"]))).prop_map(|(name, description)| {
+            let request = json!({"project": "PROJECT", "name": name, "description": description});
+
+            (Operation::ProjectUpdate, request)
+        }),
+        2 => one_of(&["planned", "active", "done", "canceled"]).prop_map(|status| {
+            (Operation::ProjectSetStatus, json!({"project": "PROJECT", "status": status}))
+        }),
+        2 => of_project(Operation::ProjectArchive),
+        3 => of_project(Operation::ProjectRestore),
+    ]
+}
+
+fn body() -> impl Strategy<Value = Value> {
+    one_of(&[
+        "See #TASK and #OTHER .",
+        "Ask @agent about #OTHER .",
+        "Ask @greg and @agent .",
+        "Ask @nobody .",
+        "Nothing",
+    ])
+}
+
+fn external() -> impl Strategy<Value = Value> {
+    prop::option::weighted(0.2, Just("external")).prop_map(Value::from)
+}
+
+fn comment() -> impl Strategy<Value = Request> {
+    prop_oneof![
+        3 => (body(), external()).prop_map(|(body, origin)| {
+            (Operation::CommentAdd, json!({"task": "TASK", "body": body, "origin": origin}))
+        }),
+        2 => (body(), external()).prop_map(|(body, origin)| {
+            let request = json!({"comment": "COMMENT", "body": body, "origin": origin});
+
+            (Operation::CommentReply, request)
+        }),
+        3 => body().prop_map(|body| {
+            (Operation::CommentEdit, json!({"comment": "COMMENT", "body": body}))
+        }),
+    ]
+}
+
+fn question() -> impl Strategy<Value = Request> {
+    let link = prop::option::weighted(0.2, new_link());
+    let asked = (one_of(&ACTORS), body(), external(), link);
+    // A task names its only open question.
+    let question = prop_oneof![4 => one_of(&["QUESTION"]), 1 => one_of(&["TASK"])];
+    let replied = (question, body(), any::<bool>(), any::<bool>());
+
+    prop_oneof![
+        5 => asked.prop_map(|(asked_actor, body, origin, link)| {
+            let request = json!({
+                "task": "TASK",
+                "asked_actor": asked_actor,
+                "body": body,
+                "origin": origin,
+                "artifacts": Vec::from_iter(link),
+            });
+
+            (Operation::QuestionAsk, request)
+        }),
+        4 => replied.prop_map(|(question, body, accept, replace)| {
+            let request = json!({
+                "question": question,
+                "body": body,
+                "accept": accept,
+                "replace": accept && replace,
+            });
+
+            (Operation::QuestionReply, request)
+        }),
+        2 => any::<bool>().prop_map(|replace| {
+            let request = json!({"question": "QUESTION", "reply": "PART", "replace": replace});
+
+            (Operation::QuestionAccept, request)
+        }),
+        2 => Just((Operation::QuestionWithdraw, json!({"question": "QUESTION"}))),
+    ]
+}
+
+/// A link that comes with its task or its question.
+fn new_link() -> impl Strategy<Value = Value> {
+    one_of(&["input", "output"])
+        .prop_map(|usage| json!({"title": "A page", "usage": usage, "uri": "https://page.example"}))
+}
+
+fn artifact() -> impl Strategy<Value = Request> {
+    let parent = prop_oneof![
+        2 => Just(("task", "TASK")),
+        1 => Just(("comment", "COMMENT")),
+        1 => Just(("project", "PROJECT")),
+    ];
+    let contents = prop::option::of(prop::sample::select(FILES.to_vec()));
+    let replaces = prop::option::weighted(0.4, Just("PART"));
+
+    prop_oneof![
+        4 => (parent, new_link(), contents, replaces).prop_map(
+            |((parent, name), mut request, contents, replaces)| {
+                if let Some(contents) = contents {
+                    request["uri"] = Value::Null;
+                    // The worker sends the file, and puts its identifier here.
+                    request["upload"] = contents.into();
+                    request["file_name"] = "report.txt".into();
+                    request["media_type"] = "text/plain".into();
+                }
+
+                request[parent] = name.into();
+                request["replaces"] = json!(replaces);
+
+                (Operation::ArtifactAdd, request)
+            },
+        ),
+        2 => Just((Operation::ArtifactArchive, json!({"artifact": "ARTIFACT"}))),
+        2 => Just((Operation::ArtifactRestore, json!({"artifact": "ARTIFACT"}))),
+    ]
+}
+
 /// What the workers of one workspace share.
 struct Work<'a> {
     store: &'a dyn Store,
+    artifacts: &'a dyn ArtifactStore,
     /// The tasks that exist. A worker can use the tasks of the others.
     tasks: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
@@ -424,6 +596,31 @@ fn select_object(reader: &dyn Reader, command: &Command) -> (&'static str, Strin
                     .collect(),
             )
         }
+        Operation::ProjectUpdate
+        | Operation::ProjectSetStatus
+        | Operation::ProjectArchive
+        | Operation::ProjectRestore => ("PROJECT", projects(reader)),
+        Operation::ArtifactAdd if command.request["project"] != Value::Null => {
+            ("PROJECT", projects(reader))
+        }
+        Operation::ArtifactAdd | Operation::CommentReply | Operation::CommentEdit => {
+            ("COMMENT", comments(reader, |_| true))
+        }
+        Operation::QuestionReply | Operation::QuestionAccept | Operation::QuestionWithdraw => (
+            "QUESTION",
+            comments(reader, |comment| comment.question().is_some()),
+        ),
+        Operation::ArtifactArchive | Operation::ArtifactRestore => {
+            let tasks = all_tasks(reader).into_iter().map(|task| task.id());
+            let projects = reader.projects().unwrap().into_iter();
+            let artifacts = tasks
+                .map(ArtifactParent::Task)
+                .chain(projects.map(|project| ArtifactParent::Project(project.id())))
+                .flat_map(|parent| artifacts(reader, parent))
+                .map(|artifact| (artifact.id().to_string(), artifact.is_archived()));
+
+            ("ARTIFACT", artifacts.collect())
+        }
         _ => {
             let labels = reader.labels().unwrap().into_iter();
 
@@ -436,8 +633,10 @@ fn select_object(reader: &dyn Reader, command: &Command) -> (&'static str, Strin
         }
     };
     let restores = [
+        Operation::ArtifactRestore,
         Operation::LabelRestore,
         Operation::LaneRestore,
+        Operation::ProjectRestore,
         Operation::StatusRestore,
     ];
     let only_archived = restores.contains(&command.operation)
@@ -448,7 +647,85 @@ fn select_object(reader: &dyn Reader, command: &Command) -> (&'static str, Strin
         .map(|(name, _)| name)
         .collect();
 
-    (word, command.object.get(&names).clone())
+    (word, select(command.object, &names))
+}
+
+/// Without an object, the identifier of nothing.
+fn select(index: Index, names: &[String]) -> String {
+    if names.is_empty() {
+        return Uuid::nil().to_string();
+    }
+
+    index.get(names).clone()
+}
+
+fn projects(reader: &dyn Reader) -> Vec<(String, bool)> {
+    let projects = reader.projects().unwrap().into_iter();
+
+    projects
+        .map(|project| (project.id().to_string(), project.is_archived()))
+        .collect()
+}
+
+fn comments(reader: &dyn Reader, is_in: fn(&Comment) -> bool) -> Vec<(String, bool)> {
+    all_tasks(reader)
+        .iter()
+        .flat_map(|task| {
+            let of_task = CommentSelection {
+                task: task.id(),
+                after: None,
+                limit: u32::MAX,
+            };
+
+            reader.comments(&of_task).unwrap()
+        })
+        .filter(|listed| is_in(&listed.comment))
+        .map(|listed| (listed.comment.id().to_string(), false))
+        .collect()
+}
+
+fn artifacts(reader: &dyn Reader, parent: ArtifactParent) -> Vec<Artifact> {
+    let selection = ArtifactSelection {
+        parent,
+        with_archived: true,
+        after: None,
+        limit: u32::MAX,
+    };
+    let listed = reader.artifacts(&selection).unwrap().into_iter();
+
+    listed.map(|listed| listed.artifact).collect()
+}
+
+/// The replies to the question of a request, or the artifacts of the same work as
+/// the new one. `request` has the names of real objects.
+fn select_part(reader: &dyn Reader, command: &Command, request: &Value) -> String {
+    let id = |field: &str| Uuid::try_parse(request[field].as_str()?).ok();
+    let task = |key: &Value| {
+        let key = TaskKey::parse(key.as_str().unwrap()).unwrap();
+
+        reader.task_by_key(&key).unwrap().unwrap().task.id()
+    };
+
+    if let Some(question) = id("question") {
+        let replies = reader.replies(CommentId::new(question)).unwrap();
+        let replies = replies.iter().map(|reply| reply.comment.id().to_string());
+
+        return select(command.part, &replies.collect::<Vec<_>>());
+    }
+
+    let parent = if let Some(project) = id("project") {
+        Some(ArtifactParent::Project(ProjectId::new(project)))
+    } else if let Some(comment) = id("comment") {
+        let comment = reader.comment(CommentId::new(comment)).unwrap();
+
+        comment.map(|listed| ArtifactParent::Task(listed.comment.task()))
+    } else {
+        Some(ArtifactParent::Task(task(&request["task"])))
+    };
+    let artifacts = parent.into_iter().flat_map(|of| artifacts(reader, of));
+    let artifacts = artifacts.map(|artifact| artifact.id().to_string());
+
+    select(command.part, &artifacts.collect::<Vec<_>>())
 }
 
 impl Work<'_> {
@@ -457,6 +734,7 @@ impl Work<'_> {
             store: self.store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: self.artifacts,
         }
     }
 
@@ -481,6 +759,13 @@ impl Work<'_> {
             .replace("OTHER", &other)
             .replace(place, &object);
         let mut request: Value = serde_json::from_str(&text).unwrap();
+
+        for field in ["reply", "replaces"] {
+            if request[field] == "PART" {
+                request[field] = select_part(&*reader, command, &request).into();
+            }
+        }
+
         let has_version = [
             Operation::TaskUpdate,
             Operation::TaskSetStatus,
@@ -534,7 +819,25 @@ impl Work<'_> {
     }
 
     fn send(&self, sender: &Sender, command: &Command, id: Name) -> Sent {
-        let request = self.complete(command, &id);
+        let mut request = self.complete(command, &id);
+
+        if let Some(contents) = request["upload"].as_str().map(str::to_owned) {
+            match self.upload(sender, &contents) {
+                Ok(upload) => {
+                    request["upload"] = json!(upload.id);
+                    request["content_hash"] = upload.content_hash.into();
+                }
+                Err(error) => {
+                    return Sent {
+                        id,
+                        operation: command.operation,
+                        request,
+                        refusal: Some(error.body().code),
+                    };
+                }
+            }
+        }
+
         let result = match command.operation {
             Operation::TaskCreate => self.create(sender, &request),
             Operation::TaskUpdate => self.update(sender, &request),
@@ -559,6 +862,21 @@ impl Work<'_> {
             Operation::GrantRevoke => self.run(sender, revoke_grant, &request).map(drop),
             Operation::ActorDeactivate => self.run(sender, deactivate_actor, &request).map(drop),
             Operation::ActorReactivate => self.run(sender, reactivate_actor, &request).map(drop),
+            Operation::ProjectCreate => self.run(sender, create_project, &request).map(drop),
+            Operation::ProjectUpdate => self.run(sender, update_project, &request).map(drop),
+            Operation::ProjectSetStatus => self.run(sender, set_project_status, &request).map(drop),
+            Operation::ProjectArchive => self.run(sender, archive_project, &request).map(drop),
+            Operation::ProjectRestore => self.run(sender, restore_project, &request).map(drop),
+            Operation::CommentAdd => self.run(sender, add_comment, &request).map(drop),
+            Operation::CommentReply => self.run(sender, reply_to_comment, &request).map(drop),
+            Operation::CommentEdit => self.run(sender, edit_comment, &request).map(drop),
+            Operation::QuestionAsk => self.run(sender, ask_question, &request).map(drop),
+            Operation::QuestionReply => self.run(sender, reply_to_question, &request).map(drop),
+            Operation::QuestionAccept => self.run(sender, accept_reply, &request).map(drop),
+            Operation::QuestionWithdraw => self.run(sender, withdraw_question, &request).map(drop),
+            Operation::ArtifactAdd => self.run(sender, add_artifact, &request).map(drop),
+            Operation::ArtifactArchive => self.run(sender, archive_artifact, &request).map(drop),
+            Operation::ArtifactRestore => self.run(sender, restore_artifact, &request).map(drop),
             other => unreachable!("no random command is {other:?}"),
         };
 
@@ -568,6 +886,15 @@ impl Work<'_> {
             request,
             refusal: result.err(),
         }
+    }
+
+    fn upload(&self, sender: &Sender, contents: &str) -> Result<Upload, OperationError> {
+        let limit = FileLimit::new(100);
+        let mut file = ReceivedFile::start(self.context(), sender, limit, None)?;
+
+        file.write(contents.as_bytes())?;
+
+        file.finish()
     }
 
     fn create(&self, sender: &Sender, request: &Value) -> Result<(), String> {
@@ -663,6 +990,7 @@ impl Trial {
         let tasks = all_tasks(&*store.reader().unwrap());
         let work = Work {
             store,
+            artifacts: &workspace.test.artifacts,
             tasks: Mutex::new(tasks.iter().map(|task| task.key().to_string()).collect()),
             sent: Mutex::default(),
             has_loop: AtomicBool::new(false),
@@ -673,6 +1001,9 @@ impl Trial {
         let sent = work.sent.into_inner().unwrap();
         let rules = panic::catch_unwind(AssertUnwindSafe(|| {
             let events = assert_rules(store, &sent);
+
+            assert_search_is_complete(&Connection::open(path(&workspace.test.directory)).unwrap());
+            assert_files_exist(&workspace.test.artifacts, &*store.reader().unwrap());
 
             for sender in &senders {
                 assert_eq!(
@@ -766,6 +1097,24 @@ fn list(sent: &[Sent]) -> String {
     )
 }
 
+/// Reads the file of each artifact, and compares it with its hash.
+fn assert_files_exist(store: &dyn ArtifactStore, reader: &dyn Reader) {
+    let tasks = all_tasks(reader);
+    let parents = tasks.iter().map(|task| ArtifactParent::Task(task.id()));
+    let projects = reader.projects().unwrap().into_iter();
+
+    for artifact in parents
+        .chain(projects.map(|project| ArtifactParent::Project(project.id())))
+        .flat_map(|parent| artifacts(reader, parent))
+    {
+        if let Some(file) = artifact.file() {
+            let contents = io::read_to_string(store.read(file.hash).unwrap()).unwrap();
+
+            assert_eq!(FileHash::new(Sha256::digest(&contents).into()), file.hash);
+        }
+    }
+}
+
 /// Gives the types of all events.
 fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
     let nexts = sent
@@ -811,15 +1160,19 @@ fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
 /// example that repeats.
 #[test]
 fn random_commands_of_one_worker_break_no_rule_and_cause_each_event() {
-    let trial = Trial::new(56);
+    let trial = Trial::new(64);
 
-    trial.run(6, 1, 100);
+    trial.run(6, 1, 150);
 
     let objects = [
         ObjectType::Task,
         ObjectType::Relation,
         ObjectType::Label,
         ObjectType::Grant,
+        ObjectType::Project,
+        ObjectType::Comment,
+        ObjectType::Question,
+        ObjectType::Artifact,
     ];
     let others = [
         EventType::ActorDeactivated,
@@ -841,7 +1194,7 @@ fn random_commands_of_one_worker_break_no_rule_and_cause_each_event() {
 
 #[test]
 fn random_commands_of_many_workers_break_no_rule() {
-    Trial::new(44).run(2, 8, 40);
+    Trial::new(44).run(2, 8, 60);
 }
 
 /// The long form for `make check-slow`. Each run has a new seed. To repeat one,
@@ -857,7 +1210,7 @@ fn many_random_commands_with_a_new_seed_break_no_rule() {
 
     show(&format!("seed {seed}"));
 
-    for (workspaces, workers, commands) in [(60, 1, 200), (25, 8, 100), (15, 32, 20)] {
+    for (workspaces, workers, commands) in [(60, 1, 300), (25, 8, 150), (15, 32, 30)] {
         trial.run(workspaces, workers, commands);
     }
 

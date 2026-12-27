@@ -7,6 +7,7 @@ use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
     Sender,
     access::{give_grant, revoke_grant},
+    collaboration::{add_artifact, add_comment, ask_question},
     events::list_events,
     flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
@@ -398,17 +399,37 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 
 /// The requests of an operation that would change the archived lane `ENG` or its
 /// contents. A new operation does not compile without them.
-fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a list with one entry for each operation"
+)]
+fn changes_of(
+    operation: Operation,
+    label: &str,
+    status: &str,
+    comment: &str,
+    question: &str,
+    artifact: &str,
+) -> Vec<Value> {
     match operation {
         // Queries.
         Operation::ActorList
         | Operation::ActorShow
+        | Operation::ArtifactList
+        | Operation::ArtifactShow
+        | Operation::CommentList
         | Operation::EventList
         | Operation::GrantList
         | Operation::LabelList
         | Operation::LaneList
         | Operation::LaneShow
+        | Operation::ProjectList
+        | Operation::ProjectShow
+        | Operation::QuestionList
+        | Operation::QuestionShow
         | Operation::RelationList
+        | Operation::Search
+        | Operation::SummaryShow
         | Operation::TaskList
         | Operation::TaskShow
         | Operation::TokenList
@@ -420,6 +441,12 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate
+        // A project belongs to no lane.
+        | Operation::ProjectArchive
+        | Operation::ProjectCreate
+        | Operation::ProjectRestore
+        | Operation::ProjectSetStatus
+        | Operation::ProjectUpdate
         | Operation::TokenCreate
         | Operation::TokenRevoke
         | Operation::WorkspaceUpdate
@@ -428,6 +455,24 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::GrantRevoke
         // It ends the archive.
         | Operation::LaneRestore => Vec::new(),
+        Operation::ArtifactAdd => [("task", "ENG-1"), ("comment", comment)]
+            .map(|(parent, id)| {
+                json!({parent: id, "title": "New", "uri": "https://example.com", "usage": "input"})
+            })
+            .into(),
+        Operation::ArtifactArchive | Operation::ArtifactRestore => {
+            vec![json!({"artifact": artifact})]
+        }
+        Operation::CommentAdd => vec![json!({"task": "ENG-1", "body": "Text"})],
+        Operation::CommentEdit | Operation::CommentReply => {
+            vec![json!({"comment": comment, "body": "Text"})]
+        }
+        Operation::QuestionAccept => vec![json!({"question": question, "reply": comment})],
+        Operation::QuestionWithdraw => vec![json!({"question": question})],
+        Operation::QuestionAsk => {
+            vec![json!({"task": "ENG-1", "asked_actor": "agent", "body": "Text"})]
+        }
+        Operation::QuestionReply => vec![json!({"question": question, "body": "Text"})],
         Operation::LabelArchive | Operation::LabelRestore => vec![json!({"label": label})],
         Operation::LabelCreate => vec![json!({"name": "new", "lane": "ENG"})],
         Operation::LabelUpdate => vec![json!({"label": label, "name": "new"})],
@@ -487,6 +532,19 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
     let label = labels.items[0].id.to_string();
     let lane = human(&workspace, show_lane, &json!({"lane": "ENG"}));
     let status = lane.statuses[0].id.to_string();
+    let comment = json!({"task": "ENG-1", "body": "Before"});
+    let comment = human(&workspace, add_comment, &comment).id.to_string();
+    let question = json!({"task": "ENG-1", "asked_actor": "agent", "body": "Before?"});
+
+    workspace.give_agent(Level::Comment, workspace.lane_scope("ENG"));
+
+    let question = human(&workspace, ask_question, &question)
+        .row
+        .id
+        .to_string();
+    let artifact =
+        json!({"task": "ENG-1", "title": "Before", "uri": "https://example.com", "usage": "input"});
+    let artifact = human(&workspace, add_artifact, &artifact).id.to_string();
 
     human(
         &workspace,
@@ -500,7 +558,7 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
         Operation::ALL
             .into_iter()
             .flat_map(|operation| {
-                changes_of(operation, &label, &status)
+                changes_of(operation, &label, &status, &comment, &question, &artifact)
                     .into_iter()
                     .map(move |request| (operation, request))
             })

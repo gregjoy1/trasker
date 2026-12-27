@@ -20,14 +20,14 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Arguments**
 
-1. The object comes first, then a maximum of one main value. All other values are flags. `grant give` is an exception, with two values: the actor and the level.
-2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
+1. The object comes first, then a maximum of one main value. All other values are flags. There are three exceptions. `grant give` has two values: the actor and the level. `question accept` has the reply as its second value. A command that writes a comment or a question has its text as the second value.
+2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, the text of a comment or a question, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
 
    Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
 3. `task set-status` takes a status name, or a type with `--type done`. In `task create`, the name is a flag too: `--status Backlog`. A type selects the first status of that type in the lane, by position.
-4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
-5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
-6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
+4. `question ask` takes the task, the text, and the asked actor in `--to`. It prints the identifier of the question. `question reply` takes this identifier and the text. It also takes a task key, if the task has exactly one open question to or from the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. A question on a closed task always needs its identifier. The server finds the question of a task key, after it looks for the `request_id`. Thus a [repeat](#lost-replies-first) gives the saved reply, also if the task has other open questions now. `--origin external` marks the text of a new question or reply as external. With `--accept`, the reply also becomes the answer. `question show` prints one question with all its replies.
+5. `question accept` takes the identifiers of the question and of the reply. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
+6. `question list` shows the open questions to and from the caller, the oldest first, and who replied last. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
 7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one. `event list` says how many lanes of an event are [hidden](access.md#grant-first), and shows the reason of a release.
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
 9. `token create` takes the actor. `--name` gives the token a name, and `--kind` selects `human` or `agent`. `--expires-at` takes the same values as `--due-at`. Without `--save`, the command prints the secret one time. With `--save`, it [saves the secret](running.md#identity) and does not print it. The usual name of the token is then the saved name, and otherwise the name of its kind. `--replace` permits a saved name that exists. `token revoke` takes the identifier of a token.
@@ -43,13 +43,19 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
 20. `workspace show` and `workspace update --name <name>` name no workspace, because a server has only one. `--workspace` selects the server, by its [local name](running.md#client-configuration). After `workspace update`, a notice says that this local name and all files stay as they are.
 21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`. `actor deactivate` and `actor reactivate` take the handle or the identifier. The help says that `actor deactivate` releases the tasks of the actor. `actor list` marks a deactivated actor for a workspace admin.
-22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
+22. `grant give <actor> <level>` needs exactly one of `--lane <key>`, `--project <name>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
 23. The commands of `status` need `--lane`, and ignore the lane of the directory and `TRASKER_LANE`, because they change the work of all actors in the lane. `status update`, `status archive` and `status restore` take the name of the status, or its identifier, which needs no lane. `status create` takes the name, and needs `--type`. `status reorder` takes the complete new [order](flow.md#status-first), with one `--status` for each status, such as `status reorder --lane EMAIL --status Triage --status Planning --status Done --status Canceled`. `lane show` lists the statuses.
 24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`. If the task is already in this lane, the command changes nothing, so it does not warn or ask. The server then refuses a different status, and the error names `trasker task set-status`.
+25. `comment add` takes the task and the text, and `comment reply` and `comment edit` take the identifier of a comment and the text. `comment add` prints this identifier. `--origin external` marks the text of a new comment as external. `comment list` takes the task. It shows the comments and their replies, the oldest first. Each line of a text has an indent, so a text cannot look like the start of a different comment.
+26. The commands of `project` take the name of the project, in any case, or its identifier. `project set-status` also takes the new status, such as `project set-status Launch active`. `--target-at` takes the same values as `--due-at`. `project list --archived` adds the archived projects. `--project` gives a task its project, in `task create` and in `task update`. In `task list`, it selects the tasks of a project, and a caller can repeat it.
+27. `artifact add` takes the title, and needs `--usage input` or `--usage output`. It also needs exactly one of `--file <path>` and `--uri <link>`. With a file, `--file-name` and `--media-type` are optional. Without them, the path gives the name, and the ending of the name gives the type, or it is `application/octet-stream`. `artifact add` and `artifact list` need exactly one of `--task`, `--comment` and `--project`. `--kind`, `--origin external` and `--replaces <id>` are optional. `artifact show`, `artifact archive` and `artifact restore` take the identifier of the artifact, which `artifact add` prints. `artifact list --archived` adds the archived artifacts. An example is `artifact add "Pull request 7" --task ENG-2 --uri https://example.com/7 --usage output --kind pull_request`.
+28. `summary` has no main value. It prints the groups of the attention list, the held tasks and the recent changes, always in this order, also if a part is empty. It shows only the start of a question or a comment. The commands in the output have no common flags, because the server does not know them. The caller adds those that it uses, such as `--as human` or `--session`.
+29. `search` takes the words as one value, such as `trasker search "login page"`. The [rules of the search](queries.md#search-first) say what matches. The help says that a search does not include files or metadata.
+30. `task create` and `question ask` attach artifacts with `--artifact-file <title>=<path>` and `--artifact-uri <title>=<link>`. A caller can repeat both. The first `=` ends the title, because a link can contain `=`. `--artifact-usage input` or `--artifact-usage output` is necessary with them, and applies to all of them. The path gives the name and the type of a file, as in `artifact add`. The files come first in the list of artifacts, and then the links. An example is `question ask ENG-2 "Is this correct?" --to greg --artifact-file "Prototype=./prototype.html" --artifact-usage output`. For a `kind`, a different usage or a title with `=`, use `artifact add`.
 
 **Wrong arguments**
 
-- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules.
+- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules. The client also checks the size of a file, so that it does not send a file that is [too large](errors.md#codes-from-the-command-line-first).
 - The permitted values come from the types that the client and the server share. Thus the help and the server agree.
 - The client stops at the first wrong argument. The server reports [all format mistakes](errors.md#order-of-the-checks-first) together.
 - A wrong argument gives the code `invalid_value` and the exit code `2`. With `--json`, this error is also JSON. The client looks for `--json` in the arguments before `--`, because it could not read them in the usual way.
@@ -70,7 +76,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 | Flags | Commands |
 | --- | --- |
 | `--status`, `--type`, `--label`, `--without-label`, `--parent`, `--below`, `--metadata`, `--metadata-json` | `task list`, `task next` |
-| `--assignee`, `--assignee-session`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
+| `--project`, `--assignee`, `--assignee-session`, `--held`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
 | `--created-after`, `--created-before`, `--updated-after`, `--updated-before`, `--due-after`, `--due-before` | `task list` |
 
 - The flags with a time also take a date. The day itself is then not a part of the result: `--due-before 2026-12-31` does not show a task that is due on that day.
@@ -146,7 +152,9 @@ It has no time limit. `--for 10m` sets one, and the command then stops with the 
 `trasker artifact download <id> --output <path>` gets the file of an artifact. `--output -` writes it to standard output.
 
 - `--output` is necessary. The `file_name` of an artifact can come from outside, and can point to a different directory.
-- The command refuses to replace a file that exists.
+- The command refuses to replace a file that exists, with the code `output_exists`.
+- The file gets its name only when it is complete. An interrupted download leaves no file with that name. Until then, the data is in a hidden file in the same directory, `.trasker-download-<random>.part`. Only a killed command leaves it there.
+- With `--output -`, standard output has exactly the bytes of the file, also with `--json`. If the exit code is not `0`, the output is not complete.
 
 ## Redact a field [first]
 
@@ -222,9 +230,11 @@ If the connection stops after the client sent a write, the command could have su
 
 1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
-3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags.
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags. If the command gives a new name to a project, a label or a status, the repeat must select that object with the new name or its identifier. The command line finds the object first, and the old name finds nothing after the first command succeeded. The message says this.
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
+
+**Files.** `artifact add --file`, and `task create` and `question ask` with `--artifact-file`, send each file and then the command. If the reply to a file is lost, they send that file again, one time. The first copy is an unused upload, which the tracker removes. If the reply to the command is lost, the rules above apply, and a later repeat with `--request-id` sends the same files again. If the first command succeeded, the repeat adds nothing, and the tracker removes the new uploads. A download is never repeated.
 
 `token create` has no `request_id`, so the command line never repeats it, and refuses `--request-id`. The message says to list the tokens, and to revoke one that is not wanted.
 
@@ -233,7 +243,7 @@ A lost reply is a connection that stops too soon, or a time limit that ends. If 
 | Command | Default limit |
 | --- | --- |
 | Usual commands | 30 seconds for the full reply |
-| File transfers and event streams | 30 seconds without data |
+| File transfers and event streams | 30 seconds without data. For a file, only `--timeout` changes this. |
 | `redact`, `snapshot create` | None, because work on a large database can be slow |
 
 Only the flag `--timeout` changes the limit of these two. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.

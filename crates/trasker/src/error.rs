@@ -90,7 +90,7 @@ pub(crate) enum ClientError {
     #[error("The variable {variable} {problem}. Correct it, or remove it.")]
     Variable {
         variable: &'static str,
-        problem: &'static str,
+        problem: String,
     },
     #[error("The connection {address} is wrong: {problem}.")]
     Connection {
@@ -123,6 +123,11 @@ pub(crate) enum ClientError {
         )
     )]
     LabelNotFound { name: String, lane: Option<String> },
+    #[error(
+        "No project has the name {name}, or you cannot read it. To see the projects, use: trasker \
+         project list --archived"
+    )]
+    ProjectNotFound { name: String },
     #[error(
         "No status of the lane {lane} has the name {name}. To see its statuses, use: trasker lane \
          show {lane}"
@@ -158,6 +163,11 @@ pub(crate) enum ClientError {
          --expected-taken-at."
     )]
     OtherSessionHolds { task: String },
+    #[error(
+        "--mine selects the work of your session, and nothing gives its name. Give --session \
+         or TRASKER_SESSION."
+    )]
+    SessionRequired,
     #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
@@ -202,7 +212,9 @@ pub(crate) enum ClientError {
     #[error(
         "The reply to the command was lost, and {}, so the command could have succeeded. To learn \
          the result, run the same command again with --request-id {request_id}{}. The server \
-         never does it two times. It remembers this request_id for 7 days.",
+         never does it two times. It remembers this request_id for 7 days. If the command gives a \
+         new name to a project, a label or a status, select that object with the new name or its \
+         identifier, because the old name perhaps finds nothing.",
         .repeat_error.as_ref().map_or_else(
             || "its repeat got no reply".to_owned(),
             |code| format!("its repeat got the error {code}"),
@@ -244,6 +256,21 @@ pub(crate) enum ClientError {
     ConnectionReplaced,
     #[error("Cannot find the current directory: {0}.")]
     CurrentDirectory(#[source] io::Error),
+    #[error("Cannot use the file {}: {source}.", path.display())]
+    File { path: PathBuf, source: io::Error },
+    #[error("{} is not a file. Give the path of a file on the disk.", .0.display())]
+    NotAFile(PathBuf),
+    #[error(
+        "The file has {actual} bytes, and the maximum is {limit}. Send a smaller file, or add a \
+         link with --uri."
+    )]
+    FileTooLarge { limit: u64, actual: u64 },
+    #[error(
+        "{} exists already, and trasker never replaces a file. Give a different path with \
+         --output.",
+        .0.display()
+    )]
+    OutputExists(PathBuf),
     #[error("Cannot read standard input: {0}.")]
     Input(#[source] io::Error),
     #[error("Cannot start the network code: {0}.")]
@@ -269,6 +296,8 @@ impl ClientError {
             | Self::LaneNotSelected
             | Self::ConnectionReplaced
             | Self::NotRepeatable
+            | Self::File { .. }
+            | Self::NotAFile(_)
             | Self::CurrentDirectory(_) => new(Invalid, "invalid_value"),
             Self::Configuration(_) => new(Invalid, "config_invalid"),
             Self::WorkspaceNotSelected { known } => {
@@ -286,6 +315,9 @@ impl ClientError {
             Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
                 .with("object", "label")
                 .with("name", name.as_str()),
+            Self::ProjectNotFound { name } => new(NotFound, "not_found")
+                .with("object", "project")
+                .with("name", name.as_str()),
             Self::StatusNotFound { name, .. } => new(NotFound, "not_found")
                 .with("object", "status")
                 .with("name", name.as_str()),
@@ -297,6 +329,13 @@ impl ClientError {
             }
             Self::RepeatNeedsHolder { .. } | Self::OtherSessionHolds { .. } => {
                 new(Invalid, "holder_required")
+            }
+            Self::SessionRequired => new(Invalid, "session_required"),
+            Self::FileTooLarge { limit, actual } => new(Invalid, "too_large")
+                .with("limit", *limit)
+                .with("actual", *actual),
+            Self::OutputExists(path) => {
+                new(Invalid, "output_exists").with("output", path.to_string_lossy())
             }
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {

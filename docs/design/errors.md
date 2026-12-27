@@ -38,8 +38,9 @@ What a caller gets when a command fails, and what it must do next.
 | | `route_unknown` | An unknown path, or a wrong method | Use a route that the message names |
 | | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
 | | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
+| | `question_ambiguous` | A `reply` names a question with a task key, but the task has no open question to or from the caller, or more than one | Give the identifier of the question. The error lists the open questions. |
 | `unauthenticated` | `token_invalid` | A missing, unknown, expired or revoked token, or a deactivated actor | Tell a human |
-| `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope, with the key of a lane. |
+| `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope, with the key of a lane or the name of a project. |
 | `not_found` | `not_found` | Any object or name, such as an unknown label. For a task, a label of a different lane is also unknown. | Check the name. The error gives the type of the object. |
 | `conflict` | `version_conflict` | The task has a newer version | Read the task again |
 | | `task_held` | An actor holds the task | Use `task next` |
@@ -59,8 +60,10 @@ What a caller gets when a command fails, and what it must do next.
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
 | | `last_one` | A command that would leave no [usable workspace admin](access.md#actor-first). Also the removal of a necessary status or the default status. | Add or select another one first. For a token, make a new one first. |
-| | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
+| | `actor_lacks_access` | A new assignee or an asked actor without the necessary access, or a deactivated one | Select a different actor |
+| | `not_author` | An edit of the comment of a different actor. No level permits it, so the class is not `denied`. | Add a reply |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
+| | `question_of_others` | An actor accepts a reply to a question that it did not ask, and that does not ask it. No level permits it. | Add a reply without `--accept` |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
 | | `answer_accepted` | An edit of an accepted answer | Reply again, and replace the answer |
 | | `metadata_full` | More than 100 metadata keys | Remove a key |
@@ -72,11 +75,12 @@ What a caller gets when a command fails, and what it must do next.
 
 ## Codes from the command line [first]
 
-The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. If `trasker init` finds an archived lane, it uses `archived`.
+The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. For a file above the limit, it uses `too_large`, and sends nothing. If `trasker init` finds an archived lane, it uses `archived`.
 
 | Class | Code | Cause |
 | --- | --- | --- |
 | `invalid` | `config_invalid` | The client configuration is missing or wrong |
+| | `output_exists` | `artifact download` to a path that exists |
 | | `workspace_not_selected` | Nothing selects a workspace |
 | | `saved_token_unknown` | `--as` names no saved token |
 | | `saved_token_exists` | `token create --save` with a name that is in use, without `--replace` |
@@ -85,7 +89,6 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
 | | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
-| | `question_ambiguous` | The task has no open question for the caller, or more than one |
 | `refused` | `secret_not_saved` | `token create --save` could not save the secret after the server made the token. The message gives the token to revoke. |
 | | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
@@ -126,7 +129,7 @@ An agent follows a message exactly, so a message never suggests a way around a l
 - `version_conflict` never says "repeat with the new version". It says to read the task again.
 - A message never contains text from a task, a comment or an artifact, because the text can come from [outside](external-content.md). It uses keys and identifiers.
 
-`version_conflict` lists the changes after the expected version: the fields, the actor and the time, but not the new text.
+`version_conflict` lists the changes after the expected version: the fields, the actor and the time, but not the new text. It leaves out a change that the caller cannot see, such as a [hidden project](access.md#grant-first). The list can then be empty.
 
 ```text
 version_conflict: ENG-2 changed after version 4183. The current version is 4207.

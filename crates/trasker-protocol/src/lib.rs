@@ -2,7 +2,9 @@
 //! and the clients share.
 
 mod actor;
+mod artifact;
 mod choice;
+mod comment;
 mod error;
 mod event;
 mod grant;
@@ -10,10 +12,14 @@ mod label;
 mod lane;
 mod operation;
 mod page;
+mod project;
+mod question;
 mod relation;
 mod reply;
+mod search;
 mod server;
 mod status;
+mod summary;
 mod time;
 mod token;
 mod work;
@@ -23,7 +29,14 @@ pub use actor::{
     Actor, ActorKind, ActorState, CreateActor, DeactivateActor, LinkedActor, ListActors,
     NewActorKind, ReactivateActor, ShowActor, UpdateActor,
 };
+pub use artifact::{
+    AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, ListArtifacts,
+    NewArtifact, RestoreArtifact, ShowArtifact, Upload,
+};
 pub use choice::Choice;
+pub use comment::{
+    AddComment, Comment, CommentQuestion, CommentedTask, EditComment, ListComments, ReplyToComment,
+};
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{
     Change, EVENT_FORMAT_VERSION, Event, EventLane, HiddenValue, ListEvents, ObjectId,
@@ -37,15 +50,28 @@ pub use lane::{
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use project::{
+    ArchiveProject, CreateProject, LinkedProject, ListProjects, Project, ProjectRow, ProjectStatus,
+    RestoreProject, SetProjectStatus, ShowProject, UpdateProject,
+};
+pub use question::{
+    AcceptReply, AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState,
+    ReplyToQuestion, ShowQuestion, WithdrawQuestion,
+};
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,
     RelationType, RemoveRelation, TaskLink,
 };
 pub use reply::Reply;
+pub use search::{FoundObject, Search, SearchRow};
 pub use server::ServerState;
 pub use status::{
     ArchiveStatus, CreateStatus, LinkedStatus, ReorderStatuses, RestoreStatus, Status,
     StatusOfLane, StatusType, UpdateStatus,
+};
+pub use summary::{
+    Attention, AttentionReason, AttentionRow, MAX_MENTIONS, MentionPart, RecentChange, ShowSummary,
+    Summary, SummaryPart,
 };
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};
@@ -73,6 +99,12 @@ pub const NO_GRANTS: &str = "none";
 /// The header of the reply to a query. It gives the position in the event log
 /// at which the server read the data.
 pub const POSITION_HEADER: &str = "trasker-position";
+
+/// The route that receives a file. Its body is the file itself.
+pub const UPLOAD_PATH: &str = "/v1/uploads";
+
+/// The route that gives the file of an artifact.
+pub const ARTIFACT_CONTENT_PATH: &str = "/v1/artifacts/{artifact}/content";
 
 /// The maximum size of a JSON body, in bytes.
 pub const MAX_BODY_BYTES: usize = 4 * 1_024 * 1_024;

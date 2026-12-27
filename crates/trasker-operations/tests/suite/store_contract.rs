@@ -97,6 +97,22 @@ fn a_changed_actor_replaces_the_old_one() {
 }
 
 #[test]
+fn handles_find_their_actors_in_the_same_order() {
+    for_each_driver(|store| {
+        let reader = store.reader().unwrap();
+        let [greg, nobody] = ["greg", "nobody"].map(|name| Handle::new(name).unwrap());
+        let id = |handle| reader.actor_by_handle(handle).unwrap().unwrap().id();
+        let handles = [greg.clone(), nobody, Handle::first_agent()];
+
+        assert_eq!(
+            reader.actors_by_handles(&handles).unwrap(),
+            [id(&greg), id(&Handle::first_agent())]
+        );
+        assert_eq!(reader.actors_by_handles(&[]).unwrap(), []);
+    });
+}
+
+#[test]
 fn a_token_keeps_its_values_and_its_hash_after_a_revoke() {
     for_each_driver(|store| {
         let ids = FixedIdentifiers::starting_at(1_000);
@@ -191,6 +207,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             description: None,
             status: None,
             parent: None,
+            project: None,
             priority: Priority::Medium,
             labels: Vec::new(),
             due_at: None,
@@ -534,7 +551,9 @@ fn events_come_in_order_from_any_position() {
 
 #[test]
 fn a_store_keeps_its_contents_after_it_closes() {
-    let TestStore { store, directory } = initialized();
+    let TestStore {
+        store, directory, ..
+    } = initialized();
     let before = store.reader().unwrap().position().unwrap();
 
     drop(store);

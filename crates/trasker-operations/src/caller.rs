@@ -4,24 +4,30 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, StatusId, Timestamp,
+    TokenId,
     access::{
-        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, TokenInvalid,
+        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Scopes, Token,
+        TokenInvalid,
     },
+    collaboration::Comment,
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
+    planning::Project,
     work::{Label, SavedTask},
 };
 use trasker_protocol::{self as protocol, Call, Operation};
 use uuid::Uuid;
 
 use crate::{
-    ActorReference, Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
+    ActorReference, Clock, Identifiers, LaneReference, OperationError, ProjectReference, Reference,
+    TaskReference,
     access::{SecretHash, find_actor},
+    artifact_store::ArtifactStore,
     error::DeniedScope,
     fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
-    store::{Changes, Position, Reader, Store, StoreError, Writer},
+    store::{Changes, ListedArtifact, Position, Reader, Store, StoreError, Writer},
 };
 
 /// What an operation uses from outside.
@@ -34,6 +40,8 @@ pub struct Context<'a> {
     pub clock: &'a dyn Clock,
     /// Gives the identifiers of new objects and events.
     pub ids: &'a dyn Identifiers,
+    /// Holds the files of artifacts.
+    pub artifacts: &'a dyn ArtifactStore,
 }
 
 const NO_REQUEST_ID: &str = "is not permitted here, because the tracker does not keep the secret \
@@ -224,6 +232,17 @@ impl Context<'_> {
             position: None,
             is_repeat,
         }
+    }
+
+    /// Finds the actor that sends a file. The sender has a valid token, and this
+    /// checks no level, because the level depends on the parent of the artifact.
+    /// An upload is not an operation of its own, so it has the name of the first
+    /// one that uses files. The name has no effect here.
+    pub(crate) fn actor(&self, sender: &Sender) -> Result<ActorId, OperationError> {
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+
+        Ok(Caller::find(Operation::ArtifactAdd, &*reader, sender, now)?.actor())
     }
 
     /// Runs the steps of a query on one fixed state.
@@ -512,6 +531,79 @@ impl Caller {
         self.permit_object(reader, "task", task, loaded)
     }
 
+    /// The same for the comment that a request names. Its task decides the
+    /// access, and comes with it.
+    pub(crate) fn comment(
+        &self,
+        reader: &dyn Reader,
+        id: CommentId,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        self.comment_as(protocol::Comment::OBJECT, reader, id, |_| true)
+    }
+
+    /// The same for the question that a request names. A comment that asks nothing
+    /// gets the error of a missing question.
+    pub(crate) fn question(
+        &self,
+        reader: &dyn Reader,
+        id: CommentId,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        self.comment_as(protocol::Question::OBJECT, reader, id, |comment| {
+            comment.question().is_some()
+        })
+    }
+
+    fn comment_as(
+        &self,
+        object: &'static str,
+        reader: &dyn Reader,
+        id: CommentId,
+        is_object: impl FnOnce(&Comment) -> bool,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        let listed = reader
+            .comment(id)?
+            .filter(|listed| is_object(&listed.comment));
+        let loaded = match listed {
+            Some(listed) => {
+                let task = reader
+                    .task(listed.comment.task())?
+                    .ok_or_else(|| StoreError::Damaged(format!("the comment {id} has no task")))?;
+
+                Some((listed.comment, task))
+            }
+            None => None,
+        };
+        let visible = loaded.filter(|(_, task)| task.is_visible(&self.access));
+        let (comment, task) = found(object, &id, visible)?;
+        let permit = self.check(reader, task.scope())?;
+
+        Ok((comment, task, permit))
+    }
+
+    /// The same for the artifact that a request names. Its task or its project
+    /// decides the access.
+    pub(crate) fn artifact(
+        &self,
+        reader: &dyn Reader,
+        id: ArtifactId,
+    ) -> Result<(ListedArtifact, Permit<'_>), OperationError> {
+        let loaded = reader.artifact(id)?;
+
+        self.permit_object(reader, protocol::Artifact::OBJECT, &id, loaded)
+    }
+
+    /// The same without the level of the operation, for a caller that can read
+    /// the artifact.
+    pub(crate) fn readable_artifact(
+        &self,
+        reader: &dyn Reader,
+        id: ArtifactId,
+    ) -> Result<ListedArtifact, OperationError> {
+        let loaded = reader.artifact(id)?;
+
+        self.visible(protocol::Artifact::OBJECT, &id, loaded)
+    }
+
     /// Loads a task that a request names, for a caller that can read it. The
     /// steps must check each other level.
     pub(crate) fn readable_task(
@@ -542,6 +634,39 @@ impl Caller {
         let loaded = reader.status(id)?;
 
         self.permit_object(reader, "status", &id, loaded)
+    }
+
+    /// The same for the project that a request names.
+    pub(crate) fn project(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<(Project, Permit<'_>), OperationError> {
+        let loaded = find_project(reader, project)?;
+
+        self.permit_object(reader, "project", project, loaded)
+    }
+
+    /// Loads the project that gets a task. It needs `work` on the project (access
+    /// rule 8).
+    pub(crate) fn project_for_task(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<Project, OperationError> {
+        let found = self.visible("project", project, find_project(reader, project)?)?;
+        let _permit = self.check_level(reader, Level::Work, found.scope())?;
+
+        Ok(found)
+    }
+
+    /// Loads a project that a request names, for a caller that can read it.
+    pub(crate) fn readable_project(
+        &self,
+        reader: &dyn Reader,
+        project: &ProjectReference,
+    ) -> Result<Project, OperationError> {
+        self.visible("project", project, find_project(reader, project)?)
     }
 
     /// Loads the actor that a request names, for a caller with the level of the
@@ -576,7 +701,8 @@ impl Caller {
 
     /// The tokens that the caller can read. The same rule applies to their events.
     pub(crate) fn readable_tokens(&self) -> Readable {
-        self.access.readable(ObjectType::Token, self.actor(), &[])
+        self.access
+            .readable(ObjectType::Token, self.actor(), &Scopes::default())
     }
 
     /// The same for the grant that a request names. An archived lane permits a
@@ -625,6 +751,19 @@ impl Caller {
         self.lanes_with(reader, Level::Read)
     }
 
+    /// The projects that the caller can read, also the archived ones.
+    pub(crate) fn readable_projects(
+        &self,
+        reader: &dyn Reader,
+    ) -> Result<Vec<ProjectId>, StoreError> {
+        Ok(reader
+            .projects()?
+            .iter()
+            .filter(|project| project.is_visible(&self.access))
+            .map(Project::id)
+            .collect())
+    }
+
     /// The lanes in which the caller has this level.
     pub(crate) fn lanes_with(
         &self,
@@ -635,6 +774,22 @@ impl Caller {
 
         Ok(lanes
             .iter()
+            .map(Lane::id)
+            .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
+            .collect())
+    }
+
+    /// The lanes in which the caller can do what needs this level now.
+    pub(crate) fn usable_lanes(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+    ) -> Result<Vec<LaneId>, StoreError> {
+        let lanes = reader.lanes()?;
+
+        Ok(lanes
+            .iter()
+            .filter(|lane| lane.check_use(level).is_ok())
             .map(Lane::id)
             .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
             .collect())
@@ -687,6 +842,20 @@ fn find_lane(reader: &dyn Reader, lane: &LaneReference) -> Result<Option<Lane>, 
     }
 }
 
+fn find_project(
+    reader: &dyn Reader,
+    project: &ProjectReference,
+) -> Result<Option<Project>, StoreError> {
+    match project {
+        Reference::Id(id) => reader.project(*id),
+        // Only the domain compares names, and a workspace has few projects.
+        Reference::Name(name) => Ok(reader
+            .projects()?
+            .into_iter()
+            .find(|project| project.name().is_same_name(name))),
+    }
+}
+
 /// Loads a task that a request names, also if the caller cannot read it. Use it
 /// only if a rule needs the hidden task, and never show that it exists.
 pub(crate) fn find_task(
@@ -735,7 +904,8 @@ mod tests {
     use super::*;
     use crate::{
         RandomIdentifiers, SystemClock,
-        access::{GiveGrant, Secret, give_grant, initialize},
+        access::{GiveGrant, ScopeReference, Secret, give_grant, initialize},
+        artifact_store::LocalArtifactStore,
         flow::{CreateLane, create_lane},
         store::sqlite::{SqliteStore, StoreLock},
     };
@@ -783,7 +953,7 @@ mod tests {
         let request = GiveGrant {
             actor: Reference::Name(Handle::first_agent()),
             level,
-            lane: Some(Reference::Id(lane)),
+            scope: ScopeReference::Lane(Reference::Id(lane)),
         };
 
         give_grant(context, human, request).result.unwrap();
@@ -792,12 +962,15 @@ mod tests {
     #[test]
     fn a_hidden_lane_looks_missing_and_a_visible_one_can_be_denied() {
         let directory = tempfile::tempdir().unwrap();
-        let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+        let database = directory.path().join("store.sqlite3");
+        let artifacts = LocalArtifactStore::open(&database).unwrap();
+        let lock = StoreLock::acquire(&database).unwrap();
         let store = SqliteStore::create(lock, HistoryId::new(Uuid::now_v7())).unwrap();
         let context = Context {
             store: &store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: &artifacts,
         };
         let secrets = initialize(
             &store,

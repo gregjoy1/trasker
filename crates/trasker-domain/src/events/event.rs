@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, Summary, TaskId,
-    Timestamp, TokenId, WorkspaceId,
+    ActorId, ArtifactId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name,
+    ProjectId, RelationId, StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
+    collaboration::{Artifact, Comment},
     flow::{Lane, Status, StatusType},
+    planning::{Project, ProjectStatus},
     work::{
         Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
         ReleaseReason, Task, TaskKey, Title,
@@ -109,9 +111,15 @@ pub enum EventData {
     StatusUpdated(StatusUpdated),
     StatusArchived(StatusArchiving),
     StatusRestored(StatusArchiving),
+    ProjectCreated(Project),
+    ProjectUpdated(ProjectUpdated),
+    ProjectStatusChanged(ProjectStatusChanged),
+    ProjectArchived(ProjectId),
+    ProjectRestored(ProjectId),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
+    TaskProjectChanged(TaskProjectChanged),
     TaskStatusChanged(TaskStatusChanged),
     TaskLaneChanged(TaskLaneChanged),
     TaskBlocked(TaskOfLane),
@@ -119,6 +127,16 @@ pub enum EventData {
     TaskSubTasksClosed(TaskOfLane),
     RelationAdded(RelationChanged),
     RelationRemoved(RelationChanged),
+    CommentAdded(CommentAdded),
+    CommentEdited(CommentEdited),
+    CommentMentioned(CommentMentioned),
+    QuestionAsked(QuestionAsked),
+    QuestionReplied(QuestionReplied),
+    QuestionAnswered(QuestionAnswered),
+    QuestionWithdrawn(QuestionWithdrawn),
+    ArtifactAdded(ArtifactAdded),
+    ArtifactArchived(ArtifactArchiving),
+    ArtifactRestored(ArtifactArchiving),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -190,6 +208,24 @@ pub struct LaneUpdated {
     pub default_status: Option<Replaced<StatusId>>,
 }
 
+/// New values of a project. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Project` describe the values")]
+pub struct ProjectUpdated {
+    pub project: ProjectId,
+    pub name: Option<Replaced<Name>>,
+    pub description: Option<Replaced<Option<LongText>>>,
+    pub target_at: Option<Replaced<Option<Timestamp>>>,
+}
+
+/// A new status of a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Project` describe the values")]
+pub struct ProjectStatusChanged {
+    pub project: ProjectId,
+    pub status: Replaced<ProjectStatus>,
+}
+
 /// New values of a status. A value that did not change is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Status` describe the values")]
@@ -227,6 +263,14 @@ pub struct TaskUpdated {
 pub struct TaskParentChanged {
     pub of: TaskOfLane,
     pub parent: Replaced<Option<TaskId>>,
+}
+
+/// A task that came into a project, or went out of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskProjectChanged {
+    pub of: TaskOfLane,
+    pub project: Replaced<Option<ProjectId>>,
 }
 
 /// The move of a task to a different status of its lane.
@@ -290,6 +334,96 @@ pub struct RelationChanged {
     pub lanes: [LaneId; 2],
 }
 
+/// A new comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentAdded {
+    /// The comment, with all its values.
+    pub comment: Comment,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new text of a comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Comment` describe the values")]
+pub struct CommentEdited {
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    pub body: Replaced<LongText>,
+    pub edited_at: Replaced<Option<Timestamp>>,
+}
+
+/// An actor that the new text of a comment names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentMentioned {
+    /// The comment with the text.
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    /// The mentioned actor.
+    pub actor: ActorId,
+}
+
+/// A new question. It has no `CommentAdded`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionAsked {
+    /// The comment that asks, with all its values.
+    pub question: Comment,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new reply to a question. The reply itself has a `CommentAdded` before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "`Question` describes the values")]
+pub struct QuestionReplied {
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    pub last_reply: Replaced<Option<CommentId>>,
+}
+
+/// The first answer of a question, or a different one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "`Question` describes the values")]
+pub struct QuestionAnswered {
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    /// Without an old answer, the question was open.
+    pub answer: Replaced<Option<CommentId>>,
+}
+
+/// An open question that needs no answer now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionWithdrawn {
+    /// The comment that asks.
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactAdded {
+    /// The artifact, with all its values.
+    pub artifact: Artifact,
+    /// The lane of its task at the time of the event. An artifact of a project
+    /// has none.
+    pub lane: Option<LaneId>,
+}
+
+/// An archive or a restore of an artifact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArtifactArchiving {
+    /// The artifact.
+    pub artifact: ArtifactId,
+    /// The lane of its task at the time of the event. An artifact of a project
+    /// has none.
+    pub lane: Option<LaneId>,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -327,8 +461,12 @@ pub enum Subject {
     Label(LabelId),
     Lane(LaneId),
     Status(StatusId),
+    Project(ProjectId),
     Task(TaskId),
     Relation(RelationId),
+    Comment(CommentId),
+    Question(CommentId),
+    Artifact(ArtifactId),
 }
 
 impl EventData {
@@ -358,9 +496,15 @@ impl EventData {
             Self::StatusUpdated(_) => EventType::StatusUpdated,
             Self::StatusArchived(_) => EventType::StatusArchived,
             Self::StatusRestored(_) => EventType::StatusRestored,
+            Self::ProjectCreated(_) => EventType::ProjectCreated,
+            Self::ProjectUpdated(_) => EventType::ProjectUpdated,
+            Self::ProjectStatusChanged(_) => EventType::ProjectStatusChanged,
+            Self::ProjectArchived(_) => EventType::ProjectArchived,
+            Self::ProjectRestored(_) => EventType::ProjectRestored,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
+            Self::TaskProjectChanged(_) => EventType::TaskProjectChanged,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
             Self::TaskLaneChanged(_) => EventType::TaskLaneChanged,
             Self::TaskBlocked(_) => EventType::TaskBlocked,
@@ -368,6 +512,16 @@ impl EventData {
             Self::TaskSubTasksClosed(_) => EventType::TaskSubTasksClosed,
             Self::RelationAdded(_) => EventType::RelationAdded,
             Self::RelationRemoved(_) => EventType::RelationRemoved,
+            Self::CommentAdded(_) => EventType::CommentAdded,
+            Self::CommentEdited(_) => EventType::CommentEdited,
+            Self::CommentMentioned(_) => EventType::CommentMentioned,
+            Self::QuestionAsked(_) => EventType::QuestionAsked,
+            Self::QuestionReplied(_) => EventType::QuestionReplied,
+            Self::QuestionAnswered(_) => EventType::QuestionAnswered,
+            Self::QuestionWithdrawn(_) => EventType::QuestionWithdrawn,
+            Self::ArtifactAdded(_) => EventType::ArtifactAdded,
+            Self::ArtifactArchived(_) => EventType::ArtifactArchived,
+            Self::ArtifactRestored(_) => EventType::ArtifactRestored,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -401,10 +555,17 @@ impl EventData {
             Self::StatusArchived(change) | Self::StatusRestored(change) => {
                 Subject::Status(change.status)
             }
+            Self::ProjectCreated(project) => Subject::Project(project.id()),
+            Self::ProjectUpdated(change) => Subject::Project(change.project),
+            Self::ProjectStatusChanged(change) => Subject::Project(change.project),
+            Self::ProjectArchived(project) | Self::ProjectRestored(project) => {
+                Subject::Project(*project)
+            }
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskLaneChanged(change) => Subject::Task(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
             | Self::TaskTaken(AssignmentChange { of, .. })
@@ -416,6 +577,17 @@ impl EventData {
             | Self::TaskSubTasksClosed(of) => Subject::Task(of.task),
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 Subject::Relation(change.relation.id())
+            }
+            Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
+            Self::CommentEdited(change) => Subject::Comment(change.comment),
+            Self::CommentMentioned(change) => Subject::Comment(change.comment),
+            Self::QuestionAsked(change) => Subject::Question(change.question.id()),
+            Self::QuestionReplied(change) => Subject::Question(change.question),
+            Self::QuestionAnswered(change) => Subject::Question(change.question),
+            Self::QuestionWithdrawn(change) => Subject::Question(change.question),
+            Self::ArtifactAdded(change) => Subject::Artifact(change.artifact.id()),
+            Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
+                Subject::Artifact(change.artifact)
             }
         }
     }
@@ -435,6 +607,7 @@ impl EventData {
             Self::TaskLaneChanged(change) => vec![change.lane.old, change.lane.new],
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. })
             | Self::TaskTaken(AssignmentChange { of, .. })
@@ -453,6 +626,17 @@ impl EventData {
                     vec![source, target]
                 }
             }
+            Self::CommentAdded(change) => vec![change.lane],
+            Self::CommentEdited(change) => vec![change.lane],
+            Self::CommentMentioned(change) => vec![change.lane],
+            Self::QuestionAsked(change) => vec![change.lane],
+            Self::QuestionReplied(change) => vec![change.lane],
+            Self::QuestionAnswered(change) => vec![change.lane],
+            Self::QuestionWithdrawn(change) => vec![change.lane],
+            Self::ArtifactAdded(change) => change.lane.into_iter().collect(),
+            Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
+                change.lane.into_iter().collect()
+            }
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -468,12 +652,18 @@ impl EventData {
             | Self::ActorDeactivated(_)
             | Self::ActorReactivated(_)
             | Self::TokenCreated(_)
-            | Self::TokenRevoked(_) => Vec::new(),
+            | Self::TokenRevoked(_)
+            | Self::ProjectCreated(_)
+            | Self::ProjectUpdated(_)
+            | Self::ProjectStatusChanged(_)
+            | Self::ProjectArchived(_)
+            | Self::ProjectRestored(_) => Vec::new(),
         }
     }
 
     /// The task that gets a new version from this event (R3). A change to the
-    /// holder, the metadata or the relations of a task gives none.
+    /// holder, the metadata, the relations, the comments or the artifacts of a task
+    /// gives none.
     #[must_use]
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
@@ -481,6 +671,7 @@ impl EventData {
             Self::TaskLaneChanged(change) => Some(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
+            | Self::TaskProjectChanged(TaskProjectChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)
@@ -505,11 +696,26 @@ impl EventData {
             | Self::StatusUpdated(_)
             | Self::StatusArchived(_)
             | Self::StatusRestored(_)
+            | Self::ProjectCreated(_)
+            | Self::ProjectUpdated(_)
+            | Self::ProjectStatusChanged(_)
+            | Self::ProjectArchived(_)
+            | Self::ProjectRestored(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)
             | Self::TaskSubTasksClosed(_)
             | Self::RelationAdded(_)
             | Self::RelationRemoved(_)
+            | Self::CommentAdded(_)
+            | Self::CommentEdited(_)
+            | Self::CommentMentioned(_)
+            | Self::QuestionAsked(_)
+            | Self::QuestionReplied(_)
+            | Self::QuestionAnswered(_)
+            | Self::QuestionWithdrawn(_)
+            | Self::ArtifactAdded(_)
+            | Self::ArtifactArchived(_)
+            | Self::ArtifactRestored(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

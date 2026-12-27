@@ -22,6 +22,12 @@ use uuid::Uuid;
 /// expression in `SQLite`, which refuses one that is too deep.
 const MAX_LIST_VALUES: usize = 200;
 
+/// The field with the identifier of an upload.
+pub(crate) const UPLOAD: &str = "upload";
+
+/// The field with the artifacts of a new object.
+pub(crate) const ARTIFACTS: &str = "artifacts";
+
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
     /// The request that a client sends. It gives the operation and the reply, so
@@ -84,13 +90,27 @@ impl Fields {
 
     /// The hash of an operation and of the values that no one read yet. The
     /// order of the names in the JSON has no effect, because the map sorts them.
+    ///
+    /// A caller that repeats a command sends its file again, and then the
+    /// identifier of the upload is different. So it is not a part of the content,
+    /// also for the artifacts of a new object. The hash of the file in
+    /// `content_hash` is.
     pub(crate) fn content_hash(&self, operation: Operation) -> ContentHash {
         let mut hash = Sha256::new();
+        let mut values = self.values.clone();
+
+        values.remove(UPLOAD);
+
+        if let Some(Value::Array(artifacts)) = values.get_mut(ARTIFACTS) {
+            for artifact in artifacts.iter_mut().filter_map(Value::as_object_mut) {
+                artifact.remove(UPLOAD);
+            }
+        }
 
         hash.update(operation.entry().path);
         // A path cannot contain a line break, so it always ends here.
         hash.update("\n");
-        hash.update(Value::Object(self.values.clone()).to_string());
+        hash.update(Value::Object(values).to_string());
 
         ContentHash::new(hash.finalize().into())
     }
@@ -103,13 +123,32 @@ impl Fields {
     pub fn read<T: FromFields>(mut self) -> Result<T, Mistakes> {
         let request = T::from_fields(&mut self);
 
-        for (field, _) in std::mem::take(&mut self.values) {
-            self.refuse(&field, Problem::new("is not known"));
-        }
+        self.refuse_unread();
 
         match request {
             Some(request) if self.mistakes.is_empty() => Ok(request),
             _ => Err(Mistakes(self.mistakes)),
+        }
+    }
+
+    /// Refuses all values, for a request that has none.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the request has a value.
+    pub fn read_nothing(mut self) -> Result<(), Mistakes> {
+        self.refuse_unread();
+
+        if self.mistakes.is_empty() {
+            Ok(())
+        } else {
+            Err(Mistakes(self.mistakes))
+        }
+    }
+
+    fn refuse_unread(&mut self) {
+        for (field, _) in std::mem::take(&mut self.values) {
+            self.refuse(&field, Problem::new("is not known"));
         }
     }
 
@@ -131,10 +170,19 @@ impl Fields {
     /// The identifier of an object, in the field with the name of its type.
     pub fn identifier<T>(&mut self, object: &str, new: impl FnOnce(Uuid) -> T) -> Option<T> {
         self.required(object, |text| {
-            Uuid::try_parse(&text)
-                .map(new)
-                .map_err(|_| Problem::new(format!("must be the identifier of a {object}")))
+            identifier_of(&format!("a {object}"), &text, new)
         })
+    }
+
+    /// An identifier that the request can have. `object` is for the message, such
+    /// as `an artifact`.
+    pub fn optional_identifier<T>(
+        &mut self,
+        field: &str,
+        object: &str,
+        new: impl FnOnce(Uuid) -> T,
+    ) -> Option<Option<T>> {
+        self.optional(field, |text| identifier_of(object, &text, new))
     }
 
     /// A text that the request can have. The outer `None` says that it is
@@ -315,6 +363,52 @@ impl Fields {
         checked.map_err(|problem| self.refuse(field, problem)).ok()
     }
 
+    /// The objects of a field that can repeat. `read` gets the values of each one.
+    /// A mistake names the place of the object, such as `artifacts.0.title`.
+    pub(crate) fn objects<T>(
+        &mut self,
+        field: &str,
+        read: impl Fn(&mut Self) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        let values = match self.values.remove(field) {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(values)) => values,
+            Some(_) => {
+                self.refuse(field, Problem::new("must be a list of objects"));
+
+                return None;
+            }
+        };
+
+        if values.len() > MAX_LIST_VALUES {
+            self.refuse(field, Problem::too_many(MAX_LIST_VALUES, values.len()));
+
+            return None;
+        }
+
+        let mistakes_before = self.mistakes.len();
+        let mut objects = Vec::new();
+
+        for (index, value) in values.into_iter().enumerate() {
+            let place = format!("{field}.{index}");
+            let Value::Object(values) = value else {
+                self.refuse(&place, Problem::new("must be an object"));
+
+                continue;
+            };
+            let mut fields = Self::new(values);
+
+            objects.extend(read(&mut fields));
+            fields.refuse_unread();
+
+            for Mistake { field, problem } in fields.mistakes {
+                self.refuse(&format!("{place}.{field}"), problem);
+            }
+        }
+
+        (self.mistakes.len() == mistakes_before).then_some(objects)
+    }
+
     /// Says if the request has the field, also if its value is `null`.
     pub(crate) fn has(&self, field: &str) -> bool {
         self.values.contains_key(field)
@@ -369,6 +463,12 @@ impl Fields {
             problem,
         });
     }
+}
+
+fn identifier_of<T>(object: &str, text: &str, new: impl FnOnce(Uuid) -> T) -> Result<T, Problem> {
+    Uuid::try_parse(text)
+        .map(new)
+        .map_err(|_| Problem::new(format!("must be the identifier of {object}")))
 }
 
 fn choice_from<T: Choice>(text: &str) -> Result<T, Problem> {

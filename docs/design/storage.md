@@ -25,19 +25,33 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 - Use SQLite 3.51.3 or later, or a version with the same correction. Older versions have a rare fault that can damage a database in WAL mode.
 - Include SQLite in the binary, so the version of the operating system does not matter.
 - Switch on the `secure-delete` option of the FTS5 search index when you create the index. If you do it after a deletion, the old text stays in the index, and `VACUUM` copies it.
+- Triggers in the database change the search index together with each text. Thus no change can forget the index, and both are in one transaction.
 - After a redaction, run `VACUUM` and empty the WAL file. An open reader prevents the second step, so the driver [keeps readers out](architecture.md#write-thread-and-reads-first) for that moment. Check the result.
 - The test suite must search the database file and a new snapshot for a redacted word.
 
 ## Artifact store
 
-1. The content hash is the name of the file. The same content is stored one time.
-2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name, or finds that the content exists. Next, it saves the `Artifact` and its event.
-3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
+1. The content hash, a SHA-256, is the name of the file. The same content is stored one time.
+2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name. If the content exists, the move replaces it with the same content. This also repairs a damaged file. Next, it saves the `Artifact` and its event.
+3. The same thread does all deletions of complete uploads and of files in `files/`. It also removes the uploads that a killed server left. Thus no file disappears between the check and the save, and an artifact never points to a missing file. An upload that stops or fails removes its own `.part` file without this thread, because no command can use that file yet.
 4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
-5. A failure can leave an unused file. The server removes such files later.
-6. The driver checks the hash when it writes and when it copies.
+5. A failure can leave an unused file. The server removes such files when it starts, and then each hour:
+   - a file that no artifact uses. An archived artifact uses its file.
+   - an upload that was complete for one day, and that no command used.
+   - an upload that is not complete, if this server does not receive it. A server that was killed leaves such files. An upload in progress stays, however long it takes.
+
+   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files. If the write thread refuses a deletion, because too many commands wait, the server writes that too, and tries the others at the next clean-up.
+6. The driver checks the hash when it writes and when it copies. To check a write, it reads the full temporary file again, before the write thread has any work.
 7. Only a redaction deletes a file that an artifact uses.
 8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.
+
+The local driver keeps its files in `artifacts/`, next to the database. Only the owner of the server can read them.
+
+| Path | Content |
+| --- | --- |
+| `artifacts/files/<hash>` | A file that an artifact uses, or that the clean-up removes later |
+| `artifacts/uploads/<actor>.<upload>.part` | An upload in progress. It goes if the client stops, or with the next clean-up if the server was killed. |
+| `artifacts/uploads/<actor>.<upload>.<hash>` | A complete upload that no command used |
 
 One store is the primary. Copies to other stores [later] can operate at the same time, for example from a local directory to S3.
 

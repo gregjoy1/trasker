@@ -4,10 +4,12 @@ use std::fmt::Display;
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, Color, ShortText, Timestamp,
+    Changed, Color, LongText, Name, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
+    collaboration::{Artifact, Comment},
     events::SavedRequest,
     flow::{Lane, Status},
+    planning::Project,
     work::{Label, Relation, Task},
 };
 
@@ -17,7 +19,7 @@ use crate::{
     events::format,
     metadata::value_to_json,
     store::{Change, Changes, NewEvent, StoreError},
-    stored_name::{StoredName, scope_name},
+    stored_name::{StoredContent, StoredName, scope_name},
 };
 
 /// Writes the objects first and the events last, into the open transaction.
@@ -32,8 +34,11 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed)?,
             Change::Status(changed) => status(connection, changed)?,
+            Change::Project(changed) => project(connection, changed)?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
+            Change::Comment(changed) => comment(connection, changed)?,
+            Change::Artifact(changed) => artifact(connection, changed)?,
         }
     }
 
@@ -120,12 +125,13 @@ fn actor(connection: &Connection, changed: &Changed<Actor>) -> Result<(), StoreE
 }
 
 const NEW_GRANT: &str = "INSERT INTO grants
-     (id, actor_id, level, scope, lane_id, is_revoked)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+     (id, actor_id, level, scope, lane_id, project_id, is_revoked)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 
 /// It has the same values as `NEW_GRANT`.
 const EXISTING_GRANT: &str = "UPDATE grants SET
-     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, is_revoked = ?6
+     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, project_id = ?6,
+     is_revoked = ?7
      WHERE id = ?1";
 
 fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreError> {
@@ -142,6 +148,7 @@ fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreE
         grant.level().stored_name(),
         scope_name(grant.scope()),
         grant.scope().lane().map(|lane| lane.to_string()),
+        grant.scope().project().map(|project| project.to_string()),
         grant.is_revoked(),
     ])?;
 
@@ -279,14 +286,43 @@ fn status(connection: &Connection, changed: &Changed<Status>) -> Result<(), Stor
     check_saved(saved, "status", status.id())
 }
 
+const NEW_PROJECT: &str = "INSERT INTO projects
+     (id, name, description, status, target_at, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
+/// It has the same values as `NEW_PROJECT`.
+const EXISTING_PROJECT: &str = "UPDATE projects SET
+     name = ?2, description = ?3, status = ?4, target_at = ?5, is_archived = ?6
+     WHERE id = ?1";
+
+fn project(connection: &Connection, changed: &Changed<Project>) -> Result<(), StoreError> {
+    let project = changed.object();
+    let sql = if changed.is_new() {
+        NEW_PROJECT
+    } else {
+        EXISTING_PROJECT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        project.id().to_string(),
+        project.name().as_str(),
+        project.description().map(LongText::as_str),
+        project.status().stored_name(),
+        project.target_at().map(Timestamp::unix_millis),
+        project.is_archived(),
+    ])?;
+
+    check_saved(saved, "project", project.id())
+}
+
 /// The version 0 is not a number of an event. If no event gives a new task its
 /// version, the commit fails.
 const NEW_TASK: &str = "INSERT INTO tasks
      (id, lane_id, number, title, description, status_id, priority, due_at,
       created_by, created_at, updated_at, assignee_id, assignee_session, taken_at,
-      origin, external_ref, parent_id, description_origin, version)
+      origin, external_ref, parent_id, description_origin, project_id, version)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, 0)";
+             ?18, ?19, 0)";
 
 /// It has the same values as `NEW_TASK`, but it keeps the version. Only an event
 /// changes that.
@@ -294,7 +330,7 @@ const EXISTING_TASK: &str = "UPDATE tasks SET
      lane_id = ?2, number = ?3, title = ?4, description = ?5, status_id = ?6, priority = ?7,
      due_at = ?8, created_by = ?9, created_at = ?10, updated_at = ?11,
      assignee_id = ?12, assignee_session = ?13, taken_at = ?14, origin = ?15, external_ref = ?16,
-     parent_id = ?17, description_origin = ?18
+     parent_id = ?17, description_origin = ?18, project_id = ?19
      WHERE id = ?1";
 
 fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
@@ -334,6 +370,7 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.parent().map(|parent| parent.to_string()),
         task.description()
             .map(|description| description.origin.stored_name()),
+        task.project().map(|project| project.to_string()),
     ])?;
 
     check_saved(saved, "task", task.id())?;
@@ -416,6 +453,93 @@ fn relation(connection: &Connection, changed: &Changed<Relation>) -> Result<(), 
         ])?;
 
     Ok(())
+}
+
+const NEW_COMMENT: &str = "INSERT INTO comments
+     (id, task_id, parent_id, body, author_id, origin, created_at, edited_at, asked_id,
+      asked_session, question_state, last_reply_id, answer_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
+
+/// It has the same values as `NEW_COMMENT`.
+const EXISTING_COMMENT: &str = "UPDATE comments SET
+     task_id = ?2, parent_id = ?3, body = ?4, author_id = ?5, origin = ?6, created_at = ?7,
+     edited_at = ?8, asked_id = ?9, asked_session = ?10, question_state = ?11, last_reply_id = ?12,
+     answer_id = ?13
+     WHERE id = ?1";
+
+fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), StoreError> {
+    let comment = changed.object();
+    let question = comment.question();
+    let session = question.and_then(|question| question.session.as_ref());
+    let last_reply = question.and_then(|question| question.last_reply);
+    let sql = if changed.is_new() {
+        NEW_COMMENT
+    } else {
+        EXISTING_COMMENT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        comment.id().to_string(),
+        comment.task().to_string(),
+        comment.parent().map(|parent| parent.to_string()),
+        comment.body().as_str(),
+        comment.author().to_string(),
+        comment.origin().stored_name(),
+        comment.created_at().unix_millis(),
+        comment.edited_at().map(Timestamp::unix_millis),
+        question.map(|question| question.asked.to_string()),
+        session.map(Name::as_str),
+        question.map(|question| question.state.stored_name()),
+        last_reply.map(|reply| reply.id.to_string()),
+        comment.answer().map(|answer| answer.to_string()),
+    ])?;
+
+    check_saved(saved, "comment", comment.id())
+}
+
+const NEW_ARTIFACT: &str = "INSERT INTO artifacts
+     (id, task_id, comment_id, project_id, title, uri, usage, kind, origin, replaces_id,
+      created_by, created_at, is_archived, file_name, media_type, size, content_hash)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
+
+/// It has the same values as `NEW_ARTIFACT`.
+const EXISTING_ARTIFACT: &str = "UPDATE artifacts SET
+     task_id = ?2, comment_id = ?3, project_id = ?4, title = ?5, uri = ?6, usage = ?7, kind = ?8,
+     origin = ?9, replaces_id = ?10, created_by = ?11, created_at = ?12, is_archived = ?13,
+     file_name = ?14, media_type = ?15, size = ?16, content_hash = ?17
+     WHERE id = ?1";
+
+fn artifact(connection: &Connection, changed: &Changed<Artifact>) -> Result<(), StoreError> {
+    let artifact = changed.object();
+    let parent = artifact.parent();
+    let content = StoredContent::new(artifact.content());
+    let sql = if changed.is_new() {
+        NEW_ARTIFACT
+    } else {
+        EXISTING_ARTIFACT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        artifact.id().to_string(),
+        parent.task().map(|task| task.to_string()),
+        parent.comment().map(|comment| comment.to_string()),
+        parent.project().map(|project| project.to_string()),
+        artifact.title().as_str(),
+        content.uri,
+        artifact.usage().stored_name(),
+        artifact.kind().map(ShortText::as_str),
+        artifact.origin().stored_name(),
+        artifact.replaces().map(|older| older.to_string()),
+        artifact.created_by().to_string(),
+        artifact.created_at().unix_millis(),
+        artifact.is_archived(),
+        content.file_name,
+        content.media_type,
+        content.size,
+        content.content_hash,
+    ])?;
+
+    check_saved(saved, "artifact", artifact.id())
 }
 
 fn task_labels(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {

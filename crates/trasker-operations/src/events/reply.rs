@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
+    ActorId, CommentId, LabelId, LaneId, ProjectId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
+    collaboration::{Artifact, ArtifactParent, Comment, QuestionState},
     events::{
-        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, ObjectType, Replaced,
-        StatusUpdated, TaskLaneChanged, TaskUpdated,
+        AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
+        ProjectUpdated, QuestionAnswered, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
     },
     flow::{Status, StatusType},
+    planning::Project,
     work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{
@@ -20,7 +22,12 @@ use trasker_protocol::{
 use uuid::Uuid;
 
 use super::format::{DEACTIVATED, REACTIVATED, subject_id};
-use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_text};
+use crate::{
+    metadata,
+    store::StoreError,
+    stored_name::{StoredContent, StoredName},
+    work::time_text,
+};
 
 type Changes = BTreeMap<String, Change>;
 
@@ -66,6 +73,10 @@ pub(super) fn reply(event: &Event, access: &Access) -> Result<protocol::Event, S
 
 /// Gives each field the name and the form that it has in the reply for its
 /// object. A linked object has only its identifier here.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it has one part for each type of event"
+)]
 fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
     let changes = match data {
         EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
@@ -107,12 +118,16 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
             ("description", optional(label.description(), text)),
         ]),
         EventData::LabelUpdated(change) => label_updated(change),
-        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
-            archiving(true)
-        }
-        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
-            archiving(false)
-        }
+        EventData::LabelArchived(_)
+        | EventData::LaneArchived(_)
+        | EventData::StatusArchived(_)
+        | EventData::ProjectArchived(_)
+        | EventData::ArtifactArchived(_) => archiving(true),
+        EventData::LabelRestored(_)
+        | EventData::LaneRestored(_)
+        | EventData::StatusRestored(_)
+        | EventData::ProjectRestored(_)
+        | EventData::ArtifactRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -122,6 +137,11 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::LaneUpdated(change) => lane_updated(change),
         EventData::StatusCreated(status) => status_created(status),
         EventData::StatusUpdated(change) => status_updated(change),
+        EventData::ProjectCreated(project) => project_created(project)?,
+        EventData::ProjectUpdated(change) => project_updated(change)?,
+        EventData::ProjectStatusChanged(change) => {
+            replaced([("status", both(&change.status, |status| name(*status)))])
+        }
         EventData::TaskCreated(task) => task_created(task, access)?,
         EventData::TaskUpdated(change) => updated(change)?,
         EventData::TaskParentChanged(change) => replaced([(
@@ -129,6 +149,10 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
             both(&change.parent, |parent| {
                 optional(parent.as_ref(), |id| task(*id))
             }),
+        )]),
+        EventData::TaskProjectChanged(change) => replaced([(
+            "project",
+            both(&change.project, |project| task_project(access, *project)),
         )]),
         EventData::TaskStatusChanged(change) => {
             replaced(new_status(&change.status, change.status_type))
@@ -145,6 +169,16 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         )]),
         EventData::RelationAdded(change) => created(relation(&change.relation)?),
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
+        EventData::CommentAdded(change) => comment_added(&change.comment)?,
+        EventData::CommentEdited(change) => comment_edited(change)?,
+        EventData::CommentMentioned(change) => created([("actor", actor(change.actor))]),
+        EventData::QuestionAsked(change) => question_asked(&change.question)?,
+        EventData::QuestionReplied(change) => {
+            replaced([("last_reply", both_comments(&change.last_reply))])
+        }
+        EventData::QuestionAnswered(change) => question_answered(change),
+        EventData::QuestionWithdrawn(_) => replaced([("state", closing(QuestionState::Withdrawn))]),
+        EventData::ArtifactAdded(change) => artifact_added(&change.artifact)?,
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -180,6 +214,32 @@ fn status_created(status: &Status) -> Changes {
     ])
 }
 
+fn project_created(project: &Project) -> Result<Changes, StoreError> {
+    Ok(created([
+        ("name", text(project.name())),
+        ("description", optional(project.description(), text)),
+        ("status", name(project.status())),
+        ("target_at", optional_time(project.target_at())?),
+    ]))
+}
+
+/// It has only the fields that changed.
+fn project_updated(change: &ProjectUpdated) -> Result<Changes, StoreError> {
+    let ProjectUpdated {
+        project: _,
+        name,
+        description,
+        target_at,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        ("description", description.as_ref().map(both_optional)),
+        ("target_at", target_at.map(both_times).transpose()?),
+    ];
+
+    Ok(changed(fields))
+}
+
 fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
     Ok(created([
         ("key", in_task_lane(access, task.lane(), text(task.key()))),
@@ -199,6 +259,7 @@ fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
             "parent",
             optional(task.parent().as_ref(), |id| self::task(*id)),
         ),
+        ("project", task_project(access, task.project())),
         ("priority", name(task.priority())),
         ("labels", labels(task.labels())),
         ("due_at", optional_time(task.due_at())?),
@@ -247,6 +308,14 @@ fn in_task_lane(access: &Access, lane: LaneId, value: Value) -> Value {
     }
 }
 
+/// A project that the reader cannot read looks like no project. It is not a
+/// `HiddenValue`, because that would say that there is one.
+fn task_project(access: &Access, project: Option<ProjectId>) -> Value {
+    optional(access.visible_project(project).as_ref(), |id| {
+        linked(id.as_uuid())
+    })
+}
+
 fn new_status(
     status: &Replaced<StatusId>,
     status_type: Replaced<StatusType>,
@@ -281,6 +350,101 @@ fn relation(relation: &Relation) -> Result<[(&'static str, Value); 4], StoreErro
         ("target", task(relation.target())),
         ("created_at", time(relation.created_at())?),
     ])
+}
+
+fn comment_added(comment: &Comment) -> Result<Changes, StoreError> {
+    Ok(created([
+        ("task", task(comment.task())),
+        (
+            "parent",
+            optional(comment.parent().as_ref(), |id| linked(id.as_uuid())),
+        ),
+        ("body", text(comment.body())),
+        ("author", actor(comment.author())),
+        ("origin", name(comment.origin())),
+        ("created_at", time(comment.created_at())?),
+    ]))
+}
+
+fn question_asked(comment: &Comment) -> Result<Changes, StoreError> {
+    let question = comment.question();
+    let session = question.and_then(|question| question.session.as_ref());
+    let mut changes = comment_added(comment)?;
+
+    changes.extend(created([
+        (
+            "asked_actor",
+            optional(question, |question| actor(question.asked)),
+        ),
+        ("session", optional(session, text)),
+        ("state", optional(question, |question| name(question.state))),
+    ]));
+
+    Ok(changes)
+}
+
+/// A different answer does not change the state.
+fn question_answered(change: &QuestionAnswered) -> Changes {
+    let state = change
+        .answer
+        .old
+        .is_none()
+        .then(|| closing(QuestionState::Answered));
+
+    changed([
+        ("answer", Some(both_comments(&change.answer))),
+        ("state", state),
+    ])
+}
+
+/// The new state of an open question.
+fn closing(state: QuestionState) -> Change {
+    Change {
+        old: name(QuestionState::Open),
+        new: name(state),
+    }
+}
+
+fn artifact_added(artifact: &Artifact) -> Result<Changes, StoreError> {
+    let parent = match artifact.parent() {
+        ArtifactParent::Task(id) => json!({"type": "task", "id": id.to_string()}),
+        ArtifactParent::Comment { comment, .. } => {
+            json!({"type": "comment", "id": comment.to_string()})
+        }
+        ArtifactParent::Project(id) => json!({"type": "project", "id": id.to_string()}),
+    };
+    let content = StoredContent::new(artifact.content());
+
+    Ok(created([
+        ("parent", parent),
+        ("title", text(artifact.title())),
+        ("uri", content.uri.into()),
+        ("file_name", content.file_name.into()),
+        ("media_type", content.media_type.into()),
+        ("size", content.size.into()),
+        ("content_hash", content.content_hash.into()),
+        ("usage", name(artifact.usage())),
+        ("kind", optional(artifact.kind(), text)),
+        ("origin", name(artifact.origin())),
+        (
+            "replaces",
+            optional(artifact.replaces().as_ref(), |id| linked(id.as_uuid())),
+        ),
+        ("created_by", actor(artifact.created_by())),
+        ("created_at", time(artifact.created_at())?),
+    ]))
+}
+
+fn comment_edited(change: &CommentEdited) -> Result<Changes, StoreError> {
+    let edited_at = Change {
+        old: optional_time(change.edited_at.old)?,
+        new: optional_time(change.edited_at.new)?,
+    };
+
+    Ok(replaced([
+        ("body", both(&change.body, text)),
+        ("edited_at", edited_at),
+    ]))
 }
 
 /// It has only the fields that changed.
@@ -367,14 +531,6 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
         priority,
         due_at,
     } = change;
-    let due_at = due_at
-        .map(|due_at| {
-            Ok::<_, StoreError>(Change {
-                old: optional_time(due_at.old)?,
-                new: optional_time(due_at.new)?,
-            })
-        })
-        .transpose()?;
     let fields = [
         ("title", title.as_ref().map(|title| both(title, text))),
         (
@@ -399,7 +555,7 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
                 .as_ref()
                 .map(|priority| both(priority, |value| name(*value))),
         ),
-        ("due_at", due_at),
+        ("due_at", due_at.map(both_times).transpose()?),
     ];
 
     Ok(changed(fields))
@@ -467,6 +623,21 @@ fn both_optional(values: &Replaced<Option<impl ToString>>) -> Change {
     both(values, |value| optional(value.as_ref(), text))
 }
 
+/// The same for comments that the object can be without.
+fn both_comments(values: &Replaced<Option<CommentId>>) -> Change {
+    both(values, |comment| {
+        optional(comment.as_ref(), |id| linked(id.as_uuid()))
+    })
+}
+
+/// The same for times that the object can be without.
+fn both_times(values: Replaced<Option<Timestamp>>) -> Result<Change, StoreError> {
+    Ok(Change {
+        old: optional_time(values.old)?,
+        new: optional_time(values.new)?,
+    })
+}
+
 /// The fields of a new object, which have no old values.
 fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
     fields
@@ -519,6 +690,7 @@ fn scope(scope: Scope) -> Value {
     match scope {
         Scope::Workspace => json!({"type": "workspace"}),
         Scope::Lane(id) => json!({"type": "lane", "id": id.to_string()}),
+        Scope::Project(id) => json!({"type": "project", "id": id.to_string()}),
     }
 }
 

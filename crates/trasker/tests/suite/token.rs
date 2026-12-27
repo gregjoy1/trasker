@@ -106,7 +106,14 @@ fn only_the_output_of_the_command_contains_the_secret() {
     }
 
     for file in fs::read_dir(client.home.path("data/trasker/personal/data")).unwrap() {
-        let contents = fs::read(file.unwrap().path()).unwrap();
+        let path = file.unwrap().path();
+
+        // The files of artifacts, and there are none.
+        if path.is_dir() {
+            continue;
+        }
+
+        let contents = fs::read(path).unwrap();
 
         assert!(
             !contents

@@ -44,7 +44,7 @@ trasker-domain/src/
   work/           task.rs  relation.rs  label.rs
   flow/           lane.rs  status.rs
   planning/       project.rs
-  collaboration/  comment.rs  artifact.rs
+  collaboration/  comment.rs  question.rs  artifact.rs  file.rs
   access/         workspace.rs  actor.rs  grant.rs  token.rs
   events/         event.rs  subscription.rs
 ```
@@ -129,9 +129,10 @@ These commands do more than send one request:
 | `init`, `guide` | Local work. `guide` contacts no server. |
 | `question wait`, `event follow`, `listener run` | Follow a stream |
 | `artifact add`, `artifact download` | Send or get a file |
+| `task create`, `question ask` | Send the files of the new artifacts first |
 | `token create --save` | Writes the secret and the client configuration |
-| `question reply` | Finds the question from a task key |
 | `label update`, `label archive`, `label restore` | Find the label from its name |
+| The commands of `project`, except `create` and `list` | Find the project from its name |
 | `status update`, `status archive`, `status restore` | Find the status from its name and its lane |
 | Changes to a task | Read the version or the holder first, if necessary. One shared helper does this. |
 | Commands with a [warning](command-line.md#confirmation-first) | Ask the user, or need `--yes`. One shared helper does this. |
@@ -142,7 +143,7 @@ These commands do more than send one request:
 
 The server uses `axum`, and the client uses `hyper` directly. Both operate on a Unix socket and permit responses that stay open.
 
-- Run database reads and file work in `spawn_blocking`, because they block.
+- In the server, run database reads and file work in `spawn_blocking`, because they block. The client does one command, so it reads and writes a file directly. If the disk does not answer, its time limit cannot stop the command.
 - After a commit, the write thread publishes only the latest event number. Each stream then reads the store from its own position. Thus a slow stream never delays a write.
 - Read an upload as a stream, and count its bytes. The default limit of `axum` does not apply to a stream.
 - At a stop, end the event streams first. The server otherwise waits for them without end.
@@ -166,12 +167,12 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 - The server has 8 connections for reads. More reads wait.
 - A stream opens a short `Reader` for each group of events. An open one would let the WAL file grow, and would delay the clean-up after a redaction.
 
-**Maintenance.** One maintenance thread makes the snapshots, does the redactions and removes unused files. It does one job at a time, so these jobs never operate together.
+**Maintenance.** One maintenance task makes the snapshots, does the redactions and removes unused files. It does one job at a time, so these jobs never operate together. It is a `tokio` task, and its slow work uses the threads for blocking work.
 
 | Work | Thread | Writes during it |
 | --- | --- | --- |
 | Copy the store, and copy artifact files to a snapshot | Maintenance, with its own connection | Continue |
-| The transaction of a redaction, `erase_deleted`, and each deletion of an artifact file | Write thread, for the maintenance thread | Wait in the queue |
+| The transaction of a redaction, `erase_deleted`, and each deletion of an artifact file | Write thread, for the maintenance task | Wait in the queue |
 
 - A redaction waits for its turn before its transaction starts. Thus a snapshot in progress does not stop other writes.
 - `erase_deleted` needs a moment without readers. The SQLite driver lets no new `Reader` open, waits until the open ones close, and empties the WAL file. Then readers can open again. It stops no query, and streams stay connected.

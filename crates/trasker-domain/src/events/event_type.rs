@@ -93,10 +93,18 @@ event_types! {
         StatusArchived = "status.archived",
         StatusRestored = "status.restored",
     }
+    Project = "project" {
+        ProjectCreated = "project.created",
+        ProjectUpdated = "project.updated",
+        ProjectStatusChanged = "project.status_changed",
+        ProjectArchived = "project.archived",
+        ProjectRestored = "project.restored",
+    }
     Task = "task" {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",
         TaskParentChanged = "task.parent_changed",
+        TaskProjectChanged = "task.project_changed",
         TaskStatusChanged = "task.status_changed",
         TaskLaneChanged = "task.lane_changed",
         TaskLabelsChanged = "task.labels_changed",
@@ -111,6 +119,23 @@ event_types! {
     Relation = "relation" {
         RelationAdded = "relation.added",
         RelationRemoved = "relation.removed",
+    }
+    Comment = "comment" {
+        CommentAdded = "comment.added",
+        CommentEdited = "comment.edited",
+        CommentMentioned = "comment.mentioned",
+    }
+    // A question is a comment, and these events have its identifier.
+    Question = "question" {
+        QuestionAsked = "question.asked",
+        QuestionReplied = "question.replied",
+        QuestionAnswered = "question.answered",
+        QuestionWithdrawn = "question.withdrawn",
+    }
+    Artifact = "artifact" {
+        ArtifactAdded = "artifact.added",
+        ArtifactArchived = "artifact.archived",
+        ArtifactRestored = "artifact.restored",
     }
 }
 

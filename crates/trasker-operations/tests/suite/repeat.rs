@@ -8,8 +8,10 @@ use trasker_domain::{
 };
 use trasker_operations::{
     Answer, Context, OperationError, Sender,
+    collaboration::{add_artifact, add_comment, ask_question},
     fields::{Fields, FromFields, ResponseTo},
     flow::create_lane,
+    planning::create_project,
     work::{CreateTask, create_task, move_task_lane, set_task_status, update_task},
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, TaskOrKey};
@@ -19,7 +21,7 @@ use crate::common::{FixedClock, NOW, TestWorkspace, all_events, full_answer as f
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
 /// Sends the JSON of a command, as the server receives it.
-fn send<Q: FromFields>(
+pub(crate) fn send<Q: FromFields>(
     context: Context<'_>,
     sender: &Sender,
     steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
@@ -324,6 +326,77 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         refused.result,
         Err(OperationError::TokenInvalid(_))
     ));
+}
+
+/// Sends a command as the agent, which must succeed, and then again after a revoke of
+/// all its access. The repeat must give the error of a missing object.
+fn assert_revoke_hides<Q: FromFields>(
+    workspace: &TestWorkspace,
+    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
+    request: &Value,
+) where
+    ResponseTo<Q>: std::fmt::Debug,
+{
+    let agent = workspace.agent();
+    let mut request = request.clone();
+
+    request["request_id"] = "first".into();
+    workspace.give_agent(Level::Work, Scope::Workspace);
+    send(workspace.context(), &agent, steps, &request)
+        .result
+        .unwrap();
+    workspace.revoke_all_of_agent();
+
+    let events = all_events(workspace);
+    let repeat = send(workspace.context(), &agent, steps, &request);
+
+    assert!(repeat.is_repeat());
+
+    let error = error(repeat);
+
+    assert_eq!(error.code, "not_found", "{request}");
+    // The details have the type and the identifier, and no text.
+    assert_eq!(error.details.len(), 2);
+    assert!(!format!("{error:?}").contains("secret"), "{error:?}");
+    assert_eq!(all_events(workspace), events);
+}
+
+#[test]
+fn a_repeat_after_a_revoke_shows_no_comment_question_artifact_or_project() {
+    let on_task = |mut values: Value| {
+        values["task"] = "ENG-1".into();
+
+        values
+    };
+    let with_task = || {
+        let workspace = TestWorkspace::new();
+
+        workspace.add_lane("ENG");
+        full(create(
+            &workspace,
+            &workspace.human(),
+            &task_request("task"),
+        ));
+
+        workspace
+    };
+
+    assert_revoke_hides(
+        &with_task(),
+        add_comment,
+        &on_task(json!({"body": "A secret"})),
+    );
+    assert_revoke_hides(
+        &with_task(),
+        ask_question,
+        &on_task(json!({"asked_actor": "greg", "body": "A secret?"})),
+    );
+    assert_revoke_hides(
+        &with_task(),
+        add_artifact,
+        &on_task(json!({"title": "A secret", "uri": "https://secret.example", "usage": "input"})),
+    );
+    assert_revoke_hides(&with_task(), create_project, &json!({"name": "A secret"}));
 }
 
 /// The first command succeeded, but the new lane of the task can be hidden now.

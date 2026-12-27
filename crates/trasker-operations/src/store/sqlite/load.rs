@@ -1,14 +1,21 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
-    ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, ArtifactId, Color, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText,
+    Name, ProjectId, RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
         Workspace, WorkspaceName,
     },
-    events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
+    collaboration::{
+        Artifact, ArtifactParent, Comment, FileHash, LastReply, Question, QuestionState,
+        StoredArtifact, StoredComment,
+    },
+    events::{
+        Cause, ContentHash, Event, EventNumber, EventType, SavedRequest, SentRequest, TaskOfLane,
+    },
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
+    planning::{Project, StoredProject},
     work::{
         Assignment, Description, ExternalRef, Hold, Label, Obstacles, Priority, Relation,
         RelationType, SavedTask, StoredLabel, StoredRelation, StoredTask, Task, TaskKey,
@@ -17,16 +24,19 @@ use trasker_domain::{
 };
 use uuid::Uuid;
 
-use super::{HasConnection, events, tasks};
+use super::{HasConnection, events, search, tasks};
 use crate::{
     access::SecretHash,
-    events::format::{self, StoredData},
+    events::format::{self, MENTIONED_ACTOR, StoredData, relation},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, Reader, StoreError, TaskSelection, TokenSelection,
+        ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
+        LinkSelection, ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask,
+        MentionSelection, OtherTask, Position, QuestionSelection, QuestionWaitSelection, Reader,
+        SearchPlace, SearchResult, SearchSelection, SearchedId, StoreError, TaskSelection,
+        TokenSelection, WaitSelection, WaitingMention, WaitingQuestion, WaitingTask,
     },
-    stored_name::{StoredName, scope_name, stored_scope},
+    stored_name::{StoredContent, StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
 
 /// Selects the values of actors. A `WHERE` can follow it.
@@ -39,6 +49,9 @@ const TOKENS: &str = "SELECT id, name, actor_id, kind, created_at, expires_at, r
 /// Selects the values of labels. A `WHERE` can follow it.
 const LABELS: &str = "SELECT id, lane_id, name, color, description, is_archived FROM labels";
 
+/// Selects the values of projects. A `WHERE` can follow it.
+const PROJECTS: &str = "SELECT id, name, description, status, target_at, is_archived FROM projects";
+
 /// Selects the values of lanes. A `WHERE` can follow it.
 const LANES: &str = "SELECT id, key, name, description, default_status_id, is_archived
      FROM lanes";
@@ -48,15 +61,17 @@ const STATUSES: &str = "SELECT id, lane_id, name, type, position, color, descrip
      FROM statuses";
 
 /// Selects the values of grants. A `WHERE` can follow it.
-const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked,
-        actors.handle, lanes.key AS lane_key
+const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, project_id,
+        is_revoked, actors.handle, lanes.key AS lane_key, projects.name AS project_name
      FROM grants
      JOIN actors ON actors.id = actor_id
-     LEFT JOIN lanes ON lanes.id = lane_id";
+     LEFT JOIN lanes ON lanes.id = lane_id
+     LEFT JOIN projects ON projects.id = project_id";
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, description_origin, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        project_id,
         priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
@@ -65,6 +80,34 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
+
+/// Selects the values of comments. A `WHERE` can follow it.
+const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id, comments.body,
+        comments.author_id, comments.origin, comments.created_at, comments.edited_at,
+        comments.asked_id, comments.asked_session, comments.question_state, comments.answer_id,
+        authors.handle AS author, lanes.key AS lane_key, tasks.number, asked.handle AS asked,
+        last.id AS last_id, last.author_id AS last_author_id, last.created_at AS last_created_at,
+        repliers.handle AS last_replier
+     FROM comments
+     JOIN actors AS authors ON authors.id = comments.author_id
+     JOIN tasks ON tasks.id = comments.task_id
+     JOIN lanes ON lanes.id = tasks.lane_id
+     LEFT JOIN actors AS asked ON asked.id = comments.asked_id
+     LEFT JOIN comments AS last ON last.id = comments.last_reply_id
+     LEFT JOIN actors AS repliers ON repliers.id = last.author_id";
+
+/// Selects the values of artifacts. A `WHERE` can follow it.
+const ARTIFACTS: &str = "SELECT artifacts.id, artifacts.task_id, artifacts.comment_id,
+        artifacts.project_id, artifacts.title, artifacts.uri, artifacts.file_name,
+        artifacts.media_type, artifacts.size, artifacts.content_hash, artifacts.usage, artifacts.kind,
+        artifacts.origin, artifacts.replaces_id, artifacts.created_by, artifacts.created_at,
+        artifacts.is_archived, actors.handle, tasks.lane_id, lanes.key AS lane_key, tasks.number,
+        projects.name AS project_name
+     FROM artifacts
+     JOIN actors ON actors.id = artifacts.created_by
+     LEFT JOIN tasks ON tasks.id = artifacts.task_id
+     LEFT JOIN lanes ON lanes.id = tasks.lane_id
+     LEFT JOIN projects ON projects.id = artifacts.project_id";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -155,6 +198,24 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn actors_by_handles(&self, handles: &[Handle]) -> Result<Vec<ActorId>, StoreError> {
+        let handles = handles
+            .iter()
+            .map(Handle::as_str)
+            .collect::<Value>()
+            .to_string();
+
+        many(
+            self.connection(),
+            "SELECT actors.id
+             FROM json_each(?1) AS handles
+             JOIN actors ON actors.handle = handles.value
+             ORDER BY handles.key",
+            params![handles],
+            |row| Ok(ActorId::new(uuid(row, "id")?)),
+        )
+    }
+
     fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError> {
         many(
             self.connection(),
@@ -168,7 +229,7 @@ impl<T: HasConnection> Reader for T {
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, actor_id, level, scope, lane_id, is_revoked FROM grants
+            "SELECT id, actor_id, level, scope, lane_id, project_id, is_revoked FROM grants
              WHERE actor_id = ?1 AND NOT is_revoked ORDER BY id",
             params![actor.to_string()],
             grant,
@@ -266,6 +327,24 @@ impl<T: HasConnection> Reader for T {
             &format!("{LABELS} ORDER BY id"),
             [],
             label,
+        )
+    }
+
+    fn project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{PROJECTS} WHERE id = ?1"),
+            params![id.to_string()],
+            project,
+        )
+    }
+
+    fn projects(&self) -> Result<Vec<Project>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{PROJECTS} ORDER BY id"),
+            [],
+            project,
         )
     }
 
@@ -405,6 +484,17 @@ impl<T: HasConnection> Reader for T {
             params_from_iter(values),
             listed_task,
         )
+    }
+
+    fn waiting_tasks(&self, selection: &WaitSelection<'_>) -> Result<Vec<WaitingTask>, StoreError> {
+        let (sql, values) = tasks::waiting_query(selection);
+
+        many(self.connection(), &sql, params_from_iter(values), |row| {
+            Ok(WaitingTask {
+                task: listed_task(row)?,
+                since: Timestamp::from_unix_millis(row.get("rank")?),
+            })
+        })
     }
 
     fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
@@ -560,6 +650,310 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn comment(&self, id: CommentId) -> Result<Option<ListedComment>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{COMMENTS} WHERE comments.id = ?1"),
+            params![id.to_string()],
+            listed_comment,
+        )
+    }
+
+    fn comments(&self, selection: &CommentSelection) -> Result<Vec<ListedComment>, StoreError> {
+        let CommentSelection { task, after, limit } = selection;
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS}
+                 WHERE comments.task_id = ?1
+                    AND (comments.created_at, comments.id) > (?2, ?3)
+                 ORDER BY comments.created_at, comments.id LIMIT ?4"
+            ),
+            params![task.to_string(), time, id, limit],
+            listed_comment,
+        )
+    }
+
+    fn replies(&self, comment: CommentId) -> Result<Vec<ListedComment>, StoreError> {
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS} WHERE comments.parent_id = ?1
+                 ORDER BY comments.created_at, comments.id"
+            ),
+            params![comment.to_string()],
+            listed_comment,
+        )
+    }
+
+    fn questions(
+        &self,
+        selection: &QuestionSelection<'_>,
+    ) -> Result<Vec<ListedComment>, StoreError> {
+        let QuestionSelection {
+            actor,
+            readable_lanes,
+            task,
+            my_turn,
+            session,
+            after,
+            limit,
+        } = *selection;
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+        let closed = tasks::closed_types();
+        // Written into the SQL, because `SQLite` uses a partial index only for a
+        // state that it knows. It finds the questions of the actor first: with an
+        // `OR` in the main query, `SQLite` starts from all tasks of the lanes.
+        let open = QuestionState::Open.stored_name();
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS}
+                 JOIN statuses ON statuses.id = tasks.status_id
+                 WHERE comments.id IN (
+                        SELECT id FROM comments
+                        WHERE question_state = '{open}' AND author_id = ?1
+                        UNION ALL
+                        SELECT id FROM comments
+                        WHERE question_state = '{open}' AND asked_id = ?1
+                    )
+                    AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+                    AND statuses.type NOT IN {closed}
+                    AND (?3 IS NULL OR comments.task_id = ?3)
+                    AND (NOT ?4 OR ifnull(last.author_id, comments.author_id) <> ?1)
+                    AND (?5 IS NULL
+                        OR (comments.author_id = ?1 AND comments.asked_session = ?5))
+                    AND (comments.created_at, comments.id) > (?6, ?7)
+                 ORDER BY comments.created_at, comments.id LIMIT ?8"
+            ),
+            params![
+                actor.to_string(),
+                json_list(readable_lanes),
+                task.map(|task| task.to_string()),
+                my_turn,
+                session.map(Name::as_str),
+                time,
+                id,
+                limit,
+            ],
+            listed_comment,
+        )
+    }
+
+    fn waiting_questions(
+        &self,
+        selection: &QuestionWaitSelection<'_>,
+    ) -> Result<Vec<WaitingQuestion>, StoreError> {
+        let QuestionWaitSelection {
+            actor,
+            lanes,
+            session,
+            limit,
+        } = *selection;
+        let closed = tasks::closed_types();
+        let open = QuestionState::Open.stored_name();
+        let found = many(
+            self.connection(),
+            // Two texts can have the same time. Then no text comes after the last
+            // one of the actor, and the last reply decides.
+            &format!(
+                "WITH waiting AS (
+                    SELECT questions.id, questions.created_at, questions.author_id,
+                        last.created_at AS last_created_at,
+                        (SELECT max(created_at) FROM comments AS own
+                         WHERE own.parent_id = questions.id AND own.author_id = ?1)
+                            AS own_created_at
+                    FROM comments AS questions
+                    JOIN tasks ON tasks.id = questions.task_id
+                    JOIN statuses ON statuses.id = tasks.status_id
+                    LEFT JOIN comments AS last ON last.id = questions.last_reply_id
+                    WHERE questions.id IN (
+                            SELECT id FROM comments
+                            WHERE question_state = '{open}' AND author_id = ?1
+                                AND (?3 IS NULL OR asked_session IS ?3)
+                            UNION ALL
+                            SELECT id FROM comments
+                            WHERE question_state = '{open}' AND asked_id = ?1
+                        )
+                        AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+                        AND statuses.type NOT IN {closed}
+                        AND ifnull(last.author_id, questions.author_id) <> ?1
+                 )
+                 SELECT id, CASE
+                        WHEN author_id <> ?1 AND own_created_at IS NULL THEN created_at
+                        ELSE ifnull(
+                            (SELECT min(replies.created_at) FROM comments AS replies
+                             WHERE replies.parent_id = waiting.id AND replies.author_id <> ?1
+                                AND replies.created_at
+                                    > ifnull(own_created_at, waiting.created_at)),
+                            last_created_at)
+                    END AS since
+                 FROM waiting
+                 ORDER BY since, created_at, id LIMIT ?4"
+            ),
+            params![
+                actor.to_string(),
+                json_list(lanes),
+                session.map(Name::as_str),
+                limit,
+            ],
+            |row| {
+                Ok((
+                    CommentId::new(uuid(row, "id")?),
+                    Timestamp::from_unix_millis(row.get("since")?),
+                ))
+            },
+        )?;
+
+        found
+            .into_iter()
+            .map(|(id, since)| {
+                let question = self
+                    .comment(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the question {id} is missing")))?;
+
+                Ok(WaitingQuestion { question, since })
+            })
+            .collect()
+    }
+
+    fn waiting_mentions(
+        &self,
+        selection: &MentionSelection<'_>,
+    ) -> Result<Vec<WaitingMention>, StoreError> {
+        let MentionSelection {
+            actor,
+            lanes,
+            limit,
+        } = *selection;
+        let found = many(
+            self.connection(),
+            &waiting_mentions_sql(),
+            params![actor.to_string(), json_list(lanes), limit],
+            |row| {
+                Ok((
+                    CommentId::new(uuid(row, "subject_id")?),
+                    Timestamp::from_unix_millis(row.get("occurred_at")?),
+                ))
+            },
+        )?;
+
+        found
+            .into_iter()
+            .map(|(id, since)| {
+                let comment = self
+                    .comment(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the comment {id} is missing")))?;
+
+                Ok(WaitingMention { comment, since })
+            })
+            .collect()
+    }
+
+    fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError> {
+        let open = QuestionState::Open.stored_name();
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS} WHERE comments.task_id = ?1 AND comments.question_state = '{open}'
+                 ORDER BY comments.created_at, comments.id"
+            ),
+            params![task.to_string()],
+            listed_comment,
+        )
+    }
+
+    fn comment_count(&self, task: TaskId) -> Result<u32, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached("SELECT count(*) FROM comments WHERE task_id = ?1")?
+            .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
+    fn artifact(&self, id: ArtifactId) -> Result<Option<ListedArtifact>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{ARTIFACTS} WHERE artifacts.id = ?1"),
+            params![id.to_string()],
+            listed_artifact,
+        )
+    }
+
+    fn artifacts(&self, selection: &ArtifactSelection) -> Result<Vec<ListedArtifact>, StoreError> {
+        let ArtifactSelection {
+            parent,
+            with_archived,
+            after,
+            limit,
+        } = selection;
+        let (column, parent) = match parent {
+            ArtifactParent::Task(task) => ("task_id", task.to_string()),
+            ArtifactParent::Comment { comment, .. } => ("comment_id", comment.to_string()),
+            ArtifactParent::Project(project) => ("project_id", project.to_string()),
+        };
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+
+        many(
+            self.connection(),
+            &format!(
+                "{ARTIFACTS}
+                 WHERE artifacts.{column} = ?1 AND (?2 OR NOT artifacts.is_archived)
+                    AND (artifacts.created_at, artifacts.id) > (?3, ?4)
+                 ORDER BY artifacts.created_at, artifacts.id LIMIT ?5"
+            ),
+            params![parent, with_archived, time, id, limit],
+            listed_artifact,
+        )
+    }
+
+    fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT count(*) FROM artifacts WHERE task_id = ?1 AND NOT is_archived",
+            )?
+            .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
+    fn uses_file(&self, file: FileHash) -> Result<bool, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM artifacts WHERE content_hash = ?1)")?
+            .query_row(params![file.to_string()], |row| row.get(0))?)
+    }
+
+    fn search(&self, selection: &SearchSelection<'_>) -> Result<Vec<SearchResult>, StoreError> {
+        // The index has no form for a search without a word.
+        let Some(words) = search::Words::of(selection.text) else {
+            return Ok(Vec::new());
+        };
+
+        many(
+            self.connection(),
+            search::QUERY,
+            params![
+                words.anywhere,
+                words.in_title,
+                json_list(selection.readable_lanes),
+                json_list(selection.readable_projects),
+                selection.after.map(|place| place.is_in_title),
+                selection.after.map(|place| place.id.to_string()),
+                selection.limit,
+            ],
+            search_result,
+        )
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),
@@ -638,12 +1032,13 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
 
 fn grant(row: &Row<'_>) -> Result<Grant, StoreError> {
     let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+    let project = optional_uuid(row, "project_id")?.map(ProjectId::new);
 
     Ok(Grant::from_stored(StoredGrant {
         id: GrantId::new(uuid(row, "id")?),
         actor: ActorId::new(uuid(row, "actor_id")?),
         level: named(row, "level")?,
-        scope: checked(row, "scope", |name| stored_scope(&name, lane))?,
+        scope: checked(row, "scope", |name| stored_scope(&name, lane, project))?,
         is_revoked: row.get("is_revoked")?,
     }))
 }
@@ -657,6 +1052,7 @@ fn listed_grant(row: &Row<'_>) -> Result<ListedGrant, StoreError> {
         lane: lane_key
             .map(|key| LaneKey::new(key).map_err(|_| damaged("lane_key")))
             .transpose()?,
+        project: optional_text(row, "project_name")?,
     })
 }
 
@@ -668,6 +1064,22 @@ fn label(row: &Row<'_>) -> Result<Label, StoreError> {
         name: checked(row, "name", |name| Name::new(name).ok())?,
         color: color(row)?,
         description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
+    }))
+}
+
+fn project(row: &Row<'_>) -> Result<Project, StoreError> {
+    let description: Option<String> = row.get("description")?;
+    let target_at: Option<i64> = row.get("target_at")?;
+
+    Ok(Project::from_stored(StoredProject {
+        id: ProjectId::new(uuid(row, "id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        description: description
+            .map(|text| LongText::new(text).map_err(|_| damaged("description")))
+            .transpose()?,
+        status: named(row, "status")?,
+        target_at: target_at.map(Timestamp::from_unix_millis),
         is_archived: row.get("is_archived")?,
     }))
 }
@@ -726,6 +1138,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
             parent: optional_uuid(row, "parent_id")?.map(TaskId::new),
+            project: optional_uuid(row, "project_id")?.map(ProjectId::new),
             priority: priority(row)?,
             labels: checked(row, "labels", |ids| {
                 let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
@@ -761,6 +1174,9 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status: StatusId::new(uuid(row, "status_id")?),
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
         status_type: named(row, "status_type")?,
+        project: optional_uuid(row, "project_id")?
+            .map(ProjectId::new)
+            .zip(optional_text(row, "project_name")?),
         priority: priority(row)?,
         labels: checked(row, "labels", |labels| {
             let labels: Vec<(Uuid, String)> = serde_json::from_str(&labels).ok()?;
@@ -786,6 +1202,127 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         created_at: Timestamp::from_unix_millis(row.get("created_at")?),
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
+    })
+}
+
+fn listed_comment(row: &Row<'_>) -> Result<ListedComment, StoreError> {
+    let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+    let edited_at: Option<i64> = row.get("edited_at")?;
+
+    Ok(ListedComment {
+        comment: Comment::from_stored(StoredComment {
+            id: CommentId::new(uuid(row, "id")?),
+            task: TaskId::new(uuid(row, "task_id")?),
+            parent: optional_uuid(row, "parent_id")?.map(CommentId::new),
+            body: checked(row, "body", |text| LongText::new(text).ok())?,
+            author: ActorId::new(uuid(row, "author_id")?),
+            origin: named(row, "origin")?,
+            created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+            edited_at: edited_at.map(Timestamp::from_unix_millis),
+            question: question(row)?,
+        }),
+        author: checked(row, "author", |handle| Handle::new(handle).ok())?,
+        task: TaskKey::new(lane_key, task_number(row, "number")?),
+        asked: optional_handle(row, "asked")?,
+        last_replier: optional_handle(row, "last_replier")?,
+    })
+}
+
+fn question(row: &Row<'_>) -> Result<Option<Question>, StoreError> {
+    let Some(asked) = optional_uuid(row, "asked_id")? else {
+        return Ok(None);
+    };
+    let last_reply = match optional_uuid(row, "last_id")? {
+        Some(id) => Some(LastReply {
+            id: CommentId::new(id),
+            author: ActorId::new(uuid(row, "last_author_id")?),
+            created_at: Timestamp::from_unix_millis(row.get("last_created_at")?),
+        }),
+        None => None,
+    };
+
+    Ok(Some(Question {
+        asked: ActorId::new(asked),
+        session: optional_text(row, "asked_session")?,
+        state: named(row, "question_state")?,
+        last_reply,
+        answer: optional_uuid(row, "answer_id")?.map(CommentId::new),
+    }))
+}
+
+fn optional_handle(row: &Row<'_>, column: &'static str) -> Result<Option<Handle>, StoreError> {
+    let handle: Option<String> = row.get(column)?;
+
+    handle
+        .map(|handle| Handle::new(handle).map_err(|_| damaged(column)))
+        .transpose()
+}
+
+fn listed_artifact(row: &Row<'_>) -> Result<ListedArtifact, StoreError> {
+    let task = optional_uuid(row, "task_id")?.map(TaskId::new);
+    let comment = optional_uuid(row, "comment_id")?.map(CommentId::new);
+    let project = optional_uuid(row, "project_id")?.map(ProjectId::new);
+    let parent =
+        stored_artifact_parent(task, comment, project).ok_or_else(|| damaged("task_id"))?;
+    let work = match parent {
+        ArtifactParent::Task(id) | ArtifactParent::Comment { task: id, .. } => {
+            let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
+
+            ArtifactWork::Task {
+                id,
+                key: TaskKey::new(lane_key, task_number(row, "number")?),
+                lane: LaneId::new(uuid(row, "lane_id")?),
+            }
+        }
+        ArtifactParent::Project(id) => ArtifactWork::Project {
+            id,
+            name: checked(row, "project_name", |name| Name::new(name).ok())?,
+        },
+    };
+    let content = StoredContent {
+        uri: row.get("uri")?,
+        file_name: row.get("file_name")?,
+        media_type: row.get("media_type")?,
+        size: row.get("size")?,
+        content_hash: row.get("content_hash")?,
+    };
+
+    Ok(ListedArtifact {
+        artifact: Artifact::from_stored(StoredArtifact {
+            id: ArtifactId::new(uuid(row, "id")?),
+            parent,
+            title: checked(row, "title", |title| Title::new(title).ok())?,
+            content: content.read().ok_or_else(|| damaged("content_hash"))?,
+            usage: named(row, "usage")?,
+            kind: optional_text(row, "kind")?,
+            origin: named(row, "origin")?,
+            replaces: optional_uuid(row, "replaces_id")?.map(ArtifactId::new),
+            created_by: ActorId::new(uuid(row, "created_by")?),
+            created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+            is_archived: row.get("is_archived")?,
+        }),
+        creator: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        work,
+    })
+}
+
+fn search_result(row: &Row<'_>) -> Result<SearchResult, StoreError> {
+    let id = uuid(row, "object_id")?;
+    let object: String = row.get("object")?;
+
+    Ok(SearchResult {
+        object: match object.as_str() {
+            "task" => SearchedId::Task(TaskId::new(id)),
+            "comment" => SearchedId::Comment(CommentId::new(id)),
+            "project" => SearchedId::Project(ProjectId::new(id)),
+            "artifact" => SearchedId::Artifact(ArtifactId::new(id)),
+            _ => return Err(damaged("object")),
+        },
+        place: SearchPlace {
+            is_in_title: row.get("is_in_title")?,
+            id,
+        },
+        excerpt: row.get("excerpt")?,
     })
 }
 
@@ -928,6 +1465,68 @@ fn one<T>(
         .transpose()
 }
 
+/// Selects the newest mention of the actor `?1` on each task in the lanes `?2`, if
+/// the actor did nothing on the task since. `?3` is the maximum number.
+fn waiting_mentions_sql() -> String {
+    let mentioned = EventType::CommentMentioned.name();
+    let relation_events = [EventType::RelationAdded, EventType::RelationRemoved]
+        .map(|event| format!("'{}'", event.name()))
+        .join(", ");
+    let relation_type = events::relation_value(relation::TYPE);
+    let of_text = RelationType::Mentions.stored_name();
+    // A text on a different task can make a relation of the type `mentions`.
+    //
+    // Without the `+`, `SQLite` converts the expression to the type of the
+    // column. Then it cannot use the index, and reads all later events for each
+    // mention.
+    let [no_event_as_source, no_event_as_target] =
+        [relation::SOURCE, relation::TARGET].map(|side| {
+            let task = events::relation_value(side);
+
+            format!(
+                "NOT EXISTS (
+                    SELECT 1 FROM events
+                    WHERE events.type IN ({relation_events})
+                        AND {task} = +mentions.task_id
+                        AND events.number > mentions.number AND events.actor_id = ?1
+                        AND {relation_type} <> '{of_text}'
+                )"
+            )
+        });
+
+    // With `max`, `SQLite` takes the other columns from the same row. An
+    // artifact of a comment also has the task.
+    format!(
+        "WITH mentions AS (
+            SELECT max(events.number) AS number, events.subject_id, events.occurred_at,
+                comments.task_id
+            FROM events
+            JOIN comments ON comments.id = events.subject_id
+            JOIN tasks ON tasks.id = comments.task_id
+            WHERE events.type = '{mentioned}'
+                AND events.changes ->> '{MENTIONED_ACTOR}' = ?1
+                AND events.actor_id <> ?1
+                AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+            GROUP BY comments.task_id
+         )
+         SELECT subject_id, occurred_at FROM mentions
+         WHERE NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT mentions.task_id AS id
+                    UNION ALL
+                    SELECT id FROM comments WHERE task_id = mentions.task_id
+                    UNION ALL
+                    SELECT id FROM artifacts WHERE task_id = mentions.task_id
+                ) AS objects
+                JOIN events ON events.subject_id = objects.id
+                WHERE events.number > mentions.number AND events.actor_id = ?1
+            )
+            AND {no_event_as_source}
+            AND {no_event_as_target}
+         ORDER BY number DESC LIMIT ?3"
+    )
+}
+
 fn many<T>(
     connection: &Connection,
     sql: &str,
@@ -976,4 +1575,46 @@ fn checked<T>(
 
 fn damaged(column: &str) -> StoreError {
     StoreError::Damaged(format!("the column {column} has a wrong value"))
+}
+
+#[cfg(test)]
+mod tests {
+    use trasker_domain::HistoryId;
+
+    use super::{super::schema, *};
+
+    /// Without an index, the query reads all later events for each mention. That is
+    /// correct but too slow, so no other fast test shows it.
+    #[test]
+    fn the_waiting_mentions_read_the_events_only_with_an_index() {
+        let mut connection = Connection::open_in_memory().unwrap();
+
+        schema::create(&mut connection, HistoryId::new(Uuid::now_v7())).unwrap();
+
+        let plan = many(
+            &connection,
+            &format!("EXPLAIN QUERY PLAN {}", waiting_mentions_sql()),
+            params!["", "[]", 20],
+            |row| Ok(row.get::<_, String>("detail")?),
+        )
+        .unwrap();
+        let mut reads_of_events: Vec<_> = plan
+            .iter()
+            .filter(|step| step.split(' ').nth(1) == Some("events"))
+            .map(String::as_str)
+            .collect();
+
+        reads_of_events.sort_unstable();
+
+        assert_eq!(
+            reads_of_events,
+            [
+                "SEARCH events USING INDEX events_by_mentioned_actor (<expr>=?)",
+                "SEARCH events USING INDEX events_by_subject (subject_id=? AND number>?)",
+                "SEARCH events USING INDEX relation_events_by_source (<expr>=? AND number>?)",
+                "SEARCH events USING INDEX relation_events_by_target (<expr>=? AND number>?)",
+            ],
+            "{plan:#?}"
+        );
+    }
 }

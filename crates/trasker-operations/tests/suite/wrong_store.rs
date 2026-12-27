@@ -1,17 +1,23 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, StatusId, TaskId,
+    TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
+    collaboration::FileHash,
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
+    planning::Project,
     work::{ExternalRef, Label, Relation, SavedTask, Task, TaskFilter, TaskKey, TaskNumber},
 };
 use trasker_operations::{
     access::SecretHash,
     store::{
-        Changes, EventSelection, LinkSelection, ListedGrant, ListedLink, ListedTask, Position,
-        Prepared, Reader, Store, StoreError, TaskSelection, TokenSelection, Writer,
+        ArtifactSelection, Changes, CommentSelection, EventSelection, LinkSelection,
+        ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask, MentionSelection,
+        Position, Prepared, QuestionSelection, QuestionWaitSelection, Reader, SearchResult,
+        SearchSelection, Store, StoreError, TaskSelection, TokenSelection, WaitSelection,
+        WaitingMention, WaitingQuestion, WaitingTask, Writer,
     },
 };
 
@@ -81,6 +87,7 @@ impl Reader for WrongWriter<'_> {
         workspace() -> Option<Workspace>;
         actor(id: ActorId) -> Option<Actor>;
         actor_by_handle(handle: &Handle) -> Option<Actor>;
+        actors_by_handles(handles: &[Handle]) -> Vec<ActorId>;
         actors(after: Option<&str>, limit: u32) -> Vec<Actor>;
         grants(actor: ActorId) -> Vec<Grant>;
         grant(id: GrantId) -> Option<ListedGrant>;
@@ -91,6 +98,8 @@ impl Reader for WrongWriter<'_> {
         admin_tokens() -> Vec<Token>;
         label(id: LabelId) -> Option<Label>;
         labels() -> Vec<Label>;
+        project(id: ProjectId) -> Option<Project>;
+        projects() -> Vec<Project>;
         lane(id: LaneId) -> Option<Lane>;
         lane_by_key(key: &LaneKey) -> Option<Lane>;
         lanes() -> Vec<Lane>;
@@ -112,6 +121,20 @@ impl Reader for WrongWriter<'_> {
         blocks_after(task: TaskId) -> Vec<(TaskId, TaskId)>;
         blockers(task: TaskId) -> Vec<(TaskId, StatusType)>;
         links(selection: &LinkSelection<'_>) -> Vec<ListedLink>;
+        comment(id: CommentId) -> Option<ListedComment>;
+        comments(selection: &CommentSelection) -> Vec<ListedComment>;
+        replies(comment: CommentId) -> Vec<ListedComment>;
+        questions(selection: &QuestionSelection<'_>) -> Vec<ListedComment>;
+        waiting_tasks(selection: &WaitSelection<'_>) -> Vec<WaitingTask>;
+        waiting_questions(selection: &QuestionWaitSelection<'_>) -> Vec<WaitingQuestion>;
+        waiting_mentions(selection: &MentionSelection<'_>) -> Vec<WaitingMention>;
+        open_questions(task: TaskId) -> Vec<ListedComment>;
+        comment_count(task: TaskId) -> u32;
+        artifact(id: ArtifactId) -> Option<ListedArtifact>;
+        artifacts(selection: &ArtifactSelection) -> Vec<ListedArtifact>;
+        artifact_count(task: TaskId) -> u32;
+        uses_file(file: FileHash) -> bool;
+        search(selection: &SearchSelection<'_>) -> Vec<SearchResult>;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;
         task_events_after(task: TaskId, after: EventNumber) -> Vec<Event>;

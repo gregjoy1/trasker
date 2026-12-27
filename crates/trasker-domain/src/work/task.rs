@@ -7,10 +7,12 @@ use super::{
     TaskNumber, TaskOrder, TaskPlace, sub_tasks,
 };
 use crate::{
-    ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
+    ActorId, Changed, LabelId, LaneId, LongText, Mentions, ProjectId, ShortText, StatusId, TaskId,
+    Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
     flow::{Lane, Status, StatusChoice, StatusError, StatusType},
+    planning::{Project, ProjectArchived},
 };
 
 /// What a task is about, in one line.
@@ -80,6 +82,7 @@ pub struct StoredTask {
     pub status: StatusId,
     pub status_type: StatusType,
     pub parent: Option<TaskId>,
+    pub project: Option<ProjectId>,
     pub priority: Priority,
     pub labels: BTreeSet<LabelId>,
     pub due_at: Option<Timestamp>,
@@ -116,6 +119,7 @@ pub struct NewTask {
     /// Without one, the task gets the default status of the lane.
     pub status: Option<StatusChoice>,
     pub parent: Option<Task>,
+    pub project: Option<Project>,
     pub priority: Priority,
     pub labels: Vec<LabelChoice>,
     pub due_at: Option<Timestamp>,
@@ -136,6 +140,8 @@ pub enum CreateTaskError {
     Label(#[from] LabelError),
     #[error(transparent)]
     ParentClosed(#[from] ParentClosed),
+    #[error(transparent)]
+    ProjectArchived(#[from] ProjectArchived),
 }
 
 impl Task {
@@ -145,7 +151,8 @@ impl Task {
     /// # Errors
     ///
     /// Refuses a status that the lane does not have or that is archived, a label
-    /// that its tasks cannot get, and an open task below a closed parent.
+    /// that its tasks cannot get, an open task below a closed parent, and an
+    /// archived project.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
@@ -163,6 +170,9 @@ impl Task {
         }
 
         sub_tasks::refuse_closed(new.parent.as_ref(), status.status_type().is_closed())?;
+        new.project
+            .as_ref()
+            .map_or(Ok(()), Project::check_new_task)?;
 
         let task = Self(StoredTask {
             id: new.id,
@@ -176,6 +186,7 @@ impl Task {
             status: status.id(),
             status_type: status.status_type(),
             parent: new.parent.as_ref().map(Self::id),
+            project: new.project.as_ref().map(Project::id),
             priority: new.priority,
             labels: task_labels,
             due_at: new.due_at,
@@ -262,6 +273,13 @@ impl Task {
         self.0.parent
     }
 
+    /// The outcome that the task is for. A project can have tasks from many
+    /// lanes.
+    #[must_use]
+    pub fn project(&self) -> Option<ProjectId> {
+        self.0.project
+    }
+
     /// How important the task is.
     #[must_use]
     pub fn priority(&self) -> Priority {
@@ -303,6 +321,24 @@ impl Task {
     #[must_use]
     pub fn origin(&self) -> Origin {
         self.0.origin
+    }
+
+    /// Whether the task or its description came from outside. Then a reader must
+    /// use its texts as data. An external title does not become internal, also if
+    /// someone writes a new description.
+    #[must_use]
+    pub fn origin_of_texts(&self) -> Origin {
+        match self.description() {
+            Some(Description {
+                origin: Origin::External,
+                ..
+            }) => Origin::External,
+            Some(Description {
+                origin: Origin::Internal,
+                ..
+            })
+            | None => self.origin(),
+        }
     }
 
     /// The identifier in the system that the task came from.
@@ -375,6 +411,7 @@ mod tests {
             description: None,
             status,
             parent: None,
+            project: None,
             priority: Priority::default(),
             labels: Vec::new(),
             due_at: None,
@@ -451,6 +488,31 @@ mod tests {
             Some(StatusChoice::Type(StatusType::Todo)),
         ] {
             assert!(create(&lane, &others, choice).is_err());
+        }
+    }
+
+    #[test]
+    fn the_texts_are_external_if_the_task_or_its_description_is() {
+        use Origin::{External, Internal};
+
+        let (lane, statuses) = lane(100);
+        let mut task = create(&lane, &statuses, None).unwrap().object().clone();
+
+        for (origin, of_description, expected) in [
+            (Internal, None, Internal),
+            (Internal, Some(Internal), Internal),
+            (Internal, Some(External), External),
+            (External, None, External),
+            (External, Some(Internal), External),
+            (External, Some(External), External),
+        ] {
+            task.0.origin = origin;
+            task.0.description = of_description.map(|origin| Description {
+                text: LongText::new("Text").unwrap(),
+                origin,
+            });
+
+            assert_eq!(task.origin_of_texts(), expected);
         }
     }
 }

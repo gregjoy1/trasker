@@ -3,9 +3,11 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    actor::ActorCommand, event::EventCommand, grant::GrantCommand, init::InitArguments,
-    label::LabelCommand, lane::LaneCommand, relation::RelationCommand, status::StatusCommand,
-    task::TaskCommand, token::TokenCommand, workspace::WorkspaceCommand,
+    actor::ActorCommand, artifact::ArtifactCommand, comment::CommentCommand, event::EventCommand,
+    grant::GrantCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
+    project::ProjectCommand, question::QuestionCommand, relation::RelationCommand,
+    search::SearchArguments, status::StatusCommand, summary::SummaryArguments, task::TaskCommand,
+    token::TokenCommand, workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -44,7 +46,8 @@ pub(crate) struct CommonArguments {
     #[arg(long, global = true, value_name = "NAME")]
     pub(crate) session: Option<String>,
 
-    /// Wait this time for each reply. Without it, 30 seconds [variable: `TRASKER_TIMEOUT`]
+    /// Wait this time for each reply. Without it, 30 seconds [variable: `TRASKER_TIMEOUT`,
+    /// except for the transfer of a file, where the limit is for the time without data]
     #[arg(long, global = true, value_name = "SECONDS")]
     pub(crate) timeout: Option<NonZeroU32>,
 
@@ -67,6 +70,12 @@ pub(crate) enum Command {
     /// The users of the tracker: humans, agents and importers
     #[command(subcommand)]
     Actor(ActorCommand),
+    /// Files and links that work uses or produces, such as reports and pull requests
+    #[command(subcommand)]
+    Artifact(ArtifactCommand),
+    /// Messages on tasks
+    #[command(subcommand)]
+    Comment(CommentCommand),
     /// The history: a permanent record of each change
     #[command(subcommand)]
     Event(EventCommand),
@@ -81,12 +90,26 @@ pub(crate) enum Command {
     /// Permanent areas of work
     #[command(subcommand)]
     Lane(LaneCommand),
+    /// Outcomes that need many tasks, also from different lanes
+    #[command(subcommand)]
+    Project(ProjectCommand),
+    /// Questions to one actor on a task
+    #[command(subcommand)]
+    Question(QuestionCommand),
     /// Links between tasks
     #[command(subcommand)]
     Relation(RelationCommand),
+    /// Find tasks, comments, questions, projects and artifacts by their words. The
+    /// best match is first. It does not find words in files or in metadata. For
+    /// metadata, use `task list --metadata`
+    Search(SearchArguments),
     /// The steps in the workflow of a lane. `lane show` lists them
     #[command(subcommand)]
     Status(StatusCommand),
+    /// Show what waits for you, the held tasks and the recent changes. Start with
+    /// it: a reply to an older session can wait there. The commands in it have no
+    /// common options, so add those that you use, such as `--as` and `--session`
+    Summary(SummaryArguments),
     /// Units of work
     #[command(subcommand)]
     Task(Box<TaskCommand>),

@@ -22,7 +22,7 @@ The rules for tasks, relations and labels.
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
 | `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
 | `parent` | no | One parent task, in any lane. |
-| `project`, `milestone` | no | One of each. |
+| `project`, `milestone` | no | One of each. Tasks from different lanes can have the same project. |
 | `labels` | no | Many. |
 | `due_at` | no | When the task must be complete. |
 | `external_ref` | no | The identifier in the source system, such as an email message ID. |
@@ -32,7 +32,7 @@ The rules for tasks, relations and labels.
 
 | Command | Effect |
 | --- | --- |
-| `create` | Adds a task in any status of the lane, such as Backlog. The caller names a status, or a type, as in `set_status`. Without them, the task gets the default status. The same command can add labels, relations, a parent, metadata and artifacts, so other actors never see an incomplete task. |
+| `create` | Adds a task in any status of the lane, such as Backlog. The caller names a status, or a type, as in `set_status`. Without them, the task gets the default status. The same command can add labels, relations, a parent, a project, metadata and artifacts, so other actors never see an incomplete task. See [Artifact](collaboration.md#artifact-first). |
 | `update` | Changes the title, description, priority, `due_at`, parent, project, milestone or labels. |
 | `take` | Assigns the task to the caller, but only if no one holds it. |
 | `next` | Finds the best task that matches a filter, and takes it, in one atomic step. See below. |
@@ -78,11 +78,17 @@ The rules for tasks, relations and labels.
 - When the number of open sub-tasks becomes zero, the tracker publishes `task.sub_tasks_closed` for the parent. The cause can also be a sub-task that got a different parent. The tracker does not move the parent. If a command cancels a parent and its sub-tasks, each of these parents gets the event too.
 - Open sub-tasks do not stop other status changes of the parent. An actor can list them before it moves the parent.
 
+**Project**
+
+- To add a task to a project, the caller needs `work` on the project, and the usual access to the task.
+- To remove a task from its project, access to the task is sufficient. This is also so for a project that the caller cannot read, and for a new project that replaces it.
+- An [archived project](planning.md#project-first) refuses a new task. A command that names the project that the task already has changes nothing, so the tracker does not refuse it.
+
 **Move to a different lane**
 
 1. The task gets a new key. The old key continues to find the task.
 2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. An archived status is never selected. The rules for a new status also apply here: for sub-tasks, a closed parent, blockers and holds. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
-3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks and the relations.
+3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks, the relations and the project. The project stays also if it is archived, or if the readers of the new lane cannot read it.
 4. The tracker releases the task if the assignee cannot work in the new lane. Otherwise a hold or a reservation stays.
 5. The full history moves with the task. Thus readers of the new lane can read the old events. The events do not show them a [lane that they cannot read](access.md#grant-first), or the key that the task had there. The client warns the user before the move.
 6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.
@@ -175,7 +181,7 @@ stateDiagram-v2
 A user writes `#EMAIL-12` in the description or a comment of a task. [Names and text](text.md#mentions-in-text-first) gives the exact form. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
 
 1. Many mentions of the same task, in the description and in all comments, make only one relation.
-2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes. The author of the text causes the events of the relation.
+2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes. The author of the text causes the events of the relation. Thus a new text adds relations only for its own mentions, and never for a key in an older text.
 3. **A user sees the relation only if the user can read both tasks.** This also applies to its events. For all other users, the relation does not exist. No reply or count shows it.
 4. The text itself does not change. A reader of the source task still sees the characters `#HR-5`, but not whether that task exists.
 5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.

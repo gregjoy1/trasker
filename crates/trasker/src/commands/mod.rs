@@ -2,14 +2,20 @@
 //! makes the request, and one that writes the reply as text.
 
 pub(crate) mod actor;
+pub(crate) mod artifact;
+pub(crate) mod comment;
 pub(crate) mod event;
 pub(crate) mod grant;
 pub(crate) mod guide;
 pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
+pub(crate) mod project;
+pub(crate) mod question;
 pub(crate) mod relation;
+pub(crate) mod search;
 pub(crate) mod status;
+pub(crate) mod summary;
 pub(crate) mod task;
 pub(crate) mod token;
 pub(crate) mod workspace;
@@ -22,11 +28,11 @@ use clap::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::{Call, Choice, Edit, MAX_PAGE_ROWS, Page, PageRequest};
+use trasker_protocol::{Call, Choice, Edit, ExternalOrigin, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
-    connection,
+    connection::{self, Reply},
     error::ClientError,
     output::Output,
     selection::Selection,
@@ -55,13 +61,19 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Actor(command) => actor::run(command, &common, output),
+        Command::Artifact(command) => artifact::run(command, &common, output),
+        Command::Comment(command) => comment::run(command, &common, output),
         Command::Event(command) => event::run(command, &common, output),
         Command::Grant(command) => grant::run(command, &common, output),
         Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
+        Command::Project(command) => project::run(command, &common, output),
+        Command::Question(command) => question::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
+        Command::Search(arguments) => search::run(arguments, &common, output),
         Command::Status(command) => status::run(command, &common, output),
+        Command::Summary(arguments) => summary::run(&arguments, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
         Command::Token(command) => token::run(command, &common, output),
         Command::Workspace(command) => workspace::run(command, &common, output),
@@ -96,8 +108,11 @@ fn exchange<C: Call>(
     output: Output,
     request: &C,
 ) -> Result<Value, ClientError> {
-    let reply = connection::send(selection, request)?;
+    accept(output, connection::send(selection, request)?)
+}
 
+/// Gives the body of a reply that is not an error, and prints the notices.
+fn accept(output: Output, reply: Reply) -> Result<Value, ClientError> {
     if reply.has_no_grants {
         output.notice(
             "no_grants",
@@ -116,6 +131,14 @@ fn exchange<C: Call>(
     }
 
     Ok(body)
+}
+
+/// The flag of each command that writes a text.
+#[derive(Debug, Args)]
+pub(crate) struct OriginArguments {
+    /// Mark the text as external, because it came from outside, such as an email
+    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
+    origin: Option<ExternalOrigin>,
 }
 
 /// The flags of each list.
@@ -219,6 +242,17 @@ fn with_details(row: String, description: Option<&str>, color: Option<&str>) -> 
     lines.join("\n")
 }
 
+/// Gives each line of a long text an indent, so that the text cannot look like
+/// a different part of the output.
+fn indented(text: &str) -> String {
+    let lines: Vec<_> = text
+        .lines()
+        .map(|line| format!("  {line}").trim_end().to_owned())
+        .collect();
+
+    lines.join("\n")
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()
@@ -256,7 +290,8 @@ mod tests {
     use super::*;
 
     /// The commands that send no single operation, each with its reason.
-    const WITHOUT_OPERATION: [(&str, &str, &str); 2] = [
+    const WITHOUT_OPERATION: [(&str, &str, &str); 3] = [
+        ("artifact", "download", "its reply is a file and not JSON"),
         ("guide", "", "it prints a fixed text"),
         ("init", "", "it changes the client configuration"),
     ];

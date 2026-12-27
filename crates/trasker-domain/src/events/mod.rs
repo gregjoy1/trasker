@@ -5,10 +5,13 @@ mod event_type;
 mod request;
 
 pub use event::{
-    ActorUpdated, AssignmentChange, Cause, Event, EventData, EventNumber, LabelArchiving,
-    LabelUpdated, LaneUpdated, RelationChanged, Replaced, SameTypeStatus, StatusArchiving,
+    ActorUpdated, ArtifactAdded, ArtifactArchiving, AssignmentChange, Cause, CommentAdded,
+    CommentEdited, CommentMentioned, Event, EventData, EventNumber, LabelArchiving, LabelUpdated,
+    LaneUpdated, ProjectStatusChanged, ProjectUpdated, QuestionAnswered, QuestionAsked,
+    QuestionReplied, QuestionWithdrawn, RelationChanged, Replaced, SameTypeStatus, StatusArchiving,
     StatusUpdated, Subject, TaskLabelsChanged, TaskLaneChanged, TaskMetadataChanged, TaskOfLane,
-    TaskParentChanged, TaskStatusChanged, TaskUpdated, TokenRevoked, WorkspaceUpdated,
+    TaskParentChanged, TaskProjectChanged, TaskStatusChanged, TaskUpdated, TokenRevoked,
+    WorkspaceUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

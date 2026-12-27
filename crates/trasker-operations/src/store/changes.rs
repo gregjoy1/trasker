@@ -3,8 +3,10 @@
 use trasker_domain::{
     ActorId, Changed, EventId, Timestamp,
     access::{Actor, Deactivated, Grant, Token, Workspace},
+    collaboration::{Artifact, Comment},
     events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
+    planning::Project,
     work::{ChangedStatus, Label, Relation, Task},
 };
 
@@ -37,8 +39,11 @@ pub enum Change {
     Label(Changed<Label>),
     Lane(Changed<Lane>),
     Status(Changed<Status>),
+    Project(Changed<Project>),
     Task(Changed<Task>),
     Relation(Changed<Relation>),
+    Comment(Changed<Comment>),
+    Artifact(Changed<Artifact>),
 }
 
 /// An event that has no number yet.
@@ -98,8 +103,11 @@ impl Changes {
             Change::Label(changed) => new_events(ids, changed),
             Change::Lane(changed) => new_events(ids, changed),
             Change::Status(changed) => new_events(ids, changed),
+            Change::Project(changed) => new_events(ids, changed),
             Change::Task(changed) => new_events(ids, changed),
             Change::Relation(changed) => new_events(ids, changed),
+            Change::Comment(changed) => new_events(ids, changed),
+            Change::Artifact(changed) => new_events(ids, changed),
         };
 
         let first = events.first()?.id;

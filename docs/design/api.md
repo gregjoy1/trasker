@@ -22,7 +22,7 @@ These routes have a different form:
 | Route | Function |
 | --- | --- |
 | `GET /v1/workspace`, `POST /v1/workspace/update` | The name of the [workspace](access.md#workspace-first). A server has only one workspace, so the path names none. |
-| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. |
+| `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. The search needs `text`, and is a [list with pages](queries.md#pages-first). The `type` of a row says which object it is: `task`, `comment`, `question`, `project` or `artifact`. |
 | `GET /v1/events/stream` | The [event stream](#event-stream-first) |
 | `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |
 | `POST /v1/uploads`, `GET /v1/artifacts/<id>/content` | [Files](#files-first) |
@@ -63,6 +63,8 @@ The number in the path is the version of the API.
 - **Statuses.** A `create` has `lane`, `name` and `type`, and can have `color` and `description`. `POST /v1/statuses/reorder` has `lane`, and in `statuses` the names or the `id`s of all statuses in the new [order](flow.md#status-first). For an incomplete order or a repeated status, the error is `invalid_value`.
 - **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
+**Project of a task.** `create` and `update` name the project in `project`. In a reply, `project` has the `id` and the `name`. It is `null` for a task without a project, and also if the caller [cannot read the project](access.md#grant-first).
+
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
 
 **Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
@@ -73,11 +75,47 @@ The number in the path is the version of the API.
 
 The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
 
-**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}` or `{"type": "lane", "id": "...", "key": "ENG"}`.
+**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane`, `project` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}`, `{"type": "lane", "id": "...", "key": "ENG"}` or `{"type": "project", "id": "...", "name": "Launch"}`.
+
+**Projects.** `POST /v1/projects/create` has `name`, and can have `description` and `target_at`. `POST /v1/projects/<id>/set-status` has the new `status`: `planned`, `active`, `done` or `canceled`.
 
 **Move to a different lane.** `POST /v1/tasks/<task>/move-lane` has `version` and `lane`, and optionally `status` or `status_type`, and `cancel_sub_tasks`.
 
-**Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
+
+**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin` and [`artifacts`](#requests-first). `POST /v1/questions/<question>/reply` has `body`, and optionally `origin`. Here `<question>` is the `id` of the question, or the key of a task with exactly one open question to or from the caller. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
+
+- `POST /v1/questions/<question>/reply` also takes `accept`, which makes the reply the answer. `POST /v1/questions/<id>/accept` has the `id` of an older reply in `reply`. For a comment that is not a reply to this question, the error is `not_found`. Both take `replace`, which replaces an answer. Without `accept`, a `reply` with `replace` gives `invalid_value`.
+- `POST /v1/questions/<id>/withdraw` has no values of its own.
+- `GET /v1/questions/<id>` gives the question with all its `replies`, the oldest first.
+- `GET /v1/questions` gives the [open questions](queries.md#queries-first) to and from the caller, without the replies. `task` selects one task. `my_turn=true` selects those where it is the turn of the caller. `session` selects those that this session of the caller asked.
+- `last_reply` has the `id`, the `author` and the time of the newest reply, or is `null`. `answer` has the `id` of the accepted reply, or is `null`. `is_my_turn` is for the caller.
+- A comment has the field `question`. For a question, it has `asked_actor` and `state`, and otherwise it is `null`.
+- The full task has the list `open_questions`.
+
+**Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title` and `usage`, and either `uri` or a [file](#files-first). It optionally has `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
+
+**Artifacts of a new object.** `POST /v1/tasks/create` and `POST /v1/questions/ask` accept the list `artifacts`. Each one has the fields of `POST /v1/artifacts/add`, without the parent and `replaces`:
+
+```json
+{"artifacts": [{"title": "Pull request 7", "usage": "input", "uri": "https://example.com/7"}]}
+```
+
+An error names the place of a wrong value, such as `artifacts.0.title`. The first artifact has the number 0. Two artifacts cannot have the same `upload`.
+
+**Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks`, `reviews` and `mentions`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them. Only `mentions` has no `more`, because older mentions [leave the list](queries.md#attention-list-first). The value `mentions` of the request is from 0 to 200, and 20 without it.
+
+| Rows of | Fields |
+| --- | --- |
+| `questions` | Those of the list of questions, and the fields of the attention list |
+| `reserved_tasks`, `reviews` | Those of the list of tasks, and the fields of the attention list |
+| `mentions` | Those of the list of comments, and the fields of the attention list. `waiting_since` is the time of the mention. |
+| `held_tasks` | Those of the list of tasks. `taken_at` gives the age of the hold. |
+| `recent_changes` | Those of an event, `actor_handle`, and `task` with the `id` and the `key`. `task` is `null` if the object does not belong to exactly one task. |
+
+The fields of the attention list are `reason` (`your_turn`, `reserved_for_you`, `review_assigned_to_you` or `mentioned_you`), `waiting_since` and `command`. With `session`, the summary is [only for this session](queries.md#attention-list-first).
+
+**Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor. The artifacts of a new external object are external too.
 
 ## Replies [first]
 
@@ -90,13 +128,14 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are seven exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are eight exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
 | The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
 | `create`, `update`, `archive` or `restore` of a status | The status, with the fields that it has in its lane, and `lane`. A status has no `GET` of its own. |
+| `add`, `reply` or `edit` of a comment | The comment, in the form of its list. A comment has no `GET` of its own. |
 | `reorder` of the statuses | The lane |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
 | `POST /v1/tokens/create` | The token, and also its `secret`. No other reply has this field. |
@@ -133,6 +172,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 | `parent`, `below` | A task. `parent` selects its direct sub-tasks, and `below` the tasks at all levels below it. | Yes |
 | `metadata` | A key and a text, such as `ci.version=1.10` | Yes |
 | `metadata_json` | A key and a value in JSON, such as `github.pr_number=123` | Yes |
+| `project` | The name of a project, in any case, or its `id` | No |
 | `assignee` | The actor that holds the task, or for which it is reserved | No |
 | `assignee_session` | The session of the hold | No |
 | `held`, `ready`, `blocked`, `waits_for_review` | `true` or `false`. Without the parameter, the value has no effect. `ready` is for the caller. | No |
@@ -145,6 +185,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - `GET /v1/grants` returns the grants of the caller and those in the scopes that it administers, by the handle of the actor. It has no revoked grants.
 - `GET /v1/lanes` returns the lanes that the caller can see, by key. `archived=true` adds the archived lanes.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
+- `GET /v1/projects` returns the projects that the caller can read. `name` selects one name, in any case. `archived=true` adds the archived projects. A row has `has_description`, and not the description.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
 - A row of a task list has `has_description`, and not the description.
@@ -188,7 +229,7 @@ An event has the same form in a list and in a stream:
 
 `changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
 
-If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
+If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. A [hidden project](access.md#grant-first) of a task is `null`. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
 
 ```json
 {"type": "task.lane_changed", "lanes": [{"hidden": true}, {"id": "..."}],
@@ -243,11 +284,21 @@ data: {"error": {"class": "unavailable", "code": "server_not_ready", ...}}
 
 ## Files [first]
 
-1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, the size and the hash.
-2. `POST /v1/artifacts/add` names that upload, and gives the title, the file name and the media type.
-3. `GET /v1/artifacts/<id>/content` returns the file.
+1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, its `size` in bytes and its `content_hash`.
+2. `POST /v1/artifacts/add` gives the `id` as `upload`, and the same `content_hash`. It also has the `file_name` and the `media_type`. An artifact of a new task or a new question does the same.
+3. `GET /v1/artifacts/<id>/content` returns the file. For a link, it gives `invalid_value`.
 
-The server marks each file as a download (`Content-Disposition: attachment`) and tells the browser not to guess its type (`X-Content-Type-Options: nosniff`). Thus a later web UI never runs an HTML page that someone uploaded.
+**Uploads**
+
+- Each valid token can send a file. The access is checked in the second step, because the first one does not name a parent.
+- The server refuses a file above the limit with `too_large`. If the request gives its size, the server refuses it before it reads the file. If not, the error has no actual size.
+- An upload of a different actor, one with a different hash and one that an artifact uses already all look missing: `not_found`, with the object `upload`.
+- The `upload`, also one in `artifacts`, is not a part of the content that a [`request_id`](events.md#rules-for-all-changes) protects, but the `content_hash` is. Thus a client that lost all replies can send the same files again, and then repeat the command with each new `upload`. If the first command succeeded, the repeat adds nothing, and the new uploads stay unused.
+- If the store fails while it saves the artifacts, their uploads can be gone. The client then sends the files again.
+
+**Downloads.** A download needs the same access as `artifact show`. A client must compare the number of bytes with `Content-Length`, because a connection can stop in the middle.
+
+The server marks each file as a download (`Content-Disposition: attachment`) and tells the browser not to guess its type (`X-Content-Type-Options: nosniff`). Thus a later web UI never runs an HTML page that someone uploaded. The name in `Content-Disposition` is only the last part of `file_name`, and has the form `filename*=UTF-8''<name>`, with each special character as `%` and its code. If a header cannot carry the media type, the server sends `application/octet-stream`.
 
 ## State of the server [first]
 

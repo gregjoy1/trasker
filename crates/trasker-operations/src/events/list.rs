@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use serde_json::Map;
 use trasker_domain::{
     LaneId,
-    access::{Level, Scope},
-    events::{EventNumber, EventType, ObjectType},
+    access::{Level, Scope, Scopes},
+    events::{Event, EventNumber, EventType, ObjectType},
     flow::{Lane, StatusType},
+    planning::Project,
 };
 use trasker_protocol::{self as protocol, Page};
 use uuid::Uuid;
@@ -116,6 +117,23 @@ pub fn list_events(
     })
 }
 
+/// The newest events that the caller can read.
+pub(super) fn newest_events(
+    reader: &dyn Reader,
+    caller: &Caller,
+    limit: u32,
+) -> Result<Vec<Event>, StoreError> {
+    reader.events(&EventSelection {
+        groups: &readable_groups(reader, caller)?,
+        lanes: None,
+        subjects: None,
+        after: EventNumber::START,
+        before: None,
+        newest_first: true,
+        limit,
+    })
+}
+
 /// The filters of a request, with permanent identifiers.
 struct Filter {
     lanes: Option<Vec<LaneId>>,
@@ -204,13 +222,16 @@ impl Filter {
 
 /// All types of events, with the objects that the caller can read.
 fn readable_groups(reader: &dyn Reader, caller: &Caller) -> Result<Vec<EventGroup>, StoreError> {
-    let lanes: Vec<_> = reader.lanes()?.iter().map(Lane::id).collect();
+    let scopes = Scopes {
+        lanes: reader.lanes()?.iter().map(Lane::id).collect(),
+        projects: reader.projects()?.iter().map(Project::id).collect(),
+    };
 
     Ok(ObjectType::ALL
         .iter()
         .map(|object| EventGroup {
             object: *object,
-            readable: caller.access.readable(*object, caller.actor(), &lanes),
+            readable: caller.access.readable(*object, caller.actor(), &scopes),
             types: EventType::ALL
                 .iter()
                 .copied()

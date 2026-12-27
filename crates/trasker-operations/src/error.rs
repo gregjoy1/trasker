@@ -3,16 +3,19 @@ use std::fmt;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, LaneId, Name, TaskId,
-    access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    ActorId, CommentId, LaneId, Name, ProjectId, TaskId,
+    access::{Actor, AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    collaboration::{FileTooLarge, QuestionClosed},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
+    planning::{ProjectArchived, ProjectNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
-use trasker_protocol::{Choice, ErrorBody, ErrorClass};
+use trasker_protocol::{self as protocol, Choice, ErrorBody, ErrorClass};
 
 use crate::{
     access::SecretError,
+    collaboration::AmbiguousQuestions,
     fields::Mistakes,
     flow::reply_type,
     store::{Reader, StoreError},
@@ -73,6 +76,13 @@ pub enum OperationError {
         .0.0
     )]
     LabelNameTaken(#[from] LabelNameTaken),
+    /// The name belongs to a project. The caller perhaps cannot read it.
+    #[error(
+        "The project name {} is not available. An archived project and a project that you cannot \
+         read also keep their names. Select a different one.",
+        .0.0
+    )]
+    ProjectNameTaken(#[from] ProjectNameTaken),
     /// The name belongs to a status of the lane.
     #[error(
         "The status name {} is not available, because each name must mean one status of the lane. \
@@ -144,10 +154,11 @@ pub enum OperationError {
         "{0} is closed, so it cannot have an assignee. To get other work, use: trasker task next"
     )]
     TaskClosed(TaskKey),
-    /// The new assignee cannot do the task.
+    /// The new assignee cannot do the task, or the asked actor cannot reply.
     #[error(
-        "The actor {handle} is deactivated, or does not have the level work on the lane {lane}. \
-         Select a different actor."
+        "The actor {handle} is deactivated, or does not have the level {} on the lane \
+         {lane}. Select a different actor.",
+        level_name(*level)
     )]
     ActorLacksAccess {
         /// The permanent identifier of the actor.
@@ -156,6 +167,35 @@ pub enum OperationError {
         handle: Handle,
         /// The lane of the task.
         lane: LaneKey,
+        /// The level that the actor needs there.
+        level: Level,
+    },
+    /// The asked actor is the caller.
+    #[error("You cannot ask yourself a question. Ask a different actor.")]
+    QuestionToSelf,
+    /// The key of a task names no question, or more than one.
+    #[error("{0}")]
+    QuestionAmbiguous(Box<AmbiguousQuestions>),
+    /// Only the two sides of a question select its answer.
+    #[error(
+        "Only the asker and the asked actor can accept a reply to the question {0}, so nothing \
+         changed. Add a reply without --accept: trasker question reply {0} <text>"
+    )]
+    QuestionOfOthers(CommentId),
+    /// The question has an answer already, or it is withdrawn.
+    #[error("{}", closed_message(.0))]
+    QuestionClosed(#[from] QuestionClosed),
+    /// The comment is the answer, so its text stays.
+    #[error(
+        "The comment {answer} is the accepted answer of the question {question}, so nothing \
+         changed. Reply again. The asker or the asked actor can then replace the answer: trasker \
+         question accept {question} <reply> --replace"
+    )]
+    AnswerAccepted {
+        /// The question.
+        question: CommentId,
+        /// The comment.
+        answer: CommentId,
     },
     /// The task closes, but its sub-tasks are open.
     #[error("{0}")]
@@ -170,6 +210,12 @@ pub enum OperationError {
         lane = .0.lane()
     )]
     AlreadyInLane(TaskKey),
+    /// The comment has a different author.
+    #[error(
+        "Only its author can edit the comment {0}, so nothing changed. Add a reply instead: \
+         trasker comment reply {0} <text>"
+    )]
+    NotAuthor(CommentId),
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -186,6 +232,17 @@ pub enum OperationError {
     /// The actor used the `request_id` for a different command.
     #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
     RequestIdReused(#[from] RequestIdReused),
+    /// The file is above its limit.
+    #[error(
+        "The file is too large: the maximum is {} bytes. Send a smaller file, or add a link.",
+        .error.limit
+    )]
+    FileTooLarge {
+        /// The limit.
+        error: FileTooLarge,
+        /// The full size, if the server knows it.
+        actual: Option<u64>,
+    },
     /// The cursor comes from a list with other filters or another order.
     #[error(
         "The cursor belongs to a list with other filters or another order. Start this list again \
@@ -202,6 +259,23 @@ pub enum OperationError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+fn closed_message(closed: &QuestionClosed) -> String {
+    let QuestionClosed { question, answer } = closed;
+    let Some(answer) = answer else {
+        return format!(
+            "The question {question} is withdrawn, so nothing changed. This is final: it accepts \
+             no reply, no answer and no edit. Ask a new question: trasker question ask <task> \
+             <text> --to <actor>"
+        );
+    };
+
+    format!(
+        "The question {question} has the answer {answer} already, so nothing changed. Read it: \
+         trasker question show {question}. To correct a wrong answer, accept \
+         a different reply with --replace."
+    )
 }
 
 /// A different token is sufficient after the end of a token. After the end of a
@@ -233,21 +307,40 @@ pub enum DeniedScope {
         /// The visible name.
         key: LaneKey,
     },
+    /// One project.
+    Project {
+        /// The permanent identifier.
+        id: ProjectId,
+        /// The visible name.
+        name: Name,
+    },
 }
 
 impl DeniedScope {
     pub(crate) fn load(reader: &dyn Reader, scope: Scope) -> Result<Self, StoreError> {
-        let Scope::Lane(id) = scope else {
-            return Ok(Self::Workspace);
-        };
-        let lane = reader
-            .lane(id)?
-            .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+        match scope {
+            Scope::Workspace => Ok(Self::Workspace),
+            Scope::Lane(id) => {
+                let lane = reader
+                    .lane(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
 
-        Ok(Self::Lane {
-            id,
-            key: lane.key().clone(),
-        })
+                Ok(Self::Lane {
+                    id,
+                    key: lane.key().clone(),
+                })
+            }
+            Scope::Project(id) => {
+                let project = reader
+                    .project(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the project {id} is missing")))?;
+
+                Ok(Self::Project {
+                    id,
+                    name: project.name().clone(),
+                })
+            }
+        }
     }
 }
 
@@ -256,6 +349,7 @@ impl fmt::Display for DeniedScope {
         match self {
             Self::Workspace => formatter.write_str("the workspace"),
             Self::Lane { key, .. } => write!(formatter, "the lane {key}"),
+            Self::Project { name, .. } => write!(formatter, "the project {name}"),
         }
     }
 }
@@ -266,7 +360,25 @@ impl From<Mistakes> for OperationError {
     }
 }
 
+impl From<ProjectArchived> for OperationError {
+    fn from(ProjectArchived(name): ProjectArchived) -> Self {
+        Self::Archived {
+            object: "project",
+            name: name.to_string(),
+        }
+    }
+}
+
 impl OperationError {
+    pub(crate) fn actor_lacks_access(actor: &Actor, level: Level, lane: &LaneKey) -> Self {
+        Self::ActorLacksAccess {
+            actor: actor.id(),
+            handle: actor.handle().clone(),
+            lane: lane.clone(),
+            level,
+        }
+    }
+
     /// The error that the caller gets. The log of the server must keep the
     /// cause of a failed store, because this does not contain it.
     #[must_use]
@@ -302,6 +414,9 @@ impl OperationError {
                     DeniedScope::Lane { id, key } => {
                         json!({"type": "lane", "id": id.to_string(), "key": key.as_str()})
                     }
+                    DeniedScope::Project { id, name } => {
+                        json!({"type": "project", "id": id.to_string(), "name": name.as_str()})
+                    }
                 };
 
                 ErrorBody::new(ErrorClass::Denied, "access_denied", message)
@@ -333,6 +448,11 @@ impl OperationError {
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")
+                    .with("name", name.as_str())
+            }
+            Self::ProjectNameTaken(ProjectNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "project")
                     .with("name", name.as_str())
             }
             Self::StatusNameTaken(StatusNameTaken(name)) => {
@@ -404,13 +524,42 @@ impl OperationError {
                 actor,
                 handle,
                 lane,
+                level,
             } => ErrorBody::new(ErrorClass::Refused, "actor_lacks_access", message)
                 .with(
                     "actor",
                     json!({"id": actor.as_uuid(), "handle": handle.as_str()}),
                 )
                 .with("lane", lane.as_str())
-                .with("level", level_name(Level::Work)),
+                .with("level", level_name(*level)),
+            Self::QuestionToSelf => {
+                ErrorBody::new(ErrorClass::Refused, "question_to_self", message)
+            }
+            Self::QuestionAmbiguous(ambiguous) => {
+                let body = ErrorBody::new(ErrorClass::Invalid, "question_ambiguous", message);
+
+                with_details(body, ambiguous.details())
+            }
+            Self::QuestionOfOthers(question) => {
+                ErrorBody::new(ErrorClass::Refused, "question_of_others", message)
+                    .with("question", question.to_string())
+            }
+            Self::QuestionClosed(QuestionClosed { question, answer }) => {
+                let state = match answer {
+                    Some(_) => protocol::QuestionState::Answered,
+                    None => protocol::QuestionState::Withdrawn,
+                };
+
+                ErrorBody::new(ErrorClass::Refused, "question_closed", message)
+                    .with("question", question.to_string())
+                    .with("state", state.name())
+                    .with("answer", answer.map(|id| json!({"id": id.as_uuid()})))
+            }
+            Self::AnswerAccepted { question, answer } => {
+                ErrorBody::new(ErrorClass::Refused, "answer_accepted", message)
+                    .with("question", question.to_string())
+                    .with("comment", answer.to_string())
+            }
             Self::SubTasksOpen(open) => {
                 let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
 
@@ -425,6 +574,8 @@ impl OperationError {
                     .with("key", key.to_string())
                     .with("lane", key.lane().as_str())
             }
+            Self::NotAuthor(comment) => ErrorBody::new(ErrorClass::Refused, "not_author", message)
+                .with("comment", comment.to_string()),
             Self::MetadataChanged(ChangedMetadata {
                 task,
                 key,
@@ -448,6 +599,12 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
                     .with("request_id", id.as_str())
             }
+            Self::FileTooLarge {
+                error: FileTooLarge { limit },
+                actual,
+            } => ErrorBody::new(ErrorClass::Invalid, "too_large", message)
+                .with("limit", *limit)
+                .with("actual", *actual),
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::HistoryChanged => {
                 ErrorBody::new(ErrorClass::Conflict, "history_changed", message)

@@ -59,6 +59,14 @@ identifiers! {
     TaskId;
     /// Identifies a relation between two tasks.
     RelationId;
+    /// Identifies a project.
+    ProjectId;
+    /// Identifies a comment.
+    CommentId;
+    /// Identifies an artifact.
+    ArtifactId;
+    /// Identifies a file that an actor sent and that no artifact uses yet.
+    UploadId;
     /// Identifies an event. Consumers use it to find repeats.
     EventId;
     /// Names one unbroken event log. A restore gives a new one.

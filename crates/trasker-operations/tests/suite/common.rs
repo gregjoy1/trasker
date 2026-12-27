@@ -1,9 +1,12 @@
 //! A small workspace for the tests, with a fixed clock and fixed identifiers.
 
 use std::{
-    cell::Cell,
     fmt::Debug,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use rusqlite::Connection;
@@ -19,9 +22,11 @@ use trasker_domain::{
 use trasker_operations::{
     Answer, Clock, Context, Identifiers, Reference, Sender,
     access::{
-        GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token,
-        deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant, revoke_token,
+        GiveGrant, Initialized, RevokeGrant, ScopeReference, SecretHash, create_actor,
+        create_token, deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant,
+        revoke_token,
     },
+    artifact_store::LocalArtifactStore,
     fields::{Fields, FromFields, Mistakes, ResponseTo},
     flow::{CreateLane, create_lane},
     store::{
@@ -30,7 +35,7 @@ use trasker_operations::{
     },
     work::{move_task_lane, show_task},
 };
-use trasker_protocol::{self as protocol, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
+use trasker_protocol::{self as protocol, Call, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
 use uuid::Uuid;
 
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_millis(1_800_000_000_000);
@@ -44,27 +49,29 @@ impl Clock for FixedClock {
 }
 
 /// Counts up, so the order of the identifiers is the order of creation.
-pub(crate) struct FixedIdentifiers(Cell<u128>);
+pub(crate) struct FixedIdentifiers(Mutex<u128>);
 
 impl FixedIdentifiers {
     pub(crate) fn starting_at(first: u128) -> Self {
-        Self(Cell::new(first))
+        Self(Mutex::new(first))
     }
 }
 
 impl Identifiers for FixedIdentifiers {
     fn next(&self) -> Uuid {
-        let next = self.0.get();
+        let mut next = self.0.lock().unwrap();
+        let id = Uuid::from_u128(*next);
 
-        self.0.set(next + 1);
+        *next += 1;
 
-        Uuid::from_u128(next)
+        id
     }
 }
 
 /// A store in a directory that goes when the test ends.
 pub(crate) struct TestStore {
     pub(crate) store: SqliteStore,
+    pub(crate) artifacts: LocalArtifactStore,
     pub(crate) directory: TempDir,
 }
 
@@ -81,7 +88,25 @@ pub(crate) fn empty() -> TestStore {
     let history = HistoryId::new(Uuid::from_u128(1));
     let store = SqliteStore::create(lock(&path(&directory)), history).unwrap();
 
-    TestStore { store, directory }
+    TestStore {
+        store,
+        artifacts: artifacts(&directory),
+        directory,
+    }
+}
+
+/// The contents of the database files.
+pub(crate) fn database_files(directory: &TempDir) -> Vec<Vec<u8>> {
+    std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read(path).unwrap())
+        .collect()
+}
+
+pub(crate) fn artifacts(directory: &TempDir) -> LocalArtifactStore {
+    LocalArtifactStore::open(&path(directory)).unwrap()
 }
 
 pub(crate) fn open(directory: &TempDir) -> SqliteStore {
@@ -134,6 +159,7 @@ impl TestWorkspace {
             store: &self.test.store,
             clock: &self.clock,
             ids: &self.ids,
+            artifacts: &self.test.artifacts,
         }
     }
 
@@ -166,6 +192,17 @@ impl TestWorkspace {
         let lane = reader.lane_by_key(&LaneKey::new(key).unwrap());
 
         Scope::Lane(lane.unwrap().unwrap().id())
+    }
+
+    /// The scope of the grants of a project that exists.
+    pub(crate) fn project_scope(&self, name: &str) -> Scope {
+        let reader = self.test.store.reader().unwrap();
+        let projects = reader.projects().unwrap();
+        let project = projects
+            .iter()
+            .find(|project| project.name().as_str() == name);
+
+        Scope::Project(project.unwrap().id())
     }
 
     /// Moves the clock.
@@ -251,7 +288,11 @@ impl TestWorkspace {
         let request = GiveGrant {
             actor: Reference::Id(actor),
             level,
-            lane: scope.lane().map(Reference::Id),
+            scope: match scope {
+                Scope::Workspace => ScopeReference::Workspace,
+                Scope::Lane(lane) => ScopeReference::Lane(Reference::Id(lane)),
+                Scope::Project(project) => ScopeReference::Project(Reference::Id(project)),
+            },
         };
 
         give_grant(self.context(), &self.human(), request)
@@ -312,6 +353,29 @@ pub(crate) fn run<Q: FromFields>(
     request: &Value,
 ) -> Result<ResponseTo<Q>, ErrorBody> {
     steps(workspace.context(), sender, read(request).unwrap())
+        .result
+        .map_err(|error| error.body())
+}
+
+/// Does an operation as [`run`] does. The replay then knows which events belong
+/// to one command.
+pub(crate) fn run_with_request_id<Q: FromFields>(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    steps: Steps<Q>,
+    request: &Value,
+) -> Result<ResponseTo<Q>, ErrorBody> {
+    static SENT: AtomicU32 = AtomicU32::new(0);
+
+    let number = SENT.fetch_add(1, Ordering::Relaxed);
+    let mut request = request.as_object().unwrap().clone();
+
+    request.insert("request_id".to_owned(), format!("command {number}").into());
+
+    let mut fields = Fields::new(request);
+    let sender = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
+
+    steps(workspace.context(), &sender, fields.read().unwrap())
         .result
         .map_err(|error| error.body())
 }
@@ -385,4 +449,27 @@ pub(crate) fn stored_changes(workspace: &TestWorkspace, event_type: &str) -> Str
             |row| row.get(0),
         )
         .unwrap()
+}
+
+/// Compares the search index with the texts of all objects.
+pub(crate) fn assert_search_is_complete(database: &Connection) {
+    let missing: i64 = database
+        .query_row(
+            "SELECT count(*) FROM (SELECT id FROM tasks UNION ALL SELECT id FROM comments
+                 UNION ALL SELECT id FROM projects UNION ALL SELECT id FROM artifacts)
+             WHERE id NOT IN (SELECT object_id FROM search_entries)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(missing, 0);
+
+    // With `rank` = 1, it also compares the index with the texts outside it.
+    database
+        .execute(
+            "INSERT INTO search (search, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
 }

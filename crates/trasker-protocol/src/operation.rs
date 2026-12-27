@@ -14,6 +14,15 @@ pub enum Operation {
     ActorReactivate,
     ActorShow,
     ActorUpdate,
+    ArtifactAdd,
+    ArtifactArchive,
+    ArtifactList,
+    ArtifactRestore,
+    ArtifactShow,
+    CommentAdd,
+    CommentEdit,
+    CommentList,
+    CommentReply,
     EventList,
     GrantGive,
     GrantList,
@@ -29,14 +38,29 @@ pub enum Operation {
     LaneRestore,
     LaneShow,
     LaneUpdate,
+    ProjectArchive,
+    ProjectCreate,
+    ProjectList,
+    ProjectRestore,
+    ProjectSetStatus,
+    ProjectShow,
+    ProjectUpdate,
+    QuestionAccept,
+    QuestionAsk,
+    QuestionList,
+    QuestionReply,
+    QuestionShow,
+    QuestionWithdraw,
     RelationAdd,
     RelationList,
     RelationRemove,
+    Search,
     StatusArchive,
     StatusCreate,
     StatusReorder,
     StatusRestore,
     StatusUpdate,
+    SummaryShow,
     TaskAssign,
     TaskCreate,
     TaskList,
@@ -95,13 +119,22 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 69] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
         Self::ActorReactivate,
         Self::ActorShow,
         Self::ActorUpdate,
+        Self::ArtifactAdd,
+        Self::ArtifactArchive,
+        Self::ArtifactList,
+        Self::ArtifactRestore,
+        Self::ArtifactShow,
+        Self::CommentAdd,
+        Self::CommentEdit,
+        Self::CommentList,
+        Self::CommentReply,
         Self::EventList,
         Self::GrantGive,
         Self::GrantList,
@@ -117,14 +150,29 @@ impl Operation {
         Self::LaneRestore,
         Self::LaneShow,
         Self::LaneUpdate,
+        Self::ProjectArchive,
+        Self::ProjectCreate,
+        Self::ProjectList,
+        Self::ProjectRestore,
+        Self::ProjectSetStatus,
+        Self::ProjectShow,
+        Self::ProjectUpdate,
+        Self::QuestionAccept,
+        Self::QuestionAsk,
+        Self::QuestionList,
+        Self::QuestionReply,
+        Self::QuestionShow,
+        Self::QuestionWithdraw,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
+        Self::Search,
         Self::StatusArchive,
         Self::StatusCreate,
         Self::StatusReorder,
         Self::StatusRestore,
         Self::StatusUpdate,
+        Self::SummaryShow,
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
@@ -193,6 +241,70 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/actors/{actor}/update",
                 level: Some(Level::Admin),
+            },
+            Self::ArtifactAdd => Entry {
+                object: "artifact",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/artifacts/add",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactArchive => Entry {
+                object: "artifact",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/artifacts/{artifact}/archive",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactList => Entry {
+                object: "artifact",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/artifacts",
+                level: Some(Level::Read),
+            },
+            Self::ArtifactRestore => Entry {
+                object: "artifact",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/artifacts/{artifact}/restore",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactShow => Entry {
+                object: "artifact",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/artifacts/{artifact}",
+                level: Some(Level::Read),
+            },
+            Self::CommentAdd => Entry {
+                object: "comment",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/comments/add",
+                level: Some(Level::Comment),
+            },
+            // Only for the author.
+            Self::CommentEdit => Entry {
+                object: "comment",
+                name: "edit",
+                method: Method::Post,
+                path: "/v1/comments/{comment}/edit",
+                level: Some(Level::Comment),
+            },
+            Self::CommentList => Entry {
+                object: "comment",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/comments",
+                level: Some(Level::Read),
+            },
+            Self::CommentReply => Entry {
+                object: "comment",
+                name: "reply",
+                method: Method::Post,
+                path: "/v1/comments/{comment}/reply",
+                level: Some(Level::Comment),
             },
             Self::EventList => Entry {
                 object: "event",
@@ -303,6 +415,99 @@ impl Operation {
                 path: "/v1/lanes/{lane}/update",
                 level: Some(Level::Admin),
             },
+            Self::ProjectArchive => Entry {
+                object: "project",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/projects/{project}/archive",
+                level: Some(Level::Work),
+            },
+            Self::ProjectCreate => Entry {
+                object: "project",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/projects/create",
+                level: Some(Level::Work),
+            },
+            Self::ProjectList => Entry {
+                object: "project",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/projects",
+                level: None,
+            },
+            Self::ProjectRestore => Entry {
+                object: "project",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/projects/{project}/restore",
+                level: Some(Level::Work),
+            },
+            Self::ProjectSetStatus => Entry {
+                object: "project",
+                name: "set-status",
+                method: Method::Post,
+                path: "/v1/projects/{project}/set-status",
+                level: Some(Level::Work),
+            },
+            Self::ProjectShow => Entry {
+                object: "project",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/projects/{project}",
+                level: Some(Level::Read),
+            },
+            Self::ProjectUpdate => Entry {
+                object: "project",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/projects/{project}/update",
+                level: Some(Level::Work),
+            },
+            // Only the asker and the asked actor. No level replaces this.
+            Self::QuestionAccept => Entry {
+                object: "question",
+                name: "accept",
+                method: Method::Post,
+                path: "/v1/questions/{question}/accept",
+                level: Some(Level::Comment),
+            },
+            Self::QuestionAsk => Entry {
+                object: "question",
+                name: "ask",
+                method: Method::Post,
+                path: "/v1/questions/ask",
+                level: Some(Level::Comment),
+            },
+            Self::QuestionList => Entry {
+                object: "question",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/questions",
+                level: Some(Level::Read),
+            },
+            Self::QuestionReply => Entry {
+                object: "question",
+                name: "reply",
+                method: Method::Post,
+                path: "/v1/questions/{question}/reply",
+                level: Some(Level::Comment),
+            },
+            Self::QuestionShow => Entry {
+                object: "question",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/questions/{question}",
+                level: Some(Level::Read),
+            },
+            // `admin` on the lane, if the caller is not the asker.
+            Self::QuestionWithdraw => Entry {
+                object: "question",
+                name: "withdraw",
+                method: Method::Post,
+                path: "/v1/questions/{question}/withdraw",
+                level: Some(Level::Comment),
+            },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {
                 object: "relation",
@@ -324,6 +529,13 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/relations/remove",
                 level: Some(Level::Work),
+            },
+            Self::Search => Entry {
+                object: "search",
+                name: "",
+                method: Method::Get,
+                path: "/v1/search",
+                level: None,
             },
             Self::StatusArchive => Entry {
                 object: "status",
@@ -359,6 +571,15 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/statuses/{status}/update",
                 level: Some(Level::Admin),
+            },
+            // It shows only what the caller can read. `trasker summary` stands alone,
+            // so it has no name.
+            Self::SummaryShow => Entry {
+                object: "summary",
+                name: "",
+                method: Method::Get,
+                path: "/v1/summary",
+                level: None,
             },
             Self::TaskAssign => Entry {
                 object: "task",
@@ -492,6 +713,15 @@ impl Operation {
             | Self::ActorReactivate
             | Self::ActorShow
             | Self::ActorUpdate
+            | Self::ArtifactAdd
+            | Self::ArtifactArchive
+            | Self::ArtifactList
+            | Self::ArtifactRestore
+            | Self::ArtifactShow
+            | Self::CommentAdd
+            | Self::CommentEdit
+            | Self::CommentList
+            | Self::CommentReply
             | Self::EventList
             | Self::GrantGive
             | Self::GrantList
@@ -507,14 +737,29 @@ impl Operation {
             | Self::LaneRestore
             | Self::LaneShow
             | Self::LaneUpdate
+            | Self::ProjectArchive
+            | Self::ProjectCreate
+            | Self::ProjectList
+            | Self::ProjectRestore
+            | Self::ProjectSetStatus
+            | Self::ProjectShow
+            | Self::ProjectUpdate
+            | Self::QuestionAccept
+            | Self::QuestionAsk
+            | Self::QuestionList
+            | Self::QuestionReply
+            | Self::QuestionShow
+            | Self::QuestionWithdraw
             | Self::RelationAdd
             | Self::RelationList
             | Self::RelationRemove
+            | Self::Search
             | Self::StatusArchive
             | Self::StatusCreate
             | Self::StatusReorder
             | Self::StatusRestore
             | Self::StatusUpdate
+            | Self::SummaryShow
             | Self::TaskAssign
             | Self::TaskCreate
             | Self::TaskList

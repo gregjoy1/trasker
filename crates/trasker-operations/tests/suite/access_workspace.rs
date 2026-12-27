@@ -16,8 +16,8 @@ use trasker_operations::{
 use trasker_protocol::{ErrorBody, ErrorClass, Workspace};
 
 use crate::common::{
-    FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, empty, initialize_store,
-    initialized, read,
+    FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, database_files, empty,
+    initialize_store, initialized, read,
 };
 
 fn show(workspace: &TestWorkspace, sender: &Sender) -> Workspace {
@@ -213,9 +213,7 @@ fn the_store_does_not_contain_a_secret() {
     let test = empty();
     let secrets = initialize_store(&test.store);
 
-    for file in std::fs::read_dir(test.directory.path()).unwrap() {
-        let contents = std::fs::read(file.unwrap().path()).unwrap();
-
+    for contents in database_files(&test.directory) {
         for secret in [&secrets.human, &secrets.agent] {
             let secret = secret.expose().as_bytes();
 

@@ -23,11 +23,11 @@ use crate::{
 pub(crate) struct LossySocket {
     pub(crate) address: String,
     /// Gives one value for each connection of a client.
-    connections: mpsc::Receiver<()>,
+    pub(crate) connections: mpsc::Receiver<()>,
 }
 
 impl LossySocket {
-    fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
+    pub(crate) fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
         Self::with(client, name, move |number| {
             replies_to_lose.contains(&number)
         })
@@ -66,14 +66,18 @@ fn forward(client: &UnixStream, server: &Path, loses_reply: impl FnOnce() -> boo
     let server = UnixStream::connect(server).unwrap();
     let mut from_client = client.try_clone().unwrap();
     let mut to_server = server.try_clone().unwrap();
-    let requests = thread::spawn(move || io::copy(&mut from_client, &mut to_server));
+    // Until the client closes its side, the server keeps the connection.
+    let requests = thread::spawn(move || {
+        io::copy(&mut from_client, &mut to_server).ok();
+        to_server.shutdown(Shutdown::Both).ok();
+    });
     let mut start = [0; 1_024];
     let size = (&server).read(&mut start).unwrap();
 
     if !loses_reply() {
         (&*client).write_all(&start[..size]).unwrap();
-        // Until the client closes its side, the server keeps the connection.
-        requests.join().unwrap().ok();
+        io::copy(&mut &server, &mut &*client).ok();
+        requests.join().unwrap();
         return;
     }
 
@@ -93,7 +97,7 @@ fn with_lane() -> (ClientHome, Server) {
     (client, server)
 }
 
-fn as_human(client: &ClientHome, address: &str, arguments: &[&str]) -> Finished {
+pub(crate) fn as_human(client: &ClientHome, address: &str, arguments: &[&str]) -> Finished {
     finish(
         client
             .command(arguments)
@@ -253,6 +257,50 @@ fn after_two_lost_replies_a_change_names_the_version_that_the_client_read() {
 
     assert_eq!(done["repeated"], true);
     assert_eq!(done["status"]["name"], "Done");
+}
+
+/// The client finds the project first, and its old name is gone.
+#[test]
+fn after_two_lost_replies_a_repeat_selects_a_project_with_its_new_name() {
+    let (client, _server) = with_lane();
+    // The first reply gives the identifier of the project.
+    let socket = LossySocket::new(&client, "lossy", 1..3);
+
+    client
+        .run(&["project", "create", "Launch", "--as", "human"])
+        .success();
+
+    let rename = |project| ["project", "update", project, "--name", "Release", "--json"];
+    let lost = as_human(&client, &socket.address, &rename("Launch"));
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let error = &error["error"];
+    let request_id = [
+        "--request-id",
+        error["details"]["request_id"].as_str().unwrap(),
+    ];
+
+    assert_eq!(error["code"], "outcome_unknown");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("the new name or its identifier")
+    );
+
+    let repeat = |project| {
+        as_human(
+            &client,
+            &socket.address,
+            &[&rename(project)[..], &request_id].concat(),
+        )
+    };
+
+    assert!(repeat("Launch").stderr.contains("not_found"));
+
+    let repeated = repeat("Release").json();
+
+    assert_eq!(repeated["repeated"], true);
+    assert_eq!(repeated["name"], "Release");
 }
 
 /// The same for the expected holder. The session name needs quotes in a shell.
@@ -482,4 +530,85 @@ fn the_time_limit_stops_a_command_whose_server_does_not_reply() {
         .assert_error(2, "invalid_value");
     configure("0");
     run(&[], None).0.assert_error(2, "config_invalid");
+}
+
+/// The key of a task names a question only while exactly one is open, so the
+/// server must look for the `request_id` before it looks for the question.
+#[test]
+fn a_repeated_reply_to_a_task_key_gives_the_saved_reply() {
+    let (client, _server) = with_lane();
+    let usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    usual(&CREATE[..5]);
+    usual(&["grant", "give", "agent", "work", "--lane", "ENG"]);
+
+    let ask = ["question", "ask", "ENG-1", "7 or 30 days?", "--to", "agent"];
+    let first = usual(&ask);
+    let reply = ["question", "reply", "eng-1", "30", "--json"];
+    // The client repeats the first command itself.
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let replied = as_human(&client, &socket.address, &reply).json();
+
+    assert_eq!(replied["repeated"], true);
+    assert_eq!(replied["replies"].as_array().unwrap().len(), 1);
+
+    let socket = LossySocket::new(&client, "very-lossy", 0..2);
+    let lost = as_human(&client, &socket.address, &reply);
+
+    lost.assert_error_json(4, "outcome_unknown");
+
+    let error: Value = serde_json::from_str(&lost.stderr).unwrap();
+    let request_id = error["error"]["details"]["request_id"].as_str().unwrap();
+
+    usual(&ask);
+    as_human(&client, &socket.address, &reply).assert_error_json(2, "question_ambiguous");
+
+    let again = [&reply[..], &["--request-id", request_id]].concat();
+    let replied = as_human(&client, &socket.address, &again).json();
+
+    assert_eq!(replied["repeated"], true);
+    assert_eq!(replied["id"], first["id"]);
+    assert_eq!(replied["replies"].as_array().unwrap().len(), 2);
+}
+
+/// The answer closes the question, so the task then has no open one.
+#[test]
+fn a_repeated_answer_to_a_task_key_gives_the_saved_answer() {
+    let (client, _server) = with_lane();
+    let usual = |arguments: &[&str]| {
+        client
+            .run(&[arguments, &["--as", "human", "--json"]].concat())
+            .json()
+    };
+
+    usual(&CREATE[..5]);
+    usual(&["grant", "give", "agent", "work", "--lane", "ENG"]);
+    usual(&["question", "ask", "ENG-1", "7 or 30 days?", "--to", "agent"]);
+
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let answer = [
+        "question",
+        "reply",
+        "ENG-1",
+        "30",
+        "--accept",
+        "--json",
+        "--request-id",
+        "answer",
+    ];
+
+    // The client repeats the first command itself, and the caller repeats it again.
+    for _ in 0..2 {
+        let answered = as_human(&client, &socket.address, &answer).json();
+        let replies = answered["replies"].as_array().unwrap();
+
+        assert_eq!(answered["repeated"], true);
+        assert_eq!(answered["state"], "answered");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(answered["answer"]["id"], replies[0]["id"]);
+    }
 }

@@ -1,14 +1,16 @@
 use serde_json::json;
 use trasker_domain::{
-    GrantId,
+    GrantId, Name,
     access::{Grant, Level, Scope},
 };
-use trasker_protocol::{self as protocol, GrantScope, LinkedActor, LinkedLane, Page};
+use trasker_protocol::{
+    self as protocol, GrantScope, LinkedActor, LinkedLane, LinkedProject, Page,
+};
 use uuid::Uuid;
 
 use super::{find_actor, token::workspace_admins};
 use crate::{
-    ActorReference, Answer, Context, LaneReference, PageRequest, Sender,
+    ActorReference, Answer, Context, LaneReference, PageRequest, ProjectReference, Sender,
     caller::Caller,
     fields::{Fields, FromFields, Mistakes, Problem},
     page::ListIdentity,
@@ -22,8 +24,16 @@ use crate::{
 pub struct GiveGrant {
     pub actor: ActorReference,
     pub level: Level,
-    /// `None` is the whole workspace. The caller asked for it by name.
-    pub lane: Option<LaneReference>,
+    pub scope: ScopeReference,
+}
+
+/// How a request names the scope of a new grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "each name is the type of the scope")]
+pub enum ScopeReference {
+    Workspace,
+    Lane(LaneReference),
+    Project(ProjectReference),
 }
 
 impl FromFields for GiveGrant {
@@ -32,26 +42,39 @@ impl FromFields for GiveGrant {
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let actor = fields.required("actor", ActorReference::of_actor);
         let level = fields.required_one_of("level");
-        let lane = fields.optional("lane", LaneReference::of_lane);
-        let whole_workspace = fields.choice("whole_workspace");
-
-        // A forgotten lane must not give access to everything.
-        let problem = match (&lane, whole_workspace) {
-            (Some(None), Some(false)) => Some("is missing. Give a lane, or whole_workspace"),
-            (Some(Some(_)), Some(true)) => Some("cannot be together with whole_workspace"),
-            _ => None,
-        };
-
-        if let Some(problem) = problem {
-            fields.refuse("lane", Problem::new(problem));
-        }
+        let scope = requested_scope(fields);
 
         Some(Self {
             actor: actor?,
             level: requested_level(level?),
-            lane: lane?,
+            scope: scope?,
         })
     }
+}
+
+/// Reads the scope. The request must have exactly one, so that a forgotten lane
+/// does not give access to everything.
+fn requested_scope(fields: &mut Fields) -> Option<ScopeReference> {
+    let lane = fields.optional("lane", LaneReference::of_lane);
+    let project = fields.optional("project", ProjectReference::of_project);
+    let whole_workspace = fields.choice("whole_workspace");
+
+    let (field, problem) = match (lane?, project?, whole_workspace?) {
+        (Some(lane), None, false) => return Some(ScopeReference::Lane(lane)),
+        (None, Some(project), false) => return Some(ScopeReference::Project(project)),
+        (None, None, true) => return Some(ScopeReference::Workspace),
+        (None, None, false) => (
+            "lane",
+            "is missing. Give a lane, a project or whole_workspace",
+        ),
+        (Some(_), None, true) => ("lane", "cannot be together with whole_workspace"),
+        (Some(_), Some(_), _) => ("lane", "cannot be together with project"),
+        (None, Some(_), true) => ("project", "cannot be together with whole_workspace"),
+    };
+
+    fields.refuse(field, Problem::new(problem));
+
+    None
 }
 
 /// Gives an actor a level in one scope. If it has the same grant, nothing
@@ -62,16 +85,27 @@ pub fn give_grant(
     request: GiveGrant,
 ) -> Answer<protocol::Grant> {
     context.command(sender, request, |reader, caller, request| {
-        let GiveGrant { actor, level, lane } = request;
+        let GiveGrant {
+            actor,
+            level,
+            scope,
+        } = request;
         // Before the access, as in each command that names an actor.
         let actor = find_actor(reader, &actor)?;
-        let (scope, permit) = match &lane {
-            Some(lane) => {
+        let (scope, permit) = match &scope {
+            ScopeReference::Lane(lane) => {
                 let (lane, permit) = caller.lane_or_archived(reader, lane)?;
 
                 (Scope::Lane(lane.id()), permit)
             }
-            None => (Scope::Workspace, caller.check(reader, Scope::Workspace)?),
+            ScopeReference::Project(project) => {
+                let (project, permit) = caller.project(reader, project)?;
+
+                (Scope::Project(project.id()), permit)
+            }
+            ScopeReference::Workspace => {
+                (Scope::Workspace, caller.check(reader, Scope::Workspace)?)
+            }
         };
 
         let held = reader.grants(actor.id())?;
@@ -147,7 +181,7 @@ pub fn list_grants(
 ) -> Answer<Page<protocol::Grant>> {
     context.query(sender, request, |reader, caller, ListGrants { page }| {
         let list = ListIdentity::new(caller.operation, &json!({}));
-        let after: Option<(String, String, Uuid)> = page.after(&list)?;
+        let after: Option<Place> = page.after(&list)?;
 
         // Access needs all grants, and a workspace has few of them.
         let mut grants = reader.all_grants()?;
@@ -168,15 +202,24 @@ pub fn list_grants(
     })
 }
 
-/// The sort values of a grant. The workspace comes before the lanes.
-fn place(listed: &ListedGrant) -> (String, String, Uuid) {
-    let lane = listed.lane.as_ref().map(ToString::to_string);
+/// The sort values of a grant: the actor, the scope and the identifier. The
+/// workspace comes first, then the lanes, and then the projects.
+type Place = (String, (u8, String), Uuid);
 
-    (
-        listed.actor.to_string(),
-        lane.unwrap_or_default(),
-        listed.grant.id().as_uuid(),
-    )
+fn place(listed: &ListedGrant) -> Place {
+    let ListedGrant {
+        grant,
+        actor,
+        lane,
+        project,
+    } = listed;
+    let scope = match grant.scope() {
+        Scope::Workspace => (0, String::new()),
+        Scope::Lane(_) => (1, lane.as_ref().map_or_default(ToString::to_string)),
+        Scope::Project(_) => (2, project.as_ref().map_or_default(Name::without_case)),
+    };
+
+    (actor.to_string(), scope, grant.id().as_uuid())
 }
 
 impl Reply for protocol::Grant {
@@ -195,19 +238,31 @@ impl Reply for protocol::Grant {
 }
 
 fn reply(listed: &ListedGrant) -> Result<protocol::Grant, StoreError> {
-    let ListedGrant { grant, actor, lane } = listed;
-    let scope = match (grant.scope(), lane) {
-        (Scope::Workspace, _) => GrantScope::Workspace,
-        (Scope::Lane(id), Some(key)) => GrantScope::Lane(LinkedLane {
+    let ListedGrant {
+        grant,
+        actor,
+        lane,
+        project,
+    } = listed;
+    let missing = |object| {
+        StoreError::Damaged(format!(
+            "the {object} of the grant {} is missing",
+            grant.id()
+        ))
+    };
+    let scope = match grant.scope() {
+        Scope::Workspace => GrantScope::Workspace,
+        Scope::Lane(id) => GrantScope::Lane(LinkedLane {
             id: id.as_uuid(),
-            key: key.to_string(),
+            key: lane.as_ref().ok_or_else(|| missing("lane"))?.to_string(),
         }),
-        (Scope::Lane(_), None) => {
-            return Err(StoreError::Damaged(format!(
-                "the lane of the grant {} is missing",
-                grant.id()
-            )));
-        }
+        Scope::Project(id) => GrantScope::Project(LinkedProject {
+            id: id.as_uuid(),
+            name: project
+                .as_ref()
+                .ok_or_else(|| missing("project"))?
+                .to_string(),
+        }),
     };
 
     Ok(protocol::Grant {

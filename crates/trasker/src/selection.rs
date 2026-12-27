@@ -7,7 +7,10 @@ use std::{
 
 use crate::{
     arguments::CommonArguments,
-    configuration::{Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry},
+    configuration::{
+        Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry, MentionLimit,
+        MentionLimitError,
+    },
     directory::Location,
     error::ClientError,
 };
@@ -29,6 +32,10 @@ pub(crate) struct Selection {
     pub(crate) session: Option<String>,
     /// The time for each reply.
     pub(crate) time_limit: Duration,
+    /// The maximum number of mentions in the client configuration.
+    configured_mentions: Option<MentionLimit>,
+    /// The time without data during the transfer of a file.
+    pub(crate) idle_limit: Duration,
     /// The caller names the command itself, because it can be a repeat.
     pub(crate) request_id: Option<String>,
     /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
@@ -75,6 +82,9 @@ impl Selection {
             .filter(|_| replaced.is_none())
             .map(|(name, _)| name.clone());
         let session = choose(common.session.as_ref(), "TRASKER_SESSION")?;
+        let configured_mentions = workspace
+            .as_ref()
+            .and_then(|(_, workspace)| workspace.mentions);
         let time_limit = time_limit(common, workspace.as_ref().map(|(_, workspace)| *workspace))?;
 
         let (socket, secret) = match (replaced, identity, workspace) {
@@ -103,6 +113,8 @@ impl Selection {
             secret,
             session,
             time_limit,
+            configured_mentions,
+            idle_limit: idle_limit(common),
             request_id: common.request_id.clone(),
             lane,
         })
@@ -123,8 +135,46 @@ impl Selection {
             secret: Identity::find(common)?.secret(name, workspace)?,
             session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
             time_limit: time_limit(common, Some(workspace))?,
+            configured_mentions: workspace.mentions,
+            idle_limit: idle_limit(common),
             request_id: common.request_id.clone(),
             lane: None,
+        })
+    }
+
+    /// The session that `--mine` limits a reply to. Without the flag, there is no
+    /// limit.
+    pub(crate) fn session_for_mine(&self, is_mine: bool) -> Result<Option<String>, ClientError> {
+        if !is_mine {
+            return Ok(None);
+        }
+
+        match &self.session {
+            Some(session) => Ok(Some(session.clone())),
+            None => Err(ClientError::SessionRequired),
+        }
+    }
+
+    /// The maximum number of mentions in the summary. Without one, the server
+    /// decides.
+    pub(crate) fn mentions(
+        &self,
+        flag: Option<MentionLimit>,
+    ) -> Result<Option<MentionLimit>, ClientError> {
+        const VARIABLE: &str = "TRASKER_MENTIONS";
+
+        Ok(match (flag, variable(VARIABLE)?) {
+            (Some(limit), _) => Some(limit),
+            (None, Some(text)) => {
+                Some(
+                    text.parse()
+                        .map_err(|error: MentionLimitError| ClientError::Variable {
+                            variable: VARIABLE,
+                            problem: format!("is wrong: {error}"),
+                        })?,
+                )
+            }
+            (None, None) => self.configured_mentions,
         })
     }
 }
@@ -159,13 +209,22 @@ fn time_limit(
         (Some(seconds), _) => Some(seconds),
         (None, Some(text)) => Some(text.parse().map_err(|_| ClientError::Variable {
             variable: VARIABLE,
-            problem: "is not a number of seconds from 1",
+            problem: "is not a number of seconds from 1".to_owned(),
         })?),
         (None, None) => workspace.and_then(|workspace| workspace.timeout),
     };
-    let seconds = selected.map_or(USUAL_TIME_LIMIT, NonZeroU32::get);
 
-    Ok(Duration::from_secs(seconds.into()))
+    Ok(duration(selected))
+}
+
+/// Only the flag changes this limit, because the variable and the configuration
+/// are for the usual commands.
+fn idle_limit(common: &CommonArguments) -> Duration {
+    duration(common.timeout)
+}
+
+fn duration(seconds: Option<NonZeroU32>) -> Duration {
+    Duration::from_secs(seconds.map_or(USUAL_TIME_LIMIT, NonZeroU32::get).into())
 }
 
 /// The lane of the directory. The same key in a different workspace is a
@@ -199,7 +258,7 @@ impl Identity {
                     .map(Self::Secret)
                     .ok_or(ClientError::Variable {
                         variable: "TRASKER_TOKEN",
-                        problem: "does not contain a secret",
+                        problem: "does not contain a secret".to_owned(),
                     })
             }
             (None, None) => Ok(Self::Default),
@@ -296,7 +355,12 @@ fn choose(flag: Option<&String>, name: &'static str) -> Result<Option<String>, C
 /// Refuses an empty value. A script with a mistake sets one, and the command
 /// would then use a different workspace or identity.
 fn variable(variable: &'static str) -> Result<Option<String>, ClientError> {
-    let wrong = |problem| Err(ClientError::Variable { variable, problem });
+    let wrong = |problem: &str| {
+        Err(ClientError::Variable {
+            variable,
+            problem: problem.to_owned(),
+        })
+    };
 
     match env::var(variable) {
         Ok(value) if value.is_empty() => wrong("is empty"),

@@ -12,20 +12,23 @@ use super::{SampleError, past::Span};
 
 /// The tables with rows of a task. Each other table has only rows that all
 /// copies share.
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 7] = [
     "tasks",
     "relations",
     "task_labels",
     "task_metadata",
+    "comments",
+    "artifacts",
     "events",
 ];
 
 /// The columns, and also the values in an event, that are times.
-const TIMES: [&str; 5] = [
+const TIMES: [&str; 6] = [
     "created_at",
     "updated_at",
     "due_at",
     "taken_at",
+    "edited_at",
     "occurred_at",
 ];
 

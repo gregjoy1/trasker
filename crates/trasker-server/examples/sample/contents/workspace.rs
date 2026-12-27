@@ -9,6 +9,7 @@ use trasker_domain::{
 use trasker_operations::{
     Context, Identifiers, Sender,
     access::{SecretHash, create_actor, create_token, give_grant, initialize},
+    artifact_store::LocalArtifactStore,
     fields::{Fields, FromFields},
     flow::{
         archive_status, create_lane, create_status, reorder_statuses, show_lane, update_status,
@@ -34,11 +35,13 @@ use super::{
     past::{Past, Span},
 };
 
-const HUMAN: &str = "robin";
+/// The handle of the workspace admin.
+pub(crate) const HUMAN: &str = "robin";
 
 /// A new store, with everything that the real operations need.
 pub(crate) struct SampleWorkspace {
     store: SqliteStore,
+    artifacts: LocalArtifactStore,
     past: Past,
     secrets: Secrets,
 }
@@ -63,6 +66,7 @@ impl SampleWorkspace {
         started: Span,
     ) -> Result<Self, SampleError> {
         let past = Past::new(base, started);
+        let artifacts = LocalArtifactStore::open(lock.store())?;
         let store = SqliteStore::create(lock, HistoryId::new(past.next()))?;
         let secrets = initialize(
             &store,
@@ -74,6 +78,7 @@ impl SampleWorkspace {
 
         Ok(Self {
             store,
+            artifacts,
             past,
             secrets: Secrets {
                 human: secrets.human,
@@ -130,6 +135,7 @@ impl SampleWorkspace {
             actor: handle.to_owned(),
             level,
             lane: Some(lane.to_owned()),
+            project: None,
             whole_workspace: false,
         })?;
 
@@ -369,15 +375,16 @@ impl SampleWorkspace {
         Ok(self.store.reader()?.position()?.event.get())
     }
 
-    fn context(&self) -> Context<'_> {
+    pub(super) fn context(&self) -> Context<'_> {
         Context {
             store: &self.store,
             clock: &self.past,
             ids: &self.past,
+            artifacts: &self.artifacts,
         }
     }
 
-    fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
+    pub(super) fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
         let (token, session) = match actor {
             SampleActor::Human => (self.secrets.human.hash(), None),
             SampleActor::Agent(session) => (self.secrets.agent.hash(), Some(Name::new(session)?)),
@@ -404,15 +411,17 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
         status: None,
         status_type: Some(status_type),
         parent: None,
+        project: None,
         relations: BTreeMap::new(),
         origin: None,
         external_ref: None,
         metadata: BTreeMap::new(),
+        artifacts: Vec::new(),
     }
 }
 
 /// Reads a request in the same way as the server, so it obeys the same rules.
-fn checked<T: FromFields>(request: &impl Serialize) -> Result<T, SampleError> {
+pub(super) fn checked<T: FromFields>(request: &impl Serialize) -> Result<T, SampleError> {
     let fields = serde_json::from_value(serde_json::to_value(request)?)?;
 
     Ok(Fields::new(fields).read()?)

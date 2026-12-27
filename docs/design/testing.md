@@ -64,7 +64,9 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A reserved, a blocked and a ready task, and a sub-task in a different lane.
 - A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
-- A task mention, an actor mention, an artifact and external text.
+- A project with tasks from two lanes.
+- A task mention, an actor mention, a task with external text, and an external comment.
+- An artifact with a file, and an artifact with a link.
 - A task that moved to a different lane, and a lane with its own statuses. One status of that lane is archived.
 - The actor `translator`, which can read only the lane `DOCS`.
 - The external actor `mail-importer`, which has only `submit` on the lane `SHOP`.
@@ -75,6 +77,7 @@ Each build step adds its own objects to `busy`.
 **How the code makes one.** The code calls the real operations, and supplies the [clock and the identifiers](architecture.md#the-data-store-trait-first). Thus a sample obeys all rules, and can contain old dates. The code is in `crates/trasker-server/examples/sample/`, so no release contains it. Tests include its directory `contents/` by its path.
 
 - **Copies in `large`.** One commit for each command would need more than an hour. Thus the real operations make only the first 200 tasks and their 2,000 events. SQL then copies these rows 499 times, each time one day later, with new identifiers, keys and event numbers.
+- **Texts in `large`.** Each block also has comments, questions, links and mentions, and half of its tasks belong to one of five projects. It has no files, because a copy would share the file.
 - The names, the text and the order are always the same. Only the secrets of the tokens are random.
 - All dates count back from a base time. By hand, it is the current time. In a test, it is fixed.
 
@@ -121,7 +124,9 @@ A second test removes the snapshot directory before the redaction. The command m
 - Each change must have its events.
 - A command without a reply can be saved or not saved, but never half-saved.
 
-The processes make lanes, grants and tasks, and move the tasks to a different lane.
+The processes make lanes, grants and tasks, and move the tasks to a different lane. They also write comments, and ask questions and answer them.
+
+A second test does the same while the processes send files. After the start, each artifact must have its file with the correct hash, and the clean-up must remove all other files.
 
 **A power failure.** No test proves this. A kill does not lose data that the operating system already has. A test checks only that the write connection has the [necessary settings](storage.md#sqlite-rules).
 
@@ -133,7 +138,7 @@ One thread does all writes in the server. Thus a test through a server cannot sh
 | --- | --- |
 | 50 threads, each with its own session, start together. They call `next` on one store until no task is ready. | The transaction |
 | A smaller number of `trasker task next` processes use one real server. | The queue and the replies |
-| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
+| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands change projects, comments, questions and artifacts, give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
 
 After the two tests of `next`:
 - Each ready task was given one time, to one session.
@@ -145,6 +150,8 @@ After the random commands:
 - No `done` parent has an open sub-task.
 - The state of each task agrees with its last events.
 - The events alone give the same grants, statuses, lanes and keys as the store.
+- They also give the same projects, comments, questions, artifacts and task mentions. Each new mention of an actor has exactly one event.
+- The search index agrees with all texts, and each artifact with a file has it.
 - After each event, at least one workspace admin remains that has a usable token.
 - No event changes a task in an archived lane, and no deactivated actor causes an event.
 - After each command, no task is assigned to a deactivated actor.
@@ -178,6 +185,7 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 | A quiet stream with the real time limits | It stays open for longer than 30 seconds |
 
 - The time of a call starts when its operation starts, and ends with its reply. The wait in the queue does not count. The test also prints the median and the maximum.
+- The first test also prints the times of other calls, such as `search`, `summary` and the lists of questions and artifacts. One caller sends them, and they have no target.
 - Mark each slow test with `#[ignore = "slow: ..."]`. Thus `make check` still compiles it.
 - The slow tests run one after the other, because a second test would change the times.
 - CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass, so the release workflow runs it again for the commit of the tag.

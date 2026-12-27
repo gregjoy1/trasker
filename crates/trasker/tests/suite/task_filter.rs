@@ -22,6 +22,7 @@ fn list(client: &ClientHome, flags: &[&str]) -> String {
 fn each_filter_of_the_command_line_reaches_the_server() {
     let (client, _server) = with_lane();
 
+    as_human(&client, &["project", "create", "Launch"]).success();
     add(&client, "parent", &["--priority", "high"]);
     add(
         &client,
@@ -36,7 +37,14 @@ fn each_filter_of_the_command_line_reaches_the_server() {
     add(
         &client,
         "review",
-        &["--type", "review", "--metadata-json", "ci.run=7"],
+        &[
+            "--type",
+            "review",
+            "--metadata-json",
+            "ci.run=7",
+            "--project",
+            "launch",
+        ],
     );
     add(
         &client,
@@ -61,8 +69,10 @@ fn each_filter_of_the_command_line_reaches_the_server() {
         ),
         (&["--metadata", "ci.run=a b&c"], "deep"),
         (&["--metadata-json", "ci.run=7"], "review"),
+        (&["--project", "LAUNCH"], "review"),
         (&["--assignee", human], "deep"),
         (&["--assignee-session", "one"], "deep"),
+        (&["--held"], "deep"),
         (&["--unheld", "--below", "ENG-1"], "sub-task"),
         (&["--priority", "high", "--priority", "low"], "parent"),
         (&["--blocked"], "blocked"),

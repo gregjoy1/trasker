@@ -4,13 +4,18 @@
 
 use std::collections::BTreeMap;
 
-use trasker_protocol::{CreateTask, Priority, RelationType::BlockedBy, StatusType};
+use trasker_protocol::{
+    ArtifactUsage, CreateProject, CreateTask, NewArtifact, Priority, RelationType::BlockedBy,
+    StatusType,
+};
 
 use super::{
     SampleError,
     busy::{labels, related},
+    collaboration::{artifact, comment},
     past::Span,
     workspace::{
+        HUMAN,
         SampleActor::{Agent, Human},
         SampleWorkspace, task,
     },
@@ -31,6 +36,15 @@ const BATCHES: usize = 20;
 const EVENTS: i64 = 2_000;
 
 const LANES: [&str; 5] = ["SHOP", "OPS", "DOCS", "APP", "DATA"];
+
+/// Half of the tasks belong to one of them.
+const PROJECTS: [&str; 5] = [
+    "Faster orders",
+    "New prices",
+    "Second language",
+    "Fewer returns",
+    "Move the data",
+];
 
 const SESSIONS: [&str; 4] = ["worker-1", "worker-2", "worker-3", "worker-4"];
 
@@ -83,6 +97,14 @@ pub(crate) fn start(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         workspace.lane(key, key, "A part of a large shop.")?;
     }
 
+    for name in PROJECTS {
+        workspace.project(&CreateProject {
+            name: name.to_owned(),
+            description: None,
+            target_at: None,
+        })?;
+    }
+
     workspace.label(None, "bug", "Something operates in a wrong way.")?;
     workspace.label(None, "customer", "A customer asked for it.")
 }
@@ -100,6 +122,7 @@ pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         if hour < BATCHES {
             batches.push(create_batch(workspace, hour)?);
             open.push(create_open(workspace, hour, &open)?);
+            discuss_open(workspace, hour, &open[hour])?;
         }
 
         if let Some(batch) = hour.checked_sub(2).and_then(|batch| batches.get(batch)) {
@@ -121,6 +144,7 @@ pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
 }
 
 fn planned(number: usize) -> CreateTask {
+    let batch = number / ACTIONS.len();
     let mut names = Vec::new();
 
     if number.is_multiple_of(4) {
@@ -141,15 +165,13 @@ fn planned(number: usize) -> CreateTask {
             ][number % 4],
         ),
         labels: labels(&names),
+        // The agents cannot use a project, and they make some of the first tasks.
+        project: (batch >= BATCHES / 2).then(|| PROJECTS[batch % PROJECTS.len()].to_owned()),
         description: (!number.is_multiple_of(3)).then(|| DESCRIPTION.to_owned()),
         ..task(
-            LANES[(number + number / ACTIONS.len()) % LANES.len()],
+            LANES[(number + batch) % LANES.len()],
             StatusType::Todo,
-            &format!(
-                "{} {}",
-                ACTIONS[number % ACTIONS.len()],
-                SUBJECTS[number / ACTIONS.len()]
-            ),
+            &format!("{} {}", ACTIONS[number % ACTIONS.len()], SUBJECTS[batch]),
         )
     }
 }
@@ -185,6 +207,8 @@ fn create_batch(workspace: &SampleWorkspace, batch: usize) -> Result<Vec<String>
 /// Works on each task from start to end. The first one is the last, because its
 /// sub-tasks must close before it.
 fn close_batch(workspace: &SampleWorkspace, keys: &[String]) -> Result<(), SampleError> {
+    discuss_closed(workspace, keys)?;
+
     for (place, key) in keys.iter().enumerate().skip(1).chain([(0, &keys[0])]) {
         if place == 8 {
             workspace.move_to(Human, key, StatusType::Canceled)?;
@@ -276,5 +300,46 @@ fn create_open(
                 ..task
             },
         ),
+    }
+}
+
+/// Writes on a batch before its tasks close: a question with its answer, a mention
+/// and a link.
+fn discuss_closed(workspace: &SampleWorkspace, keys: &[String]) -> Result<(), SampleError> {
+    let agent = Agent(SESSIONS[0]);
+    let question = workspace.ask(agent, &keys[0], HUMAN, "Which case is the most important?")?;
+
+    workspace.reply(Human, question, "The one that customers see.", true)?;
+    workspace.comment(
+        agent,
+        &comment(&keys[5], &format!("@{HUMAN} The change is ready.")),
+    )?;
+    workspace.add_artifact(
+        agent,
+        &keys[6],
+        NewArtifact {
+            uri: Some("https://git.example/shop/pull/1".to_owned()),
+            ..artifact(ArtifactUsage::Output, "The change")
+        },
+    )
+}
+
+/// Writes on the open task of a batch. A part of the texts waits for the human, and
+/// a part for the agent.
+fn discuss_open(workspace: &SampleWorkspace, batch: usize, key: &str) -> Result<(), SampleError> {
+    let agent = Agent(SESSIONS[batch % SESSIONS.len()]);
+
+    match batch {
+        0 | 1 => workspace.comment(
+            agent,
+            &comment(key, &format!("@{HUMAN} Is this important?")),
+        ),
+        2..=5 => workspace
+            .ask(agent, key, HUMAN, "Which case is the most important?")
+            .map(drop),
+        6..=9 => workspace
+            .ask(Human, key, "agent", "What did you find?")
+            .map(drop),
+        _ => Ok(()),
     }
 }

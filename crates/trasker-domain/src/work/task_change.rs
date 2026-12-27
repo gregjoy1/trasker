@@ -10,14 +10,15 @@ use super::{
     OpenSubTasks, ParentClosed, Priority, SavedTask, Task, Title, link_loop, sub_tasks,
 };
 use crate::{
-    Changed, Edit, LaneId, LongText, TaskId, Timestamp,
+    Changed, Edit, LaneId, LongText, ProjectId, TaskId, Timestamp,
     access::Origin,
     edit::replace,
     events::{
         EventData, EventNumber, Replaced, TaskLabelsChanged, TaskOfLane, TaskParentChanged,
-        TaskStatusChanged, TaskUpdated,
+        TaskProjectChanged, TaskStatusChanged, TaskUpdated,
     },
     flow::{Status, StatusChoice, StatusError, StatusType},
+    planning::{Project, ProjectArchived},
 };
 
 /// The new values of a task. It keeps each value that is `None` or `Keep`.
@@ -33,6 +34,7 @@ pub struct TaskUpdate {
     /// The labels that it must not have. One label cannot be in both lists.
     pub remove_labels: Vec<LabelChoice>,
     pub parent: Edit<NewParent>,
+    pub project: Edit<Project>,
 }
 
 /// A new parent of a task, with the facts for the check of a loop.
@@ -67,6 +69,8 @@ pub enum UpdateTaskError {
     Loop(#[from] LinkLoop),
     #[error(transparent)]
     ParentClosed(#[from] ParentClosed),
+    #[error(transparent)]
+    ProjectArchived(#[from] ProjectArchived),
 }
 
 /// What the caller decides about the open sub-tasks of a task that it cancels.
@@ -153,7 +157,8 @@ impl SavedTask {
     ///
     /// Refuses each version except the current one, also if the command changes
     /// nothing. Refuses a label that the task cannot get, one that the update
-    /// also removes, a loop of parents, and an open task below a closed parent.
+    /// also removes, a loop of parents, an open task below a closed parent, and
+    /// an archived project that the task does not have yet.
     pub fn update(
         &self,
         expected: EventNumber,
@@ -173,6 +178,7 @@ impl SavedTask {
             add_labels,
             remove_labels,
             parent,
+            project,
         } = update;
         let mut task = self.task.clone();
         let values = &mut task.0;
@@ -213,10 +219,12 @@ impl SavedTask {
             })
         });
         let parent = self.task.checked_parent(parent)?;
+        let project = self.task.checked_project(project)?;
 
         Ok(
             Changed::existing(task, content.into_iter().chain(new_labels))
-                .and_then(|task| task.with_parent(parent, open, now)),
+                .and_then(|task| task.with_parent(parent, open, now))
+                .and_then(|task| task.with_project(project, now)),
         )
     }
 
@@ -336,6 +344,37 @@ impl Task {
         })
     }
 
+    /// Checks the new project of this task. An archived one keeps the tasks that
+    /// it has.
+    fn checked_project(&self, project: Edit<Project>) -> Result<Edit<ProjectId>, ProjectArchived> {
+        Ok(match project {
+            Edit::Keep => Edit::Keep,
+            Edit::Clear => Edit::Clear,
+            Edit::Set(project) => {
+                if self.project() != Some(project.id()) {
+                    project.check_new_task()?;
+                }
+
+                Edit::Set(project.id())
+            }
+        })
+    }
+
+    fn with_project(&self, project: Edit<ProjectId>, now: Timestamp) -> Changed<Self> {
+        let mut task = self.clone();
+        let Some(project) = project.apply(&mut task.0.project) else {
+            return Changed::existing(task, []);
+        };
+        let event = TaskProjectChanged {
+            of: TaskOfLane::of(&task),
+            project,
+        };
+
+        task.0.updated_at = now;
+
+        Changed::existing(task, [EventData::TaskProjectChanged(event)])
+    }
+
     /// Decides what a different status changes. Each command that gives a task
     /// a different status must come here, except a move to a different lane that
     /// keeps the type. A task that closes is always released.
@@ -446,6 +485,7 @@ mod tests {
         ActorId, LabelId, Name, StatusId,
         access::Scope,
         flow::StoredStatus,
+        planning::NewProject,
         work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
 
@@ -488,6 +528,7 @@ mod tests {
                 status: statuses()[0].id(),
                 status_type: StatusType::Todo,
                 parent: None,
+                project: None,
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,
@@ -597,6 +638,58 @@ mod tests {
             assert_eq!(changed.object(), &before.task);
             assert_eq!(changed.events(), []);
         }
+    }
+
+    fn project(id: u128) -> Project {
+        let new = NewProject {
+            id: ProjectId::new(Uuid::from_u128(id)),
+            name: Name::new("Launch").unwrap(),
+            description: None,
+            target_at: None,
+        };
+
+        Project::create(new, &[]).unwrap().object().clone()
+    }
+
+    #[test]
+    fn an_archived_project_keeps_its_tasks_but_gets_no_new_one() {
+        let project = project(20);
+        let archived = project.archive().object().clone();
+        let update = |before: &SavedTask, project: Edit<Project>| {
+            let update = TaskUpdate {
+                project,
+                ..TaskUpdate::default()
+            };
+
+            update_of(before, update)
+        };
+        let before = saved();
+        let added = update(&before, Edit::Set(project.clone())).unwrap();
+        let event = |old, new| {
+            EventData::TaskProjectChanged(TaskProjectChanged {
+                of: TaskOfLane::of(&before.task),
+                project: Replaced { old, new },
+            })
+        };
+
+        assert_eq!(added.object().project(), Some(project.id()));
+        assert_eq!(added.object().updated_at(), NOW);
+        assert_eq!(added.events(), [event(None, Some(project.id()))]);
+        assert_eq!(
+            update(&before, Edit::Set(archived.clone())),
+            Err(ProjectArchived(project.name().clone()).into())
+        );
+
+        let with_project = SavedTask {
+            task: added.object().clone(),
+            version: VERSION,
+        };
+        let same = update(&with_project, Edit::Set(archived)).unwrap();
+        let removed = update(&with_project, Edit::Clear).unwrap();
+
+        assert_eq!(same.events(), []);
+        assert_eq!(removed.object().project(), None);
+        assert_eq!(removed.events(), [event(Some(project.id()), None)]);
     }
 
     #[test]

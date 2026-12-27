@@ -100,6 +100,36 @@ mod tests {
         assert_eq!(commands(SKILL), ["trasker guide"]);
     }
 
+    /// Gives the place of the command in the guide. Code blocks come first.
+    fn place_of(command: &str) -> Option<usize> {
+        commands(GUIDE)
+            .iter()
+            .position(|found| found.starts_with(command))
+    }
+
+    #[test]
+    fn the_guide_starts_with_the_summary() {
+        assert_eq!(place_of("trasker summary"), Some(0));
+    }
+
+    #[test]
+    fn an_agent_leaves_a_comment_before_it_moves_and_releases_the_task() {
+        let comment = place_of("trasker comment add").unwrap();
+        let release = place_of("trasker task release").unwrap();
+        let steps = &commands(GUIDE)[comment..=release];
+
+        assert_eq!(steps.len(), 3);
+        assert!(steps[1].contains("--type todo"));
+    }
+
+    #[test]
+    fn the_guide_teaches_how_to_ask_and_how_to_find_the_reply() {
+        let ask = place_of("trasker question ask").unwrap();
+        let show = place_of("trasker question show").unwrap();
+
+        assert!(ask < show);
+    }
+
     #[test]
     fn a_wrong_flag_in_any_command_is_found() {
         for command in commands(GUIDE) {

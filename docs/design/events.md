@@ -55,9 +55,21 @@ A `reorder` of statuses gives one `status.updated`, with the old and the new `po
 
 The other events of a move come after `task.lane_changed`, and name only the new lane in `lanes`: `task.labels_changed`, `task.status_changed` and `task.released`. The sub-tasks that the command cancels come before all of these.
 
+`task.project_changed` has the old and the new project, or `null`. A reader that [cannot read a project](access.md#grant-first) sees `null` in its place. If only `null` remains on both sides, the reader does not get the event.
+
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
-The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
+The subject of `comment.mentioned` is the comment, and `changes` has the mentioned `actor`. It comes directly after the `comment.added`, `comment.edited` or `question.asked` that causes it, and has the same actor.
+
+The subject of each question event is the question, not the reply. A question has the `id` of its comment.
+
+- A new question gives only `question.asked`, with all values of the comment, the asked actor and the session. It gives no `comment.added`, so a reader that wants each new text needs both types.
+- A reply to a question gives `comment.added` with the reply as its subject, and `question.replied` after the events of its mentions. This event has `last_reply`, with the old and the new `id`. It comes for each reply, also after `comment reply`.
+- `question.answered` has the `answer`, with the old and the new `id`. For the first answer, the old one is `null`, and the event also has the `state`, from `open` to `answered`. For `reply` with `accept`, it is the last event of the command.
+- `question.withdrawn` has the `state`, from `open` to `withdrawn`.
+- An edit of a question or a reply gives `comment.edited`.
+
+The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
 `task.released` is a calculated event if a deactivation causes it. After `actor.deactivated`, each task of the actor gets one `task.released`. Its actor is `system`, its `caused_by` is the `actor.deactivated` event, and its reason is `assignee deactivated`. In all other cases, the caller causes `task.released`.
 
@@ -140,7 +152,7 @@ A subscription, the plain event stream and the list of events accept the same fi
   - A caller must only copy a version and send it back. It must not calculate with it.
   - Each task command returns the current version.
   - Other objects have no version. The last change is used, and the events keep the old value.
-- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
+- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. It also adds no artifacts. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
 - **R5. No loops.** Parent links and `blocks` relations cannot make loops.
 - **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
 - **R7. Events do not change.** `redact` is the only exception.
