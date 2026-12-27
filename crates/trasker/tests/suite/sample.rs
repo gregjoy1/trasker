@@ -134,6 +134,31 @@ fn a_shell_that_loads_the_sample_uses_only_the_sample() {
         .shell(&source, "trasker lane create --key TEAM Team --as human")
         .success();
 
+    // This actor can read only one lane.
+    let lanes: Value = samples
+        .shell(&source, "trasker lane list --json --as translator")
+        .json();
+    let tasks: Value = samples
+        .shell(&source, "trasker task list --closed --json --as translator")
+        .json();
+    let tasks = tasks["items"].as_array().unwrap();
+
+    assert_eq!(lanes["items"].as_array().unwrap().len(), 1, "{lanes}");
+    assert_eq!(lanes["items"][0]["key"], "DOCS");
+    assert_ne!(tasks.len(), 0);
+    assert!(tasks.iter().all(|task| task["lane"]["key"] == "DOCS"));
+
+    // The importer can create a task, but it cannot read it.
+    samples
+        .shell(
+            &source,
+            "trasker task create --lane SHOP 'A letter' --as mail-importer",
+        )
+        .success();
+    samples
+        .shell(&source, "trasker task show SHOP-1 --as mail-importer")
+        .assert_error(1, "not_found");
+
     // It made nothing in the usual places of the developer.
     for directory in ["config", "data", "home"] {
         assert!(!samples.home.path(directory).exists(), "{directory}");

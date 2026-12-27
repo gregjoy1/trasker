@@ -3,21 +3,25 @@
 
 use std::collections::BTreeMap;
 
-use trasker_protocol::{Choice, CreateTask, ExternalOrigin, Priority, RelationType, StatusType};
+use trasker_protocol::{
+    Choice, CreateActor, CreateStatus, CreateTask, ExternalOrigin, Level, NewActorKind, Priority,
+    RelationType, StatusType,
+};
 
 use super::{
     SampleError,
     past::Span,
     workspace::{
-        SampleActor::{Agent, Human},
+        SampleActor::{self, Agent, Human},
         SampleWorkspace, task,
     },
 };
 
 pub(crate) const STARTED: Span = Span::days(45);
 
-pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
-    make_lanes(workspace)?;
+pub(crate) fn fill(workspace: &mut SampleWorkspace) -> Result<(), SampleError> {
+    let importer = make_lanes_and_actors(workspace)?;
+
     first_weeks(workspace)?;
     two_weeks_ago(workspace)?;
 
@@ -26,18 +30,70 @@ pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     five_days_ago(workspace)?;
     three_days_ago(workspace, &bank_transfer)?;
     yesterday(workspace, &bank_transfer)?;
-    today(workspace)
+    today(workspace, importer)
 }
 
-fn make_lanes(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+/// Gives the actor that imports the emails.
+fn make_lanes_and_actors(workspace: &mut SampleWorkspace) -> Result<SampleActor, SampleError> {
     workspace.lane("SHOP", "Web shop", "The shop that customers see.")?;
     workspace.lane("OPS", "Operations", "Servers, payments and backups.")?;
     workspace.label(None, "bug", "Something does not operate as it must.")?;
     workspace.label(None, "customer", "A customer asked for it.")?;
     workspace.label(Some("SHOP"), "payment", "It changes how customers pay.")?;
 
+    let importer = workspace.actor(
+        "mail-importer",
+        &CreateActor {
+            handle: "mail-importer".to_owned(),
+            kind: NewActorKind::Agent,
+            display_name: Some("Mail importer".to_owned()),
+            origin: Some(ExternalOrigin::External),
+        },
+        Level::Submit,
+        "SHOP",
+    )?;
+
     workspace.go_to(Span::days(40))?;
-    workspace.lane("DOCS", "Documentation", "Help pages for customers.")
+    workspace.lane("DOCS", "Documentation", "Help pages for customers.")?;
+    change_statuses_of_docs(workspace)?;
+    workspace.actor(
+        "translator",
+        &CreateActor {
+            handle: "translator".to_owned(),
+            // A new human can work in all lanes. A new agent has no access.
+            kind: NewActorKind::Agent,
+            display_name: Some("Translator".to_owned()),
+            origin: None,
+        },
+        Level::Read,
+        "DOCS",
+    )?;
+
+    Ok(importer)
+}
+
+fn change_statuses_of_docs(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    workspace.rename_status("DOCS", "In Progress", "Writing")?;
+    workspace.status(&CreateStatus {
+        lane: "DOCS".to_owned(),
+        name: "Legal Check".to_owned(),
+        status_type: StatusType::Review,
+        color: None,
+        description: Some("A lawyer reads the page.".to_owned()),
+    })?;
+    workspace.archive_status("DOCS", "In Review")?;
+    workspace.order_statuses(
+        "DOCS",
+        &[
+            "Triage",
+            "Backlog",
+            "Todo",
+            "Writing",
+            "Legal Check",
+            "Done",
+            "Canceled",
+        ],
+    )
 }
 
 fn first_weeks(workspace: &SampleWorkspace) -> Result<(), SampleError> {
@@ -348,9 +404,9 @@ fn yesterday(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), Sam
     Ok(())
 }
 
-fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+fn today(workspace: &SampleWorkspace, importer: SampleActor) -> Result<(), SampleError> {
     workspace.go_to(Span::hours(9))?;
-    import_emails(workspace)?;
+    import_emails(workspace, importer)?;
 
     workspace.go_to(Span::hours(4))?;
 
@@ -384,7 +440,8 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             )
         },
     )?;
-    workspace.task(
+
+    let messages = workspace.task(
         Agent("shop-2"),
         &task(
             "OPS",
@@ -394,6 +451,8 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     )?;
 
     workspace.go_to(Span::hours(1))?;
+    // The fault is in the shop, and not in the payment service.
+    workspace.move_lane(Human, &messages, "SHOP")?;
 
     let empty_cart = workspace.task(
         Human,
@@ -411,8 +470,8 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     workspace.move_to(Agent("shop-2"), &empty_cart, StatusType::Active)
 }
 
-/// The agent `mail-1` makes one task from each email.
-fn import_emails(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+/// The importer makes one task from each email.
+fn import_emails(workspace: &SampleWorkspace, importer: SampleActor) -> Result<(), SampleError> {
     for (order, title, text) in [
         (
             1042,
@@ -426,10 +485,9 @@ fn import_emails(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         ),
     ] {
         workspace.task(
-            Agent("mail-1"),
+            importer,
             &CreateTask {
                 description: Some(text.to_owned()),
-                origin: Some(ExternalOrigin::External),
                 external_ref: Some(format!("<order-{order}@mail.example>")),
                 metadata: [
                     ("mail.folder".to_owned(), "support".into()),

@@ -65,7 +65,10 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
 - A task mention, an actor mention, an artifact and external text.
-- An actor that can read only one lane, a stopped subscription and a complete redaction.
+- A task that moved to a different lane, and a lane with its own statuses. One status of that lane is archived.
+- The actor `translator`, which can read only the lane `DOCS`.
+- The external actor `mail-importer`, which has only `submit` on the lane `SHOP`.
+- A stopped subscription and a complete redaction.
 
 Each build step adds its own objects to `busy`.
 
@@ -84,6 +87,7 @@ Each build step adds its own objects to `busy`.
 The file `env` sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `PATH` for one shell, and removes each `TRASKER_*` variable. Thus both programs find only the sample, and not the real workspace.
 
 - **Each directory selects the sample.** The client configuration of the sample has one entry, for `/`, without a lane. Give `--lane` to create a task.
+- **Each actor has a saved token.** The saved tokens are `human`, `agent`, and the handle of each other actor. Thus `trasker lane list --as translator` shows only the lane `DOCS`.
 - **The socket** is `target/samples/<name>/run/socket`. In its usual place below the data, the path is too long for a socket if the repository is a worktree in a deep directory.
 
 **In tests**

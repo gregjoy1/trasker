@@ -9,17 +9,18 @@ use tempfile::TempDir;
 use trasker_domain::Timestamp;
 use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
-    access::Initialized,
+    access::{ListGrants, SecretHash, list_grants},
     fields::Fields,
     flow::{ListLanes, list_lanes},
     store::sqlite::{SqliteStore, StoreLock},
     work::{ListTasks, list_relations, list_tasks, show_task},
 };
 use trasker_protocol::{
-    Choice, Lane, LinkType, MentionLinkType, Origin, StatusType, Task, TaskLink, time_from_text,
+    Choice, GrantScope, Lane, Level, LinkType, MentionLinkType, Origin, StatusType, Task, TaskLink,
+    time_from_text,
 };
 
-use contents::Sample;
+use contents::{Sample, Secrets};
 
 #[path = "../../examples/sample/contents/mod.rs"]
 mod contents;
@@ -30,7 +31,7 @@ const MILLIS_PER_DAY: i64 = 24 * 60 * 60 * 1_000;
 /// A sample in a directory that goes when the test ends.
 struct MadeSample {
     directory: TempDir,
-    secrets: Initialized,
+    secrets: Secrets,
 }
 
 impl MadeSample {
@@ -41,28 +42,64 @@ impl MadeSample {
         Self { directory, secrets }
     }
 
-    /// The lanes and all tasks that the first agent can read, with their links.
-    fn read(&self) -> (Vec<Lane>, Vec<(Task, Vec<TaskLink>)>) {
+    /// The token of an actor that the sample adds.
+    fn token_of(&self, handle: &str) -> SecretHash {
+        let mut added = self.secrets.added.iter();
+        let (_, secret) = added.find(|(name, _)| *name == handle).unwrap();
+
+        SecretHash::of(secret.expose())
+    }
+
+    /// The level and the lane of each grant of an actor. A grant for the whole
+    /// workspace has no lane.
+    fn grants_of(&self, handle: &str) -> Vec<(Level, Option<String>)> {
         let store = SqliteStore::open(lock(self.directory.path())).unwrap();
         let context = Context {
             store: &store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
         };
-        let agent = Sender::of_query(self.secrets.agent.hash());
+        let human = Sender::of_query(self.secrets.human.hash());
+        let page = list_grants(context, &human, ListGrants::default());
+
+        page.result
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|grant| grant.actor.handle == handle)
+            .map(|grant| match grant.scope {
+                GrantScope::Workspace => (grant.level, None),
+                GrantScope::Lane(lane) => (grant.level, Some(lane.key)),
+            })
+            .collect()
+    }
+
+    /// The lanes and all tasks that the first agent can read, with their links.
+    fn read(&self) -> (Vec<Lane>, Vec<(Task, Vec<TaskLink>)>) {
+        self.read_as(self.secrets.agent.hash())
+    }
+
+    fn read_as(&self, token: SecretHash) -> (Vec<Lane>, Vec<(Task, Vec<TaskLink>)>) {
+        let store = SqliteStore::open(lock(self.directory.path())).unwrap();
+        let context = Context {
+            store: &store,
+            clock: &SystemClock,
+            ids: &RandomIdentifiers,
+        };
+        let reader = Sender::of_query(token);
         let all_tasks = ListTasks {
             closed: true,
             ..ListTasks::default()
         };
-        let lanes = list_lanes(context, &agent, ListLanes::default());
-        let rows = list_tasks(context, &agent, all_tasks).result.unwrap();
+        let lanes = list_lanes(context, &reader, ListLanes::default());
+        let rows = list_tasks(context, &reader, all_tasks).result.unwrap();
 
         assert_eq!(rows.next_cursor, None, "the test reads only one page");
 
         let tasks = rows.items.iter().map(|row| {
             let request = || Fields::new(from_value(json!({ "task": row.key })).unwrap());
-            let task = show_task(context, &agent, request().read().unwrap());
-            let links = list_relations(context, &agent, request().read().unwrap());
+            let task = show_task(context, &reader, request().read().unwrap());
+            let links = list_relations(context, &reader, request().read().unwrap());
 
             (task.result.unwrap(), links.result.unwrap().items)
         });
@@ -206,5 +243,72 @@ fn busy_has_each_state_of_shared_work() {
             .flat_map(|(_, links)| links)
             .any(|link| link.link_type == LinkType::Mention(MentionLinkType::Mentions)),
         "a task mention"
+    );
+}
+
+#[test]
+fn busy_has_actors_with_different_access() {
+    let sample = MadeSample::new(Sample::Busy, BASE);
+    let (lanes, tasks) = sample.read_as(sample.token_of("translator"));
+
+    assert_eq!(
+        sample.grants_of("translator"),
+        [(Level::Read, Some("DOCS".to_owned()))]
+    );
+    assert_eq!(
+        lanes.iter().map(|lane| &lane.key).collect::<Vec<_>>(),
+        ["DOCS"]
+    );
+    assert_ne!(tasks.len(), 0);
+    assert!(tasks.iter().all(|(task, _)| task.lane.key == "DOCS"));
+
+    assert_eq!(
+        sample.grants_of("mail-importer"),
+        [(Level::Submit, Some("SHOP".to_owned()))]
+    );
+
+    let (_, all) = sample.read();
+    let imported: Vec<_> = all
+        .iter()
+        .filter(|(task, _)| task.created_by.handle == "mail-importer")
+        .collect();
+
+    assert_ne!(imported.len(), 0);
+    assert!(
+        imported
+            .iter()
+            .all(|(task, _)| task.origin == Origin::External)
+    );
+}
+
+#[test]
+fn busy_has_a_task_that_moved_and_a_lane_with_its_own_statuses() {
+    let sample = MadeSample::new(Sample::Busy, BASE);
+    let (lanes, tasks) = sample.read();
+    let docs = lanes.iter().find(|lane| lane.key == "DOCS").unwrap();
+    let statuses: Vec<_> = docs
+        .statuses
+        .iter()
+        .map(|status| (status.name.as_str(), status.archived))
+        .collect();
+
+    assert!(sample.contents().contains("old_task_keys.task_id"));
+    assert_eq!(
+        statuses,
+        [
+            ("Triage", false),
+            ("Backlog", false),
+            ("Todo", false),
+            ("Writing", false),
+            ("Legal Check", false),
+            ("Done", false),
+            ("Canceled", false),
+            ("In Review", true),
+        ]
+    );
+    assert!(
+        tasks
+            .iter()
+            .any(|(task, _)| task.status.name == "Legal Check")
     );
 }
