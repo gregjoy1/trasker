@@ -58,7 +58,7 @@ const LINKS: &str = "WITH links AS (
             iif(is_hidden, 0, links.created_at) AS place_time,
             iif(is_hidden, format('%s-%020d %s', lanes.key, tasks.number, links.type), links.id)
                 AS place_name,
-            tasks.id, lanes.key AS lane_key, tasks.number, title, tasks.lane_id, status_id
+            tasks.id, lanes.key AS lane_key, tasks.number, title, status_id
         FROM links
         JOIN (SELECT *, lane_id NOT IN (SELECT value FROM json_each(?7)) AS is_hidden FROM tasks)
             AS tasks ON tasks.id = links.other_id
@@ -673,7 +673,6 @@ fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
             id: TaskId::new(uuid(row, "id")?),
             key: TaskKey::new(lane_key, task_number(row, "number")?),
             title: checked(row, "title", |title| Title::new(title).ok())?,
-            lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
             status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
             status_type: named(row, "status_type")?,

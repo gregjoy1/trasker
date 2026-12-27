@@ -277,7 +277,6 @@ pub struct OtherTask {
     pub id: TaskId,
     pub key: TaskKey,
     pub title: Title,
-    pub lane: LaneId,
     pub status: StatusId,
     pub status_name: Name,
     pub status_type: StatusType,

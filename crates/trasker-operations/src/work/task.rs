@@ -590,7 +590,6 @@ fn linked_parent(
         id: parent.id(),
         key: parent.key().clone(),
         title: parent.title().clone(),
-        lane: parent.lane(),
         status: status.id(),
         status_name: status.name().clone(),
         status_type: status.status_type(),
