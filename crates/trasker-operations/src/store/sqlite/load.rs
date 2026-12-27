@@ -1576,3 +1576,45 @@ fn checked<T>(
 fn damaged(column: &str) -> StoreError {
     StoreError::Damaged(format!("the column {column} has a wrong value"))
 }
+
+#[cfg(test)]
+mod tests {
+    use trasker_domain::HistoryId;
+
+    use super::{super::schema, *};
+
+    /// Without an index, the query reads all later events for each mention. That is
+    /// correct but too slow, so no other fast test shows it.
+    #[test]
+    fn the_waiting_mentions_read_the_events_only_with_an_index() {
+        let mut connection = Connection::open_in_memory().unwrap();
+
+        schema::create(&mut connection, HistoryId::new(Uuid::now_v7())).unwrap();
+
+        let plan = many(
+            &connection,
+            &format!("EXPLAIN QUERY PLAN {}", waiting_mentions_sql()),
+            params!["", "[]", 20],
+            |row| Ok(row.get::<_, String>("detail")?),
+        )
+        .unwrap();
+        let mut reads_of_events: Vec<_> = plan
+            .iter()
+            .filter(|step| step.split(' ').nth(1) == Some("events"))
+            .map(String::as_str)
+            .collect();
+
+        reads_of_events.sort_unstable();
+
+        assert_eq!(
+            reads_of_events,
+            [
+                "SEARCH events USING INDEX events_by_mentioned_actor (<expr>=?)",
+                "SEARCH events USING INDEX events_by_subject (subject_id=? AND number>?)",
+                "SEARCH events USING INDEX relation_events_by_source (<expr>=? AND number>?)",
+                "SEARCH events USING INDEX relation_events_by_target (<expr>=? AND number>?)",
+            ],
+            "{plan:#?}"
+        );
+    }
+}
