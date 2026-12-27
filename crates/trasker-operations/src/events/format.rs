@@ -29,8 +29,8 @@ use crate::stored_name::{StoredName, scope_name, stored_scope};
 /// The version of the format that this program writes.
 pub(crate) const FORMAT_VERSION: i64 = 1;
 
-/// The place of the new status type in the changes of `task.status_changed`. A
-/// filter reads it there.
+/// The places of the two status types in the changes of `task.status_changed`. A
+/// filter and the summary read them there.
 pub(crate) const OLD_STATUS_TYPE: &str = "$.status_type.old";
 pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
 
