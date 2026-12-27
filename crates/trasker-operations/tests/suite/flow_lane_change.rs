@@ -428,6 +428,7 @@ fn changes_of(
         | Operation::QuestionList
         | Operation::QuestionShow
         | Operation::RelationList
+        | Operation::SummaryShow
         | Operation::TaskList
         | Operation::TaskShow
         | Operation::TokenList

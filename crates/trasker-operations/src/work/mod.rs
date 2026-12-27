@@ -30,6 +30,6 @@ pub use relation::{
 };
 pub(crate) use relation::{add_mentions, follow_mentions};
 pub use sub_tasks::OpenWork;
-pub(crate) use task::time_text;
 pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};
+pub(crate) use task::{task_row, time_text};
 pub use task_change::{SetTaskStatus, UpdateTask, set_task_status, update_task};

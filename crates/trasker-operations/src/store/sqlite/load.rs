@@ -30,7 +30,8 @@ use crate::{
     store::{
         ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
         LinkSelection, ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, QuestionSelection, Reader, StoreError, TaskSelection, TokenSelection,
+        OtherTask, Position, QuestionSelection, QuestionWaitSelection, Reader, StoreError,
+        TaskSelection, TokenSelection, WaitSelection, WaitingQuestion, WaitingTask,
     },
     stored_name::{StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
@@ -481,6 +482,17 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn waiting_tasks(&self, selection: &WaitSelection<'_>) -> Result<Vec<WaitingTask>, StoreError> {
+        let (sql, values) = tasks::waiting_query(selection);
+
+        many(self.connection(), &sql, params_from_iter(values), |row| {
+            Ok(WaitingTask {
+                task: listed_task(row)?,
+                since: Timestamp::from_unix_millis(row.get("rank")?),
+            })
+        })
+    }
+
     fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
         let closed = tasks::closed_types();
 
@@ -729,6 +741,83 @@ impl<T: HasConnection> Reader for T {
             ],
             listed_comment,
         )
+    }
+
+    fn waiting_questions(
+        &self,
+        selection: &QuestionWaitSelection<'_>,
+    ) -> Result<Vec<WaitingQuestion>, StoreError> {
+        let QuestionWaitSelection {
+            actor,
+            readable_lanes,
+            session,
+            limit,
+        } = *selection;
+        let closed = tasks::closed_types();
+        let open = QuestionState::Open.stored_name();
+        let found = many(
+            self.connection(),
+            // Two texts can have the same time. Then no text comes after the last
+            // one of the actor, and the last reply decides.
+            &format!(
+                "WITH waiting AS (
+                    SELECT questions.id, questions.created_at, questions.author_id,
+                        last.created_at AS last_created_at,
+                        (SELECT max(created_at) FROM comments AS own
+                         WHERE own.parent_id = questions.id AND own.author_id = ?1)
+                            AS own_created_at
+                    FROM comments AS questions
+                    JOIN tasks ON tasks.id = questions.task_id
+                    JOIN statuses ON statuses.id = tasks.status_id
+                    LEFT JOIN comments AS last ON last.id = questions.last_reply_id
+                    WHERE questions.id IN (
+                            SELECT id FROM comments
+                            WHERE question_state = '{open}' AND author_id = ?1
+                                AND (?3 IS NULL OR asked_session IS ?3)
+                            UNION ALL
+                            SELECT id FROM comments
+                            WHERE question_state = '{open}' AND asked_id = ?1
+                        )
+                        AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+                        AND statuses.type NOT IN {closed}
+                        AND ifnull(last.author_id, questions.author_id) <> ?1
+                 )
+                 SELECT id, CASE
+                        WHEN author_id <> ?1 AND own_created_at IS NULL THEN created_at
+                        ELSE ifnull(
+                            (SELECT min(replies.created_at) FROM comments AS replies
+                             WHERE replies.parent_id = waiting.id AND replies.author_id <> ?1
+                                AND replies.created_at
+                                    > ifnull(own_created_at, waiting.created_at)),
+                            last_created_at)
+                    END AS since
+                 FROM waiting
+                 ORDER BY since, created_at, id LIMIT ?4"
+            ),
+            params![
+                actor.to_string(),
+                json_list(readable_lanes),
+                session.map(Name::as_str),
+                limit,
+            ],
+            |row| {
+                Ok((
+                    CommentId::new(uuid(row, "id")?),
+                    Timestamp::from_unix_millis(row.get("since")?),
+                ))
+            },
+        )?;
+
+        found
+            .into_iter()
+            .map(|(id, since)| {
+                let question = self
+                    .comment(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the question {id} is missing")))?;
+
+                Ok(WaitingQuestion { question, since })
+            })
+            .collect()
     }
 
     fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError> {

@@ -25,6 +25,7 @@ use trasker_operations::{
         archive_project, create_project, list_projects, restore_project, set_project_status,
         show_project, update_project,
     },
+    summary::show_summary,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
         list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
@@ -96,6 +97,7 @@ pub(crate) fn send(
         Operation::StatusReorder => run(workspace, sender, reorder_statuses, request),
         Operation::StatusRestore => run(workspace, sender, restore_status, request),
         Operation::StatusUpdate => run(workspace, sender, update_status, request),
+        Operation::SummaryShow => run(workspace, sender, show_summary, request),
         Operation::TaskAssign => run(workspace, sender, assign_task, request),
         Operation::TaskCreate => run(workspace, sender, create_task, request),
         Operation::TaskList => run(workspace, sender, list_tasks, request),

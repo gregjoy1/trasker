@@ -72,6 +72,7 @@ fn each_filter_of_the_command_line_reaches_the_server() {
         (&["--project", "LAUNCH"], "review"),
         (&["--assignee", human], "deep"),
         (&["--assignee-session", "one"], "deep"),
+        (&["--held"], "deep"),
         (&["--unheld", "--below", "ENG-1"], "sub-task"),
         (&["--priority", "high", "--priority", "low"], "parent"),
         (&["--blocked"], "blocked"),
