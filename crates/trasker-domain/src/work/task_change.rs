@@ -138,6 +138,9 @@ pub enum SetStatusError {
         /// with the same command.
         can_cancel: bool,
     },
+    /// Only a move between lanes gives this one.
+    #[error("the task is already in the lane, so it does not get the selected status")]
+    AlreadyInLane,
 }
 
 impl SavedTask {

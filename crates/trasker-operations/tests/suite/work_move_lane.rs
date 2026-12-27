@@ -11,10 +11,10 @@ use trasker_operations::{
     flow::{archive_lane, archive_status, create_status, update_lane},
     work::{
         add_relation, assign_task, create_label, create_task, list_relations, move_task_lane,
-        set_task_metadata, show_task, take_task,
+        set_task_metadata, set_task_status, show_task, take_task,
     },
 };
-use trasker_protocol::{Call, ErrorBody, Event, Operation, Task, TaskOrKey};
+use trasker_protocol::{Call, ErrorBody, ErrorClass, Event, Operation, Task, TaskOrKey};
 
 use crate::{
     common::{Steps, TestWorkspace, all_events, full, refused, types, with_version},
@@ -552,7 +552,7 @@ fn the_links_of_a_task_stay() {
 }
 
 #[test]
-fn a_move_to_an_archived_lane_is_refused_and_one_to_the_same_lane_changes_nothing() {
+fn a_move_to_an_archived_lane_is_refused() {
     let workspace = with_lanes();
     let task = add(&workspace, json!({}));
 
@@ -567,24 +567,80 @@ fn a_move_to_an_archived_lane_is_refused_and_one_to_the_same_lane_changes_nothin
         "OPS"
     );
 
+    assert_eq!(show(&workspace, "ENG-1"), task);
+    assert_eq!(all_events(&workspace).len(), count);
+}
+
+#[test]
+fn a_move_to_the_same_lane_changes_nothing_and_refuses_a_different_status() {
+    let workspace = with_lanes();
+    let task = add(&workspace, json!({}));
+    let second = json!({"name": "Second Todo", "type": "todo", "lane": "ENG"});
+    let second = human(&workspace, create_status, &second).status.id;
+    let in_second = add(&workspace, json!({"status": second}));
+
+    let triage = add(&workspace, json!({"status_type": "triage"})).status.id;
+
+    human(
+        &workspace,
+        set_task_status,
+        &with_version(&workspace, "ENG-3", json!({"status_type": "done"})),
+    );
+    human(&workspace, archive_status, &json!({"status": triage}));
+
+    let count = all_events(&workspace).len();
+    let greg = workspace.human();
+    let move_to_eng = |task: &str, mut values: Value| {
+        values["lane"] = "ENG".into();
+
+        try_move(&workspace, &greg, task, values)
+    };
+
     for same in [
-        json!({"lane": "ENG"}),
-        json!({"lane": "ENG", "status_type": "done"}),
+        json!({}),
+        json!({"status": "todo"}),
+        json!({"status": task.status.id}),
+        json!({"status_type": "todo"}),
     ] {
-        assert_eq!(full(try_move(same).unwrap()), task);
+        assert_eq!(full(move_to_eng("ENG-1", same).unwrap()), task);
     }
 
-    // All checks still apply.
-    let old = json!({"task": "ENG-1", "version": 1, "lane": "ENG"});
+    // The type is the same, although it selects a different status.
+    let same_type = json!({"status_type": "todo"});
+
+    assert_eq!(full(move_to_eng("ENG-2", same_type).unwrap()), in_second);
+
+    for different in [
+        json!({"status": "Backlog"}),
+        json!({"status": second}),
+        json!({"status_type": "backlog"}),
+        json!({"status_type": "canceled", "cancel_sub_tasks": true}),
+    ] {
+        let error = refused(move_to_eng("ENG-1", different), "already_in_lane");
+
+        assert_eq!(error.class, ErrorClass::Refused);
+        assert!(error.message.contains("ENG-1 is already in the lane ENG"));
+        assert!(error.message.contains("trasker task set-status ENG-1"));
+        assert_eq!(json!(error.details), json!({"key": "ENG-1", "lane": "ENG"}));
+    }
+
+    // All other checks come first.
+    let old = json!({"task": "ENG-1", "version": 1, "lane": "ENG", "status": "Backlog"});
 
     refused(
         run(&workspace, &greg, move_task_lane, &old),
         "version_conflict",
     );
-    refused(
-        try_move(json!({"lane": "ENG", "status": "Doing"})),
-        "not_found",
-    );
+
+    for (choice, code) in [
+        (json!({"status": "Doing"}), "not_found"),
+        (json!({"status": "Triage"}), "archived"),
+        (json!({"status_type": "triage"}), "not_found"),
+    ] {
+        refused(move_to_eng("ENG-1", choice), code);
+    }
+
+    assert_eq!(show(&workspace, "ENG-1"), task);
     assert_eq!(all_events(&workspace).len(), count);
 }
 

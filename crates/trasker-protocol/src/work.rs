@@ -302,7 +302,9 @@ impl Call for SetTaskStatus {
 
 /// Moves a task with its full history to a different lane, where it gets a new
 /// key. The caller also needs `submit` in the new lane. Without a status, the
-/// task gets the first one with its type, or the default status of the lane.
+/// task gets the first one with its type, or the default status of the lane. A
+/// move to the lane that the task has changes nothing, and the server refuses it
+/// if it selects a different status.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MoveTaskLane {
     /// The key or the identifier of the task. It is a part of the path.
