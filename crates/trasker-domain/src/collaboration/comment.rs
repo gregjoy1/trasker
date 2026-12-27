@@ -1,11 +1,11 @@
 use thiserror::Error;
 
 use crate::{
-    ActorId, Changed, CommentId, LaneId, LongText, TaskId, Timestamp,
+    ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
     access::Origin,
     edit::replace,
     events::{CommentAdded, CommentEdited, EventData, Replaced},
-    work::Task,
+    work::{Task, TaskKey},
 };
 
 /// A message on one task. No command deletes it.
@@ -110,6 +110,21 @@ impl Comment {
         });
 
         Ok(Changed::existing(edited, event))
+    }
+
+    /// The keys of the tasks that the text mentions.
+    #[must_use]
+    pub fn mentioned_keys(&self) -> Vec<TaskKey> {
+        self.mentions().tasks().to_vec()
+    }
+
+    /// External text mentions nothing, so that an email cannot connect itself to
+    /// internal tasks.
+    fn mentions(&self) -> Mentions {
+        match self.origin() {
+            Origin::Internal => Mentions::in_text(self.body()),
+            Origin::External => Mentions::default(),
+        }
     }
 
     /// Builds a comment that a store already contains.
