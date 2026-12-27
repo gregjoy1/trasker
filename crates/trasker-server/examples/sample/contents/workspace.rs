@@ -130,6 +130,7 @@ impl SampleWorkspace {
             actor: handle.to_owned(),
             level,
             lane: Some(lane.to_owned()),
+            project: None,
             whole_workspace: false,
         })?;
 

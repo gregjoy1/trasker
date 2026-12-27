@@ -20,8 +20,9 @@ use trasker_domain::{
 use trasker_operations::{
     Answer, Clock, Context, Identifiers, Reference, Sender,
     access::{
-        GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token,
-        deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant, revoke_token,
+        GiveGrant, Initialized, RevokeGrant, ScopeReference, SecretHash, create_actor,
+        create_token, deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant,
+        revoke_token,
     },
     fields::{Fields, FromFields, Mistakes, ResponseTo},
     flow::{CreateLane, create_lane},
@@ -169,6 +170,17 @@ impl TestWorkspace {
         Scope::Lane(lane.unwrap().unwrap().id())
     }
 
+    /// The scope of the grants of a project that exists.
+    pub(crate) fn project_scope(&self, name: &str) -> Scope {
+        let reader = self.test.store.reader().unwrap();
+        let projects = reader.projects().unwrap();
+        let project = projects
+            .iter()
+            .find(|project| project.name().as_str() == name);
+
+        Scope::Project(project.unwrap().id())
+    }
+
     /// Moves the clock.
     pub(crate) fn set_time(&mut self, now: Timestamp) {
         self.clock = FixedClock(now);
@@ -252,7 +264,11 @@ impl TestWorkspace {
         let request = GiveGrant {
             actor: Reference::Id(actor),
             level,
-            lane: scope.lane().map(Reference::Id),
+            scope: match scope {
+                Scope::Workspace => ScopeReference::Workspace,
+                Scope::Lane(lane) => ScopeReference::Lane(Reference::Id(lane)),
+                Scope::Project(project) => ScopeReference::Project(Reference::Id(project)),
+            },
         };
 
         give_grant(self.context(), &self.human(), request)

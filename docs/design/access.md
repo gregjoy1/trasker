@@ -129,7 +129,7 @@ A relation event needs `read` on both tasks, because it contains the `id` of eac
 
 A parent is different: `task.created` and `task.parent_changed` show its `id`, also to a caller that cannot read it. The `id` shows only that the parent exists.
 
-A list of grants shows the grants of the caller, and those in each scope that it administers. After a revoke, the actor and these admins can still read the two events of the grant. The events have only the `id` of the lane, but the grant itself shows its key. Thus an actor that can no longer see the lane finds the events, and the grant is hidden.
+A list of grants shows the grants of the caller, and those in each scope that it administers. After a revoke, the actor and these admins can still read the two events of the grant. The events have only the `id` of the lane or the project, but the grant itself shows the key or the name. Thus an actor that can no longer see the lane or the project finds the events, and the grant is hidden. `submit` on a project shows its name only here, in the grants of the actor.
 
 An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show the text of an object that the reader cannot read.
 
@@ -140,7 +140,7 @@ An event names other objects only by their identifiers, never by their text. For
 - The access at the time of the read decides. After a new grant, the reader sees the values. After a revoke, they are hidden again.
 - All other values stay. The `id` of a status or a label of the old lane shows only that the object exists. A text that a person wrote does not change, also if it contains an old key.
 - An event of a relation also hides the old lanes of its two tasks.
-- An event of a grant always shows the `id` of its lane. Otherwise the actor could not know which access it got or lost.
+- An event of a grant always shows the `id` of its lane or its project. Otherwise the actor could not know which access it got or lost.
 - An old key continues to find the task. Thus a reader that already knows `HR-1` can use it.
 
 **Access by status [later]**

@@ -93,6 +93,13 @@ event_types! {
         StatusArchived = "status.archived",
         StatusRestored = "status.restored",
     }
+    Project = "project" {
+        ProjectCreated = "project.created",
+        ProjectUpdated = "project.updated",
+        ProjectStatusChanged = "project.status_changed",
+        ProjectArchived = "project.archived",
+        ProjectRestored = "project.restored",
+    }
     Task = "task" {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",

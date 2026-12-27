@@ -3,10 +3,11 @@ use std::fmt;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, CommentId, LaneId, Name, TaskId,
+    ActorId, CommentId, LaneId, Name, ProjectId, TaskId,
     access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
+    planning::ProjectNameTaken,
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
 use trasker_protocol::{Choice, ErrorBody, ErrorClass};
@@ -73,6 +74,13 @@ pub enum OperationError {
         .0.0
     )]
     LabelNameTaken(#[from] LabelNameTaken),
+    /// The name belongs to a project. The caller perhaps cannot read it.
+    #[error(
+        "The project name {} is not available. An archived project and a project that you cannot \
+         read also keep their names. Select a different one.",
+        .0.0
+    )]
+    ProjectNameTaken(#[from] ProjectNameTaken),
     /// The name belongs to a status of the lane.
     #[error(
         "The status name {} is not available, because each name must mean one status of the lane. \
@@ -239,21 +247,40 @@ pub enum DeniedScope {
         /// The visible name.
         key: LaneKey,
     },
+    /// One project.
+    Project {
+        /// The permanent identifier.
+        id: ProjectId,
+        /// The visible name.
+        name: Name,
+    },
 }
 
 impl DeniedScope {
     pub(crate) fn load(reader: &dyn Reader, scope: Scope) -> Result<Self, StoreError> {
-        let Scope::Lane(id) = scope else {
-            return Ok(Self::Workspace);
-        };
-        let lane = reader
-            .lane(id)?
-            .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+        match scope {
+            Scope::Workspace => Ok(Self::Workspace),
+            Scope::Lane(id) => {
+                let lane = reader
+                    .lane(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
 
-        Ok(Self::Lane {
-            id,
-            key: lane.key().clone(),
-        })
+                Ok(Self::Lane {
+                    id,
+                    key: lane.key().clone(),
+                })
+            }
+            Scope::Project(id) => {
+                let project = reader
+                    .project(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the project {id} is missing")))?;
+
+                Ok(Self::Project {
+                    id,
+                    name: project.name().clone(),
+                })
+            }
+        }
     }
 }
 
@@ -262,6 +289,7 @@ impl fmt::Display for DeniedScope {
         match self {
             Self::Workspace => formatter.write_str("the workspace"),
             Self::Lane { key, .. } => write!(formatter, "the lane {key}"),
+            Self::Project { name, .. } => write!(formatter, "the project {name}"),
         }
     }
 }
@@ -308,6 +336,9 @@ impl OperationError {
                     DeniedScope::Lane { id, key } => {
                         json!({"type": "lane", "id": id.to_string(), "key": key.as_str()})
                     }
+                    DeniedScope::Project { id, name } => {
+                        json!({"type": "project", "id": id.to_string(), "name": name.as_str()})
+                    }
                 };
 
                 ErrorBody::new(ErrorClass::Denied, "access_denied", message)
@@ -339,6 +370,11 @@ impl OperationError {
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")
+                    .with("name", name.as_str())
+            }
+            Self::ProjectNameTaken(ProjectNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "project")
                     .with("name", name.as_str())
             }
             Self::StatusNameTaken(StatusNameTaken(name)) => {
