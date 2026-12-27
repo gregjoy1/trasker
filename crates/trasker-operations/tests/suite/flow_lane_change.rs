@@ -450,6 +450,8 @@ fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
         | Operation::WorkspaceShow
         // They do not change a lane that is archived already.
         | Operation::ActorCreate
+        | Operation::ActorDeactivate
+        | Operation::ActorReactivate
         | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate

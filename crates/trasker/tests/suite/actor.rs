@@ -80,6 +80,43 @@ fn an_admin_adds_an_importer_and_changes_its_name() {
 }
 
 #[test]
+fn an_admin_stops_and_restores_all_access_of_an_actor() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let agent_row = |client: &ClientHome| {
+        let listed = actor(client, &["list"]).success();
+
+        listed.lines().next().unwrap().to_owned()
+    };
+
+    client
+        .run(&["actor", "deactivate", "agent"])
+        .assert_error(1, "access_denied");
+
+    let stopped = actor(&client, &["deactivate", "agent"]).success();
+
+    assert!(stopped.contains("State: deactivated"), "{stopped}");
+    assert_eq!(
+        agent_row(&client),
+        "agent             agent   agent  (deactivated)"
+    );
+    client
+        .run(&["lane", "list"])
+        .assert_error(1, "token_invalid");
+
+    let restored = actor(&client, &["reactivate", "agent", "--json"]).json();
+
+    assert_eq!(restored["state"], "active");
+    assert_eq!(agent_row(&client), "agent             agent   agent");
+    client.run(&["lane", "list"]).success();
+
+    let human = actor(&client, &["list", "--json"]).json()["items"][1]["handle"].clone();
+
+    actor(&client, &["deactivate", human.as_str().unwrap()]).assert_error(1, "last_one");
+    actor(&client, &["deactivate", "system"]).assert_error(2, "invalid_value");
+}
+
+#[test]
 fn the_help_says_that_a_handle_is_permanent() {
     let client = ClientHome::new();
     let help = client.run(&["actor", "create", "--help"]).success();

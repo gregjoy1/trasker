@@ -63,7 +63,7 @@ If the workspace has a directory or a server configuration, `init` refuses and n
 | Exists | Adds the directory |
 | New | Makes the lane, gives the local agent `work` on it, then adds the directory |
 
-The **local agent** is the actor with the handle `agent`, which `trasker-server init` creates. In the API, `lane create` has the optional field `local_agent_works` for this grant. Its default is `false`, and only `trasker init` sends `true`.
+The **local agent** is the actor with the handle `agent`, which `trasker-server init` creates. In the API, `lane create` has the optional field `local_agent_works` for this grant. Its default is `false`, and only `trasker init` sends `true`. A deactivated local agent also gets the grant, and the grant has no effect until an admin reactivates the agent.
 
 If the configuration already has an entry for exactly this directory, `init` changes nothing and shows the entry.
 

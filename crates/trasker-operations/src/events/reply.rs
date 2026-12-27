@@ -15,7 +15,7 @@ use trasker_domain::{
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
 
-use super::format::subject_id;
+use super::format::{DEACTIVATED, REACTIVATED, subject_id};
 use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_text};
 
 type Changes = BTreeMap<String, Change>;
@@ -67,6 +67,12 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         ]),
         EventData::ActorUpdated(change) => {
             replaced([("display_name", both(&change.display_name, text))])
+        }
+        EventData::ActorDeactivated(_) => {
+            replaced([("state", both(&DEACTIVATED, |state| name(*state)))])
+        }
+        EventData::ActorReactivated(_) => {
+            replaced([("state", both(&REACTIVATED, |state| name(*state)))])
         }
         EventData::GrantGiven(grant) => created(self::grant(grant)),
         EventData::GrantRevoked(grant) => removed(self::grant(grant)),

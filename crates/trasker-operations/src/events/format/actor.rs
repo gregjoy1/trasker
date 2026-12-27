@@ -3,9 +3,11 @@
 use serde::{Deserialize, Serialize};
 use trasker_domain::{
     ActorId, Name,
-    access::{Actor, Handle, StoredActor},
-    events::{ActorUpdated, EventData},
+    access::{Actor, ActorState, Handle, StoredActor},
+    events::{ActorUpdated, EventData, Replaced},
 };
+
+use crate::stored_name::StoredName;
 
 use super::{FormatError, StoredData, Values, created_name, parse, read_name, replaced};
 
@@ -23,6 +25,11 @@ struct ActorNameChange {
     display_name: Values<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct ActorStateChange {
+    state: Values<String>,
+}
+
 pub(super) fn encode_created(actor: &Actor) -> serde_json::Result<String> {
     serde_json::to_string(&ActorChanges {
         handle: Values::created(actor.handle().to_string()),
@@ -36,6 +43,12 @@ pub(super) fn encode_created(actor: &Actor) -> serde_json::Result<String> {
 pub(super) fn encode_updated(change: &ActorUpdated) -> serde_json::Result<String> {
     serde_json::to_string(&ActorNameChange {
         display_name: replaced(&change.display_name, ToString::to_string),
+    })
+}
+
+pub(super) fn encode_state(change: Replaced<ActorState>) -> serde_json::Result<String> {
+    serde_json::to_string(&ActorStateChange {
+        state: replaced(&change, |state| state.stored_name().to_owned()),
     })
 }
 

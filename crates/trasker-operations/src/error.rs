@@ -135,8 +135,8 @@ pub enum OperationError {
     TaskClosed(TaskKey),
     /// The new assignee cannot do the task.
     #[error(
-        "The actor {handle} does not have the level work on the lane {lane}. Select a different \
-         actor."
+        "The actor {handle} is deactivated, or does not have the level work on the lane {lane}. \
+         Select a different actor."
     )]
     ActorLacksAccess {
         /// The permanent identifier of the actor.

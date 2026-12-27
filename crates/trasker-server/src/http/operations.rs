@@ -14,8 +14,9 @@ use axum::{
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
     access::{
-        create_actor, create_token, give_grant, list_actors, list_grants, list_tokens,
-        revoke_grant, revoke_token, show_actor, show_workspace, update_actor, update_workspace,
+        create_actor, create_token, deactivate_actor, give_grant, list_actors, list_grants,
+        list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
+        update_actor, update_workspace,
     },
     events::list_events,
     fields::{FromFields, ResponseTo},
@@ -63,7 +64,9 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 fn handler(operation: Operation) -> Handler {
     match operation {
         Operation::ActorCreate => command(create_actor),
+        Operation::ActorDeactivate => command(deactivate_actor),
         Operation::ActorList => query(list_actors),
+        Operation::ActorReactivate => command(reactivate_actor),
         Operation::ActorShow => query(show_actor),
         Operation::ActorUpdate => command(update_actor),
         Operation::EventList => query(list_events),

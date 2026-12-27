@@ -15,7 +15,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Grant, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
@@ -426,20 +426,13 @@ fn the_last_active_workspace_admin_keeps_its_grant() {
     );
 
     let second = give(&workspace, "agent", "admin", None);
-    // No operation can deactivate an actor yet.
-    let set_state = |state: &str| {
-        change_store(
-            &workspace,
-            &format!("UPDATE actors SET state = '{state}' WHERE handle = 'agent'"),
-        );
-    };
 
-    set_state("deactivated");
+    workspace.deactivate("agent");
     assert_eq!(
         revoke(&workspace, &human, &own.id).unwrap_err().code,
         "last_one"
     );
-    set_state("active");
+    workspace.reactivate("agent");
 
     // The caller sees its own grant in the reply, also if this command ends its
     // access.

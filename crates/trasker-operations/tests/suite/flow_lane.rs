@@ -344,8 +344,8 @@ fn a_token_that_does_not_operate_is_refused() {
     workspace.set_time(Timestamp::from_unix_millis(NOW.unix_millis() + 1));
     refused(&workspace, &by_expired);
 
-    change_store(&workspace, "UPDATE actors SET state = 'deactivated'");
-    refused(&workspace, &workspace.human());
+    workspace.deactivate("agent");
+    refused(&workspace, &workspace.agent());
 }
 
 #[test]

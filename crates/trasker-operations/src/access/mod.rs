@@ -7,8 +7,8 @@ mod token;
 mod workspace;
 
 pub use actor::{
-    CreateActor, ListActors, ShowActor, UpdateActor, create_actor, list_actors, show_actor,
-    update_actor,
+    CreateActor, DeactivateActor, ListActors, ReactivateActor, ShowActor, UpdateActor,
+    create_actor, deactivate_actor, list_actors, reactivate_actor, show_actor, update_actor,
 };
 pub(crate) use actor::{find_actor, reply_origin, requested_origin};
 pub use grant::{GiveGrant, ListGrants, RevokeGrant, give_grant, list_grants, revoke_grant};

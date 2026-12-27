@@ -9,7 +9,9 @@ use trasker_domain::access::Level;
 #[expect(missing_docs, reason = "the entry gives the name of each operation")]
 pub enum Operation {
     ActorCreate,
+    ActorDeactivate,
     ActorList,
+    ActorReactivate,
     ActorShow,
     ActorUpdate,
     EventList,
@@ -87,9 +89,11 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::ActorCreate,
+        Self::ActorDeactivate,
         Self::ActorList,
+        Self::ActorReactivate,
         Self::ActorShow,
         Self::ActorUpdate,
         Self::EventList,
@@ -142,6 +146,13 @@ impl Operation {
                 path: "/v1/actors/create",
                 level: Some(Level::Admin),
             },
+            Self::ActorDeactivate => Entry {
+                object: "actor",
+                name: "deactivate",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/deactivate",
+                level: Some(Level::Admin),
+            },
             // Each actor knows the names of the others.
             Self::ActorList => Entry {
                 object: "actor",
@@ -149,6 +160,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/actors",
                 level: None,
+            },
+            Self::ActorReactivate => Entry {
+                object: "actor",
+                name: "reactivate",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/reactivate",
+                level: Some(Level::Admin),
             },
             Self::ActorShow => Entry {
                 object: "actor",

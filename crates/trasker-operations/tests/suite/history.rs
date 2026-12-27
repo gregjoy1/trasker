@@ -11,7 +11,7 @@ use std::{
 
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
-    access::{Access, ActorState, Grant, Level, Origin, Scope, Workspace},
+    access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Workspace},
     events::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
         TaskMetadataChanged, TaskUpdated,
@@ -85,6 +85,8 @@ struct History {
     grants: Vec<Grant>,
     /// The display name of each actor.
     actors: BTreeMap<ActorId, Name>,
+    /// The actors that cannot send commands.
+    deactivated: BTreeSet<ActorId>,
     system: Option<ActorId>,
     /// The tasks that the text of each task named when it was written.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
@@ -170,20 +172,17 @@ impl History {
                 assert!(lane.is_archived);
                 lane.is_archived = false;
             }
-            EventData::ActorCreated(actor) => {
-                let second = self.actors.insert(actor.id(), actor.display_name().clone());
-
-                assert_eq!(actor.state(), ActorState::Active);
-                assert_eq!(second, None, "a second {actor:?}");
-
-                if actor.handle().as_str() == "system" {
-                    self.system = Some(actor.id());
-                }
-            }
+            EventData::ActorCreated(actor) => self.create_actor(actor),
             EventData::ActorUpdated(change) => {
                 let name = self.actors.get_mut(&change.actor).unwrap();
 
                 replace(name, &change.display_name);
+            }
+            EventData::ActorDeactivated(actor) => {
+                assert!(self.deactivated.insert(*actor), "{actor} was not active");
+            }
+            EventData::ActorReactivated(actor) => {
+                assert!(self.deactivated.remove(actor), "{actor} was active");
             }
             EventData::GrantGiven(grant) => {
                 let id = grant.id();
@@ -331,6 +330,17 @@ impl History {
         replace_if(&mut label.color, change.color.as_ref());
         replace_if(&mut label.description, change.description.as_ref());
         self.assert_name_is_unique(change.label);
+    }
+
+    fn create_actor(&mut self, actor: &Actor) {
+        let second = self.actors.insert(actor.id(), actor.display_name().clone());
+
+        assert_eq!(actor.state(), ActorState::Active);
+        assert_eq!(second, None, "a second {actor:?}");
+
+        if actor.handle().as_str() == "system" {
+            self.system = Some(actor.id());
+        }
     }
 
     fn revoke(&mut self, revoked: &Grant) {

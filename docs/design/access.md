@@ -19,8 +19,9 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external, also a new actor. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
 - **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
-- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate.
+- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The `system` actor cannot be deactivated.
 - **Last admin.** The tracker refuses a command that would leave no usable workspace admin, with the code `last_one`. A usable admin is an active actor that has `admin` on the workspace and a token that operates. This one rule applies to `grant revoke`, `actor deactivate` and `token revoke`. A token that expires later counts until then.
+- **Deactivate.** All tokens of the actor stop from the next command. The actor keeps its grants, its tokens and its tasks. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. A repeat of either command changes nothing.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]

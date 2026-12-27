@@ -12,7 +12,7 @@ use trasker_domain::{
 };
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    access::{list_tokens, revoke_grant, revoke_token, update_workspace},
+    access::{deactivate_actor, list_tokens, revoke_grant, revoke_token, update_workspace},
     store::Store,
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
@@ -23,16 +23,18 @@ use crate::common::{NOW, TestWorkspace, all_events, read};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
     Grant,
+    Actor,
     Token,
 }
 
 impl End {
-    const ALL: [Self; 2] = [Self::Grant, Self::Token];
+    const ALL: [Self; 3] = [Self::Grant, Self::Actor, Self::Token];
 
     /// The type of the object that the command ends.
     fn object(self) -> &'static str {
         match self {
             Self::Grant => "grant",
+            Self::Actor => "actor",
             Self::Token => "token",
         }
     }
@@ -41,6 +43,7 @@ impl End {
     fn request(self, workspace: &TestWorkspace, actor: &str) -> Value {
         match self {
             Self::Grant => json!({"grant": admin_grant(workspace, actor)}),
+            Self::Actor => json!({"actor": actor}),
             Self::Token => json!({"token": only_token(workspace, actor)}),
         }
     }
@@ -48,6 +51,7 @@ impl End {
     fn send(self, context: Context<'_>, sender: &Sender, request: &Value) -> Result<(), ErrorBody> {
         match self {
             Self::Grant => done(revoke_grant(context, sender, read(request).unwrap())),
+            Self::Actor => done(deactivate_actor(context, sender, read(request).unwrap())),
             Self::Token => done(revoke_token(context, sender, read(request).unwrap())),
         }
     }
@@ -97,6 +101,7 @@ fn is_admin(workspace: &TestWorkspace, sender: &Sender) -> bool {
 enum Other {
     NoAdmin,
     AdminBefore,
+    Deactivated,
     WithRevokedToken,
     WithExpiredToken,
     Usable,
@@ -112,6 +117,7 @@ fn with_other(other: Other) -> TestWorkspace {
     match other {
         Other::NoAdmin | Other::Usable => {}
         Other::AdminBefore => workspace.revoke_all_of_agent(),
+        Other::Deactivated => workspace.deactivate("agent"),
         Other::WithRevokedToken => workspace.revoke_token(&only_token(&workspace, "agent")),
         Other::WithExpiredToken => {
             workspace.revoke_token(&only_token(&workspace, "agent"));
@@ -129,6 +135,7 @@ fn no_command_ends_the_access_of_the_last_usable_admin() {
         for other in [
             Other::NoAdmin,
             Other::AdminBefore,
+            Other::Deactivated,
             Other::WithRevokedToken,
             Other::WithExpiredToken,
         ] {
