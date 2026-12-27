@@ -48,7 +48,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`. If the task is already in this lane, the command changes nothing, so it does not warn or ask. The server then refuses a different status, and the error names `trasker task set-status`.
 25. `comment add` takes the task and the text, and `comment reply` and `comment edit` take the identifier of a comment and the text. `comment add` prints this identifier. `--origin external` marks the text of a new comment as external. `comment list` takes the task. It shows the comments and their replies, the oldest first. Each line of a text has an indent, so a text cannot look like the start of a different comment.
 26. The commands of `project` take the name of the project, in any case, or its identifier. `project set-status` also takes the new status, such as `project set-status Launch active`. `--target-at` takes the same values as `--due-at`. `project list --archived` adds the archived projects. `--project` gives a task its project, in `task create` and in `task update`. In `task list`, it selects the tasks of a project, and a caller can repeat it.
-27. `artifact add` takes the title, and needs `--uri` and `--usage input` or `--usage output`. `artifact add` and `artifact list` need exactly one of `--task`, `--comment` and `--project`. `--kind`, `--origin external` and `--replaces <id>` are optional. `artifact show`, `artifact archive` and `artifact restore` take the identifier of the artifact, which `artifact add` prints. `artifact list --archived` adds the archived artifacts. An example is `artifact add "Pull request 7" --task ENG-2 --uri https://example.com/7 --usage output --kind pull_request`.
+27. `artifact add` takes the title, and needs `--usage input` or `--usage output`. It also needs exactly one of `--file <path>` and `--uri <link>`. With a file, `--file-name` and `--media-type` are optional. Without them, the path gives the name, and the ending of the name gives the type, or it is `application/octet-stream`. `artifact add` and `artifact list` need exactly one of `--task`, `--comment` and `--project`. `--kind`, `--origin external` and `--replaces <id>` are optional. `artifact show`, `artifact archive` and `artifact restore` take the identifier of the artifact, which `artifact add` prints. `artifact list --archived` adds the archived artifacts. An example is `artifact add "Pull request 7" --task ENG-2 --uri https://example.com/7 --usage output --kind pull_request`.
 28. `summary` has no main value. It prints the groups of the attention list, the held tasks and the recent changes, always in this order, also if a part is empty. It shows only the start of a question or a comment. The commands in the output have no common flags, because the server does not know them. The caller adds those that it uses, such as `--as human` or `--session`.
 
 **Wrong arguments**
@@ -150,7 +150,9 @@ It has no time limit. `--for 10m` sets one, and the command then stops with the 
 `trasker artifact download <id> --output <path>` gets the file of an artifact. `--output -` writes it to standard output.
 
 - `--output` is necessary. The `file_name` of an artifact can come from outside, and can point to a different directory.
-- The command refuses to replace a file that exists.
+- The command refuses to replace a file that exists, with the code `output_exists`.
+- The file gets its name only when it is complete. An interrupted download leaves no file with that name. Until then, the data is in a hidden file in the same directory, `.trasker-download-<random>.part`. Only a killed command leaves it there.
+- With `--output -`, standard output has exactly the bytes of the file, also with `--json`. If the exit code is not `0`, the output is not complete.
 
 ## Redact a field [first]
 
@@ -230,6 +232,8 @@ If the connection stops after the client sent a write, the command could have su
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 
+**Files.** `artifact add --file` sends the file and then the command. If the reply to the file is lost, it sends the file again, one time. The first copy is an unused upload, which the tracker removes. If the reply to the command is lost, the rules above apply, and a later repeat with `--request-id` sends the same file again. A download is never repeated.
+
 `token create` has no `request_id`, so the command line never repeats it, and refuses `--request-id`. The message says to list the tokens, and to revoke one that is not wanted.
 
 **Time limit.** The command line waits 30 seconds for a reply. This includes the time to connect. The repeat has its own 30 seconds, so a write stops after a maximum of 60 seconds. The caller can [change this](running.md#client-configuration).
@@ -237,7 +241,7 @@ A lost reply is a connection that stops too soon, or a time limit that ends. If 
 | Command | Default limit |
 | --- | --- |
 | Usual commands | 30 seconds for the full reply |
-| File transfers and event streams | 30 seconds without data |
+| File transfers and event streams | 30 seconds without data. For a file, only `--timeout` changes this. |
 | `redact`, `snapshot create` | None, because work on a large database can be slow |
 
 Only the flag `--timeout` changes the limit of these two. The variable and the configuration do not. On a quiet event stream, the server regularly sends a sign that it still operates, so the limit does not close the stream.

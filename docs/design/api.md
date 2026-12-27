@@ -93,7 +93,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 - A comment has the field `question`. For a question, it has `asked_actor` and `state`, and otherwise it is `null`.
 - The full task has the list `open_questions`.
 
-**Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title`, `uri` and `usage`, and optionally `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
+**Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title` and `usage`, and either `uri` or a [file](#files-first). It optionally has `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
 
 **Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks`, `reviews` and `mentions`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them. Only `mentions` has no `more`, because older mentions [leave the list](queries.md#attention-list-first). The value `mentions` of the request is from 0 to 200, and 20 without it.
 
@@ -276,11 +276,21 @@ data: {"error": {"class": "unavailable", "code": "server_not_ready", ...}}
 
 ## Files [first]
 
-1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, the size and the hash.
-2. `POST /v1/artifacts/add` names that upload, and gives the title, the file name and the media type.
-3. `GET /v1/artifacts/<id>/content` returns the file.
+1. `POST /v1/uploads` sends the file as the body. The reply gives the `id` of the upload, its `size` in bytes and its `content_hash`.
+2. `POST /v1/artifacts/add` gives the `id` as `upload`, and the same `content_hash`. It also has the `file_name` and the `media_type`.
+3. `GET /v1/artifacts/<id>/content` returns the file. For a link, it gives `invalid_value`.
 
-The server marks each file as a download (`Content-Disposition: attachment`) and tells the browser not to guess its type (`X-Content-Type-Options: nosniff`). Thus a later web UI never runs an HTML page that someone uploaded.
+**Uploads**
+
+- Each valid token can send a file. The access is checked in the second step, because the first one does not name a parent.
+- The server refuses a file above the limit with `too_large`. If the request gives its size, the server refuses it before it reads the file. If not, the error has no actual size.
+- An upload of a different actor, one with a different hash and one that a command used all look missing: `not_found`, with the object `upload`.
+- The `upload` is not a part of the content that a [`request_id`](events.md#rules-for-all-changes) protects, but the `content_hash` is. Thus a client that lost all replies can send the same file again, and then repeat the command with the new `upload`.
+- If the store fails while it saves the artifact, the upload can be gone. The client then sends the file again.
+
+**Downloads.** A download needs the same access as `artifact show`. A client must compare the number of bytes with `Content-Length`, because a connection can stop in the middle.
+
+The server marks each file as a download (`Content-Disposition: attachment`) and tells the browser not to guess its type (`X-Content-Type-Options: nosniff`). Thus a later web UI never runs an HTML page that someone uploaded. The name in `Content-Disposition` is only the last part of `file_name`, and has the form `filename*=UTF-8''<name>`, with each special character as `%` and its code. If a header cannot carry the media type, the server sends `application/octet-stream`.
 
 ## State of the server [first]
 

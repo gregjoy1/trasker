@@ -77,6 +77,14 @@ impl Output {
     }
 }
 
+/// Writes the bytes of a file to standard output, exactly as they are. The caller
+/// asked for them, so this is the only output that can have control characters.
+pub(crate) fn write_file(part: &[u8]) -> Result<(), ClientError> {
+    let mut stdout = io::stdout();
+
+    done_if_closed(stdout.write_all(part).and_then(|()| stdout.flush()))
+}
+
 /// Prints a text to standard output.
 pub(crate) fn print_text(text: &str) -> Result<(), ClientError> {
     print(&without_control_characters(text.trim_end()))
@@ -92,7 +100,11 @@ pub(crate) fn print_question(text: &str) -> Result<(), ClientError> {
 }
 
 fn print(line: &str) -> Result<(), ClientError> {
-    match writeln!(io::stdout(), "{line}") {
+    done_if_closed(writeln!(io::stdout(), "{line}"))
+}
+
+fn done_if_closed(result: io::Result<()>) -> Result<(), ClientError> {
+    match result {
         // The reader has all that it wants, as in `trasker lane list | head -1`.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         result => result.map_err(ClientError::Output),

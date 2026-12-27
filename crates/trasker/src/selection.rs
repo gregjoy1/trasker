@@ -33,6 +33,8 @@ pub(crate) struct Selection {
     pub(crate) time_limit: Duration,
     /// The maximum number of mentions in the client configuration.
     configured_mentions: Option<MentionLimit>,
+    /// The time without data during the transfer of a file.
+    pub(crate) idle_limit: Duration,
     /// The caller names the command itself, because it can be a repeat.
     pub(crate) request_id: Option<String>,
     /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
@@ -111,6 +113,7 @@ impl Selection {
             session,
             time_limit,
             configured_mentions,
+            idle_limit: idle_limit(common),
             request_id: common.request_id.clone(),
             lane,
         })
@@ -132,6 +135,7 @@ impl Selection {
             session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
             time_limit: time_limit(common, Some(workspace))?,
             configured_mentions: workspace.mentions,
+            idle_limit: idle_limit(common),
             request_id: common.request_id.clone(),
             lane: None,
         })
@@ -190,9 +194,18 @@ fn time_limit(
         })?),
         (None, None) => workspace.and_then(|workspace| workspace.timeout),
     };
-    let seconds = selected.map_or(USUAL_TIME_LIMIT, NonZeroU32::get);
 
-    Ok(Duration::from_secs(seconds.into()))
+    Ok(duration(selected))
+}
+
+/// Only the flag changes this limit, because the variable and the configuration
+/// are for the usual commands.
+fn idle_limit(common: &CommonArguments) -> Duration {
+    duration(common.timeout)
+}
+
+fn duration(seconds: Option<NonZeroU32>) -> Duration {
+    Duration::from_secs(seconds.map_or(USUAL_TIME_LIMIT, NonZeroU32::get).into())
 }
 
 /// The lane of the directory. The same key in a different workspace is a

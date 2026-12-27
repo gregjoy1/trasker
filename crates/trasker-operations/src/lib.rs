@@ -2,6 +2,7 @@
 //! local file drivers.
 
 pub mod access;
+pub mod artifact_store;
 mod caller;
 pub mod collaboration;
 mod environment;

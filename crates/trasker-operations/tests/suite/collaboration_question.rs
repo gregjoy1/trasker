@@ -1027,6 +1027,7 @@ fn two_parallel_accepts_give_one_answer_and_one_refusal() {
     let workspace = with_task();
     let (question, _) = with_replies(&workspace);
     let store = &workspace.test.store;
+    let artifacts = &workspace.test.artifacts;
     let start = Barrier::new(2);
     let results: Vec<_> = thread::scope(|scope| {
         let workers: Vec<_> = [(workspace.agent(), 0), (workspace.human(), 1)]
@@ -1041,6 +1042,7 @@ fn two_parallel_accepts_give_one_answer_and_one_refusal() {
                         store,
                         clock: &SystemClock,
                         ids: &RandomIdentifiers,
+                        artifacts,
                     };
                     let request = read(&request).unwrap();
 

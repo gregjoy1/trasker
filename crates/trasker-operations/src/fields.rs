@@ -22,6 +22,9 @@ use uuid::Uuid;
 /// expression in `SQLite`, which refuses one that is too deep.
 const MAX_LIST_VALUES: usize = 200;
 
+/// The field with the identifier of an upload.
+pub(crate) const UPLOAD: &str = "upload";
+
 /// Builds the checked form of a request.
 pub trait FromFields: Sized {
     /// The request that a client sends. It gives the operation and the reply, so
@@ -84,13 +87,20 @@ impl Fields {
 
     /// The hash of an operation and of the values that no one read yet. The
     /// order of the names in the JSON has no effect, because the map sorts them.
+    ///
+    /// A caller that repeats a command sends its file again, and then the
+    /// identifier of the upload is different. So it is not a part of the content.
+    /// The hash of the file in `content_hash` is.
     pub(crate) fn content_hash(&self, operation: Operation) -> ContentHash {
         let mut hash = Sha256::new();
+        let mut values = self.values.clone();
+
+        values.remove(UPLOAD);
 
         hash.update(operation.entry().path);
         // A path cannot contain a line break, so it always ends here.
         hash.update("\n");
-        hash.update(Value::Object(self.values.clone()).to_string());
+        hash.update(Value::Object(values).to_string());
 
         ContentHash::new(hash.finalize().into())
     }
@@ -103,13 +113,32 @@ impl Fields {
     pub fn read<T: FromFields>(mut self) -> Result<T, Mistakes> {
         let request = T::from_fields(&mut self);
 
-        for (field, _) in std::mem::take(&mut self.values) {
-            self.refuse(&field, Problem::new("is not known"));
-        }
+        self.refuse_unread();
 
         match request {
             Some(request) if self.mistakes.is_empty() => Ok(request),
             _ => Err(Mistakes(self.mistakes)),
+        }
+    }
+
+    /// Refuses all values, for a request that has none.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the request has a value.
+    pub fn read_nothing(mut self) -> Result<(), Mistakes> {
+        self.refuse_unread();
+
+        if self.mistakes.is_empty() {
+            Ok(())
+        } else {
+            Err(Mistakes(self.mistakes))
+        }
+    }
+
+    fn refuse_unread(&mut self) {
+        for (field, _) in std::mem::take(&mut self.values) {
+            self.refuse(&field, Problem::new("is not known"));
         }
     }
 

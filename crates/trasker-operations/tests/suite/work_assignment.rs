@@ -201,6 +201,7 @@ fn without_a_session_a_second_take_is_refused() {
 fn two_sessions_that_take_at_the_same_time_get_one_hold() {
     let (workspace, _) = with_task();
     let store = &workspace.test.store;
+    let artifacts = &workspace.test.artifacts;
     let start = Barrier::new(8);
     let results: Vec<_> = thread::scope(|scope| {
         let workers: Vec<_> = (0..8)
@@ -213,6 +214,7 @@ fn two_sessions_that_take_at_the_same_time_get_one_hold() {
                         store,
                         clock: &SystemClock,
                         ids: &RandomIdentifiers,
+                        artifacts,
                     };
                     let request = read(&json!({"task": "ENG-1"})).unwrap();
 

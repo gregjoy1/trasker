@@ -22,6 +22,7 @@ use crate::{
     ActorReference, Clock, Identifiers, LaneReference, OperationError, ProjectReference, Reference,
     TaskReference,
     access::{SecretHash, find_actor},
+    artifact_store::ArtifactStore,
     error::DeniedScope,
     fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
@@ -38,6 +39,8 @@ pub struct Context<'a> {
     pub clock: &'a dyn Clock,
     /// Gives the identifiers of new objects and events.
     pub ids: &'a dyn Identifiers,
+    /// Holds the files of artifacts.
+    pub artifacts: &'a dyn ArtifactStore,
 }
 
 const NO_REQUEST_ID: &str = "is not permitted here, because the tracker does not keep the secret \
@@ -228,6 +231,15 @@ impl Context<'_> {
             position: None,
             is_repeat,
         }
+    }
+
+    /// Finds the actor that sends a file. The sender has a valid token, and this
+    /// checks no level.
+    pub(crate) fn actor(&self, sender: &Sender) -> Result<ActorId, OperationError> {
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+
+        Ok(Caller::find(Operation::ArtifactAdd, &*reader, sender, now)?.actor())
     }
 
     /// Runs the steps of a query on one fixed state.
@@ -861,6 +873,7 @@ mod tests {
     use crate::{
         RandomIdentifiers, SystemClock,
         access::{GiveGrant, ScopeReference, Secret, give_grant, initialize},
+        artifact_store::LocalArtifactStore,
         flow::{CreateLane, create_lane},
         store::sqlite::{SqliteStore, StoreLock},
     };
@@ -917,12 +930,15 @@ mod tests {
     #[test]
     fn a_hidden_lane_looks_missing_and_a_visible_one_can_be_denied() {
         let directory = tempfile::tempdir().unwrap();
-        let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+        let database = directory.path().join("store.sqlite3");
+        let artifacts = LocalArtifactStore::open(&database).unwrap();
+        let lock = StoreLock::acquire(&database).unwrap();
         let store = SqliteStore::create(lock, HistoryId::new(Uuid::now_v7())).unwrap();
         let context = Context {
             store: &store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: &artifacts,
         };
         let secrets = initialize(
             &store,

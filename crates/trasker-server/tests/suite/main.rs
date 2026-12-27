@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 mod api;
+mod file;
 mod home;
 mod init;
 mod lost_client;

@@ -551,7 +551,9 @@ fn events_come_in_order_from_any_position() {
 
 #[test]
 fn a_store_keeps_its_contents_after_it_closes() {
-    let TestStore { store, directory } = initialized();
+    let TestStore {
+        store, directory, ..
+    } = initialized();
     let before = store.reader().unwrap().position().unwrap();
 
     drop(store);

@@ -313,10 +313,12 @@ fn no_take_or_assignment_at_the_same_time_survives_a_deactivation() {
         let tasks: [_; 4] = std::array::from_fn(|_| add(&workspace, "ENG"));
         let [agent, greg] = [workspace.agent(), workspace.human()];
         let store: &(dyn Store + Sync) = &workspace.test.store;
+        let artifacts = &workspace.test.artifacts;
         let context = || Context {
             store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts,
         };
         let start = Barrier::new(3);
         let [taken, assigned] = [&tasks[..2], &tasks[2..]];
