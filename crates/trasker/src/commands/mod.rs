@@ -2,6 +2,7 @@
 //! makes the request, and one that writes the reply as text.
 
 pub(crate) mod event;
+pub(crate) mod guide;
 pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
@@ -46,6 +47,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Event(command) => event::run(command, &common, output),
+        Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
@@ -179,8 +181,10 @@ mod tests {
     use super::*;
 
     /// The commands that send no single operation, each with its reason.
-    const WITHOUT_OPERATION: [(&str, &str, &str); 1] =
-        [("init", "", "it changes the client configuration")];
+    const WITHOUT_OPERATION: [(&str, &str, &str); 2] = [
+        ("guide", "", "it prints a fixed text"),
+        ("init", "", "it changes the client configuration"),
+    ];
 
     /// The operations that no command sends, each with its reason.
     const WITHOUT_COMMAND: [(&str, &str, &str); 0] = [];
