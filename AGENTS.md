@@ -4,7 +4,8 @@ Run `make setup` once per clone. It enables the git hooks in `.githooks/`.
 
 - `make fmt`: format all code. Run it before you commit.
 - `make check`: check format, clippy, tests, docs, unused dependencies and crate layers. Run it before you hand off work; the pre-push hook and CI run it too.
-- `make sample NAME=busy`: try a development build. It makes a throwaway workspace with invented data and starts its server. Run the `source` command that it prints in each shell that uses the sample. `NAME=new` gives an empty lane. A second run makes the sample again.
+- `make check-slow`: check the time target with 100,000 tasks, and run the long random and kill tests, in a release build. It needs a few minutes. Run it after a change to a query, an index or the write thread. CI runs it after each merge, and a release needs it.
+- `make sample NAME=busy`: try a development build. It makes a throwaway workspace with invented data and starts its server. Run the `source` command that it prints in each shell that uses the sample. `NAME=new` gives an empty lane, and `NAME=large` gives 100,000 tasks. A second run makes the sample again.
 
 When a hook fails, fix the cause and commit again. Never use `--no-verify`.
 

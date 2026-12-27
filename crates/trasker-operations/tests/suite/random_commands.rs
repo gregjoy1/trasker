@@ -611,7 +611,7 @@ impl Trial {
 }
 
 /// Writes to the terminal, also if the test passes or the program ends early.
-fn show(text: &str) {
+pub(crate) fn show(text: &str) {
     io::stderr()
         .write_all(format!("{text}\n").as_bytes())
         .unwrap();

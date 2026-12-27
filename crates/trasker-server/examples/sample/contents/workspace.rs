@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use serde_json::Value;
 use trasker_domain::{
     HistoryId, Name, Timestamp,
     access::{Handle, WorkspaceName},
@@ -10,12 +11,18 @@ use trasker_operations::{
     access::{Initialized, initialize},
     fields::{Fields, FromFields},
     flow::create_lane,
-    store::sqlite::{SqliteStore, StoreLock},
-    work::{assign_task, create_label, create_task, set_task_status, show_task, take_task},
+    store::{
+        Store,
+        sqlite::{SqliteStore, StoreLock},
+    },
+    work::{
+        assign_task, create_label, create_task, set_task_metadata, set_task_status, show_task,
+        take_task,
+    },
 };
 use trasker_protocol::{
-    AssignTask, CreateLabel, CreateLane, CreateTask, ExpectedHolder, SetTaskStatus, ShowTask,
-    StatusType, TakeTask, TaskOrKey, time_to_text,
+    AssignTask, CreateLabel, CreateLane, CreateTask, ExpectedHolder, SetTaskMetadata,
+    SetTaskStatus, ShowTask, StatusType, TakeTask, TaskOrKey, time_to_text,
 };
 
 use super::{
@@ -153,6 +160,26 @@ impl SampleWorkspace {
         task: &str,
         status_type: StatusType,
     ) -> Result<(), SampleError> {
+        self.set_status(sender, task, status_type, false)
+    }
+
+    /// Moves a task and ends the hold of the sender.
+    pub(crate) fn hand_over(
+        &self,
+        sender: Sender,
+        task: &str,
+        status_type: StatusType,
+    ) -> Result<(), SampleError> {
+        self.set_status(sender, task, status_type, true)
+    }
+
+    fn set_status(
+        &self,
+        sender: Sender,
+        task: &str,
+        status_type: StatusType,
+        release: bool,
+    ) -> Result<(), SampleError> {
         let credentials = self.credentials(sender)?;
         let request = checked(&ShowTask {
             task: task.to_owned(),
@@ -164,13 +191,41 @@ impl SampleWorkspace {
             status: None,
             status_type: Some(status_type),
             cancel_sub_tasks: false,
-            release: false,
-            expected: None,
+            release,
+            expected: release.then_some(ExpectedHolder {
+                expected_assignee: read.assignee.map(|actor| actor.handle),
+                expected_assignee_session: read.assignee_session,
+                expected_taken_at: read.taken_at,
+            }),
         })?;
 
         set_task_status(self.context(), &credentials, request).result?;
 
         Ok(())
+    }
+
+    pub(crate) fn set_metadata(
+        &self,
+        sender: Sender,
+        task: &str,
+        key: &str,
+        value: impl Into<Value>,
+    ) -> Result<(), SampleError> {
+        let request = checked(&SetTaskMetadata {
+            task: task.to_owned(),
+            version: None,
+            metadata: [(key.to_owned(), value.into())].into(),
+            expected: BTreeMap::new(),
+        })?;
+
+        set_task_metadata(self.context(), &self.credentials(sender)?, request).result?;
+
+        Ok(())
+    }
+
+    /// The number of the last event.
+    pub(crate) fn last_event(&self) -> Result<i64, SampleError> {
+        Ok(self.store.reader()?.position()?.event.get())
     }
 
     fn context(&self) -> Context<'_> {

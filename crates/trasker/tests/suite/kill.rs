@@ -18,6 +18,12 @@ fn after_a_kill_each_confirmed_change_exists_and_none_is_half_saved() {
     kill_during_writes(3);
 }
 
+#[test]
+#[ignore = "slow: 60 kills"]
+fn after_many_kills_each_confirmed_change_exists_and_none_is_half_saved() {
+    kill_during_writes(60);
+}
+
 /// Kills the server in each round, and starts it again on the same store.
 fn kill_during_writes(rounds: usize) {
     let client = ClientHome::new();

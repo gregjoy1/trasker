@@ -98,7 +98,9 @@ impl StoreLock {
         Ok(number.trim_end().parse().ok())
     }
 
-    pub(super) fn store(&self) -> &Path {
+    /// The file of the store.
+    #[must_use]
+    pub fn store(&self) -> &Path {
         &self.store
     }
 }

@@ -1,0 +1,281 @@
+//! A workspace of the size to support. Real operations make the first block of
+//! work. The other blocks are copies of it, because one commit for each command
+//! would need more than an hour.
+
+use std::collections::BTreeMap;
+
+use trasker_protocol::{CreateTask, Priority, RelationType::BlockedBy, StatusType};
+
+use super::{
+    SampleError,
+    busy::{labels, related},
+    past::Span,
+    workspace::{
+        SampleWorkspace,
+        Sender::{Agent, Human},
+        task,
+    },
+};
+
+const DAYS: i64 = 500;
+
+pub(crate) const STARTED: Span = Span::days(DAYS);
+
+/// One block starts on each day. It has 200 tasks, of which 20 are open, and
+/// 2,000 events.
+pub(crate) const BLOCKS: u32 = 500;
+
+/// The time from the start of a block to the start of the next one.
+pub(crate) const STEP: Span = Span::days(1);
+
+const BATCHES: usize = 20;
+const EVENTS: i64 = 2_000;
+
+const LANES: [&str; 5] = ["SHOP", "OPS", "DOCS", "APP", "DATA"];
+
+const SESSIONS: [&str; 4] = ["worker-1", "worker-2", "worker-3", "worker-4"];
+
+const ACTIONS: [&str; 10] = [
+    "Correct",
+    "Measure",
+    "Test",
+    "Describe",
+    "Simplify",
+    "Replace",
+    "Check",
+    "Extend",
+    "Translate",
+    "Move",
+];
+
+const SUBJECTS: [&str; BATCHES] = [
+    "the search for a product",
+    "the total of an order",
+    "the export of the invoices",
+    "the page of a customer",
+    "the photos of the products",
+    "the backup of the orders",
+    "the list of the deliveries",
+    "the text of an email",
+    "the form for a return",
+    "the limit of a discount",
+    "the number of the stock",
+    "the start page",
+    "the report of the week",
+    "the alarm for a full disk",
+    "the import of the prices",
+    "the menu on a phone",
+    "the password of an account",
+    "the tax of an order",
+    "the queue of the payments",
+    "the help for new customers",
+];
+
+const DESCRIPTION: &str = "The support team gets questions about this each week.\n\n\
+    - Find out how it operates now, and write down each case that is wrong.\n\
+    - Agree with the team what the correct result is.\n\
+    - Change it, and add a test for each case.\n\n\
+    A customer must see no difference in the other pages. If the change needs more than two \
+    days, divide it into smaller tasks.";
+
+/// Makes the lanes, which all blocks share.
+pub(crate) fn start(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    for key in LANES {
+        workspace.lane(key, key, "A part of a large shop.")?;
+    }
+
+    workspace.label(None, "bug", "Something operates in a wrong way.")?;
+    workspace.label(None, "customer", "A customer asked for it.")
+}
+
+/// Makes the first block, which is shorter than `STEP`.
+pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    let start = workspace.last_event()?;
+    let mut batches = Vec::new();
+    let mut open = Vec::new();
+
+    // Each batch closes two hours after its start.
+    for (hours, hour) in (0..).zip(0..BATCHES + 2) {
+        workspace.go_to(STARTED.less(Span::hours(hours)))?;
+
+        if hour < BATCHES {
+            batches.push(create_batch(workspace, hour)?);
+            open.push(create_open(workspace, hour, &open)?);
+        }
+
+        if let Some(batch) = hour.checked_sub(2).and_then(|batch| batches.get(batch)) {
+            close_batch(workspace, batch)?;
+        }
+    }
+
+    let closed: Vec<_> = batches.iter().flatten().collect();
+
+    for (run, key) in (1..).zip(closed.iter().cycle()) {
+        if workspace.last_event()? >= start + EVENTS {
+            break;
+        }
+
+        workspace.set_metadata(Agent(SESSIONS[0]), key, "ci.run", run)?;
+    }
+
+    Ok(())
+}
+
+fn planned(number: usize) -> CreateTask {
+    let mut names = Vec::new();
+
+    if number.is_multiple_of(4) {
+        names.push("bug");
+    }
+
+    if number.is_multiple_of(7) {
+        names.push("customer");
+    }
+
+    CreateTask {
+        priority: Some(
+            [
+                Priority::Medium,
+                Priority::Low,
+                Priority::High,
+                Priority::Medium,
+            ][number % 4],
+        ),
+        labels: labels(&names),
+        description: (!number.is_multiple_of(3)).then(|| DESCRIPTION.to_owned()),
+        ..task(
+            LANES[number % LANES.len()],
+            StatusType::Todo,
+            &format!(
+                "{} {}",
+                ACTIONS[number % ACTIONS.len()],
+                SUBJECTS[number / ACTIONS.len()]
+            ),
+        )
+    }
+}
+
+/// Makes nine tasks that `close_batch` closes: one with two sub-tasks, one that
+/// blocks a different one, and four alone.
+fn create_batch(workspace: &SampleWorkspace, batch: usize) -> Result<Vec<String>, SampleError> {
+    let first = batch * ACTIONS.len();
+    let mut keys: Vec<String> = Vec::new();
+
+    for place in 0..ACTIONS.len() - 1 {
+        let task = planned(first + place);
+
+        keys.push(workspace.task(
+            Human,
+            &match place {
+                1 | 2 => CreateTask {
+                    parent: Some(keys[0].clone()),
+                    ..task
+                },
+                4 => CreateTask {
+                    relations: related(BlockedBy, &keys[3]),
+                    ..task
+                },
+                _ => task,
+            },
+        )?);
+    }
+
+    Ok(keys)
+}
+
+/// Works on each task from start to end. The first one is the last, because its
+/// sub-tasks must close before it.
+fn close_batch(workspace: &SampleWorkspace, keys: &[String]) -> Result<(), SampleError> {
+    for (place, key) in keys.iter().enumerate().skip(1).chain([(0, &keys[0])]) {
+        if place == 8 {
+            workspace.move_to(Human, key, StatusType::Canceled)?;
+
+            continue;
+        }
+
+        let agent = Agent(SESSIONS[place % SESSIONS.len()]);
+        let reviewer = Agent(SESSIONS[(place + 1) % SESSIONS.len()]);
+
+        workspace.take(agent, key)?;
+        workspace.move_to(agent, key, StatusType::Active)?;
+        workspace.set_metadata(agent, key, "git.branch", format!("change-{key}"))?;
+        workspace.hand_over(agent, key, StatusType::Review)?;
+
+        // A part of the work needs a second attempt.
+        if place % 3 == 0 {
+            workspace.take(reviewer, key)?;
+            workspace.move_to(reviewer, key, StatusType::Active)?;
+            workspace.hand_over(reviewer, key, StatusType::Review)?;
+        }
+
+        workspace.move_to(Human, key, StatusType::Done)?;
+    }
+
+    Ok(())
+}
+
+/// Makes the one task of a batch that stays open. `open` has the earlier ones.
+/// Most of the important ones cannot start, so `next` must look past them.
+fn create_open(
+    workspace: &SampleWorkspace,
+    batch: usize,
+    open: &[String],
+) -> Result<String, SampleError> {
+    let task = planned(batch * ACTIONS.len() + ACTIONS.len() - 1);
+    let of_type = |status_type| CreateTask {
+        status_type: Some(status_type),
+        ..task.clone()
+    };
+    let agent = Agent(SESSIONS[batch % SESSIONS.len()]);
+
+    match batch {
+        0 | 1 => workspace.task(agent, &of_type(StatusType::Triage)),
+        2..=5 => workspace.task(Human, &of_type(StatusType::Backlog)),
+        6 => workspace.task(agent, &of_type(StatusType::Review)),
+        7..=9 => {
+            let key = workspace.task(Human, &task)?;
+
+            workspace.take(agent, &key)?;
+            workspace.move_to(agent, &key, StatusType::Active)?;
+
+            Ok(key)
+        }
+        10..=13 => workspace.task(
+            Human,
+            &CreateTask {
+                priority: Some(Priority::Urgent),
+                relations: related(BlockedBy, &open[batch - 8]),
+                ..task
+            },
+        ),
+        14 => workspace.task(
+            Human,
+            &CreateTask {
+                priority: Some(Priority::Urgent),
+                due_at: workspace.after_base(Span::days(30 - DAYS)),
+                ..task
+            },
+        ),
+        15 => workspace.task(
+            Human,
+            &CreateTask {
+                parent: Some(open[14].clone()),
+                ..task
+            },
+        ),
+        16 => {
+            let key = workspace.task(Human, &task)?;
+
+            workspace.reserve_for_agent(&key)?;
+
+            Ok(key)
+        }
+        _ => workspace.task(
+            Human,
+            &CreateTask {
+                metadata: BTreeMap::from([("plan.week".to_owned(), batch.into())]),
+                ..task
+            },
+        ),
+    }
+}
