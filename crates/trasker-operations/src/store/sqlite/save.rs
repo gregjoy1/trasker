@@ -4,7 +4,7 @@ use std::fmt::Display;
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, Color, LongText, ShortText, Timestamp,
+    Changed, Color, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     events::SavedRequest,
     flow::{Lane, Status},
@@ -233,8 +233,9 @@ fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
 const NEW_TASK: &str = "INSERT INTO tasks
      (id, lane_id, number, title, description, status_id, priority, due_at,
       created_by, created_at, updated_at, assignee_id, assignee_session, taken_at,
-      origin, external_ref, parent_id, version)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0)";
+      origin, external_ref, parent_id, description_origin, version)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, 0)";
 
 /// It has the same values as `NEW_TASK`, but it keeps the version. Only an event
 /// changes that.
@@ -242,7 +243,7 @@ const EXISTING_TASK: &str = "UPDATE tasks SET
      lane_id = ?2, number = ?3, title = ?4, description = ?5, status_id = ?6, priority = ?7,
      due_at = ?8, created_by = ?9, created_at = ?10, updated_at = ?11,
      assignee_id = ?12, assignee_session = ?13, taken_at = ?14, origin = ?15, external_ref = ?16,
-     parent_id = ?17
+     parent_id = ?17, description_origin = ?18
      WHERE id = ?1";
 
 fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
@@ -261,7 +262,8 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.lane().to_string(),
         number,
         task.title().as_str(),
-        task.description().map(LongText::as_str),
+        task.description()
+            .map(|description| description.text.as_str()),
         task.status().to_string(),
         task.priority().rank(),
         task.due_at().map(Timestamp::unix_millis),
@@ -274,6 +276,8 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.origin().stored_name(),
         task.external_ref().map(ShortText::as_str),
         task.parent().map(|parent| parent.to_string()),
+        task.description()
+            .map(|description| description.origin.stored_name()),
     ])?;
 
     check_saved(saved, "task", task.id())?;

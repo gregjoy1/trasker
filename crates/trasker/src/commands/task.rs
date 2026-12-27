@@ -1160,6 +1160,13 @@ fn summary(task: &Task) -> String {
 
     lines.push(format!("  Origin: {}", task.origin.name()));
 
+    // The description of an external task is always external.
+    if let Some(origin) = task.description_origin
+        && origin != task.origin
+    {
+        lines.push(format!("  Description origin: {}", origin.name()));
+    }
+
     if let Some(external_ref) = &task.external_ref {
         lines.push(format!("  External reference: {external_ref}"));
     }

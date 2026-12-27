@@ -86,7 +86,14 @@ pub fn update_task(
         };
         let open = open_beside(reader, &task.task)?;
         let new_state = task
-            .update(request.version, values, &labels, open, caller.now)
+            .update(
+                request.version,
+                values,
+                caller.origin,
+                &labels,
+                open,
+                caller.now,
+            )
             .map_err(|error| match error {
                 UpdateTaskError::VersionConflict(conflict) => {
                     version_conflict(reader, caller, &task, conflict)

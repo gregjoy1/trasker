@@ -47,6 +47,9 @@ CREATE TABLE tasks (
     number INTEGER NOT NULL,
     title TEXT NOT NULL,
     description TEXT,
+    -- An external actor can write the description of an internal task.
+    description_origin TEXT
+        CHECK ((description_origin IS NULL) = (description IS NULL)),
     status_id TEXT NOT NULL REFERENCES statuses (id),
     parent_id TEXT REFERENCES tasks (id),
     -- From 1 (urgent) to 4 (low): `Priority::rank`.

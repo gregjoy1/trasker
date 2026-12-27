@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId,
-    Summary, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, EventId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, Summary, TaskId,
+    Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
     flow::{Lane, Status, StatusType},
     work::{
-        Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
-        Title,
+        Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
+        ReleaseReason, Task, Title,
     },
 };
 
@@ -167,7 +167,7 @@ pub struct LabelArchiving {
 pub struct TaskUpdated {
     pub of: TaskOfLane,
     pub title: Option<Replaced<Title>>,
-    pub description: Option<Replaced<Option<LongText>>>,
+    pub description: Option<Replaced<Option<Description>>>,
     pub priority: Option<Replaced<Priority>>,
     pub due_at: Option<Replaced<Option<Timestamp>>>,
 }
