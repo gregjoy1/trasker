@@ -9,6 +9,7 @@ use crate::{
     arguments::CommonArguments,
     configuration::{
         Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry, MentionLimit,
+        MentionLimitError,
     },
     directory::Location,
     error::ClientError,
@@ -164,10 +165,15 @@ impl Selection {
 
         Ok(match (flag, variable(VARIABLE)?) {
             (Some(limit), _) => Some(limit),
-            (None, Some(text)) => Some(text.parse().map_err(|_| ClientError::Variable {
-                variable: VARIABLE,
-                problem: "is not a number from 0 to 200",
-            })?),
+            (None, Some(text)) => {
+                Some(
+                    text.parse()
+                        .map_err(|error: MentionLimitError| ClientError::Variable {
+                            variable: VARIABLE,
+                            problem: format!("is wrong: {error}"),
+                        })?,
+                )
+            }
             (None, None) => self.configured_mentions,
         })
     }
@@ -203,7 +209,7 @@ fn time_limit(
         (Some(seconds), _) => Some(seconds),
         (None, Some(text)) => Some(text.parse().map_err(|_| ClientError::Variable {
             variable: VARIABLE,
-            problem: "is not a number of seconds from 1",
+            problem: "is not a number of seconds from 1".to_owned(),
         })?),
         (None, None) => workspace.and_then(|workspace| workspace.timeout),
     };
@@ -252,7 +258,7 @@ impl Identity {
                     .map(Self::Secret)
                     .ok_or(ClientError::Variable {
                         variable: "TRASKER_TOKEN",
-                        problem: "does not contain a secret",
+                        problem: "does not contain a secret".to_owned(),
                     })
             }
             (None, None) => Ok(Self::Default),
@@ -349,7 +355,12 @@ fn choose(flag: Option<&String>, name: &'static str) -> Result<Option<String>, C
 /// Refuses an empty value. A script with a mistake sets one, and the command
 /// would then use a different workspace or identity.
 fn variable(variable: &'static str) -> Result<Option<String>, ClientError> {
-    let wrong = |problem| Err(ClientError::Variable { variable, problem });
+    let wrong = |problem: &str| {
+        Err(ClientError::Variable {
+            variable,
+            problem: problem.to_owned(),
+        })
+    };
 
     match env::var(variable) {
         Ok(value) if value.is_empty() => wrong("is empty"),

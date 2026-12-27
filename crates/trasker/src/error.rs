@@ -90,7 +90,7 @@ pub(crate) enum ClientError {
     #[error("The variable {variable} {problem}. Correct it, or remove it.")]
     Variable {
         variable: &'static str,
-        problem: &'static str,
+        problem: String,
     },
     #[error("The connection {address} is wrong: {problem}.")]
     Connection {
