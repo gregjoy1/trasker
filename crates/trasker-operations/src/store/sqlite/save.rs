@@ -24,7 +24,7 @@ use crate::{
 pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), StoreError> {
     for change in &command.objects {
         match change {
-            Change::Workspace(changed) => workspace(connection, changed.object())?,
+            Change::Workspace(changed) => workspace(connection, changed)?,
             Change::Actor(changed) => actor(connection, changed.object())?,
             Change::Grant(changed) => grant(connection, changed.object())?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
@@ -74,15 +74,20 @@ fn request(connection: &Connection, request: &SavedRequest) -> Result<(), StoreE
     Ok(())
 }
 
-fn workspace(connection: &Connection, workspace: &Workspace) -> Result<(), StoreError> {
-    connection
-        .prepare_cached("INSERT INTO workspace (id, name) VALUES (?1, ?2)")?
-        .execute(params![
-            workspace.id().to_string(),
-            workspace.name().as_str()
-        ])?;
+fn workspace(connection: &Connection, changed: &Changed<Workspace>) -> Result<(), StoreError> {
+    let workspace = changed.object();
+    let sql = if changed.is_new() {
+        "INSERT INTO workspace (id, name) VALUES (?1, ?2)"
+    } else {
+        "UPDATE workspace SET name = ?2 WHERE id = ?1"
+    };
 
-    Ok(())
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        workspace.id().to_string(),
+        workspace.name().as_str(),
+    ])?;
+
+    check_saved(saved, "workspace", workspace.id())
 }
 
 fn actor(connection: &Connection, actor: &Actor) -> Result<(), StoreError> {
