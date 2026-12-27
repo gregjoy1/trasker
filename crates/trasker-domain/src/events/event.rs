@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name, ProjectId,
-    RelationId, StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, ArtifactId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name,
+    ProjectId, RelationId, StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
-    collaboration::Comment,
+    collaboration::{Artifact, Comment},
     flow::{Lane, Status, StatusType},
     planning::{Project, ProjectStatus},
     work::{
@@ -132,6 +132,9 @@ pub enum EventData {
     CommentMentioned(CommentMentioned),
     QuestionAsked(QuestionAsked),
     QuestionReplied(QuestionReplied),
+    ArtifactAdded(ArtifactAdded),
+    ArtifactArchived(ArtifactArchiving),
+    ArtifactRestored(ArtifactArchiving),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -379,6 +382,26 @@ pub struct QuestionReplied {
     pub last_reply: Replaced<Option<CommentId>>,
 }
 
+/// A new artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactAdded {
+    /// The artifact, with all its values.
+    pub artifact: Artifact,
+    /// The lane of its task at the time of the event. An artifact of a project
+    /// has none.
+    pub lane: Option<LaneId>,
+}
+
+/// An archive or a restore of an artifact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArtifactArchiving {
+    /// The artifact.
+    pub artifact: ArtifactId,
+    /// The lane of its task at the time of the event. An artifact of a project
+    /// has none.
+    pub lane: Option<LaneId>,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -421,6 +444,7 @@ pub enum Subject {
     Relation(RelationId),
     Comment(CommentId),
     Question(CommentId),
+    Artifact(ArtifactId),
 }
 
 impl EventData {
@@ -471,6 +495,9 @@ impl EventData {
             Self::CommentMentioned(_) => EventType::CommentMentioned,
             Self::QuestionAsked(_) => EventType::QuestionAsked,
             Self::QuestionReplied(_) => EventType::QuestionReplied,
+            Self::ArtifactAdded(_) => EventType::ArtifactAdded,
+            Self::ArtifactArchived(_) => EventType::ArtifactArchived,
+            Self::ArtifactRestored(_) => EventType::ArtifactRestored,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -532,6 +559,10 @@ impl EventData {
             Self::CommentMentioned(change) => Subject::Comment(change.comment),
             Self::QuestionAsked(change) => Subject::Question(change.question.id()),
             Self::QuestionReplied(change) => Subject::Question(change.question),
+            Self::ArtifactAdded(change) => Subject::Artifact(change.artifact.id()),
+            Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
+                Subject::Artifact(change.artifact)
+            }
         }
     }
 
@@ -574,6 +605,10 @@ impl EventData {
             Self::CommentMentioned(change) => vec![change.lane],
             Self::QuestionAsked(change) => vec![change.lane],
             Self::QuestionReplied(change) => vec![change.lane],
+            Self::ArtifactAdded(change) => change.lane.into_iter().collect(),
+            Self::ArtifactArchived(change) | Self::ArtifactRestored(change) => {
+                change.lane.into_iter().collect()
+            }
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -599,7 +634,8 @@ impl EventData {
     }
 
     /// The task that gets a new version from this event (R3). A change to the
-    /// holder, the metadata, the relations or the comments of a task gives none.
+    /// holder, the metadata, the relations, the comments or the artifacts of a task
+    /// gives none.
     #[must_use]
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
@@ -647,6 +683,9 @@ impl EventData {
             | Self::CommentMentioned(_)
             | Self::QuestionAsked(_)
             | Self::QuestionReplied(_)
+            | Self::ArtifactAdded(_)
+            | Self::ArtifactArchived(_)
+            | Self::ArtifactRestored(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

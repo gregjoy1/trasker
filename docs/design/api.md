@@ -91,7 +91,9 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 - A comment has the field `question`. For a question, it has `asked_actor` and `state`, and otherwise it is `null`.
 - The full task has the list `open_questions`.
 
-**Origin.** `create`, `ask`, and `add` or `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title`, `uri` and `usage`, and optionally `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
+
+**Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 

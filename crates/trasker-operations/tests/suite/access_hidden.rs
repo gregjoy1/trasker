@@ -30,6 +30,8 @@ struct Names {
     project_id: String,
     comment: String,
     question: String,
+    artifact: String,
+    project_artifact: String,
     grant: String,
     project_grant: String,
     token: String,
@@ -45,10 +47,52 @@ fn id(object: &Value) -> String {
     object["id"].as_str().unwrap().to_owned()
 }
 
-/// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
-/// and the project `Dismissals`, which it cannot see.
+/// A request for a new artifact of this parent.
+fn new_artifact(mut parent: Value, uri: &str) -> Value {
+    parent["title"] = "Letter".into();
+    parent["uri"] = uri.into();
+    parent["usage"] = "input".into();
+
+    parent
+}
+
+fn add_hidden_artifacts(workspace: &TestWorkspace, comment: &str, project: &str) -> [String; 2] {
+    [json!({"comment": comment}), json!({"project": project})].map(|parent| {
+        let new = new_artifact(parent, "https://hr.example");
+
+        id(&human(workspace, Operation::ArtifactAdd, &new))
+    })
+}
+
 /// `ENG-1` mentions `HR-1`. The human holds `HR-1`, and changed it after its
-/// creation. Gives the names in `HR`, and then the same names as identifiers.
+/// creation. Gives the identifier of `HR-1`.
+fn add_tasks(workspace: &TestWorkspace) -> String {
+    let human = |operation, request| human(workspace, operation, &request);
+    let task = human(
+        Operation::TaskCreate,
+        json!({"lane": "HR", "title": "Dismiss Tom"}),
+    );
+    let version = &task["version"];
+
+    human(
+        Operation::TaskUpdate,
+        json!({"task": "HR-1", "version": version, "title": "Dismiss Ann"}),
+    );
+    human(Operation::TaskTake, json!({"task": "HR-1"}));
+    human(
+        Operation::TaskCreate,
+        json!({"lane": "HR", "title": "Second", "relates_to": ["HR-1"]}),
+    );
+    human(
+        Operation::TaskCreate,
+        json!({"lane": "ENG", "title": "One", "description": "#HR-1"}),
+    );
+
+    id(&task)
+}
+
+/// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
+/// and the project `Dismissals`, which it cannot see. Gives the names in `HR`, and then the same names as identifiers.
 fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
     let workspace = TestWorkspace::new();
     let human = |operation, request| human(&workspace, operation, &request);
@@ -78,31 +122,12 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         Operation::StatusCreate,
         json!({"lane": "HR", "name": "Interview", "type": "active"}),
     ));
-    let task = human(
-        Operation::TaskCreate,
-        json!({"lane": "HR", "title": "Dismiss Tom"}),
-    );
-    let version = &task["version"];
-
-    human(
-        Operation::TaskUpdate,
-        json!({"task": "HR-1", "version": version, "title": "Dismiss Ann"}),
-    );
-    human(Operation::TaskTake, json!({"task": "HR-1"}));
-    human(
-        Operation::TaskCreate,
-        json!({"lane": "HR", "title": "Second", "relates_to": ["HR-1"]}),
-    );
-    human(
-        Operation::TaskCreate,
-        json!({"lane": "ENG", "title": "One", "description": "#HR-1"}),
-    );
-
+    let task = add_tasks(&workspace);
     let comment = id(&human(
         Operation::CommentAdd,
         json!({"task": "HR-1", "body": "Tom knows it"}),
     ));
-
+    let [artifact, project_artifact] = add_hidden_artifacts(&workspace, &comment, &project);
     let question = ask_agent_without_access(&workspace);
 
     workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
@@ -122,7 +147,6 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         .iter()
         .map(|event| id(&event["subject"]))
         .collect();
-    let task = id(&task);
 
     subjects.extend(
         [
@@ -132,6 +156,8 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
             &task,
             &comment,
             &question,
+            &artifact,
+            &project_artifact,
             &grant,
             &token,
             &project,
@@ -151,6 +177,8 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         project_id: project.clone(),
         comment: comment.clone(),
         question: question.clone(),
+        artifact: artifact.clone(),
+        project_artifact: project_artifact.clone(),
         grant: grant.clone(),
         project_grant: project_grant.clone(),
         token: token.clone(),
@@ -200,11 +228,13 @@ fn missing_names() -> [Names; 2] {
             project: project.to_owned(),
             project_id: missing(),
             comment: missing(),
+            artifact: missing(),
+            project_artifact: missing(),
             question: missing(),
             grant: missing(),
             project_grant: missing(),
             token: missing(),
-            subjects: vec![missing(); 12],
+            subjects: vec![missing(); 14],
         }
     })
 }
@@ -227,6 +257,8 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         project_id,
         comment,
         question,
+        artifact,
+        project_artifact,
         grant,
         project_grant,
         token,
@@ -258,6 +290,31 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         | Operation::LaneCreate
         // Only a caller with `work` on the workspace can learn that a name is in use.
         | Operation::ProjectCreate => Vec::new(),
+        Operation::ArtifactAdd => {
+            let new = |parent: &str, of: &str, replaces: Option<&String>| {
+                json!({parent: of, "title": "New", "uri": "https://example.com", "usage": "output",
+                       "replaces": replaces})
+            };
+
+            vec![
+                of_task(new("task", task, None)),
+                (new("comment", comment, None), comment.clone()),
+                (new("project", project, None), project.clone()),
+                // The caller can add these, but not find the older artifact.
+                (new("task", "ENG-1", Some(artifact)), artifact.clone()),
+                (new("project", "Launch", Some(project_artifact)), project_artifact.clone()),
+            ]
+        }
+        Operation::ArtifactArchive | Operation::ArtifactRestore | Operation::ArtifactShow => {
+            [artifact, project_artifact]
+                .map(|artifact| (json!({"artifact": artifact}), artifact.clone()))
+                .into()
+        }
+        Operation::ArtifactList => vec![
+            of_task(json!({"task": task})),
+            (json!({"comment": comment}), comment.clone()),
+            (json!({"project": project}), project.clone()),
+        ],
         Operation::CommentAdd => vec![of_task(json!({"task": task, "body": "New"}))],
         Operation::CommentEdit | Operation::CommentReply => {
             vec![(json!({"comment": comment, "body": "New"}), comment.clone())]
@@ -501,8 +558,9 @@ fn an_unknown_actor_gives_the_same_error_at_each_level() {
 }
 
 /// The requests that show everything that the agent can see. `project` and
-/// `question` are the identifiers of those that it can read.
-fn views(operation: Operation, project: &str, question: &Value) -> Vec<Value> {
+/// `question` are the identifiers of those that it can read. The project has the
+/// artifact.
+fn views(operation: Operation, project: &str, artifact: &str, question: &Value) -> Vec<Value> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the caller gives only queries, and a new one stops the test"
@@ -513,7 +571,7 @@ fn views(operation: Operation, project: &str, question: &Value) -> Vec<Value> {
             json!({}),
             json!({"newest_first": true}),
             json!({"lane": "ENG"}),
-            json!({"type": ["relation", "comment", "question", "grant", "token"]}),
+            json!({"type": ["relation", "comment", "question", "artifact", "grant", "token"]}),
         ],
         Operation::ActorList
         | Operation::GrantList
@@ -522,6 +580,11 @@ fn views(operation: Operation, project: &str, question: &Value) -> Vec<Value> {
         | Operation::ProjectList
         | Operation::TokenList
         | Operation::WorkspaceShow => vec![json!({})],
+        Operation::ArtifactList => vec![
+            json!({"task": "ENG-1", "archived": true}),
+            json!({"project": "Launch", "archived": true}),
+        ],
+        Operation::ArtifactShow => vec![json!({"artifact": artifact})],
         Operation::ProjectShow => vec![json!({"project": project})],
         Operation::LaneShow => vec![json!({"lane": "ENG"})],
         Operation::TaskList => vec![
@@ -554,13 +617,18 @@ fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Val
     )["items"][0]);
     let questions = send(workspace, sender, Operation::QuestionList, &json!({})).unwrap();
     let question = &questions["items"][0]["id"];
+    let artifact = id(&human(
+        workspace,
+        Operation::ArtifactList,
+        &json!({"project": project}),
+    )["items"][0]);
 
     for operation in Operation::ALL {
         if operation.entry().method != Method::Get {
             continue;
         }
 
-        for mut request in views(operation, &project, question) {
+        for mut request in views(operation, &project, &artifact, question) {
             let is_list = operation.entry().name == "list";
 
             if is_list {
@@ -583,6 +651,27 @@ fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Val
     }
 
     replies
+}
+
+/// Changes of artifacts that the agent cannot see.
+fn changes_of_hidden_artifacts(names: &Names) -> Vec<(Operation, Value)> {
+    let [of_task, of_project] = [
+        json!({"task": "HR-1", "replaces": names.artifact}),
+        json!({"project": "Dismissals"}),
+    ]
+    .map(|parent| new_artifact(parent, "https://hr.example"));
+    let artifact = json!({"artifact": names.artifact});
+
+    vec![
+        (Operation::ArtifactAdd, of_task),
+        (Operation::ArtifactArchive, artifact.clone()),
+        (Operation::ArtifactRestore, artifact),
+        (Operation::ArtifactAdd, of_project),
+        (
+            Operation::ArtifactArchive,
+            json!({"artifact": names.project_artifact}),
+        ),
+    ]
 }
 
 /// Changes that the agent cannot see. They need no version.
@@ -709,6 +798,11 @@ fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
         Operation::QuestionAsk,
         &json!({"task": "ENG-1", "asked_actor": "agent", "body": "7 or 30 days?"}),
     );
+    for parent in [json!({"task": "ENG-1"}), json!({"project": "Launch"})] {
+        let new = new_artifact(parent, "https://example.com");
+
+        human(&workspace, Operation::ArtifactAdd, &new);
+    }
 
     let before = everything(&workspace, &workspace.agent());
 
@@ -731,7 +825,12 @@ fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
         reply
     };
 
-    for (operation, request) in changes_in_hidden_lanes(&names) {
+    let changes = [
+        changes_of_hidden_artifacts(&names),
+        changes_in_hidden_lanes(&names),
+    ];
+
+    for (operation, request) in changes.into_iter().flatten() {
         change(operation, request);
     }
 

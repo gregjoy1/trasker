@@ -228,6 +228,16 @@ impl CurrentFacts {
                 ),
                 ..Self::NONE
             },
+            ObjectType::Artifact => Self {
+                lane: Some(
+                    "(SELECT tasks.lane_id FROM artifacts JOIN tasks ON tasks.id = artifacts.task_id
+                      WHERE artifacts.id = subject_id)",
+                ),
+                project: Some(
+                    "(SELECT artifacts.project_id FROM artifacts WHERE artifacts.id = subject_id)",
+                ),
+                ..Self::NONE
+            },
             ObjectType::Task => Self {
                 lane: Some(LANE_OF_TASK),
                 ..Self::NONE

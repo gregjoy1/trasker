@@ -1355,6 +1355,10 @@ fn summary(task: &Task) -> String {
         lines.push(format!("  Comments: {}", task.comment_count));
     }
 
+    if task.artifact_count > 0 {
+        lines.push(format!("  Artifacts: {}", task.artifact_count));
+    }
+
     lines.extend([
         format!(
             "  Created: {} by {}",

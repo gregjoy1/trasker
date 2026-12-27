@@ -14,6 +14,11 @@ pub enum Operation {
     ActorReactivate,
     ActorShow,
     ActorUpdate,
+    ArtifactAdd,
+    ArtifactArchive,
+    ArtifactList,
+    ArtifactRestore,
+    ArtifactShow,
     CommentAdd,
     CommentEdit,
     CommentList,
@@ -110,13 +115,18 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 65] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
         Self::ActorReactivate,
         Self::ActorShow,
         Self::ActorUpdate,
+        Self::ArtifactAdd,
+        Self::ArtifactArchive,
+        Self::ArtifactList,
+        Self::ArtifactRestore,
+        Self::ArtifactShow,
         Self::CommentAdd,
         Self::CommentEdit,
         Self::CommentList,
@@ -223,6 +233,41 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/actors/{actor}/update",
                 level: Some(Level::Admin),
+            },
+            Self::ArtifactAdd => Entry {
+                object: "artifact",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/artifacts/add",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactArchive => Entry {
+                object: "artifact",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/artifacts/{artifact}/archive",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactList => Entry {
+                object: "artifact",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/artifacts",
+                level: Some(Level::Read),
+            },
+            Self::ArtifactRestore => Entry {
+                object: "artifact",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/artifacts/{artifact}/restore",
+                level: Some(Level::Work),
+            },
+            Self::ArtifactShow => Entry {
+                object: "artifact",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/artifacts/{artifact}",
+                level: Some(Level::Read),
             },
             Self::CommentAdd => Entry {
                 object: "comment",
@@ -628,6 +673,11 @@ impl Operation {
             | Self::ActorReactivate
             | Self::ActorShow
             | Self::ActorUpdate
+            | Self::ArtifactAdd
+            | Self::ArtifactArchive
+            | Self::ArtifactList
+            | Self::ArtifactRestore
+            | Self::ArtifactShow
             | Self::CommentAdd
             | Self::CommentEdit
             | Self::CommentList

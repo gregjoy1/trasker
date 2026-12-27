@@ -697,6 +697,60 @@ fn a_question_needs_read_and_a_new_one_needs_comment() {
     );
 }
 
+/// An artifact and its events belong to the lane of the task or to the project.
+#[test]
+fn an_artifact_needs_read_and_a_change_needs_work_on_its_lane_or_project() {
+    const NONE: &str = ". ..... .oooo";
+    const NO_CHANGE: &str = ". ..... .xxoo";
+    const READ: &str = ". .oooo .oooo";
+    const CHANGE: &str = ". .xxoo .xxoo";
+
+    for (readers, of_lane, of_project) in [
+        (
+            Readers::with_access_to(&["ENG"]),
+            (READ, CHANGE),
+            (NONE, NO_CHANGE),
+        ),
+        (
+            Readers::with_access_to_project(),
+            (NONE, NO_CHANGE),
+            (READ, CHANGE),
+        ),
+    ] {
+        let comment = readers.id(
+            Operation::CommentAdd,
+            &json!({"task": "ENG-1", "body": "Text"}),
+        );
+
+        for (parent, (read, change)) in [
+            (json!({"task": "ENG-1"}), of_lane),
+            (json!({"comment": comment}), of_lane),
+            (json!({"project": "Launch"}), of_project),
+        ] {
+            let mut new = parent.clone();
+
+            new["title"] = "Report".into();
+            new["uri"] = "https://example.com".into();
+            new["usage"] = "output".into();
+
+            let id = readers.id(Operation::ArtifactAdd, &new);
+            let artifact = json!({"artifact": id});
+
+            readers.assert_each(Operation::ArtifactShow, read, |_| artifact.clone());
+            readers.assert_lists(Operation::ArtifactList, &parent, read, |_| id.clone());
+            readers.assert_events("artifact", read, |_| id.clone());
+
+            for (operation, request) in [
+                (Operation::ArtifactAdd, &new),
+                (Operation::ArtifactArchive, &artifact),
+                (Operation::ArtifactRestore, &artifact),
+            ] {
+                readers.assert_each(operation, change, |_| request.clone());
+            }
+        }
+    }
+}
+
 #[test]
 fn a_task_and_its_events_need_read_and_a_change_needs_its_level() {
     // The actors need `submit` in the lane to which they move a task.

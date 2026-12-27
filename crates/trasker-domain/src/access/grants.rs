@@ -273,6 +273,7 @@ mod tests {
                 ObjectType::Relation,
                 ObjectType::Comment,
                 ObjectType::Question,
+                ObjectType::Artifact,
             ] {
                 assert_eq!(
                     access.shows_lane_in_event(object, HERE),

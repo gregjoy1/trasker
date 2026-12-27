@@ -618,6 +618,7 @@ fn reply(
         metadata: metadata::to_json(task.metadata()).into_iter().collect(),
         comment_count: reader.comment_count(task.id())?,
         open_questions: open_questions(reader, caller, task.id())?,
+        artifact_count: reader.artifact_count(task.id())?,
         calculated: reply_values(calculated),
         created_by: creator
             .map(|actor| LinkedActor {

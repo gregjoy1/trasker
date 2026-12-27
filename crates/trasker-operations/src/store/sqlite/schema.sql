@@ -157,6 +157,34 @@ CREATE INDEX open_questions_by_author ON comments (author_id) WHERE question_sta
 
 CREATE INDEX open_questions_by_asked ON comments (asked_id) WHERE question_state = 'open';
 
+-- An artifact belongs to a task, to one of its comments, or to a project.
+CREATE TABLE artifacts (
+    id TEXT PRIMARY KEY,
+    -- Also for an artifact of a comment, because the task decides the access.
+    task_id TEXT REFERENCES tasks (id),
+    comment_id TEXT REFERENCES comments (id),
+    project_id TEXT REFERENCES projects (id),
+    title TEXT NOT NULL,
+    uri TEXT NOT NULL,
+    usage TEXT NOT NULL,
+    kind TEXT,
+    origin TEXT NOT NULL,
+    replaces_id TEXT REFERENCES artifacts (id),
+    created_by TEXT NOT NULL REFERENCES actors (id),
+    created_at INTEGER NOT NULL,
+    is_archived INTEGER NOT NULL,
+    CHECK ((task_id IS NULL) <> (project_id IS NULL)),
+    CHECK (comment_id IS NULL OR task_id IS NOT NULL)
+) STRICT;
+
+CREATE INDEX artifacts_by_task ON artifacts (task_id, created_at, id) WHERE task_id IS NOT NULL;
+
+CREATE INDEX artifacts_by_comment ON artifacts (comment_id, created_at, id)
+    WHERE comment_id IS NOT NULL;
+
+CREATE INDEX artifacts_by_project ON artifacts (project_id, created_at, id)
+    WHERE project_id IS NOT NULL;
+
 -- A table of its own, so that a change to a task does not write all its metadata
 -- again.
 CREATE TABLE task_metadata (

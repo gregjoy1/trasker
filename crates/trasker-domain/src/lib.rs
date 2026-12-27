@@ -21,8 +21,8 @@ pub use changed::Changed;
 pub use color::{Color, ColorError};
 pub use edit::Edit;
 pub use identifier::{
-    ActorId, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, ProjectId, RelationId,
-    StatusId, TaskId, TokenId, WorkspaceId,
+    ActorId, ArtifactId, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, ProjectId,
+    RelationId, StatusId, TaskId, TokenId, WorkspaceId,
 };
 pub use mentions::Mentions;
 pub use text::{LongText, Name, ShortText, Summary, TextError};

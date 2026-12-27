@@ -130,6 +130,11 @@ event_types! {
         QuestionAsked = "question.asked",
         QuestionReplied = "question.replied",
     }
+    Artifact = "artifact" {
+        ArtifactAdded = "artifact.added",
+        ArtifactArchived = "artifact.archived",
+        ArtifactRestored = "artifact.restored",
+    }
 }
 
 impl ObjectType {

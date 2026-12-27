@@ -100,7 +100,8 @@ impl Access {
             | ObjectType::Task
             | ObjectType::Relation
             | ObjectType::Comment
-            | ObjectType::Question => self.permits(Level::Read, Scope::Lane(lane)),
+            | ObjectType::Question
+            | ObjectType::Artifact => self.permits(Level::Read, Scope::Lane(lane)),
         }
     }
 
@@ -159,6 +160,12 @@ impl Access {
             ObjectType::Project => Readable::Only {
                 actor: None,
                 lanes: Vec::new(),
+                projects: projects_with(Level::Read),
+            },
+            // An artifact belongs to a project, or to the lane of its task.
+            ObjectType::Artifact => Readable::Only {
+                actor: None,
+                lanes: lanes_with(Level::Read),
                 projects: projects_with(Level::Read),
             },
             ObjectType::Relation => Readable::BetweenTasksIn(lanes_with(Level::Read)),
