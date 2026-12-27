@@ -115,8 +115,7 @@ impl LaterChange {
 fn changed_fields(data: &EventData) -> Vec<&'static str> {
     match data {
         EventData::TaskUpdated(TaskUpdated {
-            task: _,
-            lane: _,
+            of: _,
             title,
             description,
             priority,

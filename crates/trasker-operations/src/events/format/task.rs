@@ -291,8 +291,7 @@ pub(super) fn decode_updated(stored: &StoredData) -> Result<EventData, FormatErr
     let changes: TaskContentChanges = parse(stored)?;
 
     Ok(EventData::TaskUpdated(TaskUpdated {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         title: changes
             .title
             .map(|values| values.read_both("title", |title| Title::new(title).ok()))
@@ -320,8 +319,7 @@ pub(super) fn decode_parent_changed(stored: &StoredData) -> Result<EventData, Fo
     let changes: TaskParentChanges = parse(stored)?;
 
     Ok(EventData::TaskParentChanged(TaskParentChanged {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         parent: changes
             .parent
             .read_both_optional("parent", |id| Some(TaskId::new(id)))?,
@@ -332,8 +330,7 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
     let changes: TaskStatusChanges = parse(stored)?;
 
     Ok(EventData::TaskStatusChanged(TaskStatusChanged {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         status: changes
             .status
             .read_both("status", |id| Some(StatusId::new(id)))?,
@@ -347,8 +344,7 @@ pub(super) fn decode_labels_changed(stored: &StoredData) -> Result<EventData, Fo
     let changes: TaskLabelsChanges = parse(stored)?;
 
     Ok(EventData::TaskLabelsChanged(TaskLabelsChanged {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         labels: changes
             .labels
             .read_both("labels", |ids| Some(labels(ids)))?,
@@ -379,8 +375,7 @@ fn assignment_change(
     } = changes;
 
     Ok(AssignmentChange {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         assignment: Replaced {
             old: assignment(assignee.old, assignee_session.old, taken_at.old)?,
             new: assignment(assignee.new, assignee_session.new, taken_at.new)?,
@@ -426,8 +421,7 @@ pub(super) fn decode_metadata_changed(stored: &StoredData) -> Result<EventData, 
         .collect();
 
     Ok(EventData::TaskMetadataChanged(TaskMetadataChanged {
-        task: TaskId::new(stored.subject),
-        lane: only_lane(stored)?,
+        of: decode_task_of_lane(stored)?,
         changes: changes.ok_or(FormatError::Field(FIELD))?,
     }))
 }

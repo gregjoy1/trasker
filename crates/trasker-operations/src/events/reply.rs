@@ -237,8 +237,7 @@ fn archiving(is_archived: bool) -> Changes {
 /// It has only the fields that changed.
 fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
     let TaskUpdated {
-        task: _,
-        lane: _,
+        of: _,
         title,
         description,
         priority,

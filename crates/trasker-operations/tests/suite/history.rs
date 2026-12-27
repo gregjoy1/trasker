@@ -175,10 +175,13 @@ impl History {
             EventData::TaskCreated(task) => self.create(event, task),
             EventData::TaskUpdated(change) => self.update(change, now),
             EventData::TaskParentChanged(change) => {
-                replace(&mut self.changed(change.task, now).parent, &change.parent);
+                replace(
+                    &mut self.changed(change.of.task, now).parent,
+                    &change.parent,
+                );
             }
             EventData::TaskStatusChanged(change) => {
-                let task = self.changed(change.task, now);
+                let task = self.changed(change.of.task, now);
 
                 replace(&mut task.status, &change.status);
                 assert_eq!(task.status_type, change.status_type.old);
@@ -187,13 +190,16 @@ impl History {
             EventData::TaskLabelsChanged(change) => {
                 let Replaced { old, new } = &change.labels;
 
-                replace(&mut self.changed(change.task, now).labels, &change.labels);
-                self.assert_can_get(change.lane, new - old);
+                replace(
+                    &mut self.changed(change.of.task, now).labels,
+                    &change.labels,
+                );
+                self.assert_can_get(change.of.lane, new - old);
             }
             EventData::TaskTaken(change)
             | EventData::TaskReleased(change, _)
             | EventData::TaskAssigned(change) => {
-                let task = self.changed(change.task, now);
+                let task = self.changed(change.of.task, now);
 
                 replace(&mut task.assignment, &change.assignment);
             }
@@ -244,28 +250,27 @@ impl History {
 
     fn update(&mut self, change: &TaskUpdated, now: Timestamp) {
         let TaskUpdated {
-            task,
-            lane,
+            of,
             title,
             description,
             priority,
             due_at,
         } = change;
-        let values = self.changed(*task, now);
+        let values = self.changed(of.task, now);
 
-        assert_eq!(values.lane, *lane);
+        assert_eq!(values.lane, of.lane);
         replace_if(&mut values.title, title.as_ref());
         replace_if(&mut values.description, description.as_ref());
         replace_if(&mut values.priority, priority.as_ref());
         replace_if(&mut values.due_at, due_at.as_ref());
 
         if description.is_some() {
-            self.read_mentions(*task);
+            self.read_mentions(of.task);
         }
     }
 
     fn set_metadata(&mut self, change: &TaskMetadataChanged, now: Timestamp) {
-        let task = self.changed(change.task, now);
+        let task = self.changed(change.of.task, now);
         let mut values: BTreeMap<_, _> = task
             .metadata
             .iter()
@@ -363,7 +368,7 @@ impl History {
         nexts: &BTreeMap<String, StatusType>,
     ) {
         let caller = event.cause.actor;
-        let task = &self.tasks[&change.task];
+        let task = &self.tasks[&change.of.task];
         let taken = change.assignment.new.as_ref().unwrap();
         let hold = taken.hold.as_ref().unwrap();
 
@@ -386,7 +391,7 @@ impl History {
 
         if let Some(status_type) = next {
             assert_eq!(
-                Some(change.task),
+                Some(change.of.task),
                 self.first_free_for(caller, *status_type),
                 "{event:?}"
             );

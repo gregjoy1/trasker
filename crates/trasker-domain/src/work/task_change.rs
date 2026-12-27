@@ -13,8 +13,8 @@ use super::{
 use crate::{
     Changed, LaneId, LongText, TaskId, Timestamp,
     events::{
-        EventData, EventNumber, Replaced, TaskLabelsChanged, TaskParentChanged, TaskStatusChanged,
-        TaskUpdated,
+        EventData, EventNumber, Replaced, TaskLabelsChanged, TaskOfLane, TaskParentChanged,
+        TaskStatusChanged, TaskUpdated,
     },
     flow::{Status, StatusChoice, StatusType},
 };
@@ -179,8 +179,7 @@ impl SavedTask {
         let mut task = self.task.clone();
         let values = &mut task.0;
         let content = TaskUpdated {
-            task: values.id,
-            lane: values.lane,
+            of: TaskOfLane::of(&self.task),
             title: title.and_then(|title| replace(&mut values.title, title)),
             description: description.apply(&mut values.description),
             priority: priority.and_then(|priority| replace(&mut values.priority, priority)),
@@ -208,8 +207,7 @@ impl SavedTask {
         let content = has_new_content.then_some(EventData::TaskUpdated(content));
         let new_labels = new_labels.map(|labels| {
             EventData::TaskLabelsChanged(TaskLabelsChanged {
-                task: task.id(),
-                lane: task.lane(),
+                of: TaskOfLane::of(&task),
                 labels,
             })
         });
@@ -339,8 +337,7 @@ impl Task {
             return Changed::existing(task, []);
         };
         let event = TaskParentChanged {
-            task: task.id(),
-            lane: task.lane(),
+            of: TaskOfLane::of(&task),
             parent,
         };
         let is_open = !task.status_type().is_closed();
@@ -370,8 +367,7 @@ impl Task {
 
         let old_type = mem::replace(&mut task.0.status_type, status.status_type());
         let event = TaskStatusChanged {
-            task: task.id(),
-            lane: task.lane(),
+            of: TaskOfLane::of(&task),
             status: status_change,
             status_type: Replaced {
                 old: old_type,
@@ -538,8 +534,10 @@ mod tests {
         assert_eq!(
             changed.events(),
             [EventData::TaskUpdated(TaskUpdated {
-                task: before.task.id(),
-                lane: LANE,
+                of: TaskOfLane {
+                    task: before.task.id(),
+                    lane: LANE
+                },
                 title: Some(Replaced {
                     old: title("Fix login"),
                     new: title("Fix the login"),
@@ -600,8 +598,10 @@ mod tests {
         assert_eq!(
             changed.events(),
             [EventData::TaskStatusChanged(TaskStatusChanged {
-                task: before.task.id(),
-                lane: LANE,
+                of: TaskOfLane {
+                    task: before.task.id(),
+                    lane: LANE
+                },
                 status: Replaced {
                     old: todo.id(),
                     new: planning.id(),
@@ -757,8 +757,10 @@ mod tests {
         assert_eq!(
             change,
             &TaskLabelsChanged {
-                task: before.task.id(),
-                lane: LANE,
+                of: TaskOfLane {
+                    task: before.task.id(),
+                    lane: LANE
+                },
                 labels: Replaced {
                     old: [bug, ui].into(),
                     new: [bug, api].into(),

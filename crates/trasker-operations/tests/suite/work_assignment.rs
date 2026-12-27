@@ -440,7 +440,7 @@ fn a_release_records_its_reason_and_the_old_hold() {
     };
 
     assert_eq!(reason.as_str(), "The tests need a phone");
-    assert_eq!(change.lane.as_uuid(), released.lane.id);
+    assert_eq!(change.of.lane.as_uuid(), released.lane.id);
 
     let old = change.assignment.old.unwrap();
 

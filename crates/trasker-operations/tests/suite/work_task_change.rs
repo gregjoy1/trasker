@@ -137,7 +137,7 @@ fn an_update_changes_only_the_fields_of_the_request() {
 
     assert_eq!(change.title.unwrap().old.as_str(), "Fix login");
     assert_eq!(change.priority, None);
-    assert_eq!(change.lane.as_uuid(), before.lane.id);
+    assert_eq!(change.of.lane.as_uuid(), before.lane.id);
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_status_comes_from_its_name_in_any_case_its_id_or_its_type() {
             new: StatusType::Done,
         }
     );
-    assert_eq!(change.lane.as_uuid(), task.lane.id);
+    assert_eq!(change.of.lane.as_uuid(), task.lane.id);
     assert_eq!(
         stored_changes(&workspace, "task.status_changed"),
         concat!(

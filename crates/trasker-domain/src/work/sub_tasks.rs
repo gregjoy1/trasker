@@ -46,9 +46,9 @@ impl OpenSubTasks {
         let parent = parent?;
 
         if moved.status_type.new.is_closed() {
-            self.remove(parent, moved.task)
+            self.remove(parent, moved.of.task)
         } else {
-            self.add(parent, moved.task);
+            self.add(parent, moved.of.task);
 
             None
         }
@@ -57,10 +57,10 @@ impl OpenSubTasks {
     /// Follows a new parent of an open task.
     pub(super) fn follow_parent(&mut self, moved: &TaskParentChanged) -> Option<EventData> {
         if let Some(new) = moved.parent.new {
-            self.add(new, moved.task);
+            self.add(new, moved.of.task);
         }
 
-        self.remove(moved.parent.old?, moved.task)
+        self.remove(moved.parent.old?, moved.of.task)
     }
 
     fn add(&mut self, parent: TaskId, task: TaskId) {
@@ -319,8 +319,10 @@ mod tests {
             assert_eq!(
                 changed.events(),
                 [EventData::TaskParentChanged(TaskParentChanged {
-                    task: id(2),
-                    lane: lane(2),
+                    of: TaskOfLane {
+                        task: id(2),
+                        lane: lane(2)
+                    },
                     parent: Replaced {
                         old: Some(id(1)),
                         new: Some(id(3)),

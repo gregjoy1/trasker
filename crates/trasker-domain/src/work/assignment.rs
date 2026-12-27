@@ -4,7 +4,7 @@ use super::Task;
 use crate::{
     ActorId, Changed, Name, ShortText, Timestamp,
     access::{Access, Actor, ActorState, Level, Scope},
-    events::{AssignmentChange, EventData, Replaced},
+    events::{AssignmentChange, EventData, Replaced, TaskOfLane},
 };
 
 /// Why an actor stops its work on a task, in one line.
@@ -219,8 +219,7 @@ impl Task {
 
         let old = std::mem::replace(&mut task.0.assignment, new.clone());
         let change = AssignmentChange {
-            task: task.id(),
-            lane: task.lane(),
+            of: TaskOfLane::of(&task),
             assignment: Replaced { old, new },
         };
 
@@ -342,8 +341,10 @@ mod tests {
             assert_eq!(
                 taken.events(),
                 [EventData::TaskTaken(AssignmentChange {
-                    task: taken.object().id(),
-                    lane: LANE,
+                    of: TaskOfLane {
+                        task: taken.object().id(),
+                        lane: LANE
+                    },
                     assignment: Replaced {
                         old: before,
                         new: after,

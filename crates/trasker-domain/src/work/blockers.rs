@@ -67,7 +67,7 @@ impl Blockers {
             .iter_mut()
             .filter_map(|(task, blocked)| {
                 change(*task, blocked, |blockers| {
-                    if let Some(blocker) = blockers.get_mut(&moved.task) {
+                    if let Some(blocker) = blockers.get_mut(&moved.of.task) {
                         *blocker = is_open;
                     }
                 })
