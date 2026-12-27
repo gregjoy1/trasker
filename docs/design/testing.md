@@ -185,6 +185,7 @@ Random tests use `proptest`, which reduces a failure to a small example. It is o
 | A quiet stream with the real time limits | It stays open for longer than 30 seconds |
 
 - The time of a call starts when its operation starts, and ends with its reply. The wait in the queue does not count. The test also prints the median and the maximum.
+- The first test also prints the times of other calls, such as `search`, `summary` and the lists of questions and artifacts. One caller sends them, and they have no target.
 - Mark each slow test with `#[ignore = "slow: ..."]`. Thus `make check` still compiles it.
 - The slow tests run one after the other, because a second test would change the times.
 - CI runs `make check-slow` on each push to `main`, on Linux only. A release needs it to pass, so the release workflow runs it again for the commit of the tag.
