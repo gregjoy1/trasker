@@ -468,6 +468,7 @@ fn the_query_agrees_with_the_domain() {
                         .tasks(&TaskSelection {
                             lanes,
                             status_types: &types,
+                            free_for: None,
                             after,
                             limit: 15,
                         })
@@ -487,6 +488,7 @@ fn ids_of_all_tasks(reader: &dyn Reader, lanes: &[LaneId]) -> BTreeSet<TaskId> {
     let selection = TaskSelection {
         lanes,
         status_types: &StatusType::ALL,
+        free_for: None,
         after: None,
         limit: 1_000,
     };

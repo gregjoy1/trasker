@@ -22,6 +22,7 @@ pub enum Operation {
     TaskAssign,
     TaskCreate,
     TaskList,
+    TaskNext,
     TaskRelease,
     TaskSetMetadata,
     TaskSetStatus,
@@ -70,7 +71,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::EventList,
         Self::LabelArchive,
         Self::LabelCreate,
@@ -85,6 +86,7 @@ impl Operation {
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
+        Self::TaskNext,
         Self::TaskRelease,
         Self::TaskSetMetadata,
         Self::TaskSetStatus,
@@ -199,6 +201,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks",
                 level: Some(Level::Read),
+            },
+            Self::TaskNext => Entry {
+                object: "task",
+                name: "next",
+                method: Method::Post,
+                path: "/v1/tasks/next",
+                level: Some(Level::Work),
             },
             Self::TaskRelease => Entry {
                 object: "task",

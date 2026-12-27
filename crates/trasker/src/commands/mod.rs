@@ -8,6 +8,8 @@ pub(crate) mod lane;
 pub(crate) mod relation;
 pub(crate) mod task;
 
+use std::process::ExitCode;
+
 use clap::Args;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -21,7 +23,24 @@ use crate::{
     selection::Selection,
 };
 
-pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientError> {
+/// How a command that no one refused ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Completion {
+    Done,
+    /// The caller asked for something that does not exist yet, such as work.
+    NothingYet,
+}
+
+impl From<Completion> for ExitCode {
+    fn from(completion: Completion) -> Self {
+        match completion {
+            Completion::Done => Self::SUCCESS,
+            Completion::NothingYet => Self::from(3),
+        }
+    }
+}
+
+pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, ClientError> {
     let Arguments { common, command } = arguments;
 
     match command {
@@ -30,8 +49,9 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
-        Command::Task(command) => task::run(*command, &common, output),
+        Command::Task(command) => return task::run(*command, &common, output),
     }
+    .map(|()| Completion::Done)
 }
 
 /// Sends one request, and prints the reply. `text` writes it for a person or an

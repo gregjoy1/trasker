@@ -114,6 +114,20 @@ pub(crate) struct Caller {
 #[must_use]
 pub(crate) struct Permit<'a>(&'a Caller);
 
+/// What the steps of a command found.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "each command makes one, and uses it immediately"
+)]
+pub(crate) enum Outcome<R: Reply> {
+    /// The changes, and the identifier of the object that the reply shows.
+    Object(Changes, R::Id),
+    /// There was nothing to do, and this is the reply. No object exists that a
+    /// repeat could show, so the store does not get the `request_id`. A repeat
+    /// runs the steps again, which is safe because this command did nothing.
+    Nothing(R),
+}
+
 impl Context<'_> {
     /// Runs a command in one write transaction, and saves it.
     ///
@@ -128,6 +142,22 @@ impl Context<'_> {
         credentials: &Credentials,
         request: Q,
         steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, ResultOf<Q>), OperationError>,
+    ) -> Answer<ResponseTo<Q>>
+    where
+        Q: FromFields,
+        ResponseTo<Q>: Reply,
+    {
+        self.command_or_nothing(credentials, request, |reader, caller, request| {
+            steps(reader, caller, request).map(|(changes, id)| Outcome::Object(changes, id))
+        })
+    }
+
+    /// The same for a command that can find nothing to do.
+    pub(crate) fn command_or_nothing<Q>(
+        &self,
+        credentials: &Credentials,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<Outcome<ResponseTo<Q>>, OperationError>,
     ) -> Answer<ResponseTo<Q>>
     where
         Q: FromFields,
@@ -254,9 +284,12 @@ fn save<R: Reply>(
     writer: Box<dyn Writer + '_>,
     caller: &Caller,
     sent: Option<&SentRequest>,
-    steps: impl FnOnce(&dyn Reader, &Caller) -> Result<(Changes, R::Id), OperationError>,
+    steps: impl FnOnce(&dyn Reader, &Caller) -> Result<Outcome<R>, OperationError>,
 ) -> Result<R, OperationError> {
-    let (mut changes, id) = steps(&*writer, caller)?;
+    let (mut changes, id) = match steps(&*writer, caller)? {
+        Outcome::Object(changes, id) => (changes, id),
+        Outcome::Nothing(reply) => return Ok(reply),
+    };
     let changes_nothing = changes.is_empty();
 
     if let Some(sent) = sent {
@@ -404,8 +437,8 @@ impl Caller {
     }
 
     /// The lanes that the filter of a list names, or `None` without a filter.
-    /// Each one must be readable, because an empty list would look like a lane
-    /// without contents.
+    /// Each one needs the level of the operation, because an empty list would look
+    /// like a lane without contents.
     pub(crate) fn named_lanes(
         &self,
         reader: &dyn Reader,
@@ -429,12 +462,21 @@ impl Caller {
 
     /// The lanes whose contents the caller can read.
     pub(crate) fn readable_lanes(&self, reader: &dyn Reader) -> Result<Vec<LaneId>, StoreError> {
+        self.lanes_with(reader, Level::Read)
+    }
+
+    /// The lanes in which the caller has this level.
+    pub(crate) fn lanes_with(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+    ) -> Result<Vec<LaneId>, StoreError> {
         let lanes = reader.lanes()?;
 
         Ok(lanes
             .iter()
             .map(Lane::id)
-            .filter(|lane| self.access.permits(Level::Read, Scope::Lane(*lane)))
+            .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
             .collect())
     }
 
