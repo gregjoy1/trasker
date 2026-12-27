@@ -60,7 +60,7 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 | --- | --- | --- |
 | `title` | yes | |
 | `file` or `uri` | exactly one | A stored file, or a link to something in a different system. |
-| `file_name`, `media_type`, `size`, `content_hash` | for a file | The hash identifies the content. |
+| `file_name`, `media_type`, `size`, `content_hash` | for a file | The hash is the SHA-256 of the content, and identifies it. The caller gives the name and the type, and the tracker does not check them. |
 | `usage` | yes | `input` or `output`. |
 | `kind` | no | Free text, such as `email`, `pull_request`, `screenshot`, `transcript` or `report`. |
 | `origin` | yes | `internal` or `external`. |
@@ -73,7 +73,8 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 
 **Constraints**
 - A caller uploads a file first, and gets a temporary upload identifier. Only the same actor can use it in a command. The tracker removes unused uploads after one day.
-- A file has a maximum size of 100 MB. The limit is fixed.
+- An upload is for one command. A refused command does not use it, so the caller can correct the command and send only that again.
+- A file has a maximum size of 100 MB, which is 104,857,600 bytes. The limit is fixed. A file can be empty.
 - The content cannot change. To make a new version, add an artifact that `replaces` the old one.
 - The two artifacts belong to the same task, directly or through a comment on it, or to the same project. Thus they always have the same readers. The older one must not be archived.
 - A replacement does not change or archive the older artifact. Many artifacts can replace the same one.

@@ -156,6 +156,7 @@ impl TestWorkspace {
             store: &self.test.store,
             clock: &self.clock,
             ids: &self.ids,
+            artifacts: &self.test.artifacts,
         }
     }
 

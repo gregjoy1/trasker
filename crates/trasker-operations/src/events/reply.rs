@@ -22,7 +22,12 @@ use trasker_protocol::{
 use uuid::Uuid;
 
 use super::format::{DEACTIVATED, REACTIVATED, subject_id};
-use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_text};
+use crate::{
+    metadata,
+    store::StoreError,
+    stored_name::{StoredContent, StoredName},
+    work::time_text,
+};
 
 type Changes = BTreeMap<String, Change>;
 
@@ -387,11 +392,16 @@ fn artifact_added(artifact: &Artifact) -> Result<Changes, StoreError> {
         }
         ArtifactParent::Project(id) => json!({"type": "project", "id": id.to_string()}),
     };
+    let content = StoredContent::new(artifact.content());
 
     Ok(created([
         ("parent", parent),
         ("title", text(artifact.title())),
-        ("uri", text(artifact.uri())),
+        ("uri", content.uri.into()),
+        ("file_name", content.file_name.into()),
+        ("media_type", content.media_type.into()),
+        ("size", content.size.into()),
+        ("content_hash", content.content_hash.into()),
         ("usage", name(artifact.usage())),
         ("kind", optional(artifact.kind(), text)),
         ("origin", name(artifact.origin())),

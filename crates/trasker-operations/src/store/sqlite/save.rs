@@ -19,7 +19,7 @@ use crate::{
     events::format,
     metadata::value_to_json,
     store::{Change, Changes, NewEvent, StoreError},
-    stored_name::{StoredName, scope_name},
+    stored_name::{StoredContent, StoredName, scope_name},
 };
 
 /// Writes the objects first and the events last, into the open transaction.
@@ -497,18 +497,20 @@ fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), St
 
 const NEW_ARTIFACT: &str = "INSERT INTO artifacts
      (id, task_id, comment_id, project_id, title, uri, usage, kind, origin, replaces_id,
-      created_by, created_at, is_archived)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
+      created_by, created_at, is_archived, file_name, media_type, size, content_hash)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 
 /// It has the same values as `NEW_ARTIFACT`.
 const EXISTING_ARTIFACT: &str = "UPDATE artifacts SET
      task_id = ?2, comment_id = ?3, project_id = ?4, title = ?5, uri = ?6, usage = ?7, kind = ?8,
-     origin = ?9, replaces_id = ?10, created_by = ?11, created_at = ?12, is_archived = ?13
+     origin = ?9, replaces_id = ?10, created_by = ?11, created_at = ?12, is_archived = ?13,
+     file_name = ?14, media_type = ?15, size = ?16, content_hash = ?17
      WHERE id = ?1";
 
 fn artifact(connection: &Connection, changed: &Changed<Artifact>) -> Result<(), StoreError> {
     let artifact = changed.object();
     let parent = artifact.parent();
+    let content = StoredContent::new(artifact.content());
     let sql = if changed.is_new() {
         NEW_ARTIFACT
     } else {
@@ -521,7 +523,7 @@ fn artifact(connection: &Connection, changed: &Changed<Artifact>) -> Result<(), 
         parent.comment().map(|comment| comment.to_string()),
         parent.project().map(|project| project.to_string()),
         artifact.title().as_str(),
-        artifact.uri().as_str(),
+        content.uri,
         artifact.usage().stored_name(),
         artifact.kind().map(ShortText::as_str),
         artifact.origin().stored_name(),
@@ -529,6 +531,10 @@ fn artifact(connection: &Connection, changed: &Changed<Artifact>) -> Result<(), 
         artifact.created_by().to_string(),
         artifact.created_at().unix_millis(),
         artifact.is_archived(),
+        content.file_name,
+        content.media_type,
+        content.size,
+        content.content_hash,
     ])?;
 
     check_saved(saved, "artifact", artifact.id())

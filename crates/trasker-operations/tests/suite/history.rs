@@ -1192,7 +1192,7 @@ fn stored_artifact(artifact: &Artifact) -> StoredArtifact {
         id: artifact.id(),
         parent: artifact.parent(),
         title: artifact.title().clone(),
-        uri: artifact.uri().clone(),
+        content: artifact.content().clone(),
         usage: artifact.usage(),
         kind: artifact.kind().cloned(),
         origin: artifact.origin(),

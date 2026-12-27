@@ -2,6 +2,7 @@
 //! form of the requests and replies.
 
 mod error;
+mod files;
 mod operations;
 mod request;
 mod token;
@@ -16,6 +17,7 @@ use axum::{
     response::Response,
     routing::get,
 };
+use trasker_domain::collaboration::FileLimit;
 use trasker_protocol::{API_VERSION, SERVER_VERSION_HEADER, ServerState};
 
 use error::ApiError;
@@ -30,6 +32,8 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) struct Shared {
     /// Empty until the store is open and upgraded.
     pub(crate) store: OnceLock<OpenStore>,
+    /// The maximum size of a file that a client sends.
+    pub(crate) file_limit: FileLimit,
 }
 
 impl Shared {
@@ -45,6 +49,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/v1/server", get(server_state))
         .merge(operations::routes())
+        .merge(files::routes())
         .fallback(unknown_route)
         .method_not_allowed_fallback(unknown_route)
         .with_state(shared)

@@ -155,7 +155,11 @@ fn add(arguments: AddArguments) -> Result<AddArtifact, ClientError> {
         comment,
         project,
         title: TextArguments::default().one_line(title)?,
-        uri,
+        uri: Some(uri),
+        upload: None,
+        content_hash: None,
+        file_name: None,
+        media_type: None,
         usage,
         kind,
         origin,
@@ -179,7 +183,7 @@ fn text(artifact: &Artifact) -> String {
             artifact.title,
             archived_mark(artifact.archived)
         ),
-        format!("  Link: {}", artifact.uri),
+        format!("  Link: {}", artifact.uri.as_deref().unwrap_or("none")),
         format!("  Usage: {}", artifact.usage.name()),
     ];
 

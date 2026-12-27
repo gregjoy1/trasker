@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
+    artifact_store::LocalArtifactStore,
     fields::{FromFields, ResponseTo},
     store::sqlite::SqliteStore,
     work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
@@ -22,7 +23,7 @@ use trasker_operations::{
 use trasker_protocol::TakenTask;
 
 use crate::{
-    common::{Steps, full, lock, open, path, read},
+    common::{Steps, artifacts, full, lock, open, path, read},
     history::assert_events_explain,
     random_commands::show,
 };
@@ -66,8 +67,10 @@ fn the_size_to_support_meets_the_time_target() {
     assert_store_is_correct(&path(&directory), 500);
 
     let store = open(&directory);
+    let artifacts = artifacts(&directory);
     let workspace = Workspace {
         store: &store,
+        artifacts: &artifacts,
         secrets: &secrets,
         turn: Mutex::new(()),
     };
@@ -154,6 +157,7 @@ fn assert_store_is_correct(store: &Path, size: i64) {
 
 struct Workspace<'a> {
     store: &'a SqliteStore,
+    artifacts: &'a LocalArtifactStore,
     secrets: &'a contents::Secrets,
     /// The server has one thread for all commands. Here an agent waits for its
     /// turn, so that this wait is not a part of the time.
@@ -227,6 +231,7 @@ impl Workspace<'_> {
             store: self.store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: self.artifacts,
         };
         let start = Instant::now();
         let answer = steps(context, agent, request);

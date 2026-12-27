@@ -44,7 +44,7 @@ trasker-domain/src/
   work/           task.rs  relation.rs  label.rs
   flow/           lane.rs  status.rs
   planning/       project.rs
-  collaboration/  comment.rs  artifact.rs
+  collaboration/  comment.rs  artifact.rs  file.rs
   access/         workspace.rs  actor.rs  grant.rs  token.rs
   events/         event.rs  subscription.rs
 ```

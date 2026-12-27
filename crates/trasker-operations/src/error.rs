@@ -5,6 +5,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, CommentId, LaneId, Name, ProjectId, TaskId,
     access::{Actor, AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    collaboration::FileTooLarge,
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     planning::{ProjectArchived, ProjectNameTaken},
@@ -206,6 +207,17 @@ pub enum OperationError {
     /// The actor used the `request_id` for a different command.
     #[error("The request_id {} belongs to a command with different content. Use a new one.", .0.0)]
     RequestIdReused(#[from] RequestIdReused),
+    /// The file is above its limit.
+    #[error(
+        "The file is too large: the maximum is {} bytes. Send a smaller file, or add a link.",
+        .error.limit
+    )]
+    FileTooLarge {
+        /// The limit.
+        error: FileTooLarge,
+        /// The full size, if the server knows it.
+        actual: Option<u64>,
+    },
     /// The cursor comes from a list with other filters or another order.
     #[error(
         "The cursor belongs to a list with other filters or another order. Start this list again \
@@ -520,6 +532,12 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Invalid, "request_id_reused", message)
                     .with("request_id", id.as_str())
             }
+            Self::FileTooLarge {
+                error: FileTooLarge { limit },
+                actual,
+            } => ErrorBody::new(ErrorClass::Invalid, "too_large", message)
+                .with("limit", *limit)
+                .with("actual", *actual),
             Self::CursorMismatch => ErrorBody::new(ErrorClass::Invalid, "cursor_mismatch", message),
             Self::HistoryChanged => {
                 ErrorBody::new(ErrorClass::Conflict, "history_changed", message)

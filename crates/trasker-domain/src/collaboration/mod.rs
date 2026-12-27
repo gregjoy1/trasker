@@ -6,8 +6,8 @@ mod file;
 mod question;
 
 pub use artifact::{
-    Artifact, ArtifactParent, ArtifactUsage, NewArtifact, NewArtifactParent, ReplaceArtifactError,
-    StoredArtifact, Uri,
+    Artifact, ArtifactContent, ArtifactParent, ArtifactUsage, NewArtifact, NewArtifactParent,
+    ReplaceArtifactError, StoredArtifact, Uri,
 };
 pub use comment::{Comment, NewComment, NotAuthor, StoredComment};
 pub use file::{ArtifactFile, FileHash, FileLimit, FileName, FileTooLarge, MediaType};
