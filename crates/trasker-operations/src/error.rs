@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, Name, TaskId,
-    access::{Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
-    events::{ObjectType, RequestIdReused},
+    access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
@@ -199,15 +199,18 @@ pub enum OperationError {
 
 /// A different token is sufficient after the end of a token. After the end of a
 /// grant or an actor, there must be a different admin.
-fn last_admin_message(ended: ObjectType) -> &'static str {
-    if ended == ObjectType::Token {
-        "This is the last token that a workspace admin can use, so nothing changed. First make a \
-         new token for a workspace admin: trasker token create <actor>"
-    } else {
-        "This would end the access of the last workspace admin that has a usable token, so \
-         nothing changed. First give this level to a different active actor: trasker grant give \
-         <actor> admin --whole-workspace. If that actor has no usable token, also make one: \
-         trasker token create <actor>"
+fn last_admin_message(ended: AdminEnd) -> &'static str {
+    match ended {
+        AdminEnd::Token => {
+            "This is the last token that a workspace admin can use, so nothing changed. First make \
+             a new token for a workspace admin: trasker token create <actor>"
+        }
+        AdminEnd::Grant | AdminEnd::Actor => {
+            "This would end the access of the last workspace admin that has a usable token, so \
+             nothing changed. First give this level to a different active actor: trasker grant \
+             give <actor> admin --whole-workspace. If that actor has no usable token, also make \
+             one: trasker token create <actor>"
+        }
     }
 }
 
@@ -309,8 +312,14 @@ impl OperationError {
                     .with("key", key.as_str())
             }
             Self::LastAdmin(LastAdmin(ended)) => {
+                let object = match ended {
+                    AdminEnd::Grant => "grant",
+                    AdminEnd::Actor => "actor",
+                    AdminEnd::Token => "token",
+                };
+
                 ErrorBody::new(ErrorClass::Refused, "last_one", message)
-                    .with("object", ended.name())
+                    .with("object", object)
                     .with("level", level_name(Level::Admin))
                     .with("scope", json!({"type": "workspace"}))
             }

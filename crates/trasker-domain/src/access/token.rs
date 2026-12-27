@@ -1,9 +1,9 @@
 use thiserror::Error;
 
-use super::{Actor, ActorKind, ActorState, LastAdmin, WorkspaceAdmins};
+use super::{Actor, ActorKind, ActorState, AdminEnd, LastAdmin, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, Name, Timestamp, TokenId,
-    events::{EventData, ObjectType, TokenRevoked},
+    events::{EventData, TokenRevoked},
 };
 
 /// The label that shows who uses the actor. It gives no access.
@@ -111,7 +111,7 @@ impl Token {
             return Ok(Changed::existing(self.clone(), []));
         }
 
-        admins.check_without(now, ObjectType::Token, |_, token| token.id() == self.id())?;
+        admins.check_without(now, AdminEnd::Token, |_, token| token.id() == self.id())?;
 
         let event = EventData::TokenRevoked(TokenRevoked {
             token: self.id(),

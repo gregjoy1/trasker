@@ -1,9 +1,9 @@
 use thiserror::Error;
 
-use super::{Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
+use super::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, Name, Timestamp,
-    events::{ActorUpdated, EventData, ObjectType, Replaced},
+    events::{ActorUpdated, EventData, Replaced},
 };
 
 /// The label that says what an actor is. It gives no access.
@@ -172,7 +172,7 @@ impl Actor {
         }
 
         if self.state() == ActorState::Active {
-            admins.check_without(now, ObjectType::Actor, |actor, _| actor.id() == self.id())?;
+            admins.check_without(now, AdminEnd::Actor, |actor, _| actor.id() == self.id())?;
         }
 
         Ok(self.with_state(ActorState::Deactivated, EventData::ActorDeactivated))
@@ -433,7 +433,7 @@ mod tests {
         );
         assert_eq!(
             greg.object().deactivate(&admins_with(1), NOW),
-            Err(DeactivateError::LastAdmin(LastAdmin(ObjectType::Actor)))
+            Err(DeactivateError::LastAdmin(LastAdmin(AdminEnd::Actor)))
         );
     }
 }
