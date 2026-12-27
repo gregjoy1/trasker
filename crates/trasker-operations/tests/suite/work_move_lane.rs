@@ -1,7 +1,5 @@
 //! The move of a task to a different lane.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use serde_json::{Value, json};
 use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
@@ -14,35 +12,16 @@ use trasker_operations::{
         set_task_metadata, set_task_status, show_task, take_task,
     },
 };
-use trasker_protocol::{Call, ErrorBody, ErrorClass, Event, Operation, Task, TaskOrKey};
+use trasker_protocol::{ErrorBody, ErrorClass, Event, Operation, Task, TaskOrKey};
 
 use crate::{
-    common::{Steps, TestWorkspace, all_events, full, refused, types, with_version},
+    common::{
+        Steps, TestWorkspace, all_events, full, refused, run_with_request_id as run, types,
+        with_version,
+    },
     history::assert_events_explain,
     send::send,
 };
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: Steps<Q>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    static SENT: AtomicU32 = AtomicU32::new(0);
-
-    // With a `request_id`, the replay knows which events belong together.
-    let number = SENT.fetch_add(1, Ordering::Relaxed);
-    let mut request = request.as_object().unwrap().clone();
-
-    request.insert("request_id".to_owned(), format!("command {number}").into());
-
-    let mut fields = Fields::new(request);
-    let sender = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
-
-    steps(workspace.context(), &sender, fields.read().unwrap())
-        .result
-        .map_err(|error| error.body())
-}
 
 /// Runs a step as the human, which must succeed.
 fn human<Q: FromFields>(

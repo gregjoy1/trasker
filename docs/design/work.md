@@ -175,7 +175,7 @@ stateDiagram-v2
 A user writes `#EMAIL-12` in the description or a comment of a task. [Names and text](text.md#mentions-in-text-first) gives the exact form. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
 
 1. Many mentions of the same task, in the description and in all comments, make only one relation.
-2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes. The author of the text causes the events of the relation.
+2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes. The author of the text causes the events of the relation. Thus a new text adds relations only for its own mentions, and never for a key in an older text.
 3. **A user sees the relation only if the user can read both tasks.** This also applies to its events. For all other users, the relation does not exist. No reply or count shows it.
 4. The text itself does not change. A reader of the source task still sees the characters `#HR-5`, but not whether that task exists.
 5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.

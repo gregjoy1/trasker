@@ -28,6 +28,7 @@ pub use relation::{
     AddRelation, ListRelations, RemoveRelation, RequestedRelation, add_relation, list_relations,
     remove_relation,
 };
+pub(crate) use relation::{add_mentions, follow_mentions};
 pub use sub_tasks::OpenWork;
 pub(crate) use task::time_text;
 pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};

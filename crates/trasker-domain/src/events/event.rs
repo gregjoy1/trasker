@@ -128,6 +128,7 @@ pub enum EventData {
     RelationRemoved(RelationChanged),
     CommentAdded(CommentAdded),
     CommentEdited(CommentEdited),
+    CommentMentioned(CommentMentioned),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -337,6 +338,17 @@ pub struct CommentEdited {
     pub edited_at: Replaced<Option<Timestamp>>,
 }
 
+/// An actor that the new text of a comment names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentMentioned {
+    /// The comment with the text.
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    /// The mentioned actor.
+    pub actor: ActorId,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -424,6 +436,7 @@ impl EventData {
             Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::CommentAdded(_) => EventType::CommentAdded,
             Self::CommentEdited(_) => EventType::CommentEdited,
+            Self::CommentMentioned(_) => EventType::CommentMentioned,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -481,6 +494,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
             Self::CommentEdited(change) => Subject::Comment(change.comment),
+            Self::CommentMentioned(change) => Subject::Comment(change.comment),
         }
     }
 
@@ -519,6 +533,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => vec![change.lane],
             Self::CommentEdited(change) => vec![change.lane],
+            Self::CommentMentioned(change) => vec![change.lane],
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -588,6 +603,7 @@ impl EventData {
             | Self::RelationRemoved(_)
             | Self::CommentAdded(_)
             | Self::CommentEdited(_)
+            | Self::CommentMentioned(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)
