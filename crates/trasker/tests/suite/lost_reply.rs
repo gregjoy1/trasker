@@ -20,14 +20,26 @@ use crate::{
 };
 
 /// Stands between the client and a real server. It loses some of the replies.
-struct LossySocket {
-    address: String,
+pub(crate) struct LossySocket {
+    pub(crate) address: String,
     /// Gives one value for each connection of a client.
     connections: mpsc::Receiver<()>,
 }
 
 impl LossySocket {
     fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
+        Self::with(client, name, move |number| {
+            replies_to_lose.contains(&number)
+        })
+    }
+
+    /// `loses_reply` runs after the server did the command, and before the client
+    /// knows it. It gets the number of the connection, from 0.
+    pub(crate) fn with(
+        client: &ClientHome,
+        name: &str,
+        loses_reply: impl Fn(usize) -> bool + Send + 'static,
+    ) -> Self {
         let path = client.home.path(name);
         let listener = UnixListener::bind(&path).unwrap();
         let server = client.home.socket("personal");
@@ -37,7 +49,7 @@ impl LossySocket {
         thread::spawn(move || {
             for (number, stream) in listener.incoming().enumerate() {
                 connected.send(()).ok();
-                forward(&stream.unwrap(), &server, replies_to_lose.contains(&number));
+                forward(&stream.unwrap(), &server, || loses_reply(number));
             }
         });
 
@@ -50,7 +62,7 @@ impl LossySocket {
 
 /// Sends the request on. The first bytes of a reply prove that the server did
 /// the command, so a lost reply ends there.
-fn forward(client: &UnixStream, server: &Path, loses_reply: bool) {
+fn forward(client: &UnixStream, server: &Path, loses_reply: impl FnOnce() -> bool) {
     let server = UnixStream::connect(server).unwrap();
     let mut from_client = client.try_clone().unwrap();
     let mut to_server = server.try_clone().unwrap();
@@ -58,7 +70,7 @@ fn forward(client: &UnixStream, server: &Path, loses_reply: bool) {
     let mut start = [0; 1_024];
     let size = (&server).read(&mut start).unwrap();
 
-    if !loses_reply {
+    if !loses_reply() {
         (&*client).write_all(&start[..size]).unwrap();
         // Until the client closes its side, the server keeps the connection.
         requests.join().unwrap().ok();

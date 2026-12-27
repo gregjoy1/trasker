@@ -2,6 +2,7 @@ use std::{fmt, io, path::PathBuf, process::ExitCode};
 
 use thiserror::Error;
 use trasker_protocol::{ErrorBody, ErrorClass, ExpectedHolder};
+use uuid::Uuid;
 
 use crate::configuration::ConfigurationError;
 
@@ -156,6 +157,16 @@ pub(crate) enum ClientError {
         saved: Vec<String>,
     },
     #[error(
+        "The workspace {workspace} has a saved token with the name {name} already, so nothing \
+         changed. Select a different name, or replace that secret with --replace."
+    )]
+    SavedTokenExists { workspace: String, name: String },
+    #[error(
+        "The server made the token {token}, but its secret is not saved, so no one can use it. \
+         First revoke this token: trasker token revoke {token}. The cause: {cause}"
+    )]
+    SecretNotSaved { token: Uuid, cause: Box<Self> },
+    #[error(
         "The connection is replaced, so the client does not send a saved token to it. Give the \
          secret for this server in TRASKER_TOKEN."
     )]
@@ -194,7 +205,7 @@ pub(crate) enum ClientError {
         read: Box<ReadValues>,
     },
     #[error(
-        "The reply to the command was lost, so the server could have made a token. No one can read \
+        "The reply to the command was lost or is not readable, so the server could have made a token. No one can read \
          its secret again, and trasker never repeats this command. List the tokens: trasker token \
          list. Then revoke one that is not wanted: trasker token revoke <id>"
     )]
@@ -216,7 +227,7 @@ pub(crate) enum ClientError {
     #[error("Stopped, and changed nothing.")]
     Declined,
     #[error(
-        "trasker init needs a workspace of the client configuration, so it does not operate with \
+        "This command needs a workspace of the client configuration, so it does not operate with \
          a replaced connection. Remove --connection or TRASKER_CONNECTION."
     )]
     ConnectionReplaced,
@@ -254,6 +265,12 @@ impl ClientError {
             }
             Self::SavedTokenUnknown { saved, .. } => {
                 new(Invalid, "saved_token_unknown").with("saved", saved.clone())
+            }
+            Self::SavedTokenExists { name, .. } => {
+                new(Invalid, "saved_token_exists").with("name", name.as_str())
+            }
+            Self::SecretNotSaved { token, .. } => {
+                new(Refused, "secret_not_saved").with("token", token.to_string())
             }
             Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
                 .with("object", "label")

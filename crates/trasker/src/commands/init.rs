@@ -51,7 +51,10 @@ pub(super) fn run(
     common: &CommonArguments,
     output: Output,
 ) -> Result<(), ClientError> {
-    let file = ConfigurationFile::find(configuration_path(common)?)?;
+    let file = ConfigurationFile::find(
+        configuration_path(common)?,
+        "run trasker init again. It uses the lane if that exists already.",
+    )?;
     let location = Location::current().map_err(ClientError::CurrentDirectory)?;
     let directory = location.to_connect();
 

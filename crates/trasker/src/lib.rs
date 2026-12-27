@@ -9,6 +9,7 @@ mod directory;
 mod error;
 mod output;
 mod prompt;
+mod secret_file;
 mod selection;
 mod text_argument;
 mod time;

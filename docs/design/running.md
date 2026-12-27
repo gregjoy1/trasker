@@ -288,11 +288,13 @@ The token decides the actor and the kind. A client cannot send a different actor
 - **Default.** `trasker init` sets the `agent` token as the default. Thus a caller that selects nothing does not get the access of the admin. Later, MCP also uses the `agent` token, and the terminal UI uses the `human` token.
 - **Act as the human.** Use `--as human`, or a shell alias such as `alias tg='trasker --as human'`. Do not export `TRASKER_AS=human`. Each agent that starts from that shell inherits it, and then acts as the admin.
 - **Names.** The name of a saved token exists only in the client configuration. It is not the handle of an actor. `--as` does not search the actors on the server.
-- **Save a token.** `trasker token create <actor> --save <name>` writes the secret to a file in the [tokens directory](#files) and adds the name to the client configuration. It does not print the secret. It never changes `default_as`.
+- **Save a token.** `trasker token create <actor> --save <name>` writes the secret to a file in the [tokens directory](#files) and adds the name to the client configuration. It does not print the secret. It never changes `default_as`. Without `--name`, the token on the server gets the saved name too.
+  - A new saved name has 1 to 100 letters, digits, `-`, `_` and `.`. It starts with a letter or a digit, because it is also the name of the file.
+  - The file goes in the tokens directory of the local workspace name. If the file exists but the configuration does not name it, the client refuses, also with `--replace`. A different configuration can use that file.
   - Before it sends the command, the client checks that the name is free and that it can write both files. If the name exists, it refuses with `saved_token_exists`, unless the caller gives `--replace`.
-  - `--replace` overwrites the file of a saved name after the server made the new token. It does not revoke the old token. It prints the other tokens of that actor that still operate.
+  - `--replace` overwrites the file of a saved name after the server made the new token. It does not revoke the old token. It prints the other tokens of that actor that still operate. The file keeps its place, also behind a symbolic link.
   - It needs a workspace from the client configuration. Thus it refuses with a replaced connection.
-  - If the save fails after the server made the token, the message gives the token to revoke. It does not print the secret.
+  - If the save fails after the server made the token, the client removes the new file and gives the error `secret_not_saved`. The message gives the token to revoke. It does not print the secret.
 - **Unknown name.** If no saved token has the name, the client refuses before it contacts the server. It lists the saved names.
 - **Two selections.** `--as` replaces both variables. If `TRASKER_AS` and `TRASKER_TOKEN` are both set without `--as`, the client refuses.
 - **No second choice.** If the selected token is missing or not valid, the command fails. It never uses the default token instead.
