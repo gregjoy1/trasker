@@ -1,0 +1,610 @@
+//! The table "Who can read and create other objects" of `docs/design/access.md`.
+//! It has one test for each row whose object exists.
+
+use serde_json::{Value, json};
+use trasker_domain::access::{Level, Scope};
+use trasker_operations::Sender;
+use trasker_protocol::{ErrorBody, Operation};
+
+use crate::{
+    common::{TestWorkspace, all_events},
+    send::send,
+};
+
+const LEVELS: [(&str, Level); 5] = [
+    ("submit", Level::Submit),
+    ("read", Level::Read),
+    ("comment", Level::Comment),
+    ("work", Level::Work),
+    ("admin", Level::Admin),
+];
+
+/// The actors of a test. The first one has no grants. Then come five with one
+/// level each on the lanes of the test, from `submit` to `admin`, and five with
+/// the same levels on the workspace.
+///
+/// A text such as `. xoooo xoooo` has what each of them gets, in this order:
+///
+/// | Sign | Meaning |
+/// | --- | --- |
+/// | `o` | The object, or the effect of the command |
+/// | `x` | `access_denied`: the actor knows the object |
+/// | `.` | `not_found`, or a list without the object |
+struct Readers {
+    workspace: TestWorkspace,
+    actors: Vec<(String, Sender)>,
+}
+
+impl Readers {
+    /// Makes `ENG` and `OPS`. Each one has a task and a label. The actors with a
+    /// level on a lane have it on these lanes.
+    fn with_access_to(lanes: &[&str]) -> Self {
+        let workspace = TestWorkspace::new();
+        let mut actors = Vec::new();
+        let mut add = |handle: String, grants: &[(Level, Scope)]| {
+            let (id, sender) = workspace.add_actor(&handle, "agent", &json!({}));
+
+            for (level, scope) in grants {
+                workspace.give(id, *level, *scope);
+            }
+
+            actors.push((handle, sender));
+        };
+
+        for lane in ["ENG", "OPS"] {
+            workspace.add_lane(lane);
+        }
+
+        add("none".to_owned(), &[]);
+
+        for (name, level) in LEVELS {
+            let grants: Vec<_> = lanes
+                .iter()
+                .map(|lane| (level, workspace.lane_scope(lane)))
+                .collect();
+
+            add(format!("lane-{name}"), &grants);
+        }
+
+        for (name, level) in LEVELS {
+            add(format!("all-{name}"), &[(level, Scope::Workspace)]);
+        }
+
+        let readers = Self { workspace, actors };
+
+        for lane in ["ENG", "OPS"] {
+            readers.human(
+                Operation::TaskCreate,
+                &json!({"lane": lane, "title": "One"}),
+            );
+            readers.human(
+                Operation::LabelCreate,
+                &json!({"lane": lane, "name": format!("of {lane}")}),
+            );
+        }
+
+        readers
+    }
+
+    /// Runs an operation as the workspace admin `greg`, which must succeed.
+    fn human(&self, operation: Operation, request: &Value) -> Value {
+        send(&self.workspace, &self.workspace.human(), operation, request).unwrap()
+    }
+
+    fn id(&self, operation: Operation, request: &Value) -> Value {
+        self.human(operation, request)["id"].clone()
+    }
+
+    /// The task that a command changes. Each actor gets a new one, so that the
+    /// change of one actor does not stop the next.
+    fn new_task(&self) -> Value {
+        self.human(
+            Operation::TaskCreate,
+            &json!({"lane": "ENG", "title": "New"}),
+        )
+    }
+
+    fn signs(&self, sign: impl Fn(&str, &Sender) -> char) -> String {
+        let mut signs: String = self
+            .actors
+            .iter()
+            .map(|(handle, sender)| sign(handle, sender))
+            .collect();
+
+        // The groups of the actors.
+        signs.insert(6, ' ');
+        signs.insert(1, ' ');
+
+        signs
+    }
+
+    /// Sends the request that `request` makes for the handle of each actor. A
+    /// refused command must save nothing.
+    fn assert_each(&self, operation: Operation, expected: &str, request: impl Fn(&str) -> Value) {
+        let found = self.signs(|handle, sender| {
+            let request = request(handle);
+            let events = all_events(&self.workspace).len();
+            let result = send(&self.workspace, sender, operation, &request);
+
+            if result.is_err() {
+                assert_eq!(all_events(&self.workspace).len(), events);
+            }
+
+            sign(result.map(|_| true))
+        });
+
+        assert_eq!(found, expected, "{operation:?}");
+    }
+
+    /// Says which actors find an object in a list. `id` gives it for the handle
+    /// of the actor.
+    fn assert_lists(
+        &self,
+        operation: Operation,
+        request: &Value,
+        expected: &str,
+        id: impl Fn(&str) -> Value,
+    ) {
+        let found = self.signs(|handle, sender| {
+            let id = id(handle);
+            let page = send(&self.workspace, sender, operation, request);
+
+            assert!(id.is_string());
+            sign(page.map(|page| {
+                assert_eq!(page["next_cursor"], Value::Null, "all rows are on one page");
+
+                page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    // An event has an identifier of its own.
+                    .any(|item| *item.pointer("/subject/id").unwrap_or(&item["id"]) == id)
+            }))
+        });
+
+        assert_eq!(found, expected, "{operation:?} {request}");
+    }
+
+    /// The same for the events of an object: in the list of all events of its
+    /// type, and as the `subject` of the filter.
+    fn assert_events(&self, object: &str, expected: &str, id: impl Fn(&str) -> Value) {
+        let request = json!({"type": object, "limit": 200});
+
+        self.assert_lists(Operation::EventList, &request, expected, &id);
+        self.assert_each(
+            Operation::EventList,
+            expected,
+            |handle| json!({"subject": id(handle), "type": object}),
+        );
+    }
+
+    /// Says which actors see a value in the reply for one object.
+    fn assert_shows(&self, operation: Operation, request: &Value, value: &str, expected: &str) {
+        let found = self.signs(|_, sender| {
+            let shown = send(&self.workspace, sender, operation, request);
+
+            sign(shown.map(|shown| !shown[value].is_null()))
+        });
+
+        assert_eq!(found, expected, "{operation:?} {value}");
+    }
+}
+
+fn sign(result: Result<bool, ErrorBody>) -> char {
+    match result {
+        Ok(true) => 'o',
+        Ok(false) => '.',
+        Err(error) => match error.code.as_str() {
+            "access_denied" => 'x',
+            "not_found" => '.',
+            _ => unreachable!("{error:?}"),
+        },
+    }
+}
+
+#[test]
+fn each_actor_reads_the_names_of_an_actor_and_only_a_workspace_admin_changes_them() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let greg = json!({"actor": "greg"});
+    let id = readers.id(Operation::ActorShow, &greg);
+    let all = json!({"limit": 200});
+
+    for name in ["handle", "display_name", "kind"] {
+        readers.assert_shows(Operation::ActorShow, &greg, name, "o ooooo ooooo");
+    }
+
+    readers.assert_lists(Operation::ActorList, &all, "o ooooo ooooo", |_| id.clone());
+
+    readers.assert_each(
+        Operation::ActorCreate,
+        "x xxxxx xxxxo",
+        |_| json!({"handle": "anna", "kind": "human"}),
+    );
+    readers.assert_each(
+        Operation::ActorUpdate,
+        "x xxxxx xxxxo",
+        |_| json!({"actor": "greg", "display_name": "Gregory"}),
+    );
+}
+
+#[test]
+fn only_the_actor_and_the_workspace_admins_read_its_other_data_and_its_events() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let greg = json!({"actor": "greg"});
+    let id = readers.id(Operation::ActorShow, &greg);
+    let own = |handle: &str| readers.id(Operation::ActorShow, &json!({"actor": handle}));
+
+    for value in ["origin", "state"] {
+        readers.assert_shows(Operation::ActorShow, &greg, value, ". ..... ....o");
+    }
+
+    readers.assert_events("actor", ". ..... ....o", |_| id.clone());
+    readers.assert_events("actor", "o ooooo ooooo", own);
+    // Each actor knows the handle.
+    readers.assert_each(
+        Operation::EventList,
+        "x xxxxx xxxxo",
+        |_| json!({"subject": "greg"}),
+    );
+
+    for operation in [Operation::ActorDeactivate, Operation::ActorReactivate] {
+        readers.assert_each(operation, "x xxxxx xxxxo", |_| json!({"actor": "agent"}));
+    }
+}
+
+#[test]
+fn each_actor_reads_the_workspace_and_its_labels_and_only_its_admin_changes_them() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let workspace = readers.id(Operation::WorkspaceShow, &json!({}));
+    let label = readers.id(Operation::LabelCreate, &json!({"name": "of all"}));
+
+    readers.assert_shows(
+        Operation::WorkspaceShow,
+        &json!({}),
+        "name",
+        "o ooooo ooooo",
+    );
+    readers.assert_events("workspace", "o ooooo ooooo", |_| workspace.clone());
+    readers.assert_lists(Operation::LabelList, &json!({}), "o ooooo ooooo", |_| {
+        label.clone()
+    });
+    readers.assert_events("label", "o ooooo ooooo", |_| label.clone());
+
+    for (operation, request) in [
+        (Operation::WorkspaceUpdate, json!({"name": "work"})),
+        (Operation::LabelCreate, json!({"name": "new"})),
+        (
+            Operation::LabelUpdate,
+            json!({"label": label, "name": "changed"}),
+        ),
+        (Operation::LabelArchive, json!({"label": label})),
+        (Operation::LabelRestore, json!({"label": label})),
+    ] {
+        readers.assert_each(operation, "x xxxxx xxxxo", |_| request.clone());
+    }
+}
+
+#[test]
+fn a_lane_with_its_statuses_and_labels_needs_read_and_a_change_needs_admin() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let eng = json!({"lane": "ENG"});
+    let lane = readers.human(
+        Operation::LaneUpdate,
+        &json!({"lane": "ENG", "description": "Code"}),
+    );
+    let status = &lane["statuses"][0]["id"];
+    let labels = readers.human(Operation::LabelList, &json!({"name": "of ENG"}));
+    let label = &labels["items"][0]["id"];
+
+    for part in ["name", "key", "statuses"] {
+        readers.assert_shows(Operation::LaneShow, &eng, part, ". ooooo ooooo");
+    }
+
+    for value in ["description", "default_status", "archived"] {
+        readers.assert_shows(Operation::LaneShow, &eng, value, ". .oooo .oooo");
+    }
+
+    readers.assert_lists(Operation::LaneList, &json!({}), ". ooooo ooooo", |_| {
+        lane["id"].clone()
+    });
+    readers.assert_events("lane", ". .oooo .oooo", |_| lane["id"].clone());
+    readers.assert_events("status", ". .oooo .oooo", |_| status.clone());
+    readers.assert_lists(Operation::LabelList, &json!({}), ". .oooo .oooo", |_| {
+        label.clone()
+    });
+    readers.assert_events("label", ". .oooo .oooo", |_| label.clone());
+
+    // Its key in a filter needs `read`, and `submit` shows the key.
+    for operation in [Operation::EventList, Operation::LabelList] {
+        readers.assert_each(operation, ". xoooo xoooo", |_| eng.clone());
+    }
+
+    for (operation, request) in [
+        (Operation::LaneUpdate, json!({"lane": "ENG", "name": "New"})),
+        (
+            Operation::StatusUpdate,
+            json!({"status": status, "name": "New"}),
+        ),
+        (Operation::StatusArchive, json!({"status": status})),
+        (Operation::StatusRestore, json!({"status": status})),
+    ] {
+        readers.assert_each(operation, ". xxxxo xxxxo", |_| request.clone());
+    }
+
+    readers.assert_each(
+        Operation::StatusCreate,
+        ". xxxxo xxxxo",
+        |handle| json!({"lane": "ENG", "name": handle, "type": "active"}),
+    );
+    readers.assert_each(
+        Operation::LabelCreate,
+        ". xxxxo xxxxo",
+        |handle| json!({"lane": "ENG", "name": handle}),
+    );
+
+    // `submit` does not show the labels.
+    for operation in [
+        Operation::LabelUpdate,
+        Operation::LabelArchive,
+        Operation::LabelRestore,
+    ] {
+        readers.assert_each(operation, ". .xxxo .xxxo", |_| json!({"label": label}));
+    }
+
+    let lane = readers.human(Operation::LaneShow, &eng);
+    let order: Vec<_> = lane["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| status["id"].clone())
+        .collect();
+
+    readers.assert_each(
+        Operation::StatusReorder,
+        ". xxxxo xxxxo",
+        |_| json!({"lane": "ENG", "statuses": order}),
+    );
+
+    // An archive needs a lane without open tasks.
+    readers.human(Operation::TaskMoveLane, &{
+        let task = readers.human(Operation::TaskShow, &json!({"task": "ENG-1"}));
+
+        json!({"task": "ENG-1", "version": task["version"], "lane": "OPS"})
+    });
+
+    for operation in [Operation::LaneArchive, Operation::LaneRestore] {
+        readers.assert_each(operation, ". xxxxo xxxxo", |_| eng.clone());
+    }
+
+    readers.assert_each(
+        Operation::LaneCreate,
+        "x xxxxx xxxxo",
+        |_| json!({"key": "NEW", "name": "New"}),
+    );
+}
+
+/// No command names a mention. Each writer of a text can cause one, also without
+/// the right to see it.
+#[test]
+fn a_mention_and_its_events_need_read_on_the_lanes_of_both_tasks() {
+    for (lanes, expected) in [
+        (&["ENG"][..], ". ..... .oooo"),
+        (&["OPS"], ". ..... .oooo"),
+        (&["ENG", "OPS"], ". .oooo .oooo"),
+    ] {
+        let readers = Readers::with_access_to(lanes);
+
+        for (text, expected) in [("Text", ". ..... ....."), ("See #OPS-1", expected)] {
+            readers.assert_each(Operation::TaskUpdate, writers_of_eng(lanes), |_| {
+                let task = readers.human(Operation::TaskShow, &json!({"task": "ENG-1"}));
+
+                json!({"task": "ENG-1", "version": task["version"], "description": text})
+            });
+
+            for (task, name) in [("ENG-1", "mentions"), ("OPS-1", "mentioned_by")] {
+                assert_eq!(links(&readers, task, name), expected, "{lanes:?} {task}");
+            }
+        }
+
+        let event = readers.human(Operation::EventList, &json!({"type": "relation"}));
+        let relation = &event["items"][0]["subject"]["id"];
+
+        readers.assert_events("relation", expected, |_| relation.clone());
+    }
+}
+
+/// Who can change a task of `ENG`, if these are the lanes of the actors.
+fn writers_of_eng(lanes: &[&str]) -> &'static str {
+    if lanes.contains(&"ENG") {
+        ". .xxoo .xxoo"
+    } else {
+        ". ..... .xxoo"
+    }
+}
+
+/// Says which actors see a link in the list of the direct links of a task.
+fn links(readers: &Readers, task: &str, name: &str) -> String {
+    readers.signs(|_, sender| {
+        let request = json!({"task": task});
+        let page = send(
+            &readers.workspace,
+            sender,
+            Operation::RelationList,
+            &request,
+        );
+
+        sign(page.map(|page| {
+            let links = page["items"].as_array().unwrap();
+
+            links.iter().any(|link| link["type"] == name)
+        }))
+    })
+}
+
+/// The other relations are in the list of a readable task, also if the other
+/// task is hidden. Their events name both tasks.
+#[test]
+fn a_relation_needs_read_on_one_task_and_its_events_on_both() {
+    for (lanes, listed, with_events) in [
+        (&["ENG"][..], ". .oooo .oooo", ". ..... .oooo"),
+        (&["ENG", "OPS"], ". .oooo .oooo", ". .oooo .oooo"),
+    ] {
+        let readers = Readers::with_access_to(lanes);
+        let relation = json!({"task": "ENG-1", "type": "relates_to", "other": "OPS-1"});
+
+        readers.human(Operation::RelationAdd, &relation);
+        assert_eq!(links(&readers, "ENG-1", "relates_to"), listed);
+
+        let event = readers.human(Operation::EventList, &json!({"type": "relation"}));
+        let relation = &event["items"][0]["subject"]["id"];
+
+        readers.assert_events("relation", with_events, |_| relation.clone());
+    }
+
+    let readers = Readers::with_access_to(&["ENG", "OPS"]);
+    let relation = json!({"task": "ENG-1", "type": "relates_to", "other": "OPS-1"});
+
+    for operation in [Operation::RelationAdd, Operation::RelationRemove] {
+        readers.assert_each(operation, ". .xxoo .xxoo", |_| relation.clone());
+    }
+}
+
+#[test]
+fn a_task_and_its_events_need_read_and_a_change_needs_its_level() {
+    // The actors need `submit` in the lane to which they move a task.
+    let readers = Readers::with_access_to(&["ENG", "OPS"]);
+    let id = readers.id(Operation::TaskShow, &json!({"task": "ENG-1"}));
+
+    for operation in [Operation::TaskShow, Operation::RelationList] {
+        readers.assert_each(operation, ". .oooo .oooo", |_| json!({"task": "ENG-1"}));
+    }
+
+    readers.assert_lists(Operation::TaskList, &json!({}), ". .oooo .oooo", |_| {
+        id.clone()
+    });
+    readers.assert_events("task", ". .oooo .oooo", |_| id.clone());
+    readers.assert_each(
+        Operation::TaskCreate,
+        ". oxxoo oxxoo",
+        |_| json!({"lane": "ENG", "title": "New"}),
+    );
+
+    for (operation, values) in [
+        (Operation::TaskUpdate, json!({"title": "Changed"})),
+        (Operation::TaskSetStatus, json!({"status_type": "active"})),
+        (
+            Operation::TaskSetMetadata,
+            json!({"metadata": {"ci.run": 1}}),
+        ),
+    ] {
+        readers.assert_each(operation, ". .xxoo .xxoo", |_| {
+            with_version(&readers.new_task(), &values)
+        });
+    }
+
+    // These name the holder, and not the version.
+    for (operation, values) in [
+        (Operation::TaskTake, json!({})),
+        (
+            Operation::TaskAssign,
+            json!({"assignee": "greg", "expected_assignee": null}),
+        ),
+        (Operation::TaskRelease, json!({"expected_assignee": null})),
+    ] {
+        readers.assert_each(operation, ". .xxoo .xxoo", |_| {
+            let mut request = values.clone();
+
+            request["task"] = readers.new_task()["key"].clone();
+
+            request
+        });
+    }
+
+    readers.assert_each(Operation::TaskMoveLane, ". .xxxo .xxxo", |_| {
+        with_version(&readers.new_task(), &json!({"lane": "OPS"}))
+    });
+}
+
+/// Adds the task and its version to the values of a request.
+fn with_version(task: &Value, values: &Value) -> Value {
+    let mut request = values.clone();
+
+    request["task"] = task["key"].clone();
+    request["version"] = task["version"].clone();
+
+    request
+}
+
+#[test]
+fn the_actor_of_a_grant_and_the_admins_of_its_scope_read_it_and_the_admins_give_it() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let all = json!({"limit": 200});
+    let on = |lane: Option<&str>| json!({"actor": "agent", "level": "read", "lane": lane, "whole_workspace": lane.is_none()});
+    let own = |handle: &str| {
+        let grants = readers.human(Operation::GrantList, &all);
+        let mut grants = grants["items"].as_array().unwrap().iter();
+        let own = grants.find(|grant| grant["actor"]["handle"] == handle);
+
+        own.unwrap()["id"].clone()
+    };
+
+    // The first actor has none.
+    readers.human(
+        Operation::GrantGive,
+        &json!({"actor": "none", "level": "read", "lane": "OPS"}),
+    );
+    readers.assert_lists(Operation::GrantList, &all, "o ooooo ooooo", own);
+    readers.assert_events("grant", "o ooooo ooooo", own);
+
+    for (lane, read, give, revoke) in [
+        (
+            Some("ENG"),
+            ". ....o ....o",
+            ". xxxxo xxxxo",
+            ". ....o ....o",
+        ),
+        (None, ". ..... ....o", "x xxxxx xxxxo", ". ..... ....o"),
+    ] {
+        let grant = readers.id(Operation::GrantGive, &on(lane));
+
+        readers.assert_lists(Operation::GrantList, &all, read, |_| grant.clone());
+        readers.assert_events("grant", read, |_| grant.clone());
+        readers.assert_each(Operation::GrantGive, give, |_| on(lane));
+        readers.assert_each(Operation::GrantRevoke, revoke, |_| json!({"grant": grant}));
+    }
+}
+
+#[test]
+fn the_actor_of_a_token_and_the_workspace_admins_read_it_and_the_admins_make_it() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let all = json!({"limit": 200});
+    let new = |handle: &str| {
+        let created = readers.human(Operation::TokenCreate, &json!({"actor": handle}));
+
+        created["id"].clone()
+    };
+    let of_greg = new("greg");
+
+    readers.assert_lists(Operation::TokenList, &all, ". ..... ....o", |_| {
+        of_greg.clone()
+    });
+    readers.assert_events("token", ". ..... ....o", |_| of_greg.clone());
+    readers.assert_events("token", "o ooooo ooooo", new);
+
+    readers.assert_each(
+        Operation::TokenCreate,
+        "x xxxxx xxxxo",
+        |_| json!({"actor": "agent"}),
+    );
+    readers.assert_each(
+        Operation::TokenRevoke,
+        ". ..... ....o",
+        |_| json!({"token": of_greg}),
+    );
+    // An actor sees its own token, but cannot stop it.
+    readers.assert_each(
+        Operation::TokenRevoke,
+        "x xxxxx xxxxo",
+        |handle| json!({"token": new(handle)}),
+    );
+}
