@@ -21,8 +21,8 @@ pub(crate) enum ActorCommand {
     Show(ActorArguments),
     /// Change the display name of an actor. It needs `admin` on the workspace
     Update(UpdateArguments),
-    /// Stop all tokens of an actor. Its history, grants and tasks stay. It needs
-    /// `admin` on the workspace
+    /// Stop all tokens of an actor, and release the tasks that are assigned to
+    /// it. Its history and grants stay. It needs `admin` on the workspace
     Deactivate(ActorArguments),
     /// Permit a deactivated actor to operate again. It needs `admin` on the
     /// workspace

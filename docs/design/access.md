@@ -21,7 +21,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
 - **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The `system` actor cannot be deactivated.
 - **Last admin.** The tracker refuses a command that would leave no usable workspace admin, with the code `last_one`. A usable admin is an active actor that has `admin` on the workspace and a token that operates. This one rule applies to `grant revoke`, `actor deactivate` and `token revoke`. A token that expires later counts until then.
-- **Deactivate.** All tokens of the actor stop from the next command. The actor keeps its grants, its tokens and its tasks. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. A repeat of either command changes nothing.
+- **Deactivate.** All tokens of the actor stop from the next command. The same command [releases](work.md#task-first) each task that the actor holds or that is reserved for it, in all lanes. Thus no task waits for an actor that cannot work. This release needs no other access. The actor keeps its grants and its tokens. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. It gives no task back. A repeat of either command changes nothing.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]
@@ -100,7 +100,7 @@ A lane can represent a department. Roles then show who can see it:
 6. A new assignee must have `work` on the task.
 7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
 8. An actor needs `work` on a project to add a task to it.
-9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release.
+9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release. Only a [deactivation](#actor-first) releases the tasks of an actor.
 10. If a token is revoked or an actor is deactivated, the server also closes its open event streams.
 
 **Who can read and create other objects**

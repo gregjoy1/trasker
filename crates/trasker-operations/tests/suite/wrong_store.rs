@@ -5,7 +5,7 @@ use trasker_domain::{
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{ExternalRef, Label, Relation, SavedTask, TaskFilter, TaskKey, TaskNumber},
+    work::{ExternalRef, Label, Relation, SavedTask, Task, TaskFilter, TaskKey, TaskNumber},
 };
 use trasker_operations::{
     access::SecretHash,
@@ -106,6 +106,7 @@ impl Reader for WrongWriter<'_> {
         open_sub_tasks(task: TaskId) -> Vec<SavedTask>;
         open_sub_task_ids(task: TaskId) -> Vec<TaskId>;
         parents_above(task: TaskId) -> Vec<(TaskId, TaskId)>;
+        tasks_assigned_to(actor: ActorId) -> Vec<Task>;
         relations(task: TaskId) -> Vec<Relation>;
         mentions_of(task: TaskId) -> Vec<(Relation, LaneId)>;
         blocks_after(task: TaskId) -> Vec<(TaskId, TaskId)>;

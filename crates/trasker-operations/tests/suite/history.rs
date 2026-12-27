@@ -46,7 +46,7 @@ pub(crate) fn assert_events_explain(
     let mut rest = events.as_slice();
 
     while let [event, after @ ..] = rest {
-        let is_effect = |event: &&Event| effect(&event.data).is_some();
+        let is_effect = |event: &&Event| effect(event).is_some();
         let effects = after.iter().take_while(is_effect).count();
         let (effects, next) = after.split_at(effects);
 
@@ -66,17 +66,22 @@ enum Effect {
     Blocked,
     Unblocked,
     SubTasksClosed,
+    Released,
 }
 
-fn effect(event: &EventData) -> Option<(Effect, TaskId)> {
+fn effect(event: &Event) -> Option<(Effect, TaskId)> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`follow` refuses a new event that no one handles"
     )]
-    match event {
+    match &event.data {
         EventData::TaskBlocked(of) => Some((Effect::Blocked, of.task)),
         EventData::TaskUnblocked(of) => Some((Effect::Unblocked, of.task)),
         EventData::TaskSubTasksClosed(of) => Some((Effect::SubTasksClosed, of.task)),
+        // A caller causes the other releases.
+        EventData::TaskReleased(change, _) if event.cause.caused_by.is_some() => {
+            Some((Effect::Released, change.of.task))
+        }
         _ => None,
     }
 }
@@ -147,11 +152,9 @@ impl History {
         let expected: Vec<_> = with(Effect::Blocked, &new_blocked - &blocked)
             .chain(with(Effect::Unblocked, &blocked - &new_blocked))
             .chain(with(Effect::SubTasksClosed, &parents - &new_parents))
+            .chain(with(Effect::Released, self.tasks_to_release(event)))
             .collect();
-        let mut found: Vec<_> = effects
-            .iter()
-            .filter_map(|event| effect(&event.data))
-            .collect();
+        let mut found: Vec<_> = effects.iter().filter_map(effect).collect();
 
         found.sort_unstable();
         assert_eq!(found, expected, "the effects of {event:?}");
@@ -160,7 +163,31 @@ impl History {
             assert_eq!(effect.cause.caused_by, Some(event.id), "{effect:?}");
             assert_eq!(Some(effect.cause.actor), self.system, "{effect:?}");
             assert_eq!(effect.occurred_at, event.occurred_at, "{effect:?}");
+
+            // The other effects change no value.
+            if let EventData::TaskReleased(change, reason) = &effect.data {
+                assert_eq!((&change.assignment.new, reason), (&None, &None));
+                self.apply(effect);
+            }
         }
+    }
+
+    /// The tasks that the tracker must release because of an event.
+    fn tasks_to_release(&self, event: &Event) -> BTreeSet<TaskId> {
+        let EventData::ActorDeactivated(actor) = event.data else {
+            return BTreeSet::new();
+        };
+        let is_assigned = |task: &&StoredTask| {
+            task.assignment
+                .as_ref()
+                .is_some_and(|assignment| assignment.assignee == actor)
+        };
+
+        self.tasks
+            .values()
+            .filter(is_assigned)
+            .map(|task| task.id)
+            .collect()
     }
 
     #[expect(
@@ -680,6 +707,14 @@ impl History {
             assert!(
                 !task.status_type.is_closed() || task.assignment.is_none(),
                 "{} is closed and assigned after the command {:?}",
+                task.key,
+                self.command
+            );
+            assert!(
+                task.assignment
+                    .as_ref()
+                    .is_none_or(|assignment| !self.deactivated.contains(&assignment.assignee)),
+                "{} is assigned to a deactivated actor after the command {:?}",
                 task.key,
                 self.command
             );

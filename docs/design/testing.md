@@ -147,6 +147,7 @@ After the random commands:
 - The events alone give the same grants, statuses, lanes and keys as the store.
 - After each event, at least one workspace admin remains that has a usable token.
 - No event changes a task in an archived lane, and no deactivated actor causes an event.
+- After each command, no task is assigned to a deactivated actor.
 
 ## Random tests [first]
 
