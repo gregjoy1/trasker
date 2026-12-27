@@ -220,7 +220,7 @@ fn the_server_checks_the_access_again_for_each_page() {
 
     assert_eq!(titles(&list(json!({"after": cursor})).unwrap()), ["two"]);
 
-    change_store(&workspace, "DELETE FROM grants WHERE level = 'read'");
+    workspace.revoke_all_of_agent();
     assert_eq!(titles(&list(json!({"after": cursor})).unwrap()), [""; 0]);
 }
 

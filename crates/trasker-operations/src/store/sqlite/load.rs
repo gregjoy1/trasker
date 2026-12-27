@@ -4,7 +4,8 @@ use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
     ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
-        Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
+        Actor, ActorState, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken,
+        Token, Workspace, WorkspaceName,
     },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
@@ -22,11 +23,18 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
-        Position, Reader, StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedGrant, ListedLink, ListedTask,
+        OtherTask, Position, Reader, StoreError, TaskSelection,
     },
-    stored_name::{StoredName, stored_scope},
+    stored_name::{StoredName, scope_name, stored_scope},
 };
+
+/// Selects the values of grants. A `WHERE` can follow it.
+const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked,
+        actors.handle, lanes.key AS lane_key
+     FROM grants
+     JOIN actors ON actors.id = actor_id
+     LEFT JOIN lanes ON lanes.id = lane_id";
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
@@ -143,18 +151,44 @@ impl<T: HasConnection> Reader for T {
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, actor_id, level, scope, lane_id FROM grants WHERE actor_id = ?1 ORDER BY id",
+            "SELECT id, actor_id, level, scope, lane_id, is_revoked FROM grants
+             WHERE actor_id = ?1 AND NOT is_revoked ORDER BY id",
             params![actor.to_string()],
-            |row| {
-                let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+            grant,
+        )
+    }
 
-                Ok(Grant::from_stored(
-                    GrantId::new(uuid(row, "id")?),
-                    ActorId::new(uuid(row, "actor_id")?),
-                    named(row, "level")?,
-                    checked(row, "scope", |name| stored_scope(&name, lane))?,
-                ))
-            },
+    fn workspace_admin_grants(&self) -> Result<Vec<Grant>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked
+             FROM grants JOIN actors ON actors.id = actor_id
+             WHERE level = ?1 AND scope = ?2 AND NOT is_revoked AND state = ?3
+             ORDER BY grants.id",
+            params![
+                Level::Admin.stored_name(),
+                scope_name(Scope::Workspace),
+                ActorState::Active.stored_name(),
+            ],
+            grant,
+        )
+    }
+
+    fn grant(&self, id: GrantId) -> Result<Option<ListedGrant>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{LISTED_GRANTS} WHERE grants.id = ?1"),
+            params![id.to_string()],
+            listed_grant,
+        )
+    }
+
+    fn all_grants(&self) -> Result<Vec<ListedGrant>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{LISTED_GRANTS} WHERE NOT is_revoked ORDER BY grants.id"),
+            [],
+            listed_grant,
         )
     }
 
@@ -534,6 +568,30 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
         origin: named(row, "origin")?,
         state: named(row, "state")?,
     }))
+}
+
+fn grant(row: &Row<'_>) -> Result<Grant, StoreError> {
+    let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+
+    Ok(Grant::from_stored(StoredGrant {
+        id: GrantId::new(uuid(row, "id")?),
+        actor: ActorId::new(uuid(row, "actor_id")?),
+        level: named(row, "level")?,
+        scope: checked(row, "scope", |name| stored_scope(&name, lane))?,
+        is_revoked: row.get("is_revoked")?,
+    }))
+}
+
+fn listed_grant(row: &Row<'_>) -> Result<ListedGrant, StoreError> {
+    let lane_key: Option<String> = row.get("lane_key")?;
+
+    Ok(ListedGrant {
+        grant: grant(row)?,
+        actor: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        lane: lane_key
+            .map(|key| LaneKey::new(key).map_err(|_| damaged("lane_key")))
+            .transpose()?,
+    })
 }
 
 fn label(row: &Row<'_>) -> Result<Label, StoreError> {

@@ -280,12 +280,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
     let task = full(create(&workspace, &agent, &task_request("first")));
     let ops = create_ops().result.unwrap();
 
-    // No operation can revoke a grant yet.
-    change_store(
-        &workspace,
-        "DELETE FROM grants
-         WHERE actor_id = (SELECT id FROM actors WHERE handle = 'agent')",
-    );
+    workspace.revoke_all_of_agent();
     workspace.give_agent(Level::Submit, lane);
 
     let only_key = create(&workspace, &agent, &task_request("first"));
@@ -314,7 +309,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         ops.id.to_string(),
     );
 
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     // The key of the task names a lane that the agent cannot see.
     let hidden = create(&workspace, &agent, &task_request("first"));

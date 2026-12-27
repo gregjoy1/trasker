@@ -9,14 +9,17 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp, TokenId,
-    access::{Grant, Handle, Level, Scope, Token, TokenKind, WorkspaceName},
+    ActorId, HistoryId, LaneId, Name, Timestamp, TokenId,
+    access::{Handle, Level, Scope, Token, TokenKind, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::LaneKey,
 };
 use trasker_operations::{
-    Clock, Context, Identifiers, Sender,
-    access::{Initialized, Secret, create_actor, initialize},
+    Clock, Context, Identifiers, Reference, Sender,
+    access::{
+        GiveGrant, Initialized, RevokeGrant, Secret, create_actor, give_grant, initialize,
+        revoke_grant,
+    },
     fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
     store::{
@@ -167,10 +170,7 @@ impl TestWorkspace {
     }
 
     pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
-        let reader = self.test.store.reader().unwrap();
-        let agent = reader.actor_by_handle(&Handle::first_agent()).unwrap();
-
-        self.give(agent.unwrap().id(), level, scope);
+        self.give(self.actor(&Handle::first_agent()), level, scope);
     }
 
     /// Makes an actor with `actor create`, and a token for it. `values` can have
@@ -205,9 +205,37 @@ impl TestWorkspace {
     }
 
     pub(crate) fn give(&self, actor: ActorId, level: Level, scope: Scope) {
-        let grant = Grant::give(GrantId::new(self.ids.next()), actor, level, scope);
+        let request = GiveGrant {
+            actor: Reference::Id(actor),
+            level,
+            lane: scope.lane().map(Reference::Id),
+        };
 
-        self.save_as_system(Change::Grant(grant));
+        give_grant(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Revokes all grants of the actor `agent`.
+    pub(crate) fn revoke_all_of_agent(&self) {
+        let reader = self.test.store.reader().unwrap();
+        let grants = reader.grants(self.actor(&Handle::first_agent())).unwrap();
+
+        drop(reader);
+
+        for grant in grants {
+            let request = RevokeGrant { grant: grant.id() };
+
+            revoke_grant(self.context(), &self.human(), request)
+                .result
+                .unwrap();
+        }
+    }
+
+    pub(crate) fn actor(&self, handle: &Handle) -> ActorId {
+        let reader = self.test.store.reader().unwrap();
+
+        reader.actor_by_handle(handle).unwrap().unwrap().id()
     }
 
     fn save_as_system(&self, change: Change) {

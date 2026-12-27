@@ -124,7 +124,9 @@ CREATE TABLE grants (
     actor_id TEXT NOT NULL REFERENCES actors (id),
     level TEXT NOT NULL,
     scope TEXT NOT NULL,
-    lane_id TEXT REFERENCES lanes (id)
+    lane_id TEXT REFERENCES lanes (id),
+    -- The row stays, because it says who can read the events of the grant.
+    is_revoked INTEGER NOT NULL
 ) STRICT;
 
 CREATE INDEX grants_by_actor ON grants (actor_id);

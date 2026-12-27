@@ -307,12 +307,11 @@ mod tests {
     fn access(level: Level) -> Access {
         let grant = GrantId::new(Uuid::from_u128(5));
 
-        Access::new(vec![Grant::from_stored(
-            grant,
-            AGENT,
-            level,
-            Scope::Lane(LANE),
-        )])
+        Access::new(vec![
+            Grant::give(grant, AGENT, level, Scope::Lane(LANE))
+                .object()
+                .clone(),
+        ])
     }
 
     fn actor(state: ActorState) -> Actor {

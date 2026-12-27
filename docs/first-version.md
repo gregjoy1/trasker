@@ -127,10 +127,10 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 3. Access
 
-- **Build:** more actors with their origin, `token create --save`, grants for each scope, all levels, lane and status administration, `workspace update`, `move_lane`, and `trasker init` for each later lane.
+- **Build:** more actors with their origin, `token create --save`, the grants for the workspace and for a lane, all levels, lane and status administration, `workspace update`, `move_lane`, and `trasker init` for each later lane.
 - **Read:** [Access](design/access.md), [Work](design/work.md) "Move to a different lane".
 - **Checks:**
-  - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events.
+  - One test for each row of the "Who can read and create other objects" table, for lists, single objects and events. The rows for comments, artifacts, projects and subscriptions get their tests in the step that builds the object.
   - An unreadable object gives the same reply as a missing object, also for `take` on a held task and for an old version.
   - A loop through a hidden task is refused, and the error does not name that task.
   - A user who can read only one of two tasks finds no sign of a mention between them: not in lists, counts, replies or events.
@@ -141,9 +141,10 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 
 ### Step 4. Humans in the loop
 
-- **Build:** comments (with task mentions), questions, artifacts, projects, the summary and text search. Add the summary, the comment before an early release, and `question ask` to the guide.
+- **Build:** comments (with task mentions), questions, artifacts, projects, the grants for a project, the summary and text search. Add the summary, the comment before an early release, and `question ask` to the guide.
 - **Read:** [Planning](design/planning.md), [Collaboration](design/collaboration.md), [Walkthrough](design/walkthrough.md), [Storage](design/storage.md), "Artifact store", and [Queries and search](design/queries.md).
 - **Checks:**
+  - The rows for comments, artifacts and projects of the "Who can read and create other objects" table have their tests.
   - The open question list shows who replied last.
   - A new answer without `--replace` is refused on an answered question. With it, the event contains the old and the new answer.
   - An edit of an accepted answer is refused.
@@ -165,6 +166,7 @@ Each step ends with a program or a test suite that operates. Finish the checks o
 - **Build:** subscriptions, the live stream, `event follow`, `question wait`, the listener and `caused_by`. Add `question wait` to the guide.
 - **Read:** [Events](design/events.md), [HTTP API](design/api.md) "Event stream", [Command line](design/command-line.md) "Wait for a reply", [Running trasker](design/running.md), "Listener".
 - **Checks:**
+  - The row for subscriptions of the "Who can read and create other objects" table has its tests.
   - A consumer that reconnects misses no event.
   - A client that loads tasks, then starts a stream from `Trasker-Position`, misses no event.
   - `question wait` finds a reply that came before it started, and a reply that comes between its read and its stream.

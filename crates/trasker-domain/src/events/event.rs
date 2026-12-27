@@ -92,6 +92,7 @@ pub enum EventData {
     ActorCreated(Actor),
     ActorUpdated(ActorUpdated),
     GrantGiven(Grant),
+    GrantRevoked(Grant),
     TokenCreated(Token),
     LabelCreated(Label),
     LabelUpdated(LabelUpdated),
@@ -272,6 +273,7 @@ impl EventData {
             Self::ActorCreated(_) => EventType::ActorCreated,
             Self::ActorUpdated(_) => EventType::ActorUpdated,
             Self::GrantGiven(_) => EventType::GrantGiven,
+            Self::GrantRevoked(_) => EventType::GrantRevoked,
             Self::TokenCreated(_) => EventType::TokenCreated,
             Self::LabelCreated(_) => EventType::LabelCreated,
             Self::LabelUpdated(_) => EventType::LabelUpdated,
@@ -304,7 +306,7 @@ impl EventData {
             Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
             Self::ActorUpdated(change) => Subject::Actor(change.actor),
-            Self::GrantGiven(grant) => Subject::Grant(grant.id()),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::LabelCreated(label) => Subject::Label(label.id()),
             Self::LabelUpdated(change) => Subject::Label(change.label),
@@ -359,7 +361,9 @@ impl EventData {
                     vec![source, target]
                 }
             }
-            Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
+                grant.scope().lane().into_iter().collect()
+            }
             Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
             Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
@@ -388,6 +392,7 @@ impl EventData {
             | Self::ActorCreated(_)
             | Self::ActorUpdated(_)
             | Self::GrantGiven(_)
+            | Self::GrantRevoked(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)
             | Self::LabelUpdated(_)

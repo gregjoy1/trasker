@@ -3,6 +3,7 @@
 
 pub(crate) mod actor;
 pub(crate) mod event;
+pub(crate) mod grant;
 pub(crate) mod guide;
 pub(crate) mod init;
 pub(crate) mod label;
@@ -53,6 +54,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
         Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Actor(command) => actor::run(command, &common, output),
         Command::Event(command) => event::run(command, &common, output),
+        Command::Grant(command) => grant::run(command, &common, output),
         Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),

@@ -18,7 +18,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Label};
 
-use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
@@ -434,8 +434,7 @@ fn a_repeat_shows_a_label_only_to_a_caller_that_can_read_it() {
         created
     );
 
-    // No operation can revoke a grant yet.
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     let hidden = refused(run(&workspace, &agent, create_label, &request), "not_found");
 

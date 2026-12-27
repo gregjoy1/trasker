@@ -8,7 +8,6 @@ use trasker_domain::{
 use trasker_operations::{
     Sender,
     events::list_events,
-    store::Store,
     work::{create_label, create_task, set_task_status, update_task},
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
@@ -465,15 +464,7 @@ fn a_caller_gets_only_the_events_that_it_can_read() {
 fn an_admin_reads_the_grants_of_its_scope() {
     let workspace = TestWorkspace::new();
     let [eng, ops] = ["ENG", "OPS"].map(|key| workspace.add_lane(key));
-    let greg = workspace
-        .test
-        .store
-        .reader()
-        .unwrap()
-        .actor_by_handle(&Handle::new("greg").unwrap())
-        .unwrap()
-        .unwrap()
-        .id();
+    let greg = workspace.actor(&Handle::new("greg").unwrap());
     let grants = |sender: &Sender| {
         list(&workspace, sender, &json!({"type": "grant"}))
             .unwrap()
@@ -745,7 +736,7 @@ fn a_cursor_gives_no_access() {
     let of_agent = cursor(&workspace.agent());
 
     assert!(of_agent.is_some());
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     for cursor in [of_human, of_agent] {
         let request = json!({"type": "task", "limit": 1, "after": cursor});
