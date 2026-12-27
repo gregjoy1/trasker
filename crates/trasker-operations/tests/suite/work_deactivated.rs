@@ -269,6 +269,42 @@ fn a_reader_of_the_lane_sees_why_the_task_is_free_but_not_the_deactivation() {
     assert_eq!(agent.state, None);
 }
 
+#[test]
+fn a_release_before_a_move_hides_the_old_lane_but_not_the_reason() {
+    let workspace = with_lanes();
+    let task = add_held(&workspace, &workspace.agent(), "ENG");
+    let hidden_lane = show(&workspace, &task).lane.id.to_string();
+    let (reader, sender) = workspace.add_actor("reader", "agent", &json!({}));
+
+    workspace.give(reader, Level::Read, workspace.lane_scope("OPS"));
+    workspace.deactivate("agent");
+    workspace.move_task(&task, "OPS");
+
+    let request = json!({"subject": "OPS-1", "type": "task.released"});
+    let releases = |sender: &Sender| {
+        let page = run(&workspace, sender, list_events, &request).unwrap();
+
+        json!(page.items)
+    };
+    let all = releases(&workspace.human());
+    let mut expected = all.clone();
+
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(all[0]["lanes"], json!([{"id": hidden_lane}]));
+    assert_eq!(all[0]["changes"]["reason"]["new"], "assignee deactivated");
+
+    expected[0]["lanes"] = json!([{"hidden": true}]);
+
+    let seen = releases(&sender);
+    let text = seen.to_string();
+
+    assert_eq!(seen, expected);
+    assert!(
+        !text.contains("ENG") && !text.contains(&hidden_lane),
+        "{text}"
+    );
+}
+
 /// Each command runs in one write transaction, so the second one sees the first.
 #[test]
 fn no_take_or_assignment_at_the_same_time_survives_a_deactivation() {
