@@ -840,6 +840,10 @@ impl<T: HasConnection> Reader for T {
         let relation_type = events::relation_value(relation::TYPE);
         let of_text = RelationType::Mentions.stored_name();
         // A text on a different task can make a relation of the type `mentions`.
+        //
+        // Without the `+`, `SQLite` converts the expression to the type of the
+        // column. Then it cannot use the index, and reads all later events for each
+        // mention.
         let [no_event_as_source, no_event_as_target] =
             [relation::SOURCE, relation::TARGET].map(|side| {
                 let task = events::relation_value(side);
@@ -848,7 +852,7 @@ impl<T: HasConnection> Reader for T {
                     "NOT EXISTS (
                         SELECT 1 FROM events
                         WHERE events.type IN ({relation_events})
-                            AND {task} = mentions.task_id
+                            AND {task} = +mentions.task_id
                             AND events.number > mentions.number AND events.actor_id = ?1
                             AND {relation_type} <> '{of_text}'
                     )"
