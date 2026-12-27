@@ -113,6 +113,8 @@ The same rules apply to an object and to its events.
 
 A relation event needs `read` on both tasks, because it contains the `id` of each one. The list of links shows no `id` of a hidden task.
 
+A parent is different: `task.created` and `task.parent_changed` show its `id`, also to a caller that cannot read it. The `id` shows only that the parent exists.
+
 An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
 
 **Access by status [later]**
