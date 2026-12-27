@@ -12,7 +12,7 @@ A caller can list tasks with these filters, and can combine them:
 | Status, status type | Tasks in one or more of them |
 | Parent | Direct sub-tasks of a task, or all levels below it |
 | Label | Tasks that have all the given labels, or have none of the given labels |
-| Holder | Tasks held by or assigned to one actor or session, or tasks that no one holds |
+| Holder | Tasks held by or assigned to one actor or session, or tasks that someone or no one holds |
 | Priority, `created_at`, `updated_at`, `due_at` | Tasks in a range |
 | Metadata | Tasks with the exact value of a key |
 | Calculated value | Ready, blocked, or waits for review |

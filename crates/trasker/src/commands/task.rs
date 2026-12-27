@@ -151,8 +151,12 @@ pub(crate) struct ListArguments {
     #[arg(long, value_name = "NAME", help_heading = FILTERS)]
     assignee_session: Vec<String>,
 
-    /// Only tasks that no one holds
+    /// Only tasks that someone holds
     #[arg(long, help_heading = FILTERS)]
+    held: bool,
+
+    /// Only tasks that no one holds
+    #[arg(long, conflicts_with = "held", help_heading = FILTERS)]
     unheld: bool,
 
     /// Only tasks with this priority. It can repeat, for one of these priorities
@@ -623,6 +627,7 @@ fn list_tasks(
         project,
         assignee,
         assignee_session,
+        held,
         unheld,
         priority,
         created_after,
@@ -645,7 +650,7 @@ fn list_tasks(
         project,
         assignee,
         assignee_session,
-        held: unheld.then_some(false),
+        held: (held || unheld).then_some(held),
         priority,
         created_after,
         created_before,
