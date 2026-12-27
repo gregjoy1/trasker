@@ -452,6 +452,7 @@ fn many_sessions_that_ask_at_the_same_time_each_get_different_tasks() {
         assert!(ready.len() >= 10, "{}", ready.len());
 
         let store = &workspace.test.store;
+        let artifacts = &workspace.test.artifacts;
         let start = Barrier::new(50);
         let given: Vec<_> = thread::scope(|scope| {
             let workers: Vec<_> = (0..50)
@@ -468,6 +469,7 @@ fn many_sessions_that_ask_at_the_same_time_each_get_different_tasks() {
                             store,
                             clock: &SystemClock,
                             ids: &RandomIdentifiers,
+                            artifacts,
                         };
 
                         start.wait();

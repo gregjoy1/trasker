@@ -2,6 +2,7 @@
 //! local file drivers.
 
 pub mod access;
+pub mod artifact_store;
 mod caller;
 pub mod collaboration;
 mod environment;
@@ -17,6 +18,7 @@ mod reply;
 mod search;
 pub mod store;
 mod stored_name;
+pub mod summary;
 pub mod work;
 
 pub use caller::{Answer, Context, Sender};

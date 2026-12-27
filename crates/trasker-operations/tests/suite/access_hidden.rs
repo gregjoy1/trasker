@@ -284,6 +284,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         // A name in a filter finds nothing, and gives no error.
         | Operation::ProjectList
         | Operation::Search
+        | Operation::SummaryShow
         | Operation::TokenCreate
         | Operation::TokenList
         | Operation::WorkspaceShow
@@ -584,6 +585,7 @@ fn views(operation: Operation, project: &str, artifact: &str, question: &Value) 
             json!({"lane": "ENG"}),
             json!({"type": ["relation", "comment", "question", "artifact", "grant", "token"]}),
         ],
+        Operation::SummaryShow => vec![json!({}), json!({"session": "worker 1"})],
         Operation::ActorList
         | Operation::GrantList
         | Operation::LabelList

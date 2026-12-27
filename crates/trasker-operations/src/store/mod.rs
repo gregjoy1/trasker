@@ -24,7 +24,7 @@ use trasker_domain::{
     work::{
         Assignment, CalculatedValues, ExternalRef, Label, Obstacles, Priority, Relation,
         RelationType, SavedTask, SortValues, Task, TaskFilter, TaskKey, TaskNumber, TaskOrder,
-        TaskPlace, Title,
+        TaskPlace, TaskWait, Title,
     },
 };
 
@@ -154,6 +154,9 @@ pub trait Reader {
     /// The tasks of a selection.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
 
+    /// The tasks of a selection with the longest wait, which is first.
+    fn waiting_tasks(&self, selection: &WaitSelection<'_>) -> Result<Vec<WaitingTask>, StoreError>;
+
     /// The open sub-tasks of a task at all depths. Each one comes after its own
     /// parent. It finds none below a closed one, because there is none (R6).
     fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError>;
@@ -201,6 +204,12 @@ pub trait Reader {
         &self,
         selection: &QuestionSelection<'_>,
     ) -> Result<Vec<ListedComment>, StoreError>;
+
+    /// The open questions with the longest wait for an actor, which is first.
+    fn waiting_questions(
+        &self,
+        selection: &QuestionWaitSelection<'_>,
+    ) -> Result<Vec<WaitingQuestion>, StoreError>;
 
     /// All open questions on a task, from the oldest to the newest.
     fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError>;
@@ -279,6 +288,30 @@ pub struct QuestionSelection<'a> {
     pub after: Option<(Timestamp, CommentId)>,
     /// The maximum number of questions.
     pub limit: u32,
+}
+
+/// Selects the open questions where it is the turn of an actor, on open tasks. The
+/// rule is [`Comment::is_turn_of`].
+#[derive(Clone, Copy, Debug)]
+pub struct QuestionWaitSelection<'a> {
+    /// The actor whose turn it is.
+    pub actor: ActorId,
+    /// The lanes whose tasks the actor can read.
+    pub readable_lanes: &'a [LaneId],
+    /// Hides the questions that a different session of the actor asked. The
+    /// questions to the actor stay.
+    pub session: Option<&'a Name>,
+    /// The maximum number of questions.
+    pub limit: u32,
+}
+
+/// A question that waits for an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingQuestion {
+    /// The question.
+    pub question: ListedComment,
+    /// When a different actor wrote first after the last text of this one.
+    pub since: Timestamp,
 }
 
 /// A comment with the names of its linked objects.
@@ -474,6 +507,29 @@ pub struct TaskSelection<'a> {
     pub after: Option<TaskPlace>,
     /// The maximum number of tasks.
     pub limit: u32,
+}
+
+/// Selects tasks for the summary of an actor. Each lane must be one that it can
+/// read.
+#[derive(Clone, Copy, Debug)]
+pub struct WaitSelection<'a> {
+    /// Decides when the wait of each task started.
+    pub wait: TaskWait,
+    /// The lanes of the tasks.
+    pub lanes: &'a [LaneId],
+    /// The rule of `TaskFilter::selects`.
+    pub filter: &'a TaskFilter,
+    /// The maximum number of tasks.
+    pub limit: u32,
+}
+
+/// A task that waits, or that someone holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingTask {
+    /// The task.
+    pub task: ListedTask,
+    /// When the wait started. [`TaskWait`] gives the rule.
+    pub since: Timestamp,
 }
 
 /// Selects one page of the links of a task.

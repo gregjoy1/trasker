@@ -18,6 +18,7 @@ use trasker_operations::{
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
+    artifact_store::ArtifactStore,
     collaboration::{
         accept_reply, add_artifact, add_comment, archive_artifact, ask_question, edit_comment,
         list_artifacts, list_comments, list_questions, reply_to_comment, reply_to_question,
@@ -35,6 +36,7 @@ use trasker_operations::{
     },
     search,
     store::Store,
+    summary::show_summary,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
         list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
@@ -129,6 +131,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::StatusReorder => command(reorder_statuses),
         Operation::StatusRestore => command(restore_status),
         Operation::StatusUpdate => command(update_status),
+        Operation::SummaryShow => query(show_summary),
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),
@@ -168,7 +171,7 @@ where
 
             let answer = shared
                 .store()?
-                .write(move |store| steps(context(store), &sender, request))
+                .write(move |store, artifacts| steps(context(store, artifacts), &sender, request))
                 .await?;
 
             Ok::<_, ApiError>(reply(answer))
@@ -198,7 +201,7 @@ where
 
             let answer = shared
                 .store()?
-                .read(move |store| steps(context(store), &sender, request))
+                .read(move |store, artifacts| steps(context(store, artifacts), &sender, request))
                 .await?;
 
             Ok::<_, ApiError>(reply(answer))
@@ -208,18 +211,27 @@ where
     (Q::Call::OPERATION, handler)
 }
 
-fn context(store: &dyn Store) -> Context<'_> {
+pub(super) fn context<'a>(store: &'a dyn Store, artifacts: &'a dyn ArtifactStore) -> Context<'a> {
     Context {
         store,
         clock: &SystemClock,
         ids: &RandomIdentifiers,
+        artifacts,
     }
 }
 
 fn reply<T: serde::Serialize>(answer: Answer<T>) -> Response {
+    respond(answer, |object, repeated| {
+        Json(Reply { object, repeated }).into_response()
+    })
+}
+
+/// Adds the headers that each answer has. `write` makes the reply of a success. It
+/// also gets whether the command is a repeat.
+pub(super) fn respond<T>(answer: Answer<T>, write: impl FnOnce(T, bool) -> Response) -> Response {
     let repeated = answer.is_repeat();
     let mut response = match answer.result {
-        Ok(object) => Json(Reply { object, repeated }).into_response(),
+        Ok(object) => write(object, repeated),
         Err(error) => ApiError::from(error).into_response(),
     };
     let headers = response.headers_mut();
@@ -258,22 +270,27 @@ mod tests {
     use trasker_domain::{
         HistoryId, LabelId, Name,
         access::{Handle, Scope, WorkspaceName},
+        collaboration::FileLimit,
         events::Cause,
         work::{Label, NewLabel},
     };
     use trasker_operations::{
         Identifiers,
         access::{Secret, initialize},
+        artifact_store::LocalArtifactStore,
         flow,
         store::{
             Change, Changes, Position,
             sqlite::{SqliteStore, StoreLock},
         },
     };
-    use trasker_protocol::Lane;
+    use trasker_protocol::{Lane, UPLOAD_PATH};
 
     use super::*;
-    use crate::open_store::{OpenStore, QUEUE_LIMIT};
+    use crate::{
+        http::files,
+        open_store::{OpenStore, QUEUE_LIMIT},
+    };
 
     /// A route that only the test has.
     const PANIC: &str = "/v1/test/panic";
@@ -286,13 +303,15 @@ mod tests {
         shared: Arc<Shared>,
         human: Secret,
         runtime: Runtime,
-        _directory: TempDir,
+        directory: TempDir,
     }
 
     impl Service {
         fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
-            let lock = StoreLock::acquire(&directory.path().join("store.sqlite3")).unwrap();
+            let database = directory.path().join("store.sqlite3");
+            let artifacts = LocalArtifactStore::open(&database).unwrap();
+            let lock = StoreLock::acquire(&database).unwrap();
             let history = HistoryId::new(RandomIdentifiers.next());
             let store = SqliteStore::create(lock, history).unwrap();
             let secrets = initialize(
@@ -306,11 +325,12 @@ mod tests {
 
             Self {
                 shared: Arc::new(Shared {
-                    store: OnceLock::from(OpenStore::new(store).unwrap()),
+                    store: OnceLock::from(OpenStore::new(store, artifacts).unwrap()),
+                    file_limit: FileLimit::new(100),
                 }),
                 human: secrets.human,
                 runtime: Builder::new_multi_thread().build().unwrap(),
-                _directory: directory,
+                directory,
             }
         }
 
@@ -327,6 +347,7 @@ mod tests {
 
         fn post(&self, path: &str, secret: &str, body: &Value) -> PendingReply {
             let routes = routes()
+                .merge(files::routes())
                 .route(PANIC, command(prepare_and_panic).1)
                 .with_state(Arc::clone(&self.shared));
             let request = Request::post(path)
@@ -358,7 +379,7 @@ mod tests {
                 let store = shared.store.get().unwrap();
 
                 store
-                    .write(move |_| {
+                    .write(move |_, _| {
                         started.send(()).unwrap();
                         released.recv().ok();
                     })
@@ -373,7 +394,7 @@ mod tests {
             self.runtime
                 .block_on(
                     self.store()
-                        .read(|store| store.reader().unwrap().position().unwrap()),
+                        .read(|store, _| store.reader().unwrap().position().unwrap()),
                 )
                 .unwrap()
         }
@@ -385,6 +406,36 @@ mod tests {
         let mut context = TaskContext::from_waker(Waker::noop());
 
         assert!(matches!(reply.as_mut().poll(&mut context), Poll::Pending));
+    }
+
+    /// The request does not give its size, so the server finds it while it reads.
+    #[test]
+    fn a_file_without_a_size_stops_at_the_limit_and_goes() {
+        let service = Service::new();
+        let send = |text: &str| {
+            service.finish(service.post(UPLOAD_PATH, service.human.expose(), &json!(text)))
+        };
+        let uploads = || {
+            let directory = service.directory.path().join("artifacts/uploads");
+
+            std::fs::read_dir(directory).unwrap().count()
+        };
+
+        // The body is a JSON text, so it has two more bytes.
+        let (status, error) = send(&"a".repeat(99));
+
+        assert_eq!(status, 400);
+        assert_eq!(error["error"]["code"], "too_large");
+        assert_eq!(
+            error["error"]["details"],
+            json!({"limit": 100, "actual": null})
+        );
+        assert_eq!(uploads(), 0);
+
+        let (status, upload) = send(&"a".repeat(98));
+
+        assert_eq!((status, &upload["size"]), (200, &json!(100)));
+        assert_eq!(uploads(), 1);
     }
 
     /// The steps of a command with a fault, after the last moment before the

@@ -14,8 +14,9 @@ use trasker_operations::{
     store::{
         ArtifactSelection, Changes, CommentSelection, EventSelection, LinkSelection,
         ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask, Position, Prepared,
-        QuestionSelection, Reader, SearchResult, SearchSelection, Store, StoreError, TaskSelection,
-        TokenSelection, Writer,
+        QuestionSelection, QuestionWaitSelection, Reader, SearchResult, SearchSelection, Store,
+        StoreError, TaskSelection, TokenSelection, WaitSelection, WaitingQuestion, WaitingTask,
+        Writer,
     },
 };
 
@@ -123,6 +124,8 @@ impl Reader for WrongWriter<'_> {
         comments(selection: &CommentSelection) -> Vec<ListedComment>;
         replies(comment: CommentId) -> Vec<ListedComment>;
         questions(selection: &QuestionSelection<'_>) -> Vec<ListedComment>;
+        waiting_tasks(selection: &WaitSelection<'_>) -> Vec<WaitingTask>;
+        waiting_questions(selection: &QuestionWaitSelection<'_>) -> Vec<WaitingQuestion>;
         open_questions(task: TaskId) -> Vec<ListedComment>;
         comment_count(task: TaskId) -> u32;
         artifact(id: ArtifactId) -> Option<ListedArtifact>;

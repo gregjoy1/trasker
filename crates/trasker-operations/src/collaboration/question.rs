@@ -364,7 +364,7 @@ impl Reply for protocol::Question {
         let Some(listed) = super::comment::visible_comment(reader, caller, id)? else {
             return Ok(None);
         };
-        let Some(row) = row(caller, &listed)? else {
+        let Some(row) = question_row(caller, &listed)? else {
             return Ok(None);
         };
         let replies: Result<_, _> = reader.replies(id)?.iter().map(comment_reply).collect();
@@ -486,12 +486,15 @@ pub(crate) fn open_questions(
 fn rows(caller: &Caller, questions: &[ListedComment]) -> Result<Vec<QuestionRow>, StoreError> {
     questions
         .iter()
-        .filter_map(|listed| row(caller, listed).transpose())
+        .filter_map(|listed| question_row(caller, listed).transpose())
         .collect()
 }
 
 /// The values of a question, or `None` for a comment that asks nothing.
-fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, StoreError> {
+pub(crate) fn question_row(
+    caller: &Caller,
+    listed: &ListedComment,
+) -> Result<Option<QuestionRow>, StoreError> {
     let ListedComment {
         comment,
         author,

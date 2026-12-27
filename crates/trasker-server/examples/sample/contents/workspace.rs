@@ -9,6 +9,7 @@ use trasker_domain::{
 use trasker_operations::{
     Context, Identifiers, Sender,
     access::{SecretHash, create_actor, create_token, give_grant, initialize},
+    artifact_store::LocalArtifactStore,
     fields::{Fields, FromFields},
     flow::{
         archive_status, create_lane, create_status, reorder_statuses, show_lane, update_status,
@@ -39,6 +40,7 @@ const HUMAN: &str = "robin";
 /// A new store, with everything that the real operations need.
 pub(crate) struct SampleWorkspace {
     store: SqliteStore,
+    artifacts: LocalArtifactStore,
     past: Past,
     secrets: Secrets,
 }
@@ -63,6 +65,7 @@ impl SampleWorkspace {
         started: Span,
     ) -> Result<Self, SampleError> {
         let past = Past::new(base, started);
+        let artifacts = LocalArtifactStore::open(lock.store())?;
         let store = SqliteStore::create(lock, HistoryId::new(past.next()))?;
         let secrets = initialize(
             &store,
@@ -74,6 +77,7 @@ impl SampleWorkspace {
 
         Ok(Self {
             store,
+            artifacts,
             past,
             secrets: Secrets {
                 human: secrets.human,
@@ -375,6 +379,7 @@ impl SampleWorkspace {
             store: &self.store,
             clock: &self.past,
             ids: &self.past,
+            artifacts: &self.artifacts,
         }
     }
 

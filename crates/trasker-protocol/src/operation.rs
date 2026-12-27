@@ -60,6 +60,7 @@ pub enum Operation {
     StatusReorder,
     StatusRestore,
     StatusUpdate,
+    SummaryShow,
     TaskAssign,
     TaskCreate,
     TaskList,
@@ -118,7 +119,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 69] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -171,6 +172,7 @@ impl Operation {
         Self::StatusReorder,
         Self::StatusRestore,
         Self::StatusUpdate,
+        Self::SummaryShow,
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
@@ -570,6 +572,15 @@ impl Operation {
                 path: "/v1/statuses/{status}/update",
                 level: Some(Level::Admin),
             },
+            // It shows only what the caller can read. `trasker summary` stands alone,
+            // so it has no name.
+            Self::SummaryShow => Entry {
+                object: "summary",
+                name: "",
+                method: Method::Get,
+                path: "/v1/summary",
+                level: None,
+            },
             Self::TaskAssign => Entry {
                 object: "task",
                 name: "assign",
@@ -748,6 +759,7 @@ impl Operation {
             | Self::StatusReorder
             | Self::StatusRestore
             | Self::StatusUpdate
+            | Self::SummaryShow
             | Self::TaskAssign
             | Self::TaskCreate
             | Self::TaskList

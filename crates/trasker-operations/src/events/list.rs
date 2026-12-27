@@ -6,7 +6,7 @@ use serde_json::Map;
 use trasker_domain::{
     LaneId,
     access::{Level, Scope, Scopes},
-    events::{EventNumber, EventType, ObjectType},
+    events::{Event, EventNumber, EventType, ObjectType},
     flow::{Lane, StatusType},
     planning::Project,
 };
@@ -114,6 +114,23 @@ pub fn list_events(
             items: items?,
             next_cursor,
         })
+    })
+}
+
+/// The newest events that the caller can read.
+pub(super) fn newest_events(
+    reader: &dyn Reader,
+    caller: &Caller,
+    limit: u32,
+) -> Result<Vec<Event>, StoreError> {
+    reader.events(&EventSelection {
+        groups: &readable_groups(reader, caller)?,
+        lanes: None,
+        subjects: None,
+        after: EventNumber::START,
+        before: None,
+        newest_first: true,
+        limit,
     })
 }
 

@@ -106,7 +106,8 @@ fn a_task_a_comment_and_a_project_can_have_artifacts() {
     let of_project = add(&workspace, &json!({"project": "launch"}));
 
     assert_eq!(of_task.title, "Pull request 7");
-    assert_eq!(of_task.uri, "https://example.com/7");
+    assert_eq!(of_task.uri.as_deref(), Some("https://example.com/7"));
+    assert_eq!(of_task.file_name, None);
     assert_eq!(of_task.usage, ArtifactUsage::Output);
     assert_eq!(of_task.kind.as_deref(), Some("pull_request"));
     assert_eq!(of_task.origin, Origin::Internal);
@@ -513,6 +514,10 @@ fn the_events_of_an_artifact_have_all_its_values_and_no_other_text() {
             "parent": {"type": "comment", "id": comment},
             "title": "Pull request 7",
             "uri": "https://example.com/7",
+            "file_name": null,
+            "media_type": null,
+            "size": null,
+            "content_hash": null,
             "usage": "output",
             "kind": "report",
             "origin": "internal",
@@ -547,6 +552,10 @@ fn the_stored_event_of_an_artifact_keeps_its_form() {
             "project": new(Value::Null),
             "title": new("Pull request 7".into()),
             "uri": new("https://example.com/7".into()),
+            "file_name": new(Value::Null),
+            "media_type": new(Value::Null),
+            "size": new(Value::Null),
+            "content_hash": new(Value::Null),
             "usage": new("output".into()),
             "kind": new(Value::Null),
             "origin": new("internal".into()),

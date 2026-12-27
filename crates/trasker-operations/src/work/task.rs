@@ -407,7 +407,8 @@ pub fn list_tasks(
 
             (rank, created_at.unix_millis(), id.as_uuid())
         });
-        let items: Result<_, StoreError> = items.iter().map(|task| row(caller, task)).collect();
+        let items: Result<_, StoreError> =
+            items.iter().map(|task| task_row(caller, task)).collect();
 
         Ok(Page {
             items: items?,
@@ -471,7 +472,10 @@ fn reply_sort(sort: TaskSort) -> protocol::TaskSort {
     }
 }
 
-fn row(caller: &Caller, task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
+pub(crate) fn task_row(
+    caller: &Caller,
+    task: &ListedTask,
+) -> Result<protocol::TaskRow, StoreError> {
     let assignment = task
         .assignment
         .as_ref()

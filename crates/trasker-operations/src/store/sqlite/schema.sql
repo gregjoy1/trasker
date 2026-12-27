@@ -167,7 +167,13 @@ CREATE TABLE artifacts (
     comment_id TEXT REFERENCES comments (id),
     project_id TEXT REFERENCES projects (id),
     title TEXT NOT NULL,
-    uri TEXT NOT NULL,
+    -- Either a link, or a file with all of the next values.
+    uri TEXT,
+    file_name TEXT,
+    media_type TEXT,
+    size INTEGER,
+    -- The name of the file in the artifact store.
+    content_hash TEXT,
     usage TEXT NOT NULL,
     kind TEXT,
     origin TEXT NOT NULL,
@@ -176,7 +182,11 @@ CREATE TABLE artifacts (
     created_at INTEGER NOT NULL,
     is_archived INTEGER NOT NULL,
     CHECK ((task_id IS NULL) <> (project_id IS NULL)),
-    CHECK (comment_id IS NULL OR task_id IS NOT NULL)
+    CHECK (comment_id IS NULL OR task_id IS NOT NULL),
+    CHECK ((uri IS NULL) <> (content_hash IS NULL)),
+    CHECK ((file_name IS NULL) = (content_hash IS NULL)),
+    CHECK ((media_type IS NULL) = (content_hash IS NULL)),
+    CHECK ((size IS NULL) = (content_hash IS NULL))
 ) STRICT;
 
 CREATE INDEX artifacts_by_task ON artifacts (task_id, created_at, id) WHERE task_id IS NOT NULL;

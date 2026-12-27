@@ -31,14 +31,22 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 
 ## Artifact store
 
-1. The content hash is the name of the file. The same content is stored one time.
-2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name, or finds that the content exists. Next, it saves the `Artifact` and its event.
+1. The content hash, a SHA-256, is the name of the file. The same content is stored one time.
+2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name. If the content exists, the move replaces it with the same content. This also repairs a damaged file. Next, it saves the `Artifact` and its event.
 3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
 4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
 5. A failure can leave an unused file. The server removes such files later.
-6. The driver checks the hash when it writes and when it copies.
+6. The driver checks the hash when it writes and when it copies. To check a write, it reads the full temporary file again, before the write thread has any work.
 7. Only a redaction deletes a file that an artifact uses.
 8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.
+
+The local driver keeps its files in `artifacts/`, next to the database. Only the owner of the server can read them.
+
+| Path | Content |
+| --- | --- |
+| `artifacts/files/<hash>` | A file that an artifact uses, or that the clean-up removes later |
+| `artifacts/uploads/<actor>.<upload>.part` | An upload in progress. It goes if the client stops. |
+| `artifacts/uploads/<actor>.<upload>.<hash>` | A complete upload that no command used |
 
 One store is the primary. Copies to other stores [later] can operate at the same time, for example from a local directory to S3.
 
