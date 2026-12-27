@@ -2,10 +2,12 @@
 
 mod assignment;
 mod blockers;
+mod filter;
 mod label;
 mod link_loop;
 mod metadata;
 mod next;
+mod order;
 mod relation;
 mod sub_tasks;
 mod task;
@@ -16,6 +18,7 @@ pub use assignment::{
     AssignError, Assignment, Hold, HolderCheck, HolderCheckError, ReleaseReason, TakeError,
 };
 pub use blockers::Blockers;
+pub use filter::{TaskFacts, TaskFilter, TimeRange};
 pub use label::{
     Label, LabelChoice, LabelError, LabelNameTaken, LabelUpdate, NewLabel, StoredLabel,
 };
@@ -24,14 +27,15 @@ pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,
     MetadataValue, MetadataValueError, MetadataValueRef, SetMetadataError,
 };
-pub use next::{NotReady, Obstacles};
+pub use next::{CalculatedValues, NotReady, Obstacles};
+pub use order::{SortValues, TaskOrder, TaskPlace, TaskSort};
 pub use relation::{
     AddRelationError, NewRelation, Relation, RelationFacts, RelationType, StoredRelation,
 };
 pub use sub_tasks::{OpenSubTasks, ParentClosed};
 pub use task::{
     CreateTaskError, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task,
-    TaskPlace, Title,
+    Title,
 };
 use task_change::replace;
 pub use task_change::{

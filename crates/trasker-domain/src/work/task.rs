@@ -1,10 +1,10 @@
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::collections::BTreeSet;
 
 use thiserror::Error;
 
 use super::{
-    Assignment, Label, LabelChoice, LabelError, Metadata, ParentClosed, TaskKey, TaskNumber,
-    sub_tasks,
+    Assignment, Label, LabelChoice, LabelError, Metadata, ParentClosed, SortValues, TaskKey,
+    TaskNumber, TaskOrder, TaskPlace, sub_tasks,
 };
 use crate::{
     ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
@@ -30,47 +30,6 @@ pub enum Priority {
     Medium,
     High,
     Urgent,
-}
-
-/// The place of a task in the default order of a list. The first place has the
-/// highest priority, and then the oldest task. The identifier decides between
-/// equal tasks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TaskPlace {
-    // The derived order compares the fields from the first to the last.
-    priority: Reverse<Priority>,
-    created_at: Timestamp,
-    id: TaskId,
-}
-
-impl TaskPlace {
-    /// Makes the place of a task with these values.
-    #[must_use]
-    pub fn new(priority: Priority, created_at: Timestamp, id: TaskId) -> Self {
-        Self {
-            priority: Reverse(priority),
-            created_at,
-            id,
-        }
-    }
-
-    /// The priority of the task.
-    #[must_use]
-    pub fn priority(self) -> Priority {
-        self.priority.0
-    }
-
-    /// When an actor created the task.
-    #[must_use]
-    pub fn created_at(self) -> Timestamp {
-        self.created_at
-    }
-
-    /// The identifier of the task.
-    #[must_use]
-    pub fn id(self) -> TaskId {
-        self.id
-    }
 }
 
 /// A unit of work with a status and an end.
@@ -285,10 +244,16 @@ impl Task {
         &self.0.labels
     }
 
-    /// The place in the default order of a list.
+    /// The place in an order of a list.
     #[must_use]
-    pub fn place(&self) -> TaskPlace {
-        TaskPlace::new(self.0.priority, self.0.created_at, self.0.id)
+    pub fn place(&self, order: TaskOrder) -> TaskPlace {
+        order.place(SortValues {
+            priority: self.0.priority,
+            created_at: self.0.created_at,
+            updated_at: self.0.updated_at,
+            due_at: self.0.due_at,
+            id: self.0.id,
+        })
     }
 
     /// When the task must be complete.
@@ -439,29 +404,6 @@ mod tests {
 
         statuses.push(earlier.clone());
         assert_eq!(of_type.find(&statuses), Some(&earlier));
-    }
-
-    #[test]
-    fn the_first_place_has_the_highest_priority_then_the_oldest_task() {
-        let place = |priority, created_at, id| {
-            TaskPlace::new(
-                priority,
-                Timestamp::from_unix_millis(created_at),
-                TaskId::new(Uuid::from_u128(id)),
-            )
-        };
-
-        assert!(
-            [
-                place(Priority::Urgent, 3, 9),
-                place(Priority::High, 2, 8),
-                place(Priority::Medium, 1, 7),
-                place(Priority::Medium, 2, 5),
-                place(Priority::Medium, 2, 6),
-                place(Priority::Low, 0, 1),
-            ]
-            .is_sorted_by(|one, next| one < next)
-        );
     }
 
     #[test]

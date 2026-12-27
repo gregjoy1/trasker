@@ -17,6 +17,7 @@ mod store_contract;
 mod store_sqlite;
 mod takes;
 mod work_assignment;
+mod work_filter;
 mod work_label;
 mod work_mention;
 mod work_metadata;

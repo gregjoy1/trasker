@@ -1,39 +1,38 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
     flow::{LaneKey, StatusChoice, StatusType},
     work::{
-        CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey, MetadataValue, NewTask,
-        Priority, SavedTask, StatusUnknown, Task, TaskPlace, Title,
+        CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
+        MetadataValue, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskOrder, TaskPlace,
+        TaskSort, TimeRange, Title,
     },
 };
 use trasker_protocol::{
     self as protocol, Choice, ExternalOrigin, LinkedActor, LinkedLane, LinkedStatus, LinkedTask,
     Page, TaskOrKey, time_from_text, time_to_text,
 };
-use uuid::Uuid;
 
 use super::{
-    holder::ReplyAssignment,
+    filter::{RequestedFilter, UsedFilters, obstacles},
+    holder::{ReplyAssignment, actor_reference, find_actor},
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
     relation::{NewRelations, RequestedRelation, follow_mentions, linked_task, others_of_new_task},
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
-    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
-    TaskReference,
+    ActorReference, Answer, Context, Credentials, LaneReference, OperationError, PageRequest,
+    Reference, TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, reply_type, requested_type},
     metadata,
-    page::ListIdentity,
     reply::Reply,
     store::{Change, ListedTask, OtherTask, Reader, StoreError, TaskSelection},
+    stored_name::StoredName,
 };
 
 /// The checked form of [`protocol::CreateTask`].
@@ -214,6 +213,18 @@ impl Reply for TaskOrKey {
 pub struct ListTasks {
     pub lanes: Vec<LaneReference>,
     pub closed: bool,
+    pub filter: RequestedFilter,
+    pub assignees: Vec<ActorReference>,
+    pub sessions: Vec<Name>,
+    pub is_held: Option<bool>,
+    pub priorities: Vec<Priority>,
+    pub created_at: TimeRange,
+    pub updated_at: TimeRange,
+    pub due_at: TimeRange,
+    pub is_ready: Option<bool>,
+    pub is_blocked: Option<bool>,
+    pub waits_for_review: Option<bool>,
+    pub order: TaskOrder,
     pub page: PageRequest,
 }
 
@@ -225,17 +236,55 @@ impl FromFields for ListTasks {
             Reference::parse(text, LaneId::new, LaneKey::new)
         });
         let closed = fields.choice("closed");
+        let filter = RequestedFilter::from_fields(fields);
+        let assignees = fields.list("assignee", actor_reference);
+        let sessions = fields.list("assignee_session", Name::new);
+        let is_held = fields.optional_choice("held");
+        let priorities = fields.some_of("priority");
+        let created_at = time_range(fields, "created_after", "created_before");
+        let updated_at = time_range(fields, "updated_after", "updated_before");
+        let due_at = time_range(fields, "due_after", "due_before");
+        let is_ready = fields.optional_choice("ready");
+        let is_blocked = fields.optional_choice("blocked");
+        let waits_for_review = fields.optional_choice("waits_for_review");
+        let sort = fields.one_of("sort");
+        let is_reversed = fields.choice("reverse");
         let page = PageRequest::from_fields(fields);
 
         Some(Self {
             lanes: lanes?,
             closed: closed?,
+            filter: filter?,
+            assignees: assignees?,
+            sessions: sessions?,
+            is_held: is_held?,
+            priorities: priorities?.into_iter().map(requested_priority).collect(),
+            created_at: created_at?,
+            updated_at: updated_at?,
+            due_at: due_at?,
+            is_ready: is_ready?,
+            is_blocked: is_blocked?,
+            waits_for_review: waits_for_review?,
+            order: TaskOrder {
+                sort: sort?.map_or_default(requested_sort),
+                is_reversed: is_reversed?,
+            },
             page: page?,
         })
     }
 }
 
-/// Lists the tasks that the caller can read, in their default order.
+fn time_range(fields: &mut Fields, after: &str, before: &str) -> Option<TimeRange> {
+    let after = fields.optional(after, |text| time_from_text(&text));
+    let before = fields.optional(before, |text| time_from_text(&text));
+
+    Some(TimeRange {
+        after: after?,
+        before: before?,
+    })
+}
+
+/// Lists the tasks that the caller can read.
 pub fn list_tasks(
     context: Context<'_>,
     credentials: &Credentials,
@@ -245,31 +294,108 @@ pub fn list_tasks(
         let ListTasks {
             lanes,
             closed,
+            filter,
+            assignees,
+            sessions,
+            is_held,
+            priorities,
+            created_at,
+            updated_at,
+            due_at,
+            is_ready,
+            is_blocked,
+            waits_for_review,
+            order,
             page,
         } = request;
+        let mut used = UsedFilters::default();
         let named = caller.named_lanes(reader, &lanes)?;
-        let list = identity(caller, named.as_deref(), closed);
-        let after = page.after::<SavedPlace>(&list)?.map(TaskPlace::from);
+        let readable_lanes = caller.readable_lanes(reader)?;
 
-        let lanes = match named {
-            Some(lanes) => lanes,
-            None => caller.readable_lanes(reader)?,
-        };
-        let status_types: Vec<_> = StatusType::ALL
-            .into_iter()
-            .filter(|status_type| closed || !status_type.is_closed())
-            .collect();
+        // Without a named lane, the filter stays the same if the access changes.
+        used.add("lane", named.iter().flatten());
+        used.add("closed", closed.then_some(true));
+
+        let selects_statuses = filter.selects_statuses();
+        let mut filter = filter.find(reader, caller, &readable_lanes, &mut used)?;
+
+        if !(closed || selects_statuses) {
+            filter.status_types = StatusType::ALL
+                .into_iter()
+                .filter(|status_type| !status_type.is_closed())
+                .collect();
+        }
+
+        filter.assignees = assignees
+            .iter()
+            .map(|actor| Ok(find_actor(reader, actor)?.id()))
+            .collect::<Result<_, OperationError>>()?;
+        filter.sessions = sessions;
+        filter.is_held = is_held;
+        filter.priorities = priorities;
+        filter.created_at = created_at;
+        filter.updated_at = updated_at;
+        filter.due_at = due_at;
+        filter.is_ready = is_ready.map(|is_ready| (caller.actor(), is_ready));
+        filter.is_blocked = is_blocked;
+        filter.waits_for_review = waits_for_review;
+
+        used.add("assignee", &filter.assignees);
+        used.add("assignee_session", &filter.sessions);
+        used.add("held", is_held);
+        used.add(
+            "priority",
+            filter.priorities.iter().map(|named| named.stored_name()),
+        );
+
+        for (name, TimeRange { after, before }) in [
+            ("created", created_at),
+            ("updated", updated_at),
+            ("due", due_at),
+        ] {
+            used.add(&format!("{name}_after"), after.map(Timestamp::unix_millis));
+            used.add(
+                &format!("{name}_before"),
+                before.map(Timestamp::unix_millis),
+            );
+        }
+
+        used.add("ready", is_ready);
+        used.add("blocked", is_blocked);
+        used.add("waits_for_review", waits_for_review);
+        // The usual order is the same list with and without its name.
+        used.add(
+            "sort",
+            (order.sort != TaskSort::default()).then(|| reply_sort(order.sort).name()),
+        );
+        used.add("reverse", order.is_reversed.then_some(true));
+
+        let list = used.identity(caller);
+        let after = page.after(&list)?.map(|(rank, created_at, id)| TaskPlace {
+            rank,
+            created_at: Timestamp::from_unix_millis(created_at),
+            id: TaskId::new(id),
+        });
         let tasks = reader.tasks(&TaskSelection {
-            lanes: &lanes,
-            status_types: &status_types,
+            lanes: named.as_deref().unwrap_or(&readable_lanes),
+            filter: &filter,
+            readable_lanes: &readable_lanes,
             free_for: None,
+            order,
             after,
             limit: page.rows_to_load(),
         })?;
 
-        let Page { items, next_cursor } =
-            page.page(list, tasks, |task| SavedPlace::from(task.place()));
-        let items: Result<_, StoreError> = items.iter().map(row).collect();
+        let Page { items, next_cursor } = page.page(list, tasks, |task| {
+            let TaskPlace {
+                rank,
+                created_at,
+                id,
+            } = task.place(order);
+
+            (rank, created_at.unix_millis(), id.as_uuid())
+        });
+        let items: Result<_, StoreError> = items.iter().map(|task| row(caller, task)).collect();
 
         Ok(Page {
             items: items?,
@@ -278,53 +404,45 @@ pub fn list_tasks(
     })
 }
 
-/// Without a named lane, the filter stays the same if the access changes.
-fn identity(caller: &Caller, lanes: Option<&[LaneId]>, closed: bool) -> ListIdentity {
-    let mut filters = Map::new();
+fn reply_values(values: CalculatedValues) -> protocol::CalculatedValues {
+    let CalculatedValues {
+        is_ready,
+        is_blocked,
+        waits_for_review,
+    } = values;
 
-    if let Some(lanes) = lanes {
-        let lanes = lanes.iter().map(ToString::to_string).collect();
-
-        filters.insert("lane".to_owned(), lanes);
-    }
-
-    if closed {
-        filters.insert("closed".to_owned(), true.into());
-    }
-
-    ListIdentity::new(caller.operation, &filters.into())
-}
-
-/// The form of a place in a cursor.
-#[derive(Serialize, Deserialize)]
-struct SavedPlace(protocol::Priority, i64, Uuid);
-
-impl From<TaskPlace> for SavedPlace {
-    fn from(place: TaskPlace) -> Self {
-        Self(
-            priority(place.priority()),
-            place.created_at().unix_millis(),
-            place.id().as_uuid(),
-        )
+    protocol::CalculatedValues {
+        is_ready,
+        is_blocked,
+        waits_for_review,
     }
 }
 
-impl From<SavedPlace> for TaskPlace {
-    fn from(SavedPlace(priority, created_at, id): SavedPlace) -> Self {
-        Self::new(
-            requested_priority(priority),
-            Timestamp::from_unix_millis(created_at),
-            TaskId::new(id),
-        )
+fn requested_sort(sort: protocol::TaskSort) -> TaskSort {
+    match sort {
+        protocol::TaskSort::Priority => TaskSort::Priority,
+        protocol::TaskSort::CreatedAt => TaskSort::CreatedAt,
+        protocol::TaskSort::UpdatedAt => TaskSort::UpdatedAt,
+        protocol::TaskSort::DueAt => TaskSort::DueAt,
     }
 }
 
-fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
+fn reply_sort(sort: TaskSort) -> protocol::TaskSort {
+    match sort {
+        TaskSort::Priority => protocol::TaskSort::Priority,
+        TaskSort::CreatedAt => protocol::TaskSort::CreatedAt,
+        TaskSort::UpdatedAt => protocol::TaskSort::UpdatedAt,
+        TaskSort::DueAt => protocol::TaskSort::DueAt,
+    }
+}
+
+fn row(caller: &Caller, task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
     let assignment = task
         .assignment
         .as_ref()
         .map(|(handle, assignment)| (handle, assignment));
     let assignment = ReplyAssignment::new(assignment)?;
+    let calculated = task.calculated_values(caller.actor());
 
     Ok(protocol::TaskRow {
         id: task.id.as_uuid(),
@@ -349,6 +467,7 @@ fn row(task: &ListedTask) -> Result<protocol::TaskRow, StoreError> {
         origin: origin(task.origin),
         external_ref: task.external_ref.as_ref().map(ToString::to_string),
         has_description: task.has_description,
+        calculated: reply_values(calculated),
         created_by: LinkedActor {
             id: task.created_by.as_uuid(),
             handle: task.creator.to_string(),
@@ -420,6 +539,7 @@ fn reply(
         .parent()
         .map(|parent| linked_parent(reader, caller, parent))
         .transpose()?;
+    let calculated = task.calculated_values(caller.actor(), obstacles(reader, task)?);
 
     Ok(protocol::Task {
         id: task.id().as_uuid(),
@@ -442,6 +562,7 @@ fn reply(
         origin: origin(task.origin()),
         external_ref: task.external_ref().map(ToString::to_string),
         metadata: metadata::to_json(task.metadata()).into_iter().collect(),
+        calculated: reply_values(calculated),
         created_by: creator
             .map(|actor| LinkedActor {
                 id: actor.id().as_uuid(),

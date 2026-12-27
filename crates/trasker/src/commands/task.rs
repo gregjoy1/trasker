@@ -375,6 +375,7 @@ pub(super) fn run(
                     lane: lane.clone(),
                     closed,
                     page,
+                    ..ListTasks::default()
                 },
                 rows,
             )
@@ -439,6 +440,7 @@ fn next(
     let selection = Selection::find(common)?;
     let request = NextTask {
         lane: selected_lanes(lane, all_lanes, &selection),
+        ..NextTask::default()
     };
 
     warn_without_session(&selection, output);

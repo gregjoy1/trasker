@@ -8,7 +8,7 @@ use trasker_domain::{
     Name, TaskId,
     access::{Access, Level, Scope},
     flow::{Lane, StatusType},
-    work::{Obstacles, RelationType, Task as DomainTask, TaskKey},
+    work::{Obstacles, RelationType, Task as DomainTask, TaskFilter, TaskKey, TaskOrder},
 };
 use trasker_operations::{
     Answer, Context, Credentials, RandomIdentifiers, SystemClock,
@@ -320,45 +320,53 @@ fn ready_in_domain(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskI
     let access = Access::new(reader.grants(actor).unwrap());
     let mut tasks = all_tasks(&*reader);
 
-    tasks.sort_by_key(DomainTask::place);
+    tasks.sort_by_key(|task| task.place(TaskOrder::default()));
 
     tasks
         .iter()
         .filter(|task| access.permits(Level::Work, Scope::Lane(task.lane())))
-        .filter(|task| {
-            let blockers: Vec<_> = reader
-                .relations(task.id())
-                .unwrap()
-                .iter()
-                .filter(|relation| {
-                    relation.relation_type() == RelationType::Blocks
-                        && relation.target() == task.id()
-                })
-                .map(|relation| {
-                    let blocker = reader.task(relation.source()).unwrap().unwrap().task;
-
-                    (blocker.id(), blocker.status_type())
-                })
-                .collect();
-            let open_sub_tasks: Vec<_> = tasks
-                .iter()
-                .filter(|other| other.parent() == Some(task.id()))
-                .filter(|other| !other.status_type().is_closed())
-                .map(DomainTask::id)
-                .collect();
-
-            task.is_ready_for(actor, Obstacles::new(&blockers, &open_sub_tasks))
-        })
+        .filter(|task| task.is_ready_for(actor, obstacles_of(&*reader, &tasks, task)))
         .map(DomainTask::id)
         .collect()
 }
 
-fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
+/// The open work that stops a task. `tasks` has all tasks.
+pub(crate) fn obstacles_of(
+    reader: &dyn Reader,
+    tasks: &[DomainTask],
+    task: &DomainTask,
+) -> Obstacles {
+    let blockers: Vec<_> = reader
+        .relations(task.id())
+        .unwrap()
+        .iter()
+        .filter(|relation| {
+            relation.relation_type() == RelationType::Blocks && relation.target() == task.id()
+        })
+        .map(|relation| {
+            let blocker = reader.task(relation.source()).unwrap().unwrap().task;
+
+            (blocker.id(), blocker.status_type())
+        })
+        .collect();
+    let open_sub_tasks: Vec<_> = tasks
+        .iter()
+        .filter(|other| other.parent() == Some(task.id()))
+        .filter(|other| !other.status_type().is_closed())
+        .map(DomainTask::id)
+        .collect();
+
+    Obstacles::new(&blockers, &open_sub_tasks)
+}
+
+pub(crate) fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
     let lanes: Vec<_> = reader.lanes().unwrap().iter().map(Lane::id).collect();
     let all = TaskSelection {
         lanes: &lanes,
-        status_types: &StatusType::ALL,
+        filter: &TaskFilter::default(),
+        readable_lanes: &lanes,
         free_for: None,
+        order: TaskOrder::default(),
         after: None,
         limit: 1_000,
     };
@@ -389,8 +397,13 @@ fn ready_in_store(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId
         .collect();
     let ready = TaskSelection {
         lanes: &lanes,
-        status_types: &[StatusType::Todo],
+        filter: &TaskFilter {
+            status_types: vec![StatusType::Todo],
+            ..TaskFilter::default()
+        },
+        readable_lanes: &lanes,
         free_for: Some(actor),
+        order: TaskOrder::default(),
         after: None,
         limit: 1_000,
     };

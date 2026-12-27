@@ -4,10 +4,11 @@ use trasker_domain::{
     LaneId, TaskId,
     access::{Level, Scope},
     flow::{LaneKey, StatusType},
-    work::Obstacles,
+    work::TaskOrder,
 };
 use trasker_protocol::{self as protocol, TakenTask, TaskOrKey};
 
+use super::filter::{RequestedFilter, UsedFilters, task_facts};
 use crate::{
     Answer, Context, Credentials, LaneReference, Reference,
     caller::{Caller, Outcome},
@@ -21,6 +22,7 @@ use crate::{
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct NextTask {
     pub lanes: Vec<LaneReference>,
+    pub filter: RequestedFilter,
 }
 
 impl FromFields for NextTask {
@@ -30,12 +32,17 @@ impl FromFields for NextTask {
         let lanes = fields.list("lane", |text| {
             Reference::parse(text, LaneId::new, LaneKey::new)
         });
+        let filter = RequestedFilter::from_fields(fields);
 
-        Some(Self { lanes: lanes? })
+        Some(Self {
+            lanes: lanes?,
+            filter: filter?,
+        })
     }
 }
 
-/// Takes the first ready task of the default list order.
+/// Takes the first task of the default list order that matches the filter and that
+/// nothing stops. Without a status in the filter, the task must be planned.
 ///
 /// The store selects the task, because all tasks are too many to load. The
 /// domain then checks it.
@@ -49,10 +56,23 @@ pub fn next_task(
             Some(lanes) => lanes,
             None => caller.lanes_with(reader, Level::Work)?,
         };
+        let readable_lanes = caller.readable_lanes(reader)?;
+        let selects_statuses = request.filter.selects_statuses();
+        let mut filter =
+            request
+                .filter
+                .find(reader, caller, &readable_lanes, &mut UsedFilters::default())?;
+
+        if !selects_statuses {
+            filter.status_types = vec![StatusType::Todo];
+        }
+
         let selected = reader.tasks(&TaskSelection {
             lanes: &lanes,
-            status_types: &[StatusType::Todo],
+            filter: &filter,
+            readable_lanes: &readable_lanes,
             free_for: Some(caller.actor()),
+            order: TaskOrder::default(),
             after: None,
             limit: 1,
         })?;
@@ -73,13 +93,11 @@ pub fn next_task(
         let permit = caller
             .check(reader, Scope::Lane(task.lane()))
             .map_err(|error| disagreement(&error))?;
-        let obstacles = Obstacles::new(
-            &reader.blockers(task.id())?,
-            &reader.open_sub_task_ids(task.id())?,
-        );
+        let facts = task_facts(reader, caller, &filter, &task)?;
         let taken = task
             .take_next(
-                obstacles,
+                &filter,
+                &facts,
                 caller.actor(),
                 caller.session().cloned(),
                 caller.now,

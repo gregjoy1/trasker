@@ -17,8 +17,9 @@ use trasker_domain::{
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
-        Assignment, ExternalRef, Label, Priority, Relation, RelationType, SavedTask, TaskKey,
-        TaskNumber, TaskPlace, Title,
+        Assignment, CalculatedValues, ExternalRef, Label, Obstacles, Priority, Relation,
+        RelationType, SavedTask, SortValues, TaskFilter, TaskKey, TaskNumber, TaskOrder, TaskPlace,
+        Title,
     },
 };
 
@@ -107,7 +108,7 @@ pub trait Reader {
         external_ref: &ExternalRef,
     ) -> Result<Option<TaskId>, StoreError>;
 
-    /// The tasks of a selection, in their default order.
+    /// The tasks of a selection.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
 
     /// The open sub-tasks of a task at all depths. Each one comes after its own
@@ -193,12 +194,18 @@ pub struct EventGroup {
 pub struct TaskSelection<'a> {
     /// The lanes of the tasks.
     pub lanes: &'a [LaneId],
-    /// The types of the statuses of the tasks.
-    pub status_types: &'a [StatusType],
+    /// The rule of `TaskFilter::selects`.
+    pub filter: &'a TaskFilter,
+    /// All lanes that the caller can read. `TaskFilter::ancestors` follows a
+    /// parent link only if one of its two tasks is in such a lane. Otherwise the
+    /// result would show a link between two hidden tasks.
+    pub readable_lanes: &'a [LaneId],
     /// Selects only the tasks that this actor can start to work on: the rule of
     /// `Task::is_free_for`.
     pub free_for: Option<ActorId>,
-    /// Selects only the tasks after this place.
+    /// The order of the result.
+    pub order: TaskOrder,
+    /// Selects only the tasks after this place in the order.
     pub after: Option<TaskPlace>,
     /// The maximum number of tasks.
     pub limit: u32,
@@ -285,6 +292,7 @@ pub struct ListedTask {
     pub key: TaskKey,
     pub title: Title,
     pub has_description: bool,
+    pub obstacles: Obstacles,
     pub lane: LaneId,
     pub status: StatusId,
     pub status_name: Name,
@@ -307,10 +315,24 @@ pub struct ListedTask {
 }
 
 impl ListedTask {
-    /// The place in the default order.
+    /// The place in an order.
     #[must_use]
-    pub fn place(&self) -> TaskPlace {
-        TaskPlace::new(self.priority, self.created_at, self.id)
+    pub fn place(&self, order: TaskOrder) -> TaskPlace {
+        order.place(SortValues {
+            priority: self.priority,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            due_at: self.due_at,
+            id: self.id,
+        })
+    }
+
+    /// The calculated values, for this actor.
+    #[must_use]
+    pub fn calculated_values(&self, actor: ActorId) -> CalculatedValues {
+        let assignment = self.assignment.as_ref().map(|(_, assignment)| assignment);
+
+        CalculatedValues::new(self.status_type, assignment, self.obstacles, actor)
     }
 }
 

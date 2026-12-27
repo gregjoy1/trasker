@@ -528,6 +528,13 @@ fn a_list_reads_its_filters_and_its_page_from_the_query() {
         titles("/v1/tasks?closed=true&lane=WEB&lane=ENG"),
         ["ENG", "WEB"]
     );
+    assert_eq!(
+        titles(
+            "/v1/tasks?status_type=done&status_type=todo&held=false&sort=created_at&reverse=true"
+        ),
+        ["WEB", "OPS", "ENG"]
+    );
+    assert_eq!(titles("/v1/tasks?status=Done&held=true"), [""; 0]);
 
     let refused = get(
         &server,
