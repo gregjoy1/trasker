@@ -18,7 +18,10 @@ use trasker_operations::{
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
-    collaboration::{add_comment, edit_comment, list_comments, reply_to_comment},
+    collaboration::{
+        add_comment, ask_question, edit_comment, list_comments, list_questions, reply_to_comment,
+        reply_to_question, show_question,
+    },
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{
@@ -93,6 +96,10 @@ fn handler(operation: Operation) -> Handler {
         Operation::LaneRestore => command(restore_lane),
         Operation::LaneShow => query(show_lane),
         Operation::LaneUpdate => command(update_lane),
+        Operation::QuestionAsk => command(ask_question),
+        Operation::QuestionList => query(list_questions),
+        Operation::QuestionReply => command(reply_to_question),
+        Operation::QuestionShow => query(show_question),
         Operation::RelationAdd => command(add_relation),
         Operation::RelationList => query(list_relations),
         Operation::RelationRemove => command(remove_relation),

@@ -1,12 +1,15 @@
 use serde_json::json;
 use trasker_domain::{
-    CommentId, LongText, Timestamp,
+    Changed, CommentId, LongText, Timestamp,
     access::{Guarded, Origin},
     collaboration::{Comment, NewComment},
     work::Task,
 };
-use trasker_protocol::{self as protocol, CommentedTask, LinkedActor, ObjectId, Page};
+use trasker_protocol::{
+    self as protocol, CommentQuestion, CommentedTask, LinkedActor, ObjectId, Page,
+};
 
+use super::question::reply_state;
 use crate::{
     Answer, Context, OperationError, PageRequest, Sender, TaskReference,
     access::{reply_origin, requested_origin},
@@ -52,10 +55,13 @@ pub fn add_comment(
     context.command(sender, request, |reader, caller, request| {
         let AddComment { task, body, origin } = request;
         let (task, permit) = caller.task(reader, &task)?;
+        let comment = new_comment(context, caller, &task.task, None, body, origin);
+        let id = comment.object().id();
+        let mut changes = permit.changes();
 
-        Ok(add(
-            context, caller, &permit, &task.task, None, body, origin,
-        ))
+        changes.add(context.ids, Change::Comment(comment));
+
+        Ok((changes, id))
     })
 }
 
@@ -98,42 +104,69 @@ pub fn reply_to_comment(
         } = request;
         let (other, task, permit) = caller.comment(reader, comment)?;
 
-        Ok(add(
-            context,
-            caller,
-            &permit,
-            &task.task,
-            Some(&other),
-            body,
-            origin,
-        ))
+        add_reply(
+            context, reader, caller, &permit, &task.task, &other, body, origin,
+        )
     })
 }
 
-fn add(
+/// Adds a comment below a different one. If this answers a question, the
+/// question records it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a comment and a question have different requests with the same values"
+)]
+pub(super) fn add_reply(
     context: Context<'_>,
+    reader: &dyn Reader,
     caller: &Caller,
     permit: &Permit<'_>,
+    task: &Task,
+    other: &Comment,
+    body: LongText,
+    origin: Option<Origin>,
+) -> Result<(Changes, CommentId), OperationError> {
+    let reply = new_comment(context, caller, task, Some(other), body, origin);
+    let id = reply.object().id();
+    let question = match other.parent() {
+        Some(parent) => {
+            let parent = reader.comment(parent)?.ok_or_else(|| {
+                StoreError::Damaged(format!("the comment {} has no parent", other.id()))
+            })?;
+
+            parent.comment.record_reply(reply.object(), task.lane())
+        }
+        None => other.record_reply(reply.object(), task.lane()),
+    };
+    let mut changes = permit.changes();
+
+    // The question points to the reply, so the store needs the reply first.
+    changes.add(context.ids, Change::Comment(reply));
+
+    if let Some(question) = question {
+        changes.add(context.ids, Change::Comment(question));
+    }
+
+    Ok((changes, id))
+}
+
+fn new_comment(
+    context: Context<'_>,
+    caller: &Caller,
     task: &Task,
     reply_to: Option<&Comment>,
     body: LongText,
     origin: Option<Origin>,
-) -> (Changes, CommentId) {
-    let id = CommentId::new(context.ids.next());
-    let comment = Comment::add(NewComment {
-        id,
+) -> Changed<Comment> {
+    Comment::add(NewComment {
+        id: CommentId::new(context.ids.next()),
         task,
         reply_to,
         body,
         author: caller.actor(),
         origin: caller.origin.of_new_object(origin),
         created_at: caller.now,
-    });
-    let mut changes = permit.changes();
-
-    changes.add(context.ids, Change::Comment(comment));
-
-    (changes, id)
+    })
 }
 
 /// The checked form of [`protocol::EditComment`].
@@ -209,13 +242,13 @@ pub fn list_comments(
     context.query(sender, request, |reader, caller, request| {
         let ListComments { task, page } = request;
         let (task, _permit) = caller.task(reader, &task)?;
-        let task = task.task;
-        let list = ListIdentity::new(caller.operation, &json!({"task": task.id().to_string()}));
+        let task = task.task.id();
+        let list = ListIdentity::new(caller.operation, &json!({"task": task.to_string()}));
         let after = page
             .after(&list)?
             .map(|(time, id)| (Timestamp::from_unix_millis(time), CommentId::new(id)));
         let comments = reader.comments(&CommentSelection {
-            task: task.id(),
+            task,
             after,
             limit: page.rows_to_load(),
         })?;
@@ -223,7 +256,7 @@ pub fn list_comments(
             page.page(list, comments, |ListedComment { comment, .. }| {
                 (comment.created_at().unix_millis(), comment.id().as_uuid())
             });
-        let items: Result<_, StoreError> = items.iter().map(|row| reply(row, &task)).collect();
+        let items: Result<_, StoreError> = items.iter().map(reply).collect();
 
         Ok(Page {
             items: items?,
@@ -242,27 +275,40 @@ impl Reply for protocol::Comment {
         caller: &Caller,
         id: CommentId,
     ) -> Result<Option<Self>, StoreError> {
-        let Some(listed) = reader.comment(id)? else {
-            return Ok(None);
-        };
-
-        reader
-            .task(listed.comment.task())?
-            .filter(|task| task.is_visible(&caller.access))
-            .map(|task| reply(&listed, &task.task))
+        visible_comment(reader, caller, id)?
+            .as_ref()
+            .map(reply)
             .transpose()
     }
 }
 
-fn reply(listed: &ListedComment, task: &Task) -> Result<protocol::Comment, StoreError> {
-    let ListedComment { comment, author } = listed;
+/// The comment, if the caller can read its task now.
+pub(super) fn visible_comment(
+    reader: &dyn Reader,
+    caller: &Caller,
+    id: CommentId,
+) -> Result<Option<ListedComment>, StoreError> {
+    let Some(listed) = reader.comment(id)? else {
+        return Ok(None);
+    };
+    let is_visible = reader
+        .task(listed.comment.task())?
+        .is_some_and(|task| task.is_visible(&caller.access));
+
+    Ok(is_visible.then_some(listed))
+}
+
+pub(super) fn reply(listed: &ListedComment) -> Result<protocol::Comment, StoreError> {
+    let ListedComment {
+        comment,
+        author,
+        asked,
+        ..
+    } = listed;
 
     Ok(protocol::Comment {
         id: comment.id().as_uuid(),
-        task: CommentedTask {
-            id: task.id().as_uuid(),
-            key: task.key().to_string(),
-        },
+        task: commented_task(listed),
         parent: comment.parent().map(|parent| ObjectId {
             id: parent.as_uuid(),
         }),
@@ -274,5 +320,22 @@ fn reply(listed: &ListedComment, task: &Task) -> Result<protocol::Comment, Store
         origin: reply_origin(comment.origin()),
         created_at: time_text(comment.created_at())?,
         edited_at: comment.edited_at().map(time_text).transpose()?,
+        question: comment
+            .question()
+            .zip(asked.as_ref())
+            .map(|(question, handle)| CommentQuestion {
+                asked_actor: LinkedActor {
+                    id: question.asked.as_uuid(),
+                    handle: handle.to_string(),
+                },
+                state: reply_state(question.state),
+            }),
     })
+}
+
+pub(super) fn commented_task(listed: &ListedComment) -> CommentedTask {
+    CommentedTask {
+        id: listed.comment.task().as_uuid(),
+        key: listed.task.to_string(),
+    }
 }

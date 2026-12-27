@@ -1,5 +1,5 @@
 use trasker_domain::{
-    access::Access,
+    access::{Access, Level},
     work::{AssignError, ReleaseReason, TakeError},
 };
 use trasker_protocol::{self as protocol, TaskOrKey};
@@ -144,11 +144,11 @@ pub fn assign_task(
             }
             Err(AssignError::Closed) => return Err(OperationError::TaskClosed(task.key().clone())),
             Err(AssignError::ActorLacksAccess) => {
-                return Err(OperationError::ActorLacksAccess {
-                    actor: actor.id(),
-                    handle: actor.handle().clone(),
-                    lane: task.key().lane().clone(),
-                });
+                return Err(OperationError::actor_lacks_access(
+                    &actor,
+                    Level::Work,
+                    task.key().lane(),
+                ));
             }
         };
 

@@ -26,6 +26,7 @@ struct Names {
     label_id: String,
     status_id: String,
     comment: String,
+    question: String,
     grant: String,
     token: String,
     /// The identifiers of all objects, which `event list` accepts.
@@ -52,7 +53,6 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
     }
 
     workspace.add_actor("builder", "agent", &json!({}));
-    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
 
     let lane = id(&human(Operation::LaneShow, json!({"lane": "HR"})));
     let label = id(&human(
@@ -87,6 +87,18 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         Operation::CommentAdd,
         json!({"task": "HR-1", "body": "Tom knows it"}),
     ));
+
+    // The agent lost its access after someone asked it.
+    workspace.give_agent(Level::Comment, workspace.lane_scope("HR"));
+
+    let question = id(&human(
+        Operation::QuestionAsk,
+        json!({"task": "HR-1", "asked_actor": "agent", "body": "Does Tom know it?"}),
+    ));
+
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+
     let grant = id(&human(
         Operation::GrantGive,
         json!({"actor": "builder", "level": "read", "lane": "HR"}),
@@ -103,7 +115,12 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         .collect();
     let task = id(&task);
 
-    subjects.extend([&lane, &label, &status, &task, &comment, &grant, &token].map(Clone::clone));
+    subjects.extend(
+        [
+            &lane, &label, &status, &task, &comment, &question, &grant, &token,
+        ]
+        .map(Clone::clone),
+    );
 
     let names = |[lane, task, label_name, status_name]: [&str; 4]| Names {
         lane: lane.to_owned(),
@@ -113,6 +130,7 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         label_id: label.clone(),
         status_id: status.clone(),
         comment: comment.clone(),
+        question: question.clone(),
         grant: grant.clone(),
         token: token.clone(),
         subjects: subjects.clone(),
@@ -140,9 +158,10 @@ fn missing_names() -> [Names; 2] {
             label_id: missing(),
             status_id: missing(),
             comment: missing(),
+            question: missing(),
             grant: missing(),
             token: missing(),
-            subjects: vec![missing(); 9],
+            subjects: vec![missing(); 10],
         }
     })
 }
@@ -162,6 +181,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         label_id,
         status_id,
         comment,
+        question,
         grant,
         token,
         subjects,
@@ -191,6 +211,14 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         Operation::CommentEdit | Operation::CommentReply => {
             vec![(json!({"comment": comment, "body": "New"}), comment.clone())]
         }
+        Operation::QuestionAsk => vec![of_task(
+            json!({"task": task, "asked_actor": "greg", "body": "New"}),
+        )],
+        Operation::QuestionReply => vec![(
+            json!({"question": question, "body": "New"}),
+            question.clone(),
+        )],
+        Operation::QuestionShow => vec![(json!({"question": question}), question.clone())],
         Operation::EventList => subjects
             .iter()
             .chain([lane, task])
@@ -224,6 +252,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
             of_task(json!({"task": task, "type": "relates_to", "other": "HR-2"})),
         ],
         Operation::CommentList
+        | Operation::QuestionList
         | Operation::RelationList
         | Operation::TaskShow
         | Operation::TaskTake => {
@@ -388,8 +417,9 @@ fn an_unknown_actor_gives_the_same_error_at_each_level() {
     }
 }
 
-/// The requests that show everything that the agent can see.
-fn views(operation: Operation) -> Vec<Value> {
+/// The requests that show everything that the agent can see. `question` is a
+/// question that it can read.
+fn views(operation: Operation, question: &Value) -> Vec<Value> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the caller gives only queries, and a new one stops the test"
@@ -400,7 +430,7 @@ fn views(operation: Operation) -> Vec<Value> {
             json!({}),
             json!({"newest_first": true}),
             json!({"lane": "ENG"}),
-            json!({"type": ["relation", "comment", "grant", "token"]}),
+            json!({"type": ["relation", "comment", "question", "grant", "token"]}),
         ],
         Operation::ActorList
         | Operation::GrantList
@@ -415,6 +445,12 @@ fn views(operation: Operation) -> Vec<Value> {
             json!({"below": "ENG-1"}),
             json!({"blocked": true}),
         ],
+        Operation::QuestionShow => vec![json!({"question": question})],
+        Operation::QuestionList => vec![
+            json!({}),
+            json!({"task": "ENG-1"}),
+            json!({"my_turn": true}),
+        ],
         Operation::CommentList | Operation::RelationList | Operation::TaskShow => {
             vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
         }
@@ -426,13 +462,15 @@ fn views(operation: Operation) -> Vec<Value> {
 /// that each row also has its cursor.
 fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Value)> {
     let mut replies = Vec::new();
+    let questions = send(workspace, sender, Operation::QuestionList, &json!({})).unwrap();
+    let question = &questions["items"][0]["id"];
 
     for operation in Operation::ALL {
         if operation.entry().method != Method::Get {
             continue;
         }
 
-        for mut request in views(operation) {
+        for mut request in views(operation, question) {
             let is_list = operation.entry().name == "list";
 
             if is_list {
@@ -487,6 +525,10 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
             Operation::CommentEdit,
             json!({"comment": names.comment, "body": "Ann knows it"}),
         ),
+        (
+            Operation::QuestionReply,
+            json!({"question": names.question, "body": "No"}),
+        ),
         (Operation::GrantRevoke, json!({"grant": names.grant})),
         (
             Operation::GrantGive,
@@ -495,6 +537,10 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
         (
             Operation::GrantGive,
             json!({"actor": "builder", "level": "work", "whole_workspace": true}),
+        ),
+        (
+            Operation::QuestionAsk,
+            json!({"task": "HR-1", "asked_actor": "builder", "body": "Why?"}),
         ),
         (Operation::TokenRevoke, json!({"token": names.token})),
         (Operation::TokenCreate, json!({"actor": "builder"})),
@@ -540,6 +586,12 @@ fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
         Operation::TaskCreate,
         &json!({"lane": "ENG", "title": "Two", "parent": "ENG-1", "blocked_by": ["HR-1"],
                 "relates_to": ["HR-1"]}),
+    );
+
+    human(
+        &workspace,
+        Operation::QuestionAsk,
+        &json!({"task": "ENG-1", "asked_actor": "agent", "body": "7 or 30 days?"}),
     );
 
     let before = everything(&workspace, &workspace.agent());

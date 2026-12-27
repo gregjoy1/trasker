@@ -79,7 +79,15 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
 
-**Origin.** `create`, and `add` or `reply` for a comment, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin`. `POST /v1/questions/<id>/reply` has `body`, and optionally `origin`. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
+
+- `GET /v1/questions/<id>` gives the question with all its `replies`, the oldest first.
+- `GET /v1/questions` gives the [open questions](queries.md#queries-first) to and from the caller, without the replies. `task` selects one task. `my_turn=true` selects those where it is the turn of the caller. `session` selects those that this session of the caller asked.
+- `last_reply` has the `id`, the `author` and the time of the newest reply, or is `null`. `is_my_turn` is for the caller.
+- A comment has the field `question`. For a question, it has `asked_actor` and `state`, and otherwise it is `null`.
+- The full task has the list `open_questions`.
+
+**Origin.** `create`, `ask`, and `add` or `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 

@@ -520,7 +520,32 @@ impl Caller {
         reader: &dyn Reader,
         id: CommentId,
     ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
-        let loaded = match reader.comment(id)? {
+        self.comment_as(protocol::Comment::OBJECT, reader, id, |_| true)
+    }
+
+    /// The same for the question that a request names. A comment that asks nothing
+    /// gets the error of a missing question.
+    pub(crate) fn question(
+        &self,
+        reader: &dyn Reader,
+        id: CommentId,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        self.comment_as(protocol::Question::OBJECT, reader, id, |comment| {
+            comment.question().is_some()
+        })
+    }
+
+    fn comment_as(
+        &self,
+        object: &'static str,
+        reader: &dyn Reader,
+        id: CommentId,
+        is_object: impl FnOnce(&Comment) -> bool,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        let listed = reader
+            .comment(id)?
+            .filter(|listed| is_object(&listed.comment));
+        let loaded = match listed {
             Some(listed) => {
                 let task = reader
                     .task(listed.comment.task())?
@@ -531,7 +556,7 @@ impl Caller {
             None => None,
         };
         let visible = loaded.filter(|(_, task)| task.is_visible(&self.access));
-        let (comment, task) = found(protocol::Comment::OBJECT, &id, visible)?;
+        let (comment, task) = found(object, &id, visible)?;
         let permit = self.check(reader, task.scope())?;
 
         Ok((comment, task, permit))

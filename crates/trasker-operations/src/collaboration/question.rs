@@ -1,0 +1,372 @@
+use serde_json::Map;
+use trasker_domain::{
+    CommentId, LongText, Name, TaskId, Timestamp,
+    access::{Access, Level, Origin},
+    collaboration::{AskError, Comment, LastReply, NewQuestion, QuestionState},
+};
+use trasker_protocol::{self as protocol, LinkedActor, Page, QuestionRow};
+
+use super::comment::{add_reply, commented_task, reply as comment_reply};
+use crate::{
+    ActorReference, Answer, Context, OperationError, PageRequest, Sender, TaskReference,
+    access::{find_actor, reply_origin, requested_origin},
+    caller::Caller,
+    fields::{Fields, FromFields},
+    page::ListIdentity,
+    reply::Reply,
+    store::{Change, ListedComment, QuestionSelection, Reader, StoreError},
+    work::time_text,
+};
+
+/// The checked form of [`protocol::AskQuestion`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct AskQuestion {
+    pub task: TaskReference,
+    pub asked_actor: ActorReference,
+    pub body: LongText,
+    pub origin: Option<Origin>,
+}
+
+impl FromFields for AskQuestion {
+    type Call = protocol::AskQuestion;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let task = fields.required("task", TaskReference::of_task);
+        let asked_actor = fields.required("asked_actor", ActorReference::of_actor);
+        let body = fields.required("body", LongText::new);
+        let origin = fields.one_of("origin");
+
+        Some(Self {
+            task: task?,
+            asked_actor: asked_actor?,
+            body: body?,
+            origin: origin?.map(requested_origin),
+        })
+    }
+}
+
+/// Adds a question to one actor.
+pub fn ask_question(
+    context: Context<'_>,
+    sender: &Sender,
+    request: AskQuestion,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let AskQuestion {
+            task,
+            asked_actor,
+            body,
+            origin,
+        } = request;
+        let (task, permit) = caller.task(reader, &task)?;
+        let asked = find_actor(reader, &asked_actor)?;
+        let id = CommentId::new(context.ids.next());
+        let question = Comment::ask(NewQuestion {
+            id,
+            task: &task.task,
+            body,
+            author: caller.actor(),
+            asked: &asked,
+            asked_access: &Access::new(reader.grants(asked.id())?),
+            session: caller.session().cloned(),
+            origin: caller.origin.of_new_object(origin),
+            created_at: caller.now,
+        })
+        .map_err(|error| match error {
+            AskError::ToSelf => OperationError::QuestionToSelf,
+            AskError::ActorLacksAccess => {
+                OperationError::actor_lacks_access(&asked, Level::Comment, task.task.key().lane())
+            }
+        })?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Comment(question));
+
+        Ok((changes, id))
+    })
+}
+
+/// The checked form of [`protocol::ReplyToQuestion`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ReplyToQuestion {
+    pub question: CommentId,
+    pub body: LongText,
+    pub origin: Option<Origin>,
+}
+
+impl FromFields for ReplyToQuestion {
+    type Call = protocol::ReplyToQuestion;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let question = question_id(fields);
+        let body = fields.required("body", LongText::new);
+        let origin = fields.one_of("origin");
+
+        Some(Self {
+            question: question?,
+            body: body?,
+            origin: origin?.map(requested_origin),
+        })
+    }
+}
+
+/// Adds a comment below a question.
+pub fn reply_to_question(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ReplyToQuestion,
+) -> Answer<protocol::Question> {
+    context.command(sender, request, |reader, caller, request| {
+        let ReplyToQuestion {
+            question,
+            body,
+            origin,
+        } = request;
+        let (question, task, permit) = caller.question(reader, question)?;
+        let (changes, _) = add_reply(
+            context, reader, caller, &permit, &task.task, &question, body, origin,
+        )?;
+
+        Ok((changes, question.id()))
+    })
+}
+
+/// The checked form of [`protocol::ShowQuestion`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ShowQuestion {
+    pub question: CommentId,
+}
+
+impl FromFields for ShowQuestion {
+    type Call = protocol::ShowQuestion;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            question: question_id(fields)?,
+        })
+    }
+}
+
+fn question_id(fields: &mut Fields) -> Option<CommentId> {
+    fields.identifier("question", CommentId::new)
+}
+
+/// Reads one question with its replies.
+pub fn show_question(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ShowQuestion,
+) -> Answer<protocol::Question> {
+    context.query(sender, request, |reader, caller, request| {
+        let (question, _task, _permit) = caller.question(reader, request.question)?;
+        let shown = protocol::Question::read(reader, caller, question.id())?;
+
+        shown.ok_or_else(|| OperationError::NotFound {
+            object: protocol::Question::OBJECT,
+            name: question.id().to_string(),
+        })
+    })
+}
+
+impl Reply for protocol::Question {
+    type Id = CommentId;
+
+    const OBJECT: &'static str = "question";
+
+    fn read(
+        reader: &dyn Reader,
+        caller: &Caller,
+        id: CommentId,
+    ) -> Result<Option<Self>, StoreError> {
+        let Some(listed) = super::comment::visible_comment(reader, caller, id)? else {
+            return Ok(None);
+        };
+        let Some(row) = row(caller, &listed)? else {
+            return Ok(None);
+        };
+        let replies: Result<_, _> = reader.replies(id)?.iter().map(comment_reply).collect();
+
+        Ok(Some(Self {
+            row,
+            replies: replies?,
+        }))
+    }
+}
+
+/// The checked form of [`protocol::ListQuestions`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ListQuestions {
+    pub task: Option<TaskReference>,
+    pub my_turn: bool,
+    pub session: Option<Name>,
+    pub page: PageRequest,
+}
+
+impl FromFields for ListQuestions {
+    type Call = protocol::ListQuestions;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let task = fields.optional("task", TaskReference::of_task);
+        let my_turn = fields.choice("my_turn");
+        let session = fields.optional("session", Name::new);
+        let page = PageRequest::from_fields(fields);
+
+        Some(Self {
+            task: task?,
+            my_turn: my_turn?,
+            session: session?,
+            page: page?,
+        })
+    }
+}
+
+/// Lists the open questions to and from the caller on open tasks, from the
+/// oldest to the newest.
+pub fn list_questions(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ListQuestions,
+) -> Answer<Page<QuestionRow>> {
+    context.query(sender, request, |reader, caller, request| {
+        let ListQuestions {
+            task,
+            my_turn,
+            session,
+            page,
+        } = request;
+        let task = match task {
+            Some(task) => {
+                let (task, _permit) = caller.task(reader, &task)?;
+
+                Some(task.task.id())
+            }
+            None => None,
+        };
+        let list = identity(caller, task, my_turn, session.as_ref());
+        let after = page
+            .after(&list)?
+            .map(|(time, id)| (Timestamp::from_unix_millis(time), CommentId::new(id)));
+        let questions = reader.questions(&QuestionSelection {
+            actor: caller.actor(),
+            readable_lanes: &caller.readable_lanes(reader)?,
+            task,
+            my_turn,
+            session: session.as_ref(),
+            after,
+            limit: page.rows_to_load(),
+        })?;
+        let Page { items, next_cursor } =
+            page.page(list, questions, |ListedComment { comment, .. }| {
+                (comment.created_at().unix_millis(), comment.id().as_uuid())
+            });
+
+        Ok(Page {
+            items: rows(caller, &items)?,
+            next_cursor,
+        })
+    })
+}
+
+fn identity(
+    caller: &Caller,
+    task: Option<TaskId>,
+    my_turn: bool,
+    session: Option<&Name>,
+) -> ListIdentity {
+    let mut filters = Map::new();
+
+    if let Some(task) = task {
+        filters.insert("task".to_owned(), task.to_string().into());
+    }
+
+    if my_turn {
+        filters.insert("my_turn".to_owned(), true.into());
+    }
+
+    if let Some(session) = session {
+        filters.insert("session".to_owned(), session.as_str().into());
+    }
+
+    ListIdentity::new(caller.operation, &filters.into())
+}
+
+/// The open questions on a task that the caller can read, for the full task.
+pub(crate) fn open_questions(
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: TaskId,
+) -> Result<Vec<QuestionRow>, StoreError> {
+    rows(caller, &reader.open_questions(task)?)
+}
+
+fn rows(caller: &Caller, questions: &[ListedComment]) -> Result<Vec<QuestionRow>, StoreError> {
+    questions
+        .iter()
+        .filter_map(|listed| row(caller, listed).transpose())
+        .collect()
+}
+
+/// The values of a question, or `None` for a comment that asks nothing.
+fn row(caller: &Caller, listed: &ListedComment) -> Result<Option<QuestionRow>, StoreError> {
+    let ListedComment {
+        comment,
+        author,
+        asked,
+        last_replier,
+        ..
+    } = listed;
+    let (Some(question), Some(asked)) = (comment.question(), asked) else {
+        return Ok(None);
+    };
+    let last_reply = question
+        .last_reply
+        .zip(last_replier.as_ref())
+        .map(|(reply, handle)| {
+            let LastReply {
+                id,
+                author,
+                created_at,
+            } = reply;
+
+            Ok::<_, StoreError>(protocol::LastReply {
+                id: id.as_uuid(),
+                author: LinkedActor {
+                    id: author.as_uuid(),
+                    handle: handle.to_string(),
+                },
+                created_at: time_text(created_at)?,
+            })
+        })
+        .transpose()?;
+
+    Ok(Some(QuestionRow {
+        id: comment.id().as_uuid(),
+        task: commented_task(listed),
+        state: reply_state(question.state),
+        body: comment.body().to_string(),
+        author: LinkedActor {
+            id: comment.author().as_uuid(),
+            handle: author.to_string(),
+        },
+        session: question.session.as_ref().map(ToString::to_string),
+        asked_actor: LinkedActor {
+            id: question.asked.as_uuid(),
+            handle: asked.to_string(),
+        },
+        last_reply,
+        is_my_turn: comment.is_turn_of(caller.actor()),
+        origin: reply_origin(comment.origin()),
+        created_at: time_text(comment.created_at())?,
+        edited_at: comment.edited_at().map(time_text).transpose()?,
+    }))
+}
+
+pub(super) fn reply_state(state: QuestionState) -> protocol::QuestionState {
+    match state {
+        QuestionState::Open => protocol::QuestionState::Open,
+    }
+}

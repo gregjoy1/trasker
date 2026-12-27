@@ -72,7 +72,8 @@ impl Access {
             | ObjectType::Status
             | ObjectType::Task
             | ObjectType::Relation
-            | ObjectType::Comment => self.permits(Level::Read, Scope::Lane(lane)),
+            | ObjectType::Comment
+            | ObjectType::Question => self.permits(Level::Read, Scope::Lane(lane)),
         }
     }
 
@@ -98,13 +99,15 @@ impl Access {
                 lanes: lanes_with(Level::Read),
             },
             // `submit` shows a part of a lane, but its events have all of it.
-            // A comment belongs to the lane of its task.
-            ObjectType::Lane | ObjectType::Status | ObjectType::Task | ObjectType::Comment => {
-                Readable::Only {
-                    actor: None,
-                    lanes: lanes_with(Level::Read),
-                }
-            }
+            // A comment or a question belongs to the lane of its task.
+            ObjectType::Lane
+            | ObjectType::Status
+            | ObjectType::Task
+            | ObjectType::Comment
+            | ObjectType::Question => Readable::Only {
+                actor: None,
+                lanes: lanes_with(Level::Read),
+            },
             ObjectType::Relation => Readable::BetweenTasksIn(lanes_with(Level::Read)),
             ObjectType::Actor | ObjectType::Token | ObjectType::Grant if is_admin => Readable::All,
             // Each actor knows the names of the others, but not their events.

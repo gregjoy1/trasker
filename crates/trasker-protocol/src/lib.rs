@@ -11,6 +11,7 @@ mod label;
 mod lane;
 mod operation;
 mod page;
+mod question;
 mod relation;
 mod reply;
 mod server;
@@ -25,7 +26,9 @@ pub use actor::{
     NewActorKind, ReactivateActor, ShowActor, UpdateActor,
 };
 pub use choice::Choice;
-pub use comment::{AddComment, Comment, CommentedTask, EditComment, ListComments, ReplyToComment};
+pub use comment::{
+    AddComment, Comment, CommentQuestion, CommentedTask, EditComment, ListComments, ReplyToComment,
+};
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{
     Change, EVENT_FORMAT_VERSION, Event, EventLane, HiddenValue, ListEvents, ObjectId,
@@ -39,6 +42,10 @@ pub use lane::{
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use question::{
+    AskQuestion, LastReply, ListQuestions, Question, QuestionRow, QuestionState, ReplyToQuestion,
+    ShowQuestion,
+};
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,
     RelationType, RemoveRelation, TaskLink,

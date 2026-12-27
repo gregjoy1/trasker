@@ -255,6 +255,8 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
         EventData::CommentAdded(change) => comment::encode_added(change)?,
         EventData::CommentEdited(change) => comment::encode_edited(change)?,
+        EventData::QuestionAsked(change) => comment::encode_asked(change)?,
+        EventData::QuestionReplied(change) => comment::encode_replied(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
@@ -363,6 +365,8 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::CommentAdded => comment::decode_added(stored),
         EventType::CommentEdited => comment::decode_edited(stored),
+        EventType::QuestionAsked => comment::decode_asked(stored),
+        EventType::QuestionReplied => comment::decode_replied(stored),
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),
@@ -452,6 +456,6 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Status(id) => id.as_uuid(),
         Subject::Task(id) => id.as_uuid(),
         Subject::Relation(id) => id.as_uuid(),
-        Subject::Comment(id) => id.as_uuid(),
+        Subject::Comment(id) | Subject::Question(id) => id.as_uuid(),
     }
 }

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     Call, LinkedActor, LinkedLabel, LinkedLane, LinkedStatus, LinkedTask, Operation, Page,
-    PageRequest, StatusType, choice::choices,
+    PageRequest, QuestionRow, StatusType, choice::choices,
 };
 
 /// Makes a task.
@@ -516,6 +516,8 @@ pub struct Task {
     pub metadata: BTreeMap<String, Value>,
     /// The number of its comments, with the replies. `ListComments` gives them.
     pub comment_count: u32,
+    /// The open questions on the task, from the oldest to the newest.
+    pub open_questions: Vec<QuestionRow>,
     /// What the tracker calculates for this reply.
     #[serde(flatten)]
     pub calculated: CalculatedValues,

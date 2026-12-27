@@ -167,7 +167,7 @@ impl CurrentFacts {
                 None,
                 Some("(SELECT statuses.lane_id FROM statuses WHERE statuses.id = subject_id)"),
             ),
-            ObjectType::Comment => (
+            ObjectType::Comment | ObjectType::Question => (
                 None,
                 Some(
                     "(SELECT tasks.lane_id FROM comments JOIN tasks ON tasks.id = comments.task_id

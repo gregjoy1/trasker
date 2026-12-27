@@ -7,7 +7,7 @@ use trasker_domain::{
         Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
         Workspace, WorkspaceName,
     },
-    collaboration::{Comment, StoredComment},
+    collaboration::{Comment, LastReply, Question, QuestionState, StoredComment},
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
@@ -25,8 +25,8 @@ use crate::{
     metadata,
     store::{
         CommentSelection, EventSelection, LinkKind, LinkPlace, LinkSelection, ListedComment,
-        ListedGrant, ListedLink, ListedTask, OtherTask, Position, Reader, StoreError,
-        TaskSelection, TokenSelection,
+        ListedGrant, ListedLink, ListedTask, OtherTask, Position, QuestionSelection, Reader,
+        StoreError, TaskSelection, TokenSelection,
     },
     stored_name::{StoredName, scope_name, stored_scope},
 };
@@ -69,10 +69,19 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
      JOIN statuses ON statuses.id = tasks.status_id";
 
 /// Selects the values of comments. A `WHERE` can follow it.
-const COMMENTS: &str = "SELECT comments.id, task_id, parent_id, body, author_id, comments.origin,
-        created_at, edited_at, actors.handle
+const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id, comments.body,
+        comments.author_id, comments.origin, comments.created_at, comments.edited_at,
+        comments.asked_id, comments.asked_session, comments.question_state,
+        authors.handle AS author, lanes.key AS lane_key, tasks.number, asked.handle AS asked,
+        last.id AS last_id, last.author_id AS last_author_id, last.created_at AS last_created_at,
+        repliers.handle AS last_replier
      FROM comments
-     JOIN actors ON actors.id = author_id";
+     JOIN actors AS authors ON authors.id = comments.author_id
+     JOIN tasks ON tasks.id = comments.task_id
+     JOIN lanes ON lanes.id = tasks.lane_id
+     LEFT JOIN actors AS asked ON asked.id = comments.asked_id
+     LEFT JOIN comments AS last ON last.id = comments.last_reply_id
+     LEFT JOIN actors AS repliers ON repliers.id = last.author_id";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -587,10 +596,94 @@ impl<T: HasConnection> Reader for T {
             self.connection(),
             &format!(
                 "{COMMENTS}
-                 WHERE task_id = ?1 AND (created_at, comments.id) > (?2, ?3)
-                 ORDER BY created_at, comments.id LIMIT ?4"
+                 WHERE comments.task_id = ?1
+                    AND (comments.created_at, comments.id) > (?2, ?3)
+                 ORDER BY comments.created_at, comments.id LIMIT ?4"
             ),
             params![task.to_string(), time, id, limit],
+            listed_comment,
+        )
+    }
+
+    fn replies(&self, comment: CommentId) -> Result<Vec<ListedComment>, StoreError> {
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS} WHERE comments.parent_id = ?1
+                 ORDER BY comments.created_at, comments.id"
+            ),
+            params![comment.to_string()],
+            listed_comment,
+        )
+    }
+
+    fn questions(
+        &self,
+        selection: &QuestionSelection<'_>,
+    ) -> Result<Vec<ListedComment>, StoreError> {
+        let QuestionSelection {
+            actor,
+            readable_lanes,
+            task,
+            my_turn,
+            session,
+            after,
+            limit,
+        } = *selection;
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+        let closed = tasks::closed_types();
+        // Written into the SQL, because `SQLite` uses a partial index only for a
+        // state that it knows. It finds the questions of the actor first: with an
+        // `OR` in the main query, `SQLite` starts from all tasks of the lanes.
+        let open = QuestionState::Open.stored_name();
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS}
+                 JOIN statuses ON statuses.id = tasks.status_id
+                 WHERE comments.id IN (
+                        SELECT id FROM comments
+                        WHERE question_state = '{open}' AND author_id = ?1
+                        UNION ALL
+                        SELECT id FROM comments
+                        WHERE question_state = '{open}' AND asked_id = ?1
+                    )
+                    AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+                    AND statuses.type NOT IN {closed}
+                    AND (?3 IS NULL OR comments.task_id = ?3)
+                    AND (NOT ?4 OR ifnull(last.author_id, comments.author_id) <> ?1)
+                    AND (?5 IS NULL
+                        OR (comments.author_id = ?1 AND comments.asked_session = ?5))
+                    AND (comments.created_at, comments.id) > (?6, ?7)
+                 ORDER BY comments.created_at, comments.id LIMIT ?8"
+            ),
+            params![
+                actor.to_string(),
+                json_list(readable_lanes),
+                task.map(|task| task.to_string()),
+                my_turn,
+                session.map(Name::as_str),
+                time,
+                id,
+                limit,
+            ],
+            listed_comment,
+        )
+    }
+
+    fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError> {
+        let open = QuestionState::Open.stored_name();
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS} WHERE comments.task_id = ?1 AND comments.question_state = '{open}'
+                 ORDER BY comments.created_at, comments.id"
+            ),
+            params![task.to_string()],
             listed_comment,
         )
     }
@@ -832,6 +925,7 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
 }
 
 fn listed_comment(row: &Row<'_>) -> Result<ListedComment, StoreError> {
+    let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
     let edited_at: Option<i64> = row.get("edited_at")?;
 
     Ok(ListedComment {
@@ -844,9 +938,42 @@ fn listed_comment(row: &Row<'_>) -> Result<ListedComment, StoreError> {
             origin: named(row, "origin")?,
             created_at: Timestamp::from_unix_millis(row.get("created_at")?),
             edited_at: edited_at.map(Timestamp::from_unix_millis),
+            question: question(row)?,
         }),
-        author: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        author: checked(row, "author", |handle| Handle::new(handle).ok())?,
+        task: TaskKey::new(lane_key, task_number(row, "number")?),
+        asked: optional_handle(row, "asked")?,
+        last_replier: optional_handle(row, "last_replier")?,
     })
+}
+
+fn question(row: &Row<'_>) -> Result<Option<Question>, StoreError> {
+    let Some(asked) = optional_uuid(row, "asked_id")? else {
+        return Ok(None);
+    };
+    let last_reply = match optional_uuid(row, "last_id")? {
+        Some(id) => Some(LastReply {
+            id: CommentId::new(id),
+            author: ActorId::new(uuid(row, "last_author_id")?),
+            created_at: Timestamp::from_unix_millis(row.get("last_created_at")?),
+        }),
+        None => None,
+    };
+
+    Ok(Some(Question {
+        asked: ActorId::new(asked),
+        session: optional_text(row, "asked_session")?,
+        state: named(row, "question_state")?,
+        last_reply,
+    }))
+}
+
+fn optional_handle(row: &Row<'_>, column: &'static str) -> Result<Option<Handle>, StoreError> {
+    let handle: Option<String> = row.get(column)?;
+
+    handle
+        .map(|handle| Handle::new(handle).map_err(|_| damaged(column)))
+        .transpose()
 }
 
 fn token(row: &Row<'_>) -> Result<Token, StoreError> {

@@ -1,6 +1,7 @@
 use trasker_domain::{
     LaneId,
     access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
+    collaboration::QuestionState,
     flow::StatusType,
     work::{Priority, RelationType},
 };
@@ -78,6 +79,9 @@ stored_names! {
         RelatesTo = "relates_to",
         SpawnedFrom = "spawned_from",
         Mentions = "mentions",
+    }
+    QuestionState {
+        Open = "open",
     }
     TokenKind {
         Human = "human",

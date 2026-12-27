@@ -57,7 +57,13 @@ The other events of a move come after `task.lane_changed`, and name only the new
 
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
-The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
+The subject of each question event is the question, not the reply. A question has the `id` of its comment.
+
+- A new question gives only `question.asked`, with all values of the comment, the asked actor and the session. It gives no `comment.added`, so a reader that wants each new text needs both types.
+- A reply to a question gives `comment.added` with the reply as its subject, and then `question.replied`. This event has `last_reply`, with the old and the new `id`. It comes for each reply, also after `comment reply`.
+- An edit of a question or a reply gives `comment.edited`.
+
+The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
 
 `task.released` is a calculated event if a deactivation causes it. After `actor.deactivated`, each task of the actor gets one `task.released`. Its actor is `system`, its `caused_by` is the `actor.deactivated` event, and its reason is `assignee deactivated`. In all other cases, the caller causes `task.released`.
 

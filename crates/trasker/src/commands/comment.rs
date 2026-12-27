@@ -1,9 +1,10 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AddComment, Comment, EditComment, ExternalOrigin, ListComments, Origin, Page, ReplyToComment,
+    AddComment, Choice, Comment, EditComment, ExternalOrigin, ListComments, Origin, Page,
+    ReplyToComment,
 };
 
-use super::{PageArguments, call, choices, key, list};
+use super::{PageArguments, call, choices, indented, key, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments, time::local_time,
@@ -127,14 +128,8 @@ fn rows(page: &Page<Comment>) -> String {
 
 /// Each line of the text has an indent, so that no text can look like the
 /// heading of a different comment.
-fn row(comment: &Comment) -> String {
-    let lines: Vec<_> = comment
-        .body
-        .lines()
-        .map(|line| format!("  {line}").trim_end().to_owned())
-        .collect();
-
-    format!("{}\n{}", heading(comment), lines.join("\n"))
+pub(super) fn row(comment: &Comment) -> String {
+    format!("{}\n{}", heading(comment), indented(&comment.body))
 }
 
 /// It does not have the text. After a command, the caller knows it.
@@ -158,6 +153,14 @@ fn heading(comment: &Comment) -> String {
             .as_ref()
             .map(|edited_at| format!("  Edited: {}", local_time(edited_at))),
     );
+
+    facts.extend(comment.question.as_ref().map(|question| {
+        format!(
+            "  Question to: {} ({})",
+            question.asked_actor.handle,
+            question.state.name()
+        )
+    }));
 
     if comment.origin == Origin::External {
         facts.push("  Origin: external".to_owned());

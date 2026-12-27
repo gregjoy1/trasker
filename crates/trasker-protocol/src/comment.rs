@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, ExternalOrigin, LinkedActor, ObjectId, Operation, Origin, Page, PageRequest};
+use crate::{
+    Call, ExternalOrigin, LinkedActor, ObjectId, Operation, Origin, Page, PageRequest,
+    QuestionState,
+};
 
 /// Adds a top-level comment to a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -91,6 +94,18 @@ pub struct Comment {
     pub created_at: String,
     /// When the author changed the text last, in UTC.
     pub edited_at: Option<String>,
+    /// The values of a question, if the comment is one. `ListQuestions` and
+    /// `ShowQuestion` give the others.
+    pub question: Option<CommentQuestion>,
+}
+
+/// What a comment has more if it is a question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentQuestion {
+    /// The actor that must reply.
+    pub asked_actor: LinkedActor,
+    /// How far the question is.
+    pub state: QuestionState,
 }
 
 /// The task of a comment. The caller can always read it.

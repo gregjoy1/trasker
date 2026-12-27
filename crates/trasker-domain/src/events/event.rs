@@ -122,6 +122,8 @@ pub enum EventData {
     RelationRemoved(RelationChanged),
     CommentAdded(CommentAdded),
     CommentEdited(CommentEdited),
+    QuestionAsked(QuestionAsked),
+    QuestionReplied(QuestionReplied),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -313,6 +315,25 @@ pub struct CommentEdited {
     pub edited_at: Replaced<Option<Timestamp>>,
 }
 
+/// A new question. It has no `CommentAdded`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionAsked {
+    /// The comment that asks, with all its values.
+    pub question: Comment,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new reply to a question. The reply itself has a `CommentAdded` before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "`Question` describes the values")]
+pub struct QuestionReplied {
+    pub question: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    pub last_reply: Replaced<Option<CommentId>>,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -353,6 +374,7 @@ pub enum Subject {
     Task(TaskId),
     Relation(RelationId),
     Comment(CommentId),
+    Question(CommentId),
 }
 
 impl EventData {
@@ -394,6 +416,8 @@ impl EventData {
             Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::CommentAdded(_) => EventType::CommentAdded,
             Self::CommentEdited(_) => EventType::CommentEdited,
+            Self::QuestionAsked(_) => EventType::QuestionAsked,
+            Self::QuestionReplied(_) => EventType::QuestionReplied,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -445,6 +469,8 @@ impl EventData {
             }
             Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
             Self::CommentEdited(change) => Subject::Comment(change.comment),
+            Self::QuestionAsked(change) => Subject::Question(change.question.id()),
+            Self::QuestionReplied(change) => Subject::Question(change.question),
         }
     }
 
@@ -483,6 +509,8 @@ impl EventData {
             }
             Self::CommentAdded(change) => vec![change.lane],
             Self::CommentEdited(change) => vec![change.lane],
+            Self::QuestionAsked(change) => vec![change.lane],
+            Self::QuestionReplied(change) => vec![change.lane],
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -542,6 +570,8 @@ impl EventData {
             | Self::RelationRemoved(_)
             | Self::CommentAdded(_)
             | Self::CommentEdited(_)
+            | Self::QuestionAsked(_)
+            | Self::QuestionReplied(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

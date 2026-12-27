@@ -1,7 +1,8 @@
 use std::{fmt, io, path::PathBuf, process::ExitCode};
 
+use serde_json::{Value, json};
 use thiserror::Error;
-use trasker_protocol::{ErrorBody, ErrorClass, ExpectedHolder};
+use trasker_protocol::{ErrorBody, ErrorClass, ExpectedHolder, QuestionRow};
 use uuid::Uuid;
 
 use crate::configuration::ConfigurationError;
@@ -159,6 +160,16 @@ pub(crate) enum ClientError {
     )]
     OtherSessionHolds { task: String },
     #[error(
+        "--mine selects the questions of your session, and nothing gives its name. Give --session \
+         or TRASKER_SESSION."
+    )]
+    SessionRequired,
+    #[error("{}", ambiguous_question(.task, .questions))]
+    QuestionAmbiguous {
+        task: String,
+        questions: Vec<QuestionRow>,
+    },
+    #[error(
         "No saved token of the workspace {workspace} has the name {name}. {}",
         list("The saved names are", .saved)
     )]
@@ -298,6 +309,14 @@ impl ClientError {
             Self::RepeatNeedsHolder { .. } | Self::OtherSessionHolds { .. } => {
                 new(Invalid, "holder_required")
             }
+            Self::SessionRequired => new(Invalid, "session_required"),
+            Self::QuestionAmbiguous { task, questions } => {
+                let questions: Vec<_> = questions.iter().map(question_facts).collect();
+
+                new(Invalid, "question_ambiguous")
+                    .with("task", task.as_str())
+                    .with("questions", questions)
+            }
             Self::TokenRequired => new(Invalid, "token_required"),
             Self::ServerUnreachable(_) | Self::NoReply(_) | Self::Socket { .. } => {
                 new(Unavailable, "server_unreachable")
@@ -336,6 +355,56 @@ impl ClientError {
             | ErrorClass::Internal => 1,
         }
         .into()
+    }
+}
+
+/// Lists the questions, because the caller must select one of them.
+fn ambiguous_question(task: &str, questions: &[QuestionRow]) -> String {
+    if questions.is_empty() {
+        return format!(
+            "{task} has no open question to you or from you, or it is closed, so nothing changed. \
+             To reply to a question of others or on a closed task, give the identifier of the \
+             question: trasker comment list {task}"
+        );
+    }
+
+    let mut lines = vec![format!(
+        "{task} has {} open questions to you or from you, so nothing changed. Give the \
+         identifier of one of them:",
+        questions.len()
+    )];
+
+    lines.extend(questions.iter().map(|question| {
+        format!(
+            "  {}  {} asks {}: {}",
+            question.id,
+            question.author.handle,
+            question.asked_actor.handle,
+            start_of(&question.body)
+        )
+    }));
+
+    lines.join("\n")
+}
+
+fn question_facts(question: &QuestionRow) -> Value {
+    json!({
+        "id": question.id,
+        "author": question.author,
+        "asked_actor": question.asked_actor,
+        "body": start_of(&question.body),
+    })
+}
+
+/// The start of a long text on one line, which is sufficient to know it again.
+fn start_of(text: &str) -> String {
+    const MAX_CHARACTERS: usize = 80;
+
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    match line.char_indices().nth(MAX_CHARACTERS) {
+        Some((end, _)) => format!("{}...", &line[..end]),
+        None => line,
     }
 }
 
