@@ -12,6 +12,7 @@ use trasker_operations::{
     },
     events::list_events,
     flow::create_status,
+    planning::create_project,
     summary::show_summary,
     work::{
         add_relation, assign_task, create_task, list_tasks, release_task, remove_relation,
@@ -659,6 +660,66 @@ fn an_actor_sees_nothing_of_a_lane_that_it_cannot_read() {
     // `submit` shows no task.
     workspace.give_agent(Level::Submit, workspace.lane_scope("ENG"));
     assert_eq!(agent_summary(&workspace).held_tasks.items, []);
+}
+
+/// The access to the current lane of a task decides, for each part.
+#[test]
+fn a_moved_task_shows_no_hidden_lane_or_project() {
+    let workspace = with_lane();
+
+    workspace.add_lane("HR");
+    human(&workspace, create_project, &json!({"name": "Dismissals"}));
+    // Hidden rows do not count for the maximum.
+    for number in 1..=21 {
+        let task = add_task(&workspace, &json!({"lane": "HR", "project": "Dismissals"}));
+
+        assert_eq!(task, format!("HR-{number}"));
+        take(&workspace, &workspace.human(), &task);
+    }
+
+    let hidden = add_task(&workspace, &json!({"lane": "HR", "project": "Dismissals"}));
+
+    workspace.move_task(&hidden, "ENG");
+    assign(&workspace, "ENG-1", "agent");
+
+    let shown = agent_summary(&workspace);
+    let text = serde_json::to_string(&shown).unwrap();
+
+    assert_eq!(shown.attention.reserved_tasks.items.len(), 1);
+    assert_eq!(shown.held_tasks.items, []);
+    assert_eq!(shown.held_tasks.more, None);
+    assert!(
+        shown
+            .recent_changes
+            .items
+            .iter()
+            .any(|change| change.event.event_type == "task.lane_changed")
+    );
+
+    for secret in ["HR", "Dismissals"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+
+    ask(&workspace, &workspace.human(), "ENG-1", "agent");
+    assert_eq!(questions(&workspace, &workspace.agent()).len(), 1);
+    workspace.move_task("ENG-1", "HR");
+
+    let Summary {
+        attention,
+        held_tasks,
+        recent_changes,
+    } = agent_summary(&workspace);
+
+    assert_eq!(attention.questions.items, []);
+    assert_eq!(attention.reserved_tasks.items, []);
+    assert_eq!(held_tasks.items, []);
+    assert!(
+        recent_changes
+            .items
+            .iter()
+            .all(|change| change.task.is_none()),
+        "{recent_changes:?}"
+    );
 }
 
 #[test]
