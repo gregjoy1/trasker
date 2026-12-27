@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use serde_json::Value;
+
 use crate::{
     client_home::{ClientHome, Finished},
     home::{Home, LIMIT_OF_COMMAND, Server, output_within, wait_until},
@@ -82,6 +84,20 @@ impl Story {
     /// exit code 3.
     pub(crate) fn trasker_finds_nothing(&self, directory: &Path, arguments: &[&str]) {
         self.end_with(3, self.client.command(arguments).current_dir(directory));
+    }
+
+    /// The only question that waits for the caller, from its summary.
+    pub(crate) fn waiting_question(&self, directory: &Path, flags: &[&str]) -> Value {
+        let mut summary = self
+            .trasker(directory, &[&["summary", "--json"], flags].concat())
+            .json();
+        let questions = summary["attention"]["questions"]["items"]
+            .as_array_mut()
+            .unwrap();
+
+        assert_eq!(questions.len(), 1);
+
+        questions.remove(0)
     }
 
     /// Runs `trasker-server`. It must succeed.
