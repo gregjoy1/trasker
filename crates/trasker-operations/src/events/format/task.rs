@@ -8,9 +8,10 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     access::Origin,
     events::{
-        AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged, TaskOfLane,
-        TaskParentChanged, TaskStatusChanged, TaskUpdated,
+        AssignmentChange, EventData, Replaced, SameTypeStatus, TaskLabelsChanged, TaskLaneChanged,
+        TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
     },
+    flow::StatusType,
     work::{
         Assignment, Description, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title,
     },
@@ -71,6 +72,15 @@ struct TaskParentChanges {
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
+}
+
+/// If the type of the status also changes, `task.status_changed` has the status.
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskLaneChanges {
+    lane: Values<Uuid>,
+    key: Values<String>,
+    #[serde(flatten)]
+    status: Option<TaskStatusChanges>,
 }
 
 /// A calculated value of a task. The event type already gives it, but a reader of
@@ -174,6 +184,26 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
         status: replaced(&change.status, |status| status.as_uuid()),
         status_type: replaced(&change.status_type, |value| value.stored_name().to_owned()),
     })
+}
+
+pub(super) fn encode_lane_changed(change: &TaskLaneChanged) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskLaneChanges {
+        lane: replaced(&change.lane, |lane| lane.as_uuid()),
+        key: replaced(&change.key, ToString::to_string),
+        status: change.status.map(|change| TaskStatusChanges {
+            status: replaced(&change.status, |status| status.as_uuid()),
+            status_type: same_type(change.status_type),
+        }),
+    })
+}
+
+fn same_type(status_type: StatusType) -> Values<String> {
+    let name = status_type.stored_name().to_owned();
+
+    Values {
+        old: Some(name.clone()),
+        new: Some(name),
+    }
 }
 
 pub(super) fn encode_blocked(is_blocked: bool) -> serde_json::Result<String> {
@@ -377,6 +407,30 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
         status_type: changes
             .status_type
             .read_both("status_type", |name| StoredName::from_stored_name(&name))?,
+    }))
+}
+
+pub(super) fn decode_lane_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskLaneChanges = parse(stored)?;
+    let status = changes
+        .status
+        .map(|changes| {
+            Ok::<_, FormatError>(SameTypeStatus {
+                status: changes
+                    .status
+                    .read_both("status", |id| Some(StatusId::new(id)))?,
+                status_type: read_name(changes.status_type, "status_type")?,
+            })
+        })
+        .transpose()?;
+
+    Ok(EventData::TaskLaneChanged(TaskLaneChanged {
+        task: TaskId::new(stored.subject),
+        lane: changes.lane.read_both("lane", |id| Some(LaneId::new(id)))?,
+        key: changes
+            .key
+            .read_both("key", |key| TaskKey::parse(&key).ok())?,
+        status,
     }))
 }
 

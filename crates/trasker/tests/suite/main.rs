@@ -28,6 +28,7 @@ mod kill;
 mod label;
 mod lane;
 mod lost_reply;
+mod move_lane;
 mod next;
 mod relation;
 mod sample;

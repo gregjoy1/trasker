@@ -40,6 +40,7 @@ pub enum Operation {
     TaskAssign,
     TaskCreate,
     TaskList,
+    TaskMoveLane,
     TaskNext,
     TaskRelease,
     TaskSetMetadata,
@@ -94,7 +95,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -127,6 +128,7 @@ impl Operation {
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
+        Self::TaskMoveLane,
         Self::TaskNext,
         Self::TaskRelease,
         Self::TaskSetMetadata,
@@ -378,6 +380,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks",
                 level: Some(Level::Read),
+            },
+            Self::TaskMoveLane => Entry {
+                object: "task",
+                name: "move-lane",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/move-lane",
+                level: Some(Level::Admin),
             },
             Self::TaskNext => Entry {
                 object: "task",

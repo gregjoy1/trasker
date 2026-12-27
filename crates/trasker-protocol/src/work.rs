@@ -300,6 +300,32 @@ impl Call for SetTaskStatus {
     type Response = TaskOrKey;
 }
 
+/// Moves a task with its full history to a different lane, where it gets a new
+/// key. The caller also needs `submit` in the new lane. Without a status, the
+/// task gets the first one with its type, or the default status of the lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MoveTaskLane {
+    /// The key or the identifier of the task. It is a part of the path.
+    pub task: String,
+    /// The version that the caller read. The server refuses an old one.
+    pub version: i64,
+    /// The key or the identifier of the new lane.
+    pub lane: String,
+    /// The name or the identifier of a status of the new lane.
+    pub status: Option<String>,
+    /// Selects the first status of this type.
+    pub status_type: Option<StatusType>,
+    /// If the command cancels the task, it cancels its open sub-tasks too, at
+    /// all depths. Without it, open sub-tasks stop the command.
+    pub cancel_sub_tasks: bool,
+}
+
+impl Call for MoveTaskLane {
+    const OPERATION: Operation = Operation::TaskMoveLane;
+
+    type Response = TaskOrKey;
+}
+
 /// Starts a hold of the caller. The session of the command is the session of the
 /// hold.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

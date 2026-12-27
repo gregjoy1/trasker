@@ -4,9 +4,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use trasker_protocol::{
     AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
-    NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
-    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort,
-    UpdateTask,
+    MoveTaskLane, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
+    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
+    TaskSort, UpdateTask,
 };
 
 use super::{
@@ -17,6 +17,7 @@ use crate::{
     arguments::CommonArguments,
     error::{ClientError, ReadValues},
     output::Output,
+    prompt::confirm,
     selection::Selection,
     text_argument::TextArguments,
     time::{length_since, local_time, time_argument, time_before_argument},
@@ -31,6 +32,9 @@ pub(crate) enum TaskCommand {
     /// List the open tasks that you can read, by priority and then by age. A task
     /// must match all filters
     List(Box<ListArguments>),
+    /// Move a task with its full history to a different lane. It gets a new key,
+    /// and the old one still finds it
+    MoveLane(MoveLaneArguments),
     /// Take the ready task with the highest priority, and then the oldest one, and
     /// print it in full. The exit code 3 says that no task is ready. The task must
     /// match all filters
@@ -419,6 +423,38 @@ pub(crate) struct SetStatusArguments {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct MoveLaneArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// The key of the new lane, or its identifier
+    lane: String,
+
+    /// The name of a status of the new lane. Without it, the first status with
+    /// the type that the task has, or the default status of the lane
+    #[arg(long, value_name = "NAME", conflicts_with = "status_type")]
+    status: Option<String>,
+
+    /// Use the first status of this type
+    #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
+    status_type: Option<StatusType>,
+
+    /// The version that you read. The command is refused if the task changed
+    /// after it. An agent must always give it
+    #[arg(long, value_name = "NUMBER")]
+    version: Option<i64>,
+
+    /// If the new status has the type `canceled`, cancel all open sub-tasks too,
+    /// also those of sub-tasks and those in other lanes
+    #[arg(long)]
+    cancel_sub_tasks: bool,
+
+    /// Move the task without a question. Read first what the command warns about
+    #[arg(long)]
+    yes: bool,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct UpdateArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
@@ -501,6 +537,12 @@ pub(super) fn run(
             call_with(&selection, output, &request, changed)
         }
         TaskCommand::List(arguments) => list_tasks(*arguments, common, output),
+        TaskCommand::MoveLane(arguments) => {
+            let selection = Selection::find(common)?;
+            let (request, read) = move_lane(arguments, &selection, output)?;
+
+            send_change(&selection, output, &request, read, changed)
+        }
         TaskCommand::Next(arguments) => return next(arguments, common, output),
         TaskCommand::Release(arguments) => {
             let selection = Selection::find(common)?;
@@ -817,6 +859,51 @@ fn set_status(
         cancel_sub_tasks,
         release,
         expected,
+    };
+
+    Ok((request, read))
+}
+
+/// Reads the version before the question, so that the person decides about the
+/// task as it is now.
+fn move_lane(
+    arguments: MoveLaneArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<(MoveTaskLane, ReadValues), ClientError> {
+    let MoveLaneArguments {
+        task,
+        lane,
+        status,
+        status_type,
+        version,
+        cancel_sub_tasks,
+        yes,
+    } = arguments;
+    let task = key(&task);
+    let lane = key(&lane);
+    let mut read = ReadValues::default();
+    let version = expected_version(version, &task, selection, output, &mut read)?;
+
+    output.preview(
+        "move_lane",
+        &format!(
+            "Move {task} to the lane {lane}.\n  \
+             All readers of {lane} can then read the full history of the task, also old texts.\n  \
+             The task loses the labels of its old lane.\n  \
+             If its assignee cannot work in {lane}, the task is released.\n  \
+             For private work, make a new task in {lane}, and do not move this one."
+        ),
+    );
+    confirm("Move the task?", yes)?;
+
+    let request = MoveTaskLane {
+        task,
+        version,
+        lane,
+        status,
+        status_type,
+        cancel_sub_tasks,
     };
 
     Ok((request, read))

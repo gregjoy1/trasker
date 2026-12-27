@@ -14,12 +14,12 @@ use trasker_domain::{
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Workspace},
     events::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
-        StatusUpdated, TaskMetadataChanged, TaskUpdated,
+        StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     work::{
         Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
-        StoredTask, Task,
+        StoredTask, Task, TaskKey,
     },
 };
 use trasker_operations::store::{Reader, Store};
@@ -78,6 +78,8 @@ fn effect(event: &EventData) -> Option<(Effect, TaskId)> {
 struct History {
     workspace: Option<Workspace>,
     tasks: BTreeMap<TaskId, StoredTask>,
+    /// The tasks that moved, with each key that they had before.
+    old_keys: BTreeMap<String, TaskId>,
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
@@ -238,6 +240,7 @@ impl History {
                 task.status_type = change.status_type.new;
                 self.assert_can_move_to(change.status.new, change.status_type.new);
             }
+            EventData::TaskLaneChanged(change) => self.move_lane(change, now),
             EventData::TaskLabelsChanged(change) => {
                 let Replaced { old, new } = &change.labels;
 
@@ -319,6 +322,35 @@ impl History {
         if description.is_some() {
             self.read_mentions(of.task);
         }
+    }
+
+    fn move_lane(&mut self, change: &TaskLaneChanged, now: Timestamp) {
+        let TaskLaneChanged {
+            task: id,
+            lane,
+            key,
+            status,
+        } = change;
+        let is_new_key = self.tasks.values().all(|task| task.key != key.new)
+            && !self.old_keys.contains_key(&key.new.to_string());
+        let to = &self.lanes[&lane.new];
+
+        assert!(is_new_key, "a second {}", key.new);
+        assert!(!to.is_archived);
+        assert_eq!(to.key, *key.new.lane());
+
+        let task = self.changed(*id, now);
+
+        replace(&mut task.lane, lane);
+        replace(&mut task.key, key);
+
+        if let Some(change) = status {
+            assert_eq!(task.status_type, change.status_type);
+            replace(&mut task.status, &change.status);
+            self.assert_can_move_to(change.status.new, change.status_type);
+        }
+
+        self.old_keys.insert(key.old.to_string(), *id);
     }
 
     fn set_metadata(&mut self, change: &TaskMetadataChanged, now: Timestamp) {
@@ -449,8 +481,10 @@ impl History {
         let named = self
             .tasks
             .values()
-            .filter(|other| other.id != id && keys.contains(other.key.to_string().as_str()))
-            .map(|other| other.id)
+            .map(|other| (other.key.to_string(), other.id))
+            .chain(self.old_keys.iter().map(|(key, id)| (key.clone(), *id)))
+            .filter(|(key, other)| *other != id && keys.contains(key.as_str()))
+            .map(|(_, other)| other)
             .collect();
 
         self.mentioned.insert(id, named);
@@ -595,6 +629,18 @@ impl History {
                 task.key,
                 self.command
             );
+            assert_eq!(self.statuses[&task.status].lane, task.lane, "{}", task.key);
+            assert_eq!(self.lanes[&task.lane].key, *task.key.lane());
+
+            for label in &task.labels {
+                let scope = self.labels[label].scope;
+
+                assert!(
+                    [Scope::Workspace, Scope::Lane(task.lane)].contains(&scope),
+                    "{} has the label of a different lane",
+                    task.key
+                );
+            }
         }
 
         let mut mentions: BTreeMap<_, BTreeSet<_>> = self
@@ -629,6 +675,12 @@ impl History {
             tasks.keys().collect::<Vec<_>>(),
             self.tasks.keys().collect::<Vec<_>>()
         );
+
+        for (key, id) in &self.old_keys {
+            let key = TaskKey::parse(key).unwrap();
+
+            assert_eq!(reader.task_by_key(&key).unwrap().unwrap().task.id(), *id);
+        }
 
         let mut relations = BTreeMap::new();
 

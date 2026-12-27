@@ -75,6 +75,8 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}` or `{"type": "lane", "id": "...", "key": "ENG"}`.
 
+**Move to a different lane.** `POST /v1/tasks/<task>/move-lane` has `version` and `lane`, and optionally `status` or `status_type`, and `cancel_sub_tasks`.
+
 **Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]

@@ -246,6 +246,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
+        EventData::TaskLaneChanged(change) => task::encode_lane_changed(change)?,
         EventData::TaskBlocked(_) => task::encode_blocked(true)?,
         EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
         EventData::TaskSubTasksClosed(_) => task::encode_sub_tasks_closed()?,
@@ -347,6 +348,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskParentChanged => task::decode_parent_changed(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
+        EventType::TaskLaneChanged => task::decode_lane_changed(stored),
         EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),
         EventType::TaskUnblocked => task::decode_task_of_lane(stored).map(EventData::TaskUnblocked),
         EventType::TaskSubTasksClosed => {

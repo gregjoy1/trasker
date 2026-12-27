@@ -9,9 +9,9 @@ use trasker_domain::{
     access::{Grant, Scope},
     events::{
         AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, StatusUpdated,
-        TaskUpdated,
+        TaskLaneChanged, TaskUpdated,
     },
-    flow::Status,
+    flow::{Status, StatusType},
     work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
@@ -120,13 +120,10 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
                 optional(parent.as_ref(), |id| task(*id))
             }),
         )]),
-        EventData::TaskStatusChanged(change) => replaced([
-            ("status", both(&change.status, |id| status(*id))),
-            (
-                "status_type",
-                both(&change.status_type, |value| name(*value)),
-            ),
-        ]),
+        EventData::TaskStatusChanged(change) => {
+            replaced(new_status(&change.status, change.status_type))
+        }
+        EventData::TaskLaneChanged(change) => lane_changed(change),
         EventData::TaskBlocked(_) => blocked(true),
         EventData::TaskUnblocked(_) => blocked(false),
         EventData::TaskSubTasksClosed(_) => replaced([(
@@ -201,6 +198,37 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
         ("created_by", actor(task.created_by())),
         ("created_at", time(task.created_at())?),
     ]))
+}
+
+/// It has a status only if no `task.status_changed` comes for it.
+fn lane_changed(change: &TaskLaneChanged) -> Changes {
+    let status = change.status.map(|change| {
+        let same_type = Replaced {
+            old: change.status_type,
+            new: change.status_type,
+        };
+
+        new_status(&change.status, same_type)
+    });
+
+    replaced(
+        [
+            ("lane", both(&change.lane, |id| lane(*id))),
+            ("key", both(&change.key, text)),
+        ]
+        .into_iter()
+        .chain(status.into_iter().flatten()),
+    )
+}
+
+fn new_status(
+    status: &Replaced<StatusId>,
+    status_type: Replaced<StatusType>,
+) -> [(&'static str, Change); 2] {
+    [
+        ("status", both(status, |id| self::status(*id))),
+        ("status_type", both(&status_type, |value| name(*value))),
+    ]
 }
 
 fn grant(grant: &Grant) -> [(&'static str, Value); 3] {

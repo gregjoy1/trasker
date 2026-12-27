@@ -300,6 +300,11 @@ const EXISTING_TASK: &str = "UPDATE tasks SET
 fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
     let task = changed.object();
     let number = task.key().number().get();
+
+    if !changed.is_new() {
+        old_key(connection, task)?;
+    }
+
     let assignment = task.assignment();
     let hold = assignment.and_then(|assignment| assignment.hold.as_ref());
     let sql = if changed.is_new() {
@@ -341,6 +346,23 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         .execute(params![task.lane().to_string(), number])?;
 
     task_metadata(connection, task)
+}
+
+/// Keeps the key that the store has, if the task gets a different one.
+fn old_key(connection: &Connection, task: &Task) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO old_task_keys (lane_id, number, task_id)
+             SELECT lane_id, number, id FROM tasks
+             WHERE id = ?1 AND (lane_id, number) <> (?2, ?3)",
+        )?
+        .execute(params![
+            task.id().to_string(),
+            task.lane().to_string(),
+            task.key().number().get(),
+        ])?;
+
+    Ok(())
 }
 
 fn task_metadata(connection: &Connection, task: &Task) -> Result<(), StoreError> {

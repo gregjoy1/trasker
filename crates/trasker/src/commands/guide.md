@@ -27,7 +27,7 @@ The other examples leave out `--session`.
 
    The exit code `3` means "nothing yet". It is not an error. Stop, and report that no task is ready. Do not repeat the command in a loop.
 
-2. **Give `--version` with each `task update` and `task set-status`.** Use the version that you read last. Each change prints the new one. Without the flag, you can overwrite a change that you did not see.
+2. **Give `--version` with each `task update`, `task set-status` and `task move-lane`.** Use the version that you read last. Each change prints the new one. Without the flag, you can overwrite a change that you did not see.
 
    ```sh
    trasker task update ENG-12 --priority high --version 4183
