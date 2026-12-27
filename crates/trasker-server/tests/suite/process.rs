@@ -422,6 +422,29 @@ fn the_server_refuses_a_wrong_configuration() {
 }
 
 #[test]
+fn an_error_gives_its_text_one_time() {
+    let home = initialized();
+    let path = home.path(CONFIGURATION);
+    let correct = fs::read_to_string(&path).unwrap();
+    let long = output(
+        home.command(["init", "work", "--yes"])
+            .env("XDG_DATA_HOME", home.path(&"d".repeat(100))),
+    );
+
+    fs::write(&path, correct.replace("run/socket", &"s".repeat(100))).unwrap();
+
+    for (output, problem) in [
+        (home.run(&["start", "personal"]), "the maximum is"),
+        (home.run(&["start", "Personal"]), "must start with"),
+        (long, "the maximum is"),
+    ] {
+        let error = stderr(&output);
+
+        assert_eq!(error.matches(problem).count(), 1, "{error}");
+    }
+}
+
+#[test]
 fn the_server_ignores_the_variable_of_the_client() {
     let home = initialized();
     let _stop = StopAtEnd(&home, "personal");

@@ -41,7 +41,7 @@ pub(crate) fn run(arguments: InitArguments) -> Result<(), InitError> {
     let configuration =
         ServerConfiguration::new(&files.data, &files.socket, &files.snapshots).to_toml()?;
 
-    check_socket_path(&files.socket)?;
+    check_socket_path(&files.socket).map_err(InitError::SocketPathTooLong)?;
     refuse_if_exists(&files.directory)?;
     refuse_if_exists(&files.configuration)?;
 
@@ -233,7 +233,7 @@ pub(crate) enum InitError {
     #[error("a path in the server configuration is not correct UTF-8")]
     Path(#[from] toml::ser::Error),
     #[error("{0}. Use a shorter workspace name, or set XDG_DATA_HOME to a shorter path")]
-    SocketPathTooLong(#[from] SocketPathTooLong),
+    SocketPathTooLong(SocketPathTooLong),
     #[error(
         "{} exists already, and init does not change or delete it. \
          If an earlier init stopped too soon, delete it yourself",
