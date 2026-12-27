@@ -161,6 +161,7 @@ fn shared_repository() {
         assert_ne!(started["version"], shown["version"]);
 
         agents_share_the_parts(story, &shop);
+        human_answers_a_question(story, &shop);
         human_ends_the_task(story, &shop);
     });
 }
@@ -264,6 +265,79 @@ fn ask_at_the_same_time<'a>(agents: &'a [Agent<'a>; 2]) -> [(&'a Agent<'a>, Valu
                 .unwrap_or_else(|problem| resume_unwind(problem))
         })
     })
+}
+
+fn human_answers_a_question(story: &Story, shop: &Path) {
+    story.step("the agent asks the human a question");
+
+    let asked = story
+        .trasker(
+            shop,
+            &[
+                "question",
+                "ask",
+                "SHOP-1",
+                "Must a card expire?",
+                "--to",
+                "greg-joy",
+                "--session",
+                "build-1",
+                "--json",
+            ],
+        )
+        .json();
+
+    story.step("the human finds the question in the summary");
+
+    let waiting = story.waiting_question(shop, &["--as", "human"]);
+
+    assert_eq!(waiting["id"], asked["id"]);
+    assert_eq!(waiting["task"]["key"], "SHOP-1");
+
+    story.step("the human replies");
+
+    let mut reply = words(&waiting["command"]);
+
+    // The command ends with a place for the text.
+    reply.pop();
+    reply.push("No, never.".to_owned());
+    follow(story, shop, &reply, &["--as", "human"]);
+
+    story.step("a new session of the agent finds the reply in the summary");
+
+    let new_session = ["--session", "build-2"];
+    let waiting = story.waiting_question(shop, &new_session);
+
+    assert_eq!(waiting["id"], asked["id"]);
+
+    let id = asked["id"].as_str().unwrap();
+    let read = ["question", "show", id, "--json"];
+    let replied = story
+        .trasker(shop, &[&read[..], &new_session].concat())
+        .json();
+
+    assert_eq!(replied["replies"][0]["body"], "No, never.");
+    assert_eq!(replied["replies"][0]["author"]["handle"], "greg-joy");
+
+    story.step("the new session accepts the answer");
+    follow(story, shop, &words(&waiting["command"]), &new_session);
+
+    let answered = story.trasker(shop, &read).json();
+
+    assert_eq!(answered["state"], "answered");
+    assert_eq!(answered["answer"]["id"], replied["replies"][0]["id"]);
+}
+
+/// The words of a command that the tracker printed, as a shell splits them.
+fn words(command: &Value) -> Vec<String> {
+    shlex::split(command.as_str().unwrap()).unwrap()
+}
+
+fn follow(story: &Story, shop: &Path, words: &[String], flags: &[&str]) {
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+
+    assert_eq!(words[0], "trasker");
+    story.trasker(shop, &[&words[1..], flags].concat());
 }
 
 fn human_ends_the_task(story: &Story, shop: &Path) {

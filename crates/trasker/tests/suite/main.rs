@@ -22,6 +22,7 @@ mod assignment;
 mod client;
 mod client_home;
 mod comment;
+mod email;
 mod event;
 mod file;
 mod grant;
