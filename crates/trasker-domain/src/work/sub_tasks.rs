@@ -293,7 +293,7 @@ mod tests {
             ..TaskUpdate::default()
         };
 
-        task.update(VERSION, update, &[], open, NOW)
+        task.update(VERSION, update, Origin::Internal, &[], open, NOW)
     }
 
     #[test]

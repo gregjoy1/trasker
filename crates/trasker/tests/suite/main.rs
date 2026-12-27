@@ -21,6 +21,7 @@ mod assignment;
 mod client;
 mod client_home;
 mod event;
+mod grant;
 mod guide;
 mod init;
 mod kill;

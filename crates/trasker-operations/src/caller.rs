@@ -4,13 +4,13 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, Timestamp, TokenId,
-    access::{Access, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
+    ActorId, GrantId, LabelId, LaneId, Name, Timestamp, TokenId,
+    access::{Access, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::Lane,
     work::{Label, SavedTask},
 };
-use trasker_protocol::{Call, Operation};
+use trasker_protocol::{self as protocol, Call, Operation};
 use uuid::Uuid;
 
 use crate::{
@@ -502,6 +502,25 @@ impl Caller {
             .has_actor(token.actor())
     }
 
+    /// The same for the grant that a request names.
+    pub(crate) fn grant(
+        &self,
+        reader: &dyn Reader,
+        id: GrantId,
+    ) -> Result<(Grant, Permit<'_>), OperationError> {
+        let grant = reader
+            .grant(id)?
+            .map(|listed| listed.grant)
+            .filter(|grant| self.access.shows_grant(self.actor(), grant))
+            .ok_or_else(|| OperationError::NotFound {
+                object: protocol::Grant::OBJECT,
+                name: id.to_string(),
+            })?;
+        let permit = self.check(reader, grant.scope())?;
+
+        Ok((grant, permit))
+    }
+
     /// The lanes that the filter of a list names, or `None` without a filter.
     /// Each one needs the level of the operation, because an empty list would look
     /// like a lane without contents.
@@ -615,8 +634,8 @@ impl Permit<'_> {
 mod tests {
     use serde::Serialize;
     use trasker_domain::{
-        GrantId, HistoryId, LaneId,
-        access::{Grant, Handle, Level, WorkspaceName},
+        HistoryId, LaneId,
+        access::{Handle, Level, WorkspaceName},
         flow::LaneKey,
     };
     use trasker_protocol::{ErrorBody, ErrorClass};
@@ -624,12 +643,9 @@ mod tests {
     use super::*;
     use crate::{
         RandomIdentifiers, SystemClock,
-        access::{Secret, initialize},
+        access::{GiveGrant, Secret, give_grant, initialize},
         flow::{CreateLane, create_lane},
-        store::{
-            Change,
-            sqlite::{SqliteStore, StoreLock},
-        },
+        store::sqlite::{SqliteStore, StoreLock},
     };
 
     /// A query of the test. `lane create` needs `admin`, so each lower level is
@@ -671,19 +687,14 @@ mod tests {
             .map_err(|error| error.body())
     }
 
-    fn give_agent(context: Context<'_>, level: Level, scope: Scope) {
-        let writer = context.store.writer().unwrap();
-        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
-        let grant = Grant::give(
-            GrantId::new(context.ids.next()),
-            actor(Handle::first_agent()),
+    fn give_agent(context: Context<'_>, human: &Sender, level: Level, lane: LaneId) {
+        let request = GiveGrant {
+            actor: Reference::Name(Handle::first_agent()),
             level,
-            scope,
-        );
-        let mut changes = Changes::new(Cause::system(actor(Handle::system())), context.clock.now());
+            lane: Some(Reference::Id(lane)),
+        };
 
-        changes.add(context.ids, Change::Grant(grant));
-        writer.prepare(changes).unwrap().commit().unwrap();
+        give_grant(context, human, request).result.unwrap();
     }
 
     #[test]
@@ -704,7 +715,7 @@ mod tests {
             Handle::new("greg").unwrap(),
         )
         .unwrap();
-        let agent = sender(&secrets.agent);
+        let [human, agent] = [&secrets.human, &secrets.agent].map(sender);
         let load = |key| load_lane(context, &agent, key);
 
         let missing = load("SHOP").unwrap_err();
@@ -728,18 +739,18 @@ mod tests {
                 description: None,
                 local_agent_works: false,
             };
-            let created = create_lane(context, &sender(&secrets.human), request);
+            let created = create_lane(context, &human, request);
 
-            Scope::Lane(LaneId::new(created.result.unwrap().id))
+            LaneId::new(created.result.unwrap().id)
         });
 
-        give_agent(context, Level::Admin, eng);
+        give_agent(context, &human, Level::Admin, eng);
         assert_eq!(load("SHOP").unwrap_err(), missing);
         assert_eq!(load("ENG").unwrap(), "ENG");
 
         // `submit` shows the lane, so the caller can learn the level it needs.
         for level in [Level::Submit, Level::Read, Level::Work] {
-            give_agent(context, level, shop);
+            give_agent(context, &human, level, shop);
 
             let denied = load("SHOP").unwrap_err();
 
@@ -749,7 +760,7 @@ mod tests {
             assert!(denied.message.contains("admin on the lane SHOP."));
         }
 
-        give_agent(context, Level::Admin, shop);
+        give_agent(context, &human, Level::Admin, shop);
         assert_eq!(load("SHOP").unwrap(), "SHOP");
     }
 }

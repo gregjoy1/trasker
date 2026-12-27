@@ -362,6 +362,11 @@ fn the_last_usable_token_of_the_workspace_admins_stays() {
     workspace.revoke_token(&second.id.to_string());
     assert_refused(&workspace);
 
+    // An actor that was an admin before does not count.
+    workspace.give_agent(Level::Admin, Scope::Workspace);
+    workspace.revoke_all_of_agent();
+    assert_refused(&workspace);
+
     // The token of a different admin is sufficient.
     workspace.give_agent(Level::Admin, Scope::Workspace);
 

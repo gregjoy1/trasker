@@ -1,6 +1,6 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use super::{Access, Level, Scope};
+use super::{Access, Grant, Level, Scope};
 use crate::{ActorId, LaneId, events::ObjectType};
 
 /// The objects of one type that an actor can read, together with their events.
@@ -34,6 +34,20 @@ impl Readable {
             Self::Only {
                 actor: readable, ..
             } => *readable == Some(actor),
+            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+        }
+    }
+
+    /// Says if the selection has this grant. The objects must be grants.
+    #[must_use]
+    pub fn has_grant(&self, grant: &Grant) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only { actor, lanes } => {
+                let lane = grant.scope().lane();
+
+                *actor == Some(grant.actor()) || lane.is_some_and(|lane| lanes.contains(&lane))
+            }
             Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
         }
     }

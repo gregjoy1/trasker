@@ -174,7 +174,18 @@ impl History {
 
                 replace(name, &change.display_name);
             }
-            EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
+            EventData::GrantGiven(grant) => {
+                let id = grant.id();
+
+                assert!(self.grants.iter().all(|other| other.id() != id));
+                self.grants.push(grant.clone());
+            }
+            EventData::GrantRevoked(revoked) => {
+                let before = self.grants.len();
+
+                self.grants.retain(|grant| grant.id() != revoked.id());
+                assert_eq!(self.grants.len() + 1, before, "{revoked:?}");
+            }
             EventData::LabelCreated(label) => {
                 self.labels.insert(label.id(), stored_label(label));
                 self.assert_name_is_unique(label.id());
@@ -335,9 +346,11 @@ impl History {
     /// only as a word, so this needs no Markdown.
     fn read_mentions(&mut self, id: TaskId) {
         let task = &self.tasks[&id];
-        let text = match (task.origin, &task.description) {
-            (Origin::Internal, Some(text)) => text.as_str(),
-            (Origin::Internal, None) | (Origin::External, _) => "",
+        let text = match &task.description {
+            Some(description) if description.origin == Origin::Internal => {
+                description.text.as_str()
+            }
+            Some(_) | None => "",
         };
         let keys: BTreeSet<_> = text
             .split_whitespace()

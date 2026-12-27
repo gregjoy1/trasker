@@ -71,6 +71,8 @@ The number in the path is the version of the API.
 
 The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
 
+**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}` or `{"type": "lane", "id": "...", "key": "ENG"}`.
+
 **Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
@@ -132,6 +134,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
 - `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
 - `GET /v1/actors` returns all actors. In each reply, the `origin` and the `state` of an actor are `null` if the caller [cannot read them](access.md#grant-first).
+- `GET /v1/grants` returns the grants of the caller and those in the scopes that it administers, by the handle of the actor. It has no revoked grants.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.

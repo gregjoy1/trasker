@@ -13,6 +13,9 @@ pub enum Operation {
     ActorShow,
     ActorUpdate,
     EventList,
+    GrantGive,
+    GrantList,
+    GrantRevoke,
     LabelArchive,
     LabelCreate,
     LabelList,
@@ -80,12 +83,15 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::ActorCreate,
         Self::ActorList,
         Self::ActorShow,
         Self::ActorUpdate,
         Self::EventList,
+        Self::GrantGive,
+        Self::GrantList,
+        Self::GrantRevoke,
         Self::LabelArchive,
         Self::LabelCreate,
         Self::LabelList,
@@ -156,6 +162,29 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/events",
                 level: Some(Level::Read),
+            },
+            // In the scope of the grant.
+            Self::GrantGive => Entry {
+                object: "grant",
+                name: "give",
+                method: Method::Post,
+                path: "/v1/grants/give",
+                level: Some(Level::Admin),
+            },
+            // Each actor knows its own grants.
+            Self::GrantList => Entry {
+                object: "grant",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/grants",
+                level: None,
+            },
+            Self::GrantRevoke => Entry {
+                object: "grant",
+                name: "revoke",
+                method: Method::Post,
+                path: "/v1/grants/{grant}/revoke",
+                level: Some(Level::Admin),
             },
             Self::LabelArchive => Entry {
                 object: "label",

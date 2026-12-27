@@ -198,7 +198,7 @@ fn the_event_of_a_new_task_has_all_its_values_and_gives_the_version() {
     };
 
     assert_eq!(recorded.title().as_str(), "Fix login");
-    assert_eq!(recorded.description().unwrap().as_str(), "Now");
+    assert_eq!(recorded.description().unwrap().text.as_str(), "Now");
     assert_eq!(recorded.status(), StatusId::new(task.status.id));
     assert_eq!(recorded.status_type(), StatusType::Canceled);
     assert_eq!(

@@ -9,7 +9,7 @@ mod token;
 mod workspace;
 
 pub use actor::{Actor, ActorKind, ActorState, NewActor, Origin, StoredActor};
-pub use grant::{Grant, Level, Scope};
+pub use grant::{Grant, GrantToSystem, LastAdmin, Level, Scope, StoredGrant, WorkspaceAdmins};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
 pub use readable::Readable;

@@ -56,7 +56,11 @@ A lane can represent a department. Roles then show who can see it:
 ## `Grant` [first]
 
 - **Definition.** A permission level in one scope. It belongs to exactly one `Actor`, or later to one `Role`.
+- **Attributes.** `actor`, `level`, `scope`, `revoked`.
 - **Commands.** `give`, `revoke`.
+- **Give.** The caller always names the scope: one lane, or the whole workspace. No default selects it, so that no one gives access by mistake. If the actor already has a grant with the same level and scope, nothing changes. A different level in the same scope is a second grant.
+- **Revoke.** A revoked grant gives no access, and lists do not show it. It never operates again: a new `give` makes a new grant.
+- **Constraints.** The `system` actor has no token, so it can have no grants. The tracker refuses to revoke the last `admin` on the workspace of an active actor.
 
 **Levels**
 
@@ -120,6 +124,8 @@ The same rules apply to an object and to its events.
 A relation event needs `read` on both tasks, because it contains the `id` of each one. The list of links shows no `id` of a hidden task.
 
 A parent is different: `task.created` and `task.parent_changed` show its `id`, also to a caller that cannot read it. The `id` shows only that the parent exists.
+
+A list of grants shows the grants of the caller, and those in each scope that it administers. After a revoke, the actor and these admins can still read the two events of the grant. The events have only the `id` of the lane, but the grant itself shows its key. Thus an actor that can no longer see the lane finds the events, and the grant is hidden.
 
 An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
 

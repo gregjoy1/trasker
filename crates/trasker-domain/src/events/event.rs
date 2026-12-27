@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId,
-    Summary, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, EventId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, Summary, TaskId,
+    Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
     flow::{Lane, Status, StatusType},
     work::{
-        Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
-        Title,
+        Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
+        ReleaseReason, Task, Title,
     },
 };
 
@@ -92,6 +92,7 @@ pub enum EventData {
     ActorCreated(Actor),
     ActorUpdated(ActorUpdated),
     GrantGiven(Grant),
+    GrantRevoked(Grant),
     TokenCreated(Token),
     TokenRevoked(TokenRevoked),
     LabelCreated(Label),
@@ -176,7 +177,7 @@ pub struct LabelArchiving {
 pub struct TaskUpdated {
     pub of: TaskOfLane,
     pub title: Option<Replaced<Title>>,
-    pub description: Option<Replaced<Option<LongText>>>,
+    pub description: Option<Replaced<Option<Description>>>,
     pub priority: Option<Replaced<Priority>>,
     pub due_at: Option<Replaced<Option<Timestamp>>>,
 }
@@ -281,6 +282,7 @@ impl EventData {
             Self::ActorCreated(_) => EventType::ActorCreated,
             Self::ActorUpdated(_) => EventType::ActorUpdated,
             Self::GrantGiven(_) => EventType::GrantGiven,
+            Self::GrantRevoked(_) => EventType::GrantRevoked,
             Self::TokenCreated(_) => EventType::TokenCreated,
             Self::TokenRevoked(_) => EventType::TokenRevoked,
             Self::LabelCreated(_) => EventType::LabelCreated,
@@ -314,7 +316,7 @@ impl EventData {
             Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
             Self::ActorUpdated(change) => Subject::Actor(change.actor),
-            Self::GrantGiven(grant) => Subject::Grant(grant.id()),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::TokenRevoked(change) => Subject::Token(change.token),
             Self::LabelCreated(label) => Subject::Label(label.id()),
@@ -370,7 +372,9 @@ impl EventData {
                     vec![source, target]
                 }
             }
-            Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
+                grant.scope().lane().into_iter().collect()
+            }
             Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
             Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
@@ -400,6 +404,7 @@ impl EventData {
             | Self::ActorCreated(_)
             | Self::ActorUpdated(_)
             | Self::GrantGiven(_)
+            | Self::GrantRevoked(_)
             | Self::TokenCreated(_)
             | Self::TokenRevoked(_)
             | Self::LabelCreated(_)

@@ -220,7 +220,7 @@ fn the_server_checks_the_access_again_for_each_page() {
 
     assert_eq!(titles(&list(json!({"after": cursor})).unwrap()), ["two"]);
 
-    change_store(&workspace, "DELETE FROM grants WHERE level = 'read'");
+    workspace.revoke_all_of_agent();
     assert_eq!(titles(&list(json!({"after": cursor})).unwrap()), [""; 0]);
 }
 
@@ -330,11 +330,11 @@ fn a_page_has_50_rows_unless_the_caller_asks_for_1_to_200() {
         "WITH RECURSIVE copies (number) AS (
              SELECT 2 UNION ALL SELECT number + 1 FROM copies WHERE number < 201
          )
-         INSERT INTO tasks (id, lane_id, number, title, description, status_id, priority,
-             due_at, origin, external_ref, created_by, created_at, updated_at, version)
+         INSERT INTO tasks (id, lane_id, number, title, description, description_origin, status_id,
+             priority, due_at, origin, external_ref, created_by, created_at, updated_at, version)
          SELECT format('00000000-0000-0000-0001-%012d', copies.number), lane_id, copies.number,
-             title, description, status_id, priority, due_at, origin, external_ref,
-             created_by, created_at, updated_at, version
+             title, description, description_origin, status_id, priority, due_at, origin,
+             external_ref, created_by, created_at, updated_at, version
          FROM tasks, copies",
     );
 

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
-    access::{Grant, StoredToken, Token, Workspace, WorkspaceName},
+    access::{Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, TokenRevoked, WorkspaceUpdated},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
 };
@@ -134,6 +134,40 @@ struct GrantChanges {
     lane: Values<Uuid>,
 }
 
+impl GrantChanges {
+    fn given(grant: &Grant) -> Self {
+        Self {
+            actor: Values::created(grant.actor().as_uuid()),
+            level: created_name(grant.level()),
+            scope: Values::created(scope_name(grant.scope()).to_owned()),
+            lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
+        }
+    }
+
+    /// A revoked grant has only old values.
+    fn reversed(self) -> Self {
+        Self {
+            actor: self.actor.reversed(),
+            level: self.level.reversed(),
+            scope: self.scope.reversed(),
+            lane: self.lane.reversed(),
+        }
+    }
+
+    /// Reads the new values.
+    fn read(self, id: Uuid, is_revoked: bool) -> Result<Grant, FormatError> {
+        let lane = self.lane.new.map(LaneId::new);
+
+        Ok(Grant::from_stored(StoredGrant {
+            id: GrantId::new(id),
+            actor: self.actor.read("actor", |id| Some(ActorId::new(id)))?,
+            level: read_name(self.level, "level")?,
+            scope: self.scope.read("scope", |name| stored_scope(&name, lane))?,
+            is_revoked,
+        }))
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct TokenChanges {
     name: Values<String>,
@@ -177,12 +211,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::ActorCreated(actor) => actor::encode_created(actor)?,
         EventData::ActorUpdated(change) => actor::encode_updated(change)?,
-        EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges {
-            actor: Values::created(grant.actor().as_uuid()),
-            level: created_name(grant.level()),
-            scope: Values::created(scope_name(grant.scope()).to_owned()),
-            lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
-        })?,
+        EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges::given(grant))?,
+        EventData::GrantRevoked(grant) => {
+            serde_json::to_string(&GrantChanges::given(grant).reversed())?
+        }
         EventData::TokenCreated(token) => serde_json::to_string(&TokenChanges {
             name: Values::created(token.name().to_string()),
             actor: Values::created(token.actor().as_uuid()),
@@ -271,16 +303,16 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::ActorUpdated => actor::decode_updated(stored),
         EventType::GrantGiven => {
             let changes: GrantChanges = parse(stored)?;
-            let lane = changes.lane.new.map(LaneId::new);
 
-            Ok(EventData::GrantGiven(Grant::from_stored(
-                GrantId::new(subject),
-                changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
-                read_name(changes.level, "level")?,
-                changes
-                    .scope
-                    .read("scope", |name| stored_scope(&name, lane))?,
-            )))
+            changes.read(subject, false).map(EventData::GrantGiven)
+        }
+        EventType::GrantRevoked => {
+            let changes: GrantChanges = parse(stored)?;
+
+            changes
+                .reversed()
+                .read(subject, true)
+                .map(EventData::GrantRevoked)
         }
         EventType::TokenCreated => decode_token(stored),
         EventType::TokenRevoked => {

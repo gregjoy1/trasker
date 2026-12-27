@@ -67,6 +67,7 @@ event_types! {
     }
     Grant = "grant" {
         GrantGiven = "grant.given",
+        GrantRevoked = "grant.revoked",
     }
     Token = "token" {
         TokenCreated = "token.created",
