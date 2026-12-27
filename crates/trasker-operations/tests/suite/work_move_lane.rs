@@ -791,6 +791,8 @@ fn no_other_reply_shows_an_old_key_of_a_hidden_lane() {
     let workspace = with_lanes();
     let agent = workspace.agent();
     let before = add(&workspace, json!({}));
+    let hidden_lane = before.lane.id.to_string();
+    let shows_hidden_lane = |reply: &str| reply.contains("ENG") || reply.contains(&hidden_lane);
 
     workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
     workspace.give_agent(Level::Work, workspace.lane_scope("OPS"));
@@ -821,7 +823,7 @@ fn no_other_reply_shows_an_old_key_of_a_hidden_lane() {
     let repeat = serde_json::to_string(&repeat.result.unwrap()).unwrap();
 
     assert!(
-        repeat.contains("OPS-1") && !repeat.contains("ENG"),
+        repeat.contains("OPS-1") && !shows_hidden_lane(&repeat),
         "{repeat}"
     );
 
@@ -835,12 +837,17 @@ fn no_other_reply_shows_an_old_key_of_a_hidden_lane() {
             json!({"task": id, "version": before.version, "title": "New"}),
             "version_conflict",
         ),
-        (Operation::EventList, json!({}), "task.lane_changed"),
+        // The events of its own old grant name the lane on purpose.
+        (
+            Operation::EventList,
+            json!({"type": "task"}),
+            "task.lane_changed",
+        ),
         (Operation::RelationList, json!({"task": id}), "items"),
     ] {
         let reply = reply_to(operation, &request);
 
         assert!(reply.contains(sign), "{operation:?}: {reply}");
-        assert!(!reply.contains("ENG"), "{operation:?}: {reply}");
+        assert!(!shows_hidden_lane(&reply), "{operation:?}: {reply}");
     }
 }

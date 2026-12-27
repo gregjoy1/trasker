@@ -18,8 +18,8 @@ use trasker_domain::{
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     work::{
-        Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
-        StoredTask, Task, TaskKey,
+        Assignment, Label, Metadata, Obstacles, Relation, RelationType, ReleaseReason, SavedTask,
+        StoredLabel, StoredTask, Task, TaskKey,
     },
 };
 use trasker_operations::store::{Reader, Store};
@@ -166,7 +166,11 @@ impl History {
 
             // The other effects change no value.
             if let EventData::TaskReleased(change, reason) = &effect.data {
-                assert_eq!((&change.assignment.new, reason), (&None, &None));
+                assert_eq!(change.assignment.new, None);
+                assert_eq!(
+                    reason.as_ref().map(ReleaseReason::as_str),
+                    Some("assignee deactivated")
+                );
                 self.apply(effect);
             }
         }

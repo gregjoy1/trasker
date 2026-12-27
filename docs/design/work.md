@@ -57,7 +57,7 @@ The rules for tasks, relations and labels.
 10. If a task is assigned to a different actor, only that actor or a lane admin can use `assign`.
 11. A task that closes is always released. The caller does not need the right to release it.
 12. A task is never assigned to a [deactivated actor](access.md#actor-first). The tracker releases all tasks of an actor when an admin deactivates it, and they keep their statuses. `assign` refuses a deactivated actor. The end of a grant releases nothing.
-12. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
+13. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
 
 **Find the next task**
 

@@ -162,6 +162,51 @@ fn a_deactivation_releases_the_tasks_and_the_help_says_so() {
 }
 
 #[test]
+fn a_reader_of_a_task_sees_that_a_deactivation_released_it() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let human = |arguments: &[&str]| as_human(&client, arguments).success();
+
+    human(&["lane", "create", "Engineering", "--key", "ENG"]);
+    human(&["grant", "give", "agent", "read", "--lane", "ENG"]);
+    human(&["actor", "create", "worker", "--kind", "agent"]);
+    human(&["grant", "give", "worker", "work", "--lane", "ENG"]);
+    human(&["task", "create", "Fix login", "--lane", "ENG"]);
+    human(&["task", "assign", "ENG-1", "worker"]);
+    human(&["actor", "deactivate", "worker"]);
+    human(&["task", "assign", "ENG-1", "greg-joy"]);
+    human(&["task", "release", "ENG-1", "--reason", "Needs a phone"]);
+    human(&["task", "assign", "ENG-1", "greg-joy"]);
+    human(&["task", "release", "ENG-1"]);
+
+    let releases = ["event", "list", "--type", "task.released"];
+    let text = client.run(&releases).success();
+    let ends: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("  Changed: ") || line.starts_with("  Reason: "))
+        .collect();
+
+    assert_eq!(
+        ends,
+        [
+            "  Changed: assignee, reason",
+            "  Reason: assignee deactivated",
+            "  Changed: assignee, reason",
+            "  Reason: Needs a phone",
+            "  Changed: assignee",
+        ]
+    );
+
+    let reply = client.run(&[&releases[..], &["--json"]].concat()).json();
+    let reasons = [0, 1, 2].map(|item| reply["items"][item]["changes"]["reason"]["new"].clone());
+
+    assert_eq!(
+        json!(reasons),
+        json!(["assignee deactivated", "Needs a phone", null])
+    );
+}
+
+#[test]
 fn the_client_refuses_wrong_arguments() {
     let client = ClientHome::new();
 
