@@ -418,7 +418,7 @@ fn a_task_that_the_client_cannot_read_is_an_error_and_not_a_key() {
 }
 
 /// The titles in the JSON of a list.
-fn titles(list: &Value) -> Vec<&str> {
+pub(crate) fn titles(list: &Value) -> Vec<&str> {
     list["items"]
         .as_array()
         .unwrap()
