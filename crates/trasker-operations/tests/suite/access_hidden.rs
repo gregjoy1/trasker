@@ -9,6 +9,7 @@ use trasker_operations::Sender;
 use trasker_protocol::{ErrorClass, Method, Operation};
 
 use crate::{
+    collaboration_file::download,
     common::{NOW, TestWorkspace, all_events},
     send::send,
 };
@@ -39,16 +40,16 @@ struct Names {
     subjects: Vec<String>,
 }
 
-fn human(workspace: &TestWorkspace, operation: Operation, request: &Value) -> Value {
+pub(crate) fn human(workspace: &TestWorkspace, operation: Operation, request: &Value) -> Value {
     send(workspace, &workspace.human(), operation, request).unwrap()
 }
 
-fn id(object: &Value) -> String {
+pub(crate) fn id(object: &Value) -> String {
     object["id"].as_str().unwrap().to_owned()
 }
 
 /// A request for a new artifact of this parent.
-fn new_artifact(mut parent: Value, uri: &str) -> Value {
+pub(crate) fn new_artifact(mut parent: Value, uri: &str) -> Value {
     parent["title"] = "Letter".into();
     parent["uri"] = uri.into();
     parent["usage"] = "input".into();
@@ -240,13 +241,22 @@ fn missing_names() -> [Names; 2] {
     })
 }
 
+/// What the agent can use in the same request as a hidden object.
+struct Visible {
+    /// The version of `ENG-1`.
+    version: Value,
+    /// A question that `ENG-1` has.
+    question: Value,
+}
+
 /// The requests of an operation that name an object of `Names`, with the name.
-/// `ENG-1` has this version. A new operation does not compile without them.
+/// A new operation does not compile without them.
 #[expect(
     clippy::too_many_lines,
     reason = "it is a list with one entry for each operation"
 )]
-fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, String)> {
+fn naming(operation: Operation, names: &Names, visible: &Visible) -> Vec<(Value, String)> {
+    let version = &visible.version;
     let Names {
         lane,
         task,
@@ -322,10 +332,16 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         Operation::CommentEdit | Operation::CommentReply => {
             vec![(json!({"comment": comment, "body": "New"}), comment.clone())]
         }
-        Operation::QuestionAccept => vec![(
-            json!({"question": question, "reply": comment}),
-            question.clone(),
-        )],
+        Operation::QuestionAccept => vec![
+            (
+                json!({"question": question, "reply": comment}),
+                question.clone(),
+            ),
+            (
+                json!({"question": visible.question, "reply": comment}),
+                comment.clone(),
+            ),
+        ],
         Operation::QuestionAsk => vec![of_task(
             json!({"task": task, "asked_actor": "greg", "body": "New"}),
         )],
@@ -478,7 +494,12 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
 fn a_hidden_object_gives_the_full_error_of_a_missing_one() {
     let (workspace, hidden) = with_hidden_lane();
     let agent = workspace.agent();
-    let version = &human(&workspace, Operation::TaskShow, &json!({"task": "ENG-1"}))["version"];
+    let ask = json!({"task": "ENG-1", "asked_actor": "agent", "body": "7 or 30 days?"});
+    let visible = Visible {
+        version: human(&workspace, Operation::TaskShow, &json!({"task": "ENG-1"}))["version"]
+            .clone(),
+        question: human(&workspace, Operation::QuestionAsk, &ask)["id"].clone(),
+    };
     let events = all_events(&workspace);
     let refused = |operation, (request, name): (Value, String)| {
         let error = send(&workspace, &agent, operation, &request).unwrap_err();
@@ -494,8 +515,8 @@ fn a_hidden_object_gives_the_full_error_of_a_missing_one() {
 
     for (hidden, missing) in hidden.iter().zip(&missing_names()) {
         for operation in Operation::ALL {
-            let hidden = naming(operation, hidden, version);
-            let missing = naming(operation, missing, version);
+            let hidden = naming(operation, hidden, &visible);
+            let missing = naming(operation, missing, &visible);
 
             assert_eq!(hidden.len(), missing.len(), "{operation:?}");
 
@@ -509,6 +530,27 @@ fn a_hidden_object_gives_the_full_error_of_a_missing_one() {
     }
 
     assert_eq!(all_events(&workspace), events);
+}
+
+/// Both artifacts are links. A visible link gives a different error, because it
+/// has no file.
+#[test]
+fn a_download_of_a_hidden_artifact_gives_the_full_error_of_a_missing_one() {
+    let (workspace, [hidden, _]) = with_hidden_lane();
+    let [missing, _] = missing_names();
+    let error = |artifact: &str| {
+        let id = artifact.parse().unwrap();
+        let error = download(&workspace, &workspace.agent(), id).unwrap_err();
+        let text = serde_json::to_string(&error).unwrap();
+
+        assert_eq!(error.class, ErrorClass::NotFound);
+
+        text.replace(artifact, "<name>")
+    };
+
+    for artifact in [&hidden.artifact, &hidden.project_artifact] {
+        assert_eq!(error(artifact), error(&missing.artifact));
+    }
 }
 
 /// Each actor can see all handles, so only an actor that exists can give
@@ -586,11 +628,11 @@ fn views(operation: Operation, project: &str, artifact: &str, question: &Value) 
             json!({"type": ["relation", "comment", "question", "artifact", "grant", "token"]}),
         ],
         Operation::SummaryShow => vec![json!({}), json!({"session": "worker 1"})],
+        Operation::LabelList | Operation::LaneList | Operation::ProjectList => {
+            vec![json!({}), json!({"archived": true})]
+        }
         Operation::ActorList
         | Operation::GrantList
-        | Operation::LabelList
-        | Operation::LaneList
-        | Operation::ProjectList
         | Operation::TokenList
         | Operation::WorkspaceShow => vec![json!({})],
         Operation::ArtifactList => vec![
@@ -605,12 +647,14 @@ fn views(operation: Operation, project: &str, artifact: &str, question: &Value) 
             json!({"closed": true, "sort": "updated_at"}),
             json!({"below": "ENG-1"}),
             json!({"blocked": true}),
+            json!({"project": "Launch"}),
         ],
         Operation::QuestionShow => vec![json!({"question": question})],
         Operation::QuestionList => vec![
             json!({}),
             json!({"task": "ENG-1"}),
             json!({"my_turn": true}),
+            json!({"session": "worker 1"}),
         ],
         Operation::CommentList | Operation::RelationList | Operation::TaskShow => {
             vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
@@ -625,7 +669,7 @@ fn views(operation: Operation, project: &str, artifact: &str, question: &Value) 
 
 /// All replies to the queries of a caller. A list comes in pages of one row, so
 /// that each row also has its cursor.
-fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Value)> {
+pub(crate) fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Value)> {
     let mut replies = Vec::new();
     let project = id(&human(
         workspace,
