@@ -315,6 +315,64 @@ fn a_hidden_object_gives_the_full_error_of_a_missing_one() {
     assert_eq!(all_events(&workspace), events);
 }
 
+/// Each actor can see all handles, so only an actor that exists can give
+/// `access_denied`.
+#[test]
+fn an_unknown_actor_gives_the_same_error_at_each_level() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("ENG");
+    workspace.add_actor("reader", "agent", &json!({}));
+
+    let requests = |actor: &str| {
+        [
+            (
+                Operation::ActorUpdate,
+                json!({"actor": actor, "display_name": "Anna"}),
+            ),
+            (Operation::ActorDeactivate, json!({"actor": actor})),
+            (Operation::ActorReactivate, json!({"actor": actor})),
+            (Operation::TokenCreate, json!({"actor": actor})),
+            (
+                Operation::GrantGive,
+                json!({"actor": actor, "level": "read", "whole_workspace": true}),
+            ),
+            (
+                Operation::GrantGive,
+                json!({"actor": actor, "level": "read", "lane": "ENG"}),
+            ),
+        ]
+    };
+    let error = |sender: &Sender, (operation, request): (Operation, Value)| {
+        send(&workspace, sender, operation, &request).unwrap_err()
+    };
+    let assert_unknown = || {
+        for request in requests("nobody") {
+            let [of_agent, of_admin] = [workspace.agent(), workspace.human()]
+                .map(|sender| error(&sender, request.clone()));
+
+            assert_eq!(of_agent.code, "not_found", "{request:?}");
+            assert_eq!(of_agent.details["object"], "actor", "{request:?}");
+            assert_eq!(
+                serde_json::to_string(&of_agent).unwrap(),
+                serde_json::to_string(&of_admin).unwrap()
+            );
+        }
+    };
+
+    assert_unknown();
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+    assert_unknown();
+
+    for request in requests("reader") {
+        assert_eq!(
+            error(&workspace.agent(), request.clone()).code,
+            "access_denied",
+            "{request:?}"
+        );
+    }
+}
+
 /// The requests that show everything that the agent can see.
 fn views(operation: Operation) -> Vec<Value> {
     #[expect(

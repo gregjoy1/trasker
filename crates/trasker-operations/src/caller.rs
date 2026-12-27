@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
     ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
-    access::{Access, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
+    access::{Access, Actor, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
     work::{Label, SavedTask},
@@ -14,8 +14,8 @@ use trasker_protocol::{self as protocol, Call, Operation};
 use uuid::Uuid;
 
 use crate::{
-    Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
-    access::SecretHash,
+    ActorReference, Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
+    access::{SecretHash, find_actor},
     error::DeniedScope,
     fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
@@ -540,6 +540,19 @@ impl Caller {
         let loaded = reader.status(id)?;
 
         self.permit_object(reader, "status", &id, loaded)
+    }
+
+    /// Loads the actor that a request names, for a caller with the level of the
+    /// operation on the workspace. Each caller can see all actors.
+    pub(crate) fn named_actor(
+        &self,
+        reader: &dyn Reader,
+        actor: &ActorReference,
+    ) -> Result<(Actor, Permit<'_>), OperationError> {
+        let found = find_actor(reader, actor)?;
+        let permit = self.check(reader, Scope::Workspace)?;
+
+        Ok((found, permit))
     }
 
     /// The same for the token that a request names. Only its actor and the

@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use serde_json::json;
 use trasker_domain::{
     ActorId, Name, Timestamp, TokenId,
-    access::{Actor, NewToken, Readable, Scope, Token, TokenKind, WorkspaceAdmins},
+    access::{Actor, NewToken, Readable, Token, TokenKind, WorkspaceAdmins},
     events::ObjectType,
 };
 use trasker_protocol::{self as protocol, LinkedActor, NewSecret, Page, time_from_text};
 use uuid::Uuid;
 
-use super::{Secret, actor::find_actor};
+use super::Secret;
 use crate::{
     ActorReference, Answer, Context, PageRequest, Sender,
     caller::Caller,
@@ -63,8 +63,7 @@ pub fn create_token(
             expires_at,
         } = request;
 
-        let actor = find_actor(reader, &actor)?;
-        let permit = caller.check(reader, Scope::Workspace)?;
+        let (actor, permit) = caller.named_actor(reader, &actor)?;
         let hash = secret.as_ref().map_err(|error| *error)?.hash();
 
         let id = TokenId::new(context.ids.next());
