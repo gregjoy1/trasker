@@ -490,11 +490,23 @@ fn if_the_query_selects_a_task_that_is_not_ready_the_caller_gets_an_error_and_no
     create(&workspace, "OPS", json!({}));
     create(&workspace, "ENG", json!({"blocked_by": ["OPS-1"]}));
     create(&workspace, "ENG", json!({"status_type": "review"}));
+    create(&workspace, "ENG", json!({}));
+    create(&workspace, "ENG", json!({"parent": "ENG-4"}));
+    create(&workspace, "ENG", json!({}));
+    take_task(
+        workspace.context(),
+        &workspace.agent(),
+        read(&json!({"task": "ENG-6"})).unwrap(),
+    )
+    .result
+    .unwrap();
 
     let events = all_events(&workspace);
 
-    // A blocked task, one without `work`, and one of a different type.
-    for wrong in ["ENG-2", "OPS-1", "ENG-3"] {
+    // A blocked task, one without `work`, one of a different type, one with an
+    // open sub-task, and one that the session itself holds. `take` accepts the
+    // last one.
+    for wrong in ["ENG-2", "OPS-1", "ENG-3", "ENG-4", "ENG-6"] {
         let store = WrongStore {
             store: &workspace.test.store,
             selects: TaskKey::parse(wrong).unwrap(),
