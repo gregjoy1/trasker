@@ -83,18 +83,13 @@ fn found_object(
     Ok(match object {
         SearchedId::Task(id) => reader.task(id)?.map(|saved| {
             let task = saved.task;
-            let of_description = task.description().map(|description| description.origin);
             let object = FoundObject::Task {
                 id: id.as_uuid(),
                 key: task.key().to_string(),
                 title: task.title().to_string(),
             };
-            let origin = match of_description {
-                Some(Origin::External) => Origin::External,
-                _ => task.origin(),
-            };
 
-            (object, origin)
+            (object, task.origin_of_texts())
         }),
         SearchedId::Comment(id) => reader.comment(id)?.map(|listed| {
             let ListedComment { comment, task, .. } = listed;

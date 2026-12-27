@@ -323,6 +323,24 @@ impl Task {
         self.0.origin
     }
 
+    /// Whether the task or its description came from outside. Then a reader must
+    /// use its texts as data. An external title does not become internal, also if
+    /// someone writes a new description.
+    #[must_use]
+    pub fn origin_of_texts(&self) -> Origin {
+        match self.description() {
+            Some(Description {
+                origin: Origin::External,
+                ..
+            }) => Origin::External,
+            Some(Description {
+                origin: Origin::Internal,
+                ..
+            })
+            | None => self.origin(),
+        }
+    }
+
     /// The identifier in the system that the task came from.
     #[must_use]
     pub fn external_ref(&self) -> Option<&ExternalRef> {
@@ -470,6 +488,31 @@ mod tests {
             Some(StatusChoice::Type(StatusType::Todo)),
         ] {
             assert!(create(&lane, &others, choice).is_err());
+        }
+    }
+
+    #[test]
+    fn the_texts_are_external_if_the_task_or_its_description_is() {
+        use Origin::{External, Internal};
+
+        let (lane, statuses) = lane(100);
+        let mut task = create(&lane, &statuses, None).unwrap().object().clone();
+
+        for (origin, of_description, expected) in [
+            (Internal, None, Internal),
+            (Internal, Some(Internal), Internal),
+            (Internal, Some(External), External),
+            (External, None, External),
+            (External, Some(Internal), External),
+            (External, Some(External), External),
+        ] {
+            task.0.origin = origin;
+            task.0.description = of_description.map(|origin| Description {
+                text: LongText::new("Text").unwrap(),
+                origin,
+            });
+
+            assert_eq!(task.origin_of_texts(), expected);
         }
     }
 }
