@@ -9,11 +9,7 @@ use trasker_domain::{
 };
 
 use super::load::json_list;
-use crate::{
-    metadata::value_to_json,
-    store::TaskSelection,
-    stored_name::{StoredName, priority_number},
-};
+use crate::{metadata::value_to_json, store::TaskSelection, stored_name::StoredName};
 
 /// Gives the SQL, and the values of its parameters in their order.
 ///
@@ -235,7 +231,7 @@ fn add_filter(
         // A list in JSON would compare a number with a text.
         let numbers: Vec<_> = priorities
             .iter()
-            .map(|priority| priority_number(*priority).to_string())
+            .map(|priority| priority.rank().to_string())
             .collect();
 
         conditions.push(format!("priority IN ({})", numbers.join(", ")));

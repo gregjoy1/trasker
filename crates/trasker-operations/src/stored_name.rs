@@ -85,30 +85,6 @@ stored_names! {
     }
 }
 
-/// The number of a priority in the table of the tasks. The highest priority has
-/// the lowest number, so an index in one direction gives the default order. The
-/// events keep the name.
-pub(crate) fn priority_number(priority: Priority) -> i64 {
-    match priority {
-        Priority::Urgent => 1,
-        Priority::High => 2,
-        Priority::Medium => 3,
-        Priority::Low => 4,
-    }
-}
-
-/// Finds the priority with this number.
-pub(crate) fn priority_from_number(number: i64) -> Option<Priority> {
-    [
-        Priority::Urgent,
-        Priority::High,
-        Priority::Medium,
-        Priority::Low,
-    ]
-    .into_iter()
-    .find(|priority| priority_number(*priority) == number)
-}
-
 const WORKSPACE_SCOPE: &str = "workspace";
 const LANE_SCOPE: &str = "lane";
 

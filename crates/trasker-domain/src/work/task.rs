@@ -32,6 +32,29 @@ pub enum Priority {
     Urgent,
 }
 
+impl Priority {
+    /// The place in the usual order: the highest priority is first, so it has
+    /// the lowest number. A store sorts by it and keeps it for all time, so these
+    /// numbers never change.
+    #[must_use]
+    pub fn rank(self) -> i64 {
+        match self {
+            Self::Urgent => 1,
+            Self::High => 2,
+            Self::Medium => 3,
+            Self::Low => 4,
+        }
+    }
+
+    /// Finds the priority with this rank.
+    #[must_use]
+    pub fn from_rank(rank: i64) -> Option<Self> {
+        [Self::Urgent, Self::High, Self::Medium, Self::Low]
+            .into_iter()
+            .find(|priority| priority.rank() == rank)
+    }
+}
+
 /// A unit of work with a status and an end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task(pub(super) StoredTask);

@@ -61,7 +61,7 @@ impl TaskOrder {
             id,
         } = values;
         let rank = match self.sort {
-            TaskSort::Priority => Some(rank_of(priority)),
+            TaskSort::Priority => Some(priority.rank()),
             TaskSort::CreatedAt => Some(created_at.unix_millis()),
             TaskSort::UpdatedAt => Some(-updated_at.unix_millis()),
             TaskSort::DueAt => due_at.map(Timestamp::unix_millis),
@@ -72,16 +72,6 @@ impl TaskOrder {
             created_at,
             id,
         }
-    }
-}
-
-/// The highest priority is first, so it has the lowest number.
-fn rank_of(priority: Priority) -> i64 {
-    match priority {
-        Priority::Urgent => 1,
-        Priority::High => 2,
-        Priority::Medium => 3,
-        Priority::Low => 4,
     }
 }
 

@@ -24,7 +24,7 @@ use crate::{
         EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
         Position, Reader, StoreError, TaskSelection,
     },
-    stored_name::{StoredName, priority_from_number, stored_scope},
+    stored_name::{StoredName, stored_scope},
 };
 
 /// Selects the values of tasks. A `WHERE` can follow it.
@@ -698,7 +698,7 @@ fn assignment(row: &Row<'_>) -> Result<Option<Assignment>, StoreError> {
 }
 
 fn priority(row: &Row<'_>) -> Result<Priority, StoreError> {
-    priority_from_number(row.get("priority")?).ok_or_else(|| damaged("priority"))
+    Priority::from_rank(row.get("priority")?).ok_or_else(|| damaged("priority"))
 }
 
 /// A list of texts as one value of a query, for `json_each`.
