@@ -10,13 +10,13 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
+    ActorId, LabelId, LaneId, Name, RelationId, StatusId, TaskId, Timestamp,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Workspace},
     events::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
-        TaskMetadataChanged, TaskUpdated,
+        StatusUpdated, TaskMetadataChanged, TaskUpdated,
     },
-    flow::{Lane, StatusType, StoredLane},
+    flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     work::{
         Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
         StoredTask, Task,
@@ -82,6 +82,7 @@ struct History {
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
     lanes: BTreeMap<LaneId, StoredLane>,
+    statuses: BTreeMap<StatusId, StoredStatus>,
     grants: Vec<Grant>,
     /// The display name of each actor.
     actors: BTreeMap<ActorId, Name>,
@@ -145,6 +146,10 @@ impl History {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it has one part for each type of event"
+    )]
     fn apply(&mut self, event: &Event) {
         let now = event.occurred_at;
 
@@ -158,9 +163,18 @@ impl History {
                 replace(&mut name, &change.name);
                 self.workspace = Some(Workspace::from_stored(change.workspace, name));
             }
-            EventData::TokenCreated(_)
-            | EventData::TokenRevoked(_)
-            | EventData::StatusCreated(_) => {}
+            EventData::TokenCreated(_) | EventData::TokenRevoked(_) => {}
+            EventData::StatusCreated(status) => {
+                self.statuses.insert(status.id(), stored_status(status));
+            }
+            EventData::StatusUpdated(change) => self.update_status(change),
+            EventData::StatusArchived(change) => self.archive_status(change.status),
+            EventData::StatusRestored(change) => {
+                let status = self.statuses.get_mut(&change.status).unwrap();
+
+                assert!(status.is_archived);
+                status.is_archived = false;
+            }
             EventData::LaneCreated(lane) => {
                 self.lanes.insert(lane.id(), stored_lane(lane));
             }
@@ -222,6 +236,7 @@ impl History {
                 replace(&mut task.status, &change.status);
                 assert_eq!(task.status_type, change.status_type.old);
                 task.status_type = change.status_type.new;
+                self.assert_can_move_to(change.status.new, change.status_type.new);
             }
             EventData::TaskLabelsChanged(change) => {
                 let Replaced { old, new } = &change.labels;
@@ -280,6 +295,7 @@ impl History {
         assert_eq!(task.created_at(), event.occurred_at);
         assert_eq!(task.assignment(), None);
         self.assert_can_get(task.lane(), task.labels().clone());
+        self.assert_can_move_to(task.status(), task.status_type());
         self.tasks.insert(task.id(), stored_task(task));
         self.read_mentions(task.id());
     }
@@ -369,6 +385,36 @@ impl History {
         assert!(!has_open_tasks, "{lane:?}");
         assert!(!lane.is_archived);
         lane.is_archived = true;
+    }
+
+    fn update_status(&mut self, change: &StatusUpdated) {
+        let status = self.statuses.get_mut(&change.status).unwrap();
+
+        replace_if(&mut status.name, change.name.as_ref());
+        replace_if(&mut status.color, change.color.as_ref());
+        replace_if(&mut status.description, change.description.as_ref());
+        replace_if(&mut status.position, change.position.as_ref());
+    }
+
+    fn archive_status(&mut self, id: StatusId) {
+        let has_open_tasks = self
+            .tasks
+            .values()
+            .any(|task| task.status == id && !task.status_type.is_closed());
+        let is_default = self.lanes.values().any(|lane| lane.default_status == id);
+        let status = self.statuses.get_mut(&id).unwrap();
+
+        assert!(!has_open_tasks && !is_default, "{status:?}");
+        assert!(!status.is_archived);
+        status.is_archived = true;
+    }
+
+    /// No task moves to an archived status, and the type is that of the status.
+    fn assert_can_move_to(&self, status: StatusId, status_type: StatusType) {
+        let status = &self.statuses[&status];
+
+        assert!(!status.is_archived, "{status:?}");
+        assert_eq!(status.status_type, status_type);
     }
 
     fn relate(&mut self, new: Relation) {
@@ -619,7 +665,14 @@ impl History {
             .map(|lane| (lane.id(), stored_lane(lane)))
             .collect();
 
+        let statuses: BTreeMap<_, _> = lanes
+            .keys()
+            .flat_map(|lane| reader.lane_statuses(*lane).unwrap())
+            .map(|status| (status.id(), stored_status(&status)))
+            .collect();
+
         assert_eq!(reader.workspace().unwrap(), self.workspace);
+        assert_eq!(statuses, self.statuses);
         assert_eq!(relations, self.relations);
         assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
@@ -695,6 +748,19 @@ fn stored_lane(lane: &Lane) -> StoredLane {
         description: lane.description().cloned(),
         default_status: lane.default_status(),
         is_archived: lane.is_archived(),
+    }
+}
+
+fn stored_status(status: &Status) -> StoredStatus {
+    StoredStatus {
+        id: status.id(),
+        lane: status.lane(),
+        name: status.name().clone(),
+        status_type: status.status_type(),
+        position: status.position(),
+        color: status.color().cloned(),
+        description: status.description().cloned(),
+        is_archived: status.is_archived(),
     }
 }
 

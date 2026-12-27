@@ -32,6 +32,11 @@ pub enum Operation {
     RelationAdd,
     RelationList,
     RelationRemove,
+    StatusArchive,
+    StatusCreate,
+    StatusReorder,
+    StatusRestore,
+    StatusUpdate,
     TaskAssign,
     TaskCreate,
     TaskList,
@@ -89,7 +94,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 44] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -114,6 +119,11 @@ impl Operation {
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
+        Self::StatusArchive,
+        Self::StatusCreate,
+        Self::StatusReorder,
+        Self::StatusRestore,
+        Self::StatusUpdate,
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
@@ -312,6 +322,41 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/relations/remove",
                 level: Some(Level::Work),
+            },
+            Self::StatusArchive => Entry {
+                object: "status",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/archive",
+                level: Some(Level::Admin),
+            },
+            Self::StatusCreate => Entry {
+                object: "status",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/statuses/create",
+                level: Some(Level::Admin),
+            },
+            Self::StatusReorder => Entry {
+                object: "status",
+                name: "reorder",
+                method: Method::Post,
+                path: "/v1/statuses/reorder",
+                level: Some(Level::Admin),
+            },
+            Self::StatusRestore => Entry {
+                object: "status",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/restore",
+                level: Some(Level::Admin),
+            },
+            Self::StatusUpdate => Entry {
+                object: "status",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/update",
+                level: Some(Level::Admin),
             },
             Self::TaskAssign => Entry {
                 object: "task",

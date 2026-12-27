@@ -255,7 +255,7 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
         let moved = updated_task
             .set_status(
                 before.version,
-                active,
+                &active,
                 SubTaskChoice::Keep,
                 StatusFacts {
                     statuses: [(before.task.lane(), statuses)].into(),

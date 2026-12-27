@@ -116,7 +116,7 @@ pub struct Lane {
     /// The status of a new task that names no other one. It is empty for a
     /// caller that has only `submit`.
     pub default_status: Option<LinkedStatus>,
-    /// The statuses, by position.
+    /// The statuses, also the archived ones, by position.
     pub statuses: Vec<Status>,
     /// Says that the lane and its contents are read-only. It is empty for a
     /// caller that has only `submit`.
@@ -156,6 +156,12 @@ pub struct Status {
     pub status_type: StatusType,
     /// The place in the workflow, from 1.
     pub position: u32,
+    /// The color for display.
+    pub color: Option<String>,
+    /// What the status means in this lane.
+    pub description: Option<String>,
+    /// Says that no task can get the status now.
+    pub archived: bool,
 }
 
 choices! {

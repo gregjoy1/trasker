@@ -15,7 +15,7 @@ use crate::{
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
-    work::{named_status, status_unknown},
+    work::{named_status, status_error},
 };
 
 /// The checked form of [`protocol::CreateLane`].
@@ -180,7 +180,7 @@ pub fn update_lane(
             .update(request.values, &reader.lane_statuses(lane.id())?)
             .map_err(|error| match error {
                 UpdateLaneError::Archived(archived) => archived.into(),
-                UpdateLaneError::StatusUnknown(unknown) => status_unknown(unknown),
+                UpdateLaneError::Status(error) => status_error(error),
                 UpdateLaneError::DefaultStatusClosed(_) => {
                     let problem = Problem::new("must be an open status, because new tasks get it");
 
@@ -362,17 +362,21 @@ fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol:
         name: lane.name().to_string(),
         description,
         default_status,
-        statuses: statuses
-            .iter()
-            .map(|status| protocol::Status {
-                id: status.id().as_uuid(),
-                name: status.name().to_string(),
-                status_type: reply_type(status.status_type()),
-                position: status.position(),
-            })
-            .collect(),
+        statuses: statuses.iter().map(reply_status).collect(),
         archived,
     })
+}
+
+pub(super) fn reply_status(status: &Status) -> protocol::Status {
+    protocol::Status {
+        id: status.id().as_uuid(),
+        name: status.name().to_string(),
+        status_type: reply_type(status.status_type()),
+        position: status.position(),
+        color: status.color().map(ToString::to_string),
+        description: status.description().map(ToString::to_string),
+        archived: status.is_archived(),
+    }
 }
 
 pub(crate) fn linked_status(status: &Status) -> LinkedStatus {

@@ -124,6 +124,11 @@ pub(crate) enum ClientError {
     )]
     LabelNotFound { name: String, lane: Option<String> },
     #[error(
+        "No status of the lane {lane} has the name {name}. To see its statuses, use: trasker lane \
+         show {lane}"
+    )]
+    StatusNotFound { name: String, lane: String },
+    #[error(
         "The lane {key} is archived, so it cannot get new tasks, and nothing changed. An admin of \
          the lane can restore it with trasker lane restore {key}. You can also select a different \
          lane."
@@ -280,6 +285,9 @@ impl ClientError {
             }
             Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
                 .with("object", "label")
+                .with("name", name.as_str()),
+            Self::StatusNotFound { name, .. } => new(NotFound, "not_found")
+                .with("object", "status")
                 .with("name", name.as_str()),
             Self::LaneArchived { key } => new(Refused, "archived")
                 .with("object", "lane")

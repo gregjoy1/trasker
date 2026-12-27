@@ -7,8 +7,7 @@ use thiserror::Error;
 
 use super::{
     Blockers, Description, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
-    OpenSubTasks, ParentClosed, Priority, SavedTask, StatusUnknown, Task, Title, link_loop,
-    sub_tasks,
+    OpenSubTasks, ParentClosed, Priority, SavedTask, Task, Title, link_loop, sub_tasks,
 };
 use crate::{
     Changed, LaneId, LongText, TaskId, Timestamp,
@@ -17,7 +16,7 @@ use crate::{
         EventData, EventNumber, Replaced, TaskLabelsChanged, TaskOfLane, TaskParentChanged,
         TaskStatusChanged, TaskUpdated,
     },
-    flow::{Status, StatusChoice, StatusType},
+    flow::{Status, StatusChoice, StatusError, StatusType},
 };
 
 /// What a command does with a value that an object does not need.
@@ -139,7 +138,7 @@ pub enum SetStatusError {
     #[error(transparent)]
     VersionConflict(#[from] VersionConflict),
     #[error(transparent)]
-    StatusUnknown(#[from] StatusUnknown),
+    Status(#[from] StatusError),
     #[error(transparent)]
     Holder(#[from] HolderCheckError),
     #[error(transparent)]
@@ -234,12 +233,12 @@ impl SavedTask {
     /// # Errors
     ///
     /// Refuses each version except the current one, and a status that the lane
-    /// does not have. Refuses to close a task above open work, and to open one
+    /// does not have or that is archived. Refuses to close a task above open work, and to open one
     /// below closed work (R6).
     pub fn set_status(
         &self,
         expected: EventNumber,
-        choice: StatusChoice,
+        choice: &StatusChoice,
         sub_tasks: SubTaskChoice,
         facts: StatusFacts,
         now: Timestamp,
@@ -272,7 +271,7 @@ impl SavedTask {
             .rev()
             .map(|task| {
                 let choice = StatusChoice::Type(StatusType::Canceled);
-                let status = find_status(&statuses, task.lane(), choice)?;
+                let status = find_status(&statuses, task.lane(), &choice)?;
 
                 Ok(task.move_to(status, &mut blockers, &mut open, now))
             })
@@ -292,7 +291,7 @@ impl SavedTask {
     pub fn set_status_and_release(
         &self,
         expected: EventNumber,
-        choice: StatusChoice,
+        choice: &StatusChoice,
         sub_tasks: SubTaskChoice,
         facts: StatusFacts,
         check: &HolderCheck<'_>,
@@ -421,16 +420,12 @@ impl Task {
 }
 
 /// Finds the selected status among the statuses of a lane.
-fn find_status(
-    statuses: &BTreeMap<LaneId, Vec<Status>>,
+fn find_status<'a>(
+    statuses: &'a BTreeMap<LaneId, Vec<Status>>,
     lane: LaneId,
-    choice: StatusChoice,
-) -> Result<&Status, StatusUnknown> {
-    statuses
-        .get(&lane)
-        .and_then(|statuses| choice.find(statuses))
-        .filter(|status| status.lane() == lane)
-        .ok_or(StatusUnknown(Some(choice)))
+    choice: &StatusChoice,
+) -> Result<&'a Status, StatusError> {
+    choice.select(lane, statuses.get(&lane).map_or(&[], Vec::as_slice))
 }
 
 impl<T: Clone + PartialEq> Edit<T> {
@@ -481,6 +476,9 @@ mod tests {
             name: Name::new(name).unwrap(),
             status_type,
             position: u32::try_from(id).unwrap(),
+            color: None,
+            description: None,
+            is_archived: false,
         })
     }
 
@@ -653,7 +651,7 @@ mod tests {
         let changed = before
             .set_status(
                 VERSION,
-                named("planning"),
+                &named("planning"),
                 SubTaskChoice::Keep,
                 facts(&statuses()),
                 NOW,
@@ -689,11 +687,11 @@ mod tests {
     fn a_type_selects_its_first_status_also_for_a_task_with_this_type() {
         let mut task = saved();
         let [_, planning, execute, _] = statuses();
-        let mut set = |choice| {
+        let mut set = |choice: StatusChoice| {
             let changed = task
                 .set_status(
                     VERSION,
-                    choice,
+                    &choice,
                     SubTaskChoice::Keep,
                     facts(&statuses()),
                     NOW,
@@ -724,13 +722,13 @@ mod tests {
         for choice in [named("Doing"), StatusChoice::Id(elsewhere.id())] {
             let refused = saved().set_status(
                 VERSION,
-                choice.clone(),
+                &choice,
                 SubTaskChoice::Keep,
                 facts(from_ref(&elsewhere)),
                 NOW,
             );
 
-            assert_eq!(refused, Err(StatusUnknown(Some(choice)).into()));
+            assert_eq!(refused, Err(StatusError::Unknown(Some(choice)).into()));
         }
     }
 
@@ -759,7 +757,7 @@ mod tests {
                 assert_eq!(
                     saved().set_status(
                         expected,
-                        named(name),
+                        &named(name),
                         SubTaskChoice::Keep,
                         facts(&statuses()),
                         NOW

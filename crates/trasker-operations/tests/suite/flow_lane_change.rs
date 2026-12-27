@@ -11,7 +11,10 @@ use trasker_operations::{
     access::{give_grant, revoke_grant},
     events::list_events,
     fields::{FromFields, ResponseTo},
-    flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
+    flow::{
+        archive_lane, archive_status, create_status, list_lanes, reorder_statuses, restore_lane,
+        restore_status, show_lane, update_lane, update_status,
+    },
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
         list_relations, list_tasks, next_task, release_task, remove_relation, restore_label,
@@ -433,7 +436,7 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 
 /// The requests of an operation that would change the archived lane `ENG` or its
 /// contents. A new operation does not compile without them.
-fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
+fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
     match operation {
         // Queries.
         Operation::ActorList
@@ -476,6 +479,12 @@ fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
         Operation::RelationRemove => {
             vec![json!({"task": "ENG-1", "type": "duplicates", "other": "ENG-2"})]
         }
+        Operation::StatusArchive | Operation::StatusRestore => vec![json!({"status": status})],
+        Operation::StatusCreate => {
+            vec![json!({"name": "Execute", "type": "active", "lane": "ENG"})]
+        }
+        Operation::StatusReorder => vec![json!({"lane": "ENG", "statuses": ["Todo"]})],
+        Operation::StatusUpdate => vec![json!({"status": status, "name": "New"})],
         Operation::TaskAssign => {
             vec![json!({"task": "ENG-1", "assignee": "greg", "expected_assignee": null})]
         }
@@ -523,6 +532,11 @@ fn send(
         Operation::LaneUpdate => run(workspace, sender, update_lane, request).map(drop),
         Operation::RelationAdd => run(workspace, sender, add_relation, request).map(drop),
         Operation::RelationRemove => run(workspace, sender, remove_relation, request).map(drop),
+        Operation::StatusArchive => run(workspace, sender, archive_status, request).map(drop),
+        Operation::StatusCreate => run(workspace, sender, create_status, request).map(drop),
+        Operation::StatusReorder => run(workspace, sender, reorder_statuses, request).map(drop),
+        Operation::StatusRestore => run(workspace, sender, restore_status, request).map(drop),
+        Operation::StatusUpdate => run(workspace, sender, update_status, request).map(drop),
         Operation::TaskAssign => run(workspace, sender, assign_task, request).map(drop),
         Operation::TaskCreate => run(workspace, sender, create_task, request).map(drop),
         Operation::TaskNext => run(workspace, sender, next_task, request).map(drop),
@@ -540,6 +554,8 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
     let workspace = with_tasks();
     let labels = human(&workspace, list_labels, &json!({"name": "ui"}));
     let label = labels.items[0].id.to_string();
+    let lane = human(&workspace, show_lane, &json!({"lane": "ENG"}));
+    let status = lane.statuses[0].id.to_string();
 
     human(
         &workspace,
@@ -553,7 +569,7 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
         Operation::ALL
             .into_iter()
             .flat_map(|operation| {
-                changes_of(operation, &label)
+                changes_of(operation, &label, &status)
                     .into_iter()
                     .map(move |request| (operation, request))
             })

@@ -4,10 +4,10 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, Timestamp, TokenId,
+    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
     access::{Access, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
     events::{Cause, ObjectType, SavedRequest, SentRequest},
-    flow::Lane,
+    flow::{Lane, Status},
     work::{Label, SavedTask},
 };
 use trasker_protocol::{self as protocol, Call, Operation};
@@ -516,6 +516,17 @@ impl Caller {
         let loaded = reader.label(id)?;
 
         self.permit_object(reader, "label", &id, loaded)
+    }
+
+    /// The same for the status that a request names.
+    pub(crate) fn status(
+        &self,
+        reader: &dyn Reader,
+        id: StatusId,
+    ) -> Result<(Status, Permit<'_>), OperationError> {
+        let loaded = reader.status(id)?;
+
+        self.permit_object(reader, "status", &id, loaded)
     }
 
     /// The same for the token that a request names. Only its actor and the

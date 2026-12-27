@@ -126,7 +126,9 @@ fn the_stored_form_of_an_event_does_not_change() {
             r#"{"lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
             r#""name":{"old":null,"new":"Triage"},"#,
             r#""type":{"old":null,"new":"triage"},"#,
-            r#""position":{"old":null,"new":1}}"#
+            r#""position":{"old":null,"new":1},"#,
+            r#""color":{"old":null,"new":null},"#,
+            r#""description":{"old":null,"new":null}}"#
         )
     );
 }

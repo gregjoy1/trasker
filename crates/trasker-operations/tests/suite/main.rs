@@ -15,6 +15,7 @@ mod common;
 mod events_list;
 mod flow_lane;
 mod flow_lane_change;
+mod flow_status;
 mod history;
 mod pages;
 mod random;

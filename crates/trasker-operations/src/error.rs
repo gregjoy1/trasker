@@ -3,17 +3,18 @@ use std::fmt;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, LaneId, TaskId,
+    ActorId, LaneId, Name, TaskId,
     access::{Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::{ObjectType, RequestIdReused},
-    flow::{LaneArchived, LaneInUse, LaneKey, LaneKeyTaken},
+    flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
-use trasker_protocol::{ErrorBody, ErrorClass};
+use trasker_protocol::{Choice, ErrorBody, ErrorClass};
 
 use crate::{
     access::SecretError,
     fields::Mistakes,
+    flow::reply_type,
     store::{Reader, StoreError},
     work::{ChangedMetadata, ChangedTask, OpenWork, TaskHolder},
 };
@@ -72,6 +73,16 @@ pub enum OperationError {
         .0.0
     )]
     LabelNameTaken(#[from] LabelNameTaken),
+    /// The name belongs to a status of the lane.
+    #[error(
+        "The status name {} is not available, because each name must mean one status of the lane. \
+         An archived status keeps its name. Select a different one.",
+        .0.0
+    )]
+    StatusNameTaken(#[from] StatusNameTaken),
+    /// The lane needs the status, or tasks are still there.
+    #[error("{}", archive_refused(.0))]
+    StatusNotArchived(#[from] ArchiveStatusError),
     /// New data cannot use an archived object.
     #[error("The {object} {name} is archived. Restore it, or use a different one.")]
     Archived {
@@ -308,6 +319,28 @@ impl OperationError {
                     .with("object", "label")
                     .with("name", name.as_str())
             }
+            Self::StatusNameTaken(StatusNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "status")
+                    .with("name", name.as_str())
+            }
+            Self::StatusNotArchived(error) => {
+                let refused = |code, name: &Name| {
+                    ErrorBody::new(ErrorClass::Refused, code, message)
+                        .with("object", "status")
+                        .with("name", name.as_str())
+                };
+
+                match error {
+                    ArchiveStatusError::Default(name) => refused("last_one", name),
+                    ArchiveStatusError::LastOfType { name, status_type } => {
+                        refused("last_one", name).with("type", reply_type(*status_type).name())
+                    }
+                    ArchiveStatusError::InUse { name, open_tasks } => {
+                        refused("in_use", name).with("open_tasks", *open_tasks)
+                    }
+                }
+            }
             Self::Archived { object, name } => {
                 ErrorBody::new(ErrorClass::Refused, "archived", message)
                     .with("object", *object)
@@ -412,6 +445,24 @@ impl OperationError {
                 | StoreError::Damaged(_),
             ) => ErrorBody::internal(),
         }
+    }
+}
+
+fn archive_refused(error: &ArchiveStatusError) -> String {
+    match error {
+        ArchiveStatusError::Default(name) => format!(
+            "The status {name} is the default status of its lane, so it cannot be archived. First \
+             give the lane a different one: trasker lane update <lane> --default-status <status>"
+        ),
+        ArchiveStatusError::LastOfType { name, status_type } => format!(
+            "The status {name} is the last one of its lane with the type {}, so it cannot be \
+             archived. First make or restore a different one.",
+            reply_type(*status_type).name()
+        ),
+        ArchiveStatusError::InUse { name, open_tasks } => format!(
+            "The status {name} has open tasks ({open_tasks}), so it cannot be archived. Move the \
+             tasks to a different status first."
+        ),
     }
 }
 

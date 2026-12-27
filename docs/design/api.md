@@ -60,6 +60,7 @@ The number in the path is the version of the API.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 - **Default status of a lane.** `POST /v1/lanes/<id>/update` accepts the name or the `id` of a status in `default_status`. For a closed status, the error is `invalid_value`.
+- **Statuses.** A `create` has `lane`, `name` and `type`, and can have `color` and `description`. `POST /v1/statuses/reorder` has `lane`, and in `statuses` the names or the `id`s of all statuses in the new [order](flow.md#status-first). For an incomplete order or a repeated status, the error is `invalid_value`.
 - **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
@@ -81,17 +82,20 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 - **Field names** use `snake_case`.
 - **Empty values.** Each field is always present. An empty one is `null`, and an empty list is `[]`.
 - **A part of a lane.** For a caller with only `submit`, the fields `description`, `default_status` and `archived` of a lane are always `null`.
+- **Statuses of a lane.** The reply for a lane has all its statuses by position, also the archived ones. Each one has `id`, `name`, `type`, `position`, `color`, `description` and `archived`. A caller with only `submit` also gets them.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
 - **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are five exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are seven exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
 | The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
+| `create`, `update`, `archive` or `restore` of a status | The status, with the fields that it has in its lane, and `lane`. A status has no `GET` of its own. |
+| `reorder` of the statuses | The lane |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
 | `POST /v1/tokens/create` | The token, and also its `secret`. No other reply has this field. |
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |

@@ -134,6 +134,9 @@ mod tests {
                     name: Name::new(format!("Status {position}")).unwrap(),
                     status_type,
                     position,
+                    color: None,
+                    description: None,
+                    is_archived: false,
                 })
             })
             .collect()
@@ -183,7 +186,13 @@ mod tests {
             version: VERSION,
         };
 
-        task.set_status(VERSION, StatusChoice::Type(status_type), choice, facts, NOW)
+        task.set_status(
+            VERSION,
+            &StatusChoice::Type(status_type),
+            choice,
+            facts,
+            NOW,
+        )
     }
 
     /// Task 2 is in task 1, and the tasks 3 and 4 are in task 2. All are open.

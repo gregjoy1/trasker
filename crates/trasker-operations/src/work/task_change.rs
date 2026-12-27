@@ -17,7 +17,7 @@ use super::{
     sub_tasks::{
         OpenWork, Refusal, check_cancel, new_parent, open_beside, parent_closed, status_facts,
     },
-    task::{requested_priority, status_choice, status_unknown, task_reference},
+    task::{requested_priority, status_choice, status_error, task_reference},
 };
 use crate::{
     Answer, Context, OperationError, Sender, TaskReference,
@@ -177,9 +177,11 @@ pub fn set_task_status(
             release,
             ..
         } = request;
-        // An unknown status cancels nothing, and the domain refuses it.
+        let lane = task.task.lane();
+        // The domain refuses a status that is unknown or archived, so it cancels
+        // nothing.
         let sub_tasks = status
-            .find(&reader.lane_statuses(task.task.lane())?)
+            .select(lane, &reader.lane_statuses(lane)?)
             .map_or(SubTaskChoice::Keep, |status| {
                 sub_tasks.for_status_type(status.status_type())
             });
@@ -193,9 +195,9 @@ pub fn set_task_status(
             Some(expected) => {
                 let check = expected.check(reader, caller)?;
 
-                task.set_status_and_release(version, status, sub_tasks, facts, &check, caller.now)
+                task.set_status_and_release(version, &status, sub_tasks, facts, &check, caller.now)
             }
-            None => task.set_status(version, status, sub_tasks, facts, caller.now),
+            None => task.set_status(version, &status, sub_tasks, facts, caller.now),
         };
         let ChangedStatus {
             canceled,
@@ -204,7 +206,7 @@ pub fn set_task_status(
             SetStatusError::VersionConflict(conflict) => {
                 version_conflict(reader, caller, &task, conflict)
             }
-            SetStatusError::StatusUnknown(unknown) => status_unknown(unknown),
+            SetStatusError::Status(error) => status_error(error),
             SetStatusError::Holder(error) => holder_refused(reader, caller, &task.task, error),
             SetStatusError::ParentClosed(error) => parent_closed(reader, error),
             SetStatusError::SubTasksOpen { can_cancel } => {

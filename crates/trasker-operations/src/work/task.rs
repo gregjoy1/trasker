@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use trasker_domain::{
     LongText, Name, StatusId, TaskId, TextError, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
-    flow::{StatusChoice, StatusType},
+    flow::{StatusChoice, StatusError, StatusType},
     work::{
         CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
-        MetadataValue, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskOrder, TaskPlace,
-        TaskSort, TimeRange, Title,
+        MetadataValue, NewTask, Priority, SavedTask, Task, TaskOrder, TaskPlace, TaskSort,
+        TimeRange, Title,
     },
 };
 use trasker_protocol::{
@@ -166,7 +166,7 @@ pub fn create_task(
         let statuses = reader.lane_statuses(lane.id())?;
         let labels = visible_labels(reader, caller)?;
         let task = Task::create(&lane, &statuses, &labels, new).map_err(|error| match error {
-            CreateTaskError::StatusUnknown(unknown) => status_unknown(unknown),
+            CreateTaskError::Status(error) => status_error(error),
             CreateTaskError::Label(error) => label_error(error),
             CreateTaskError::ParentClosed(error) => parent_closed(reader, error),
         })?;
@@ -612,14 +612,24 @@ pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     })
 }
 
-pub(crate) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
-    let (object, name) = match choice {
-        Some(StatusChoice::Id(id)) => ("status", id.to_string()),
-        Some(StatusChoice::Name(name)) => ("status", name.to_string()),
-        Some(StatusChoice::Type(status_type)) => {
+pub(crate) fn status_error(error: StatusError) -> OperationError {
+    const OBJECT: &str = "status";
+
+    let (object, name) = match error {
+        StatusError::Archived(name) => {
+            return OperationError::Archived {
+                object: OBJECT,
+                name: name.to_string(),
+            };
+        }
+        StatusError::Unknown(Some(StatusChoice::Id(id))) => (OBJECT, id.to_string()),
+        StatusError::Unknown(Some(StatusChoice::Name(name))) => (OBJECT, name.to_string()),
+        StatusError::Unknown(Some(StatusChoice::Type(status_type))) => {
             ("status type", reply_type(status_type).name().to_owned())
         }
-        None => return StoreError::Damaged("a lane has no default status".to_owned()).into(),
+        StatusError::Unknown(None) => {
+            return StoreError::Damaged("a lane has no default status".to_owned()).into();
+        }
     };
 
     OperationError::NotFound { object, name }

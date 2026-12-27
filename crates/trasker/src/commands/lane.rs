@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand, ValueEnum};
 use trasker_protocol::{
-    ArchiveLane, CreateLane, Lane, ListLanes, Page, RestoreLane, ShowLane, UpdateLane,
+    ArchiveLane, CreateLane, Lane, ListLanes, Page, RestoreLane, ShowLane, Status, UpdateLane,
 };
 
 use super::{PageArguments, call, edit, key, list};
@@ -156,13 +156,15 @@ fn update(arguments: UpdateArguments) -> Result<UpdateLane, ClientError> {
     })
 }
 
-fn full(lane: &Lane) -> String {
+pub(super) fn full(lane: &Lane) -> String {
     let default = lane.default_status.as_ref().map(|status| status.id);
     let statuses: Vec<String> = lane
         .statuses
         .iter()
         .map(|status| {
-            if Some(status.id) == default {
+            if status.archived {
+                format!("{} (archived)", status.name)
+            } else if Some(status.id) == default {
                 format!("{} (default)", status.name)
             } else {
                 status.name.clone()
@@ -173,8 +175,20 @@ fn full(lane: &Lane) -> String {
 
     lines.extend(lane.description.as_ref().map(|text| format!("  {text}")));
     lines.push(format!("  Statuses: {}", statuses.join(", ")));
+    lines.extend(lane.statuses.iter().filter_map(status_details));
 
     lines.join("\n")
+}
+
+/// The color and the description of a status, if it has one of them.
+fn status_details(status: &Status) -> Option<String> {
+    let details: Vec<_> = [&status.color, &status.description]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+
+    (!details.is_empty()).then(|| format!("    {}: {}", status.name, details.join("  ")))
 }
 
 fn rows(page: &Page<Lane>) -> String {

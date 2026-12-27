@@ -13,6 +13,7 @@ mod page;
 mod relation;
 mod reply;
 mod server;
+mod status;
 mod time;
 mod token;
 mod work;
@@ -41,6 +42,9 @@ pub use relation::{
 };
 pub use reply::Reply;
 pub use server::ServerState;
+pub use status::{
+    ArchiveStatus, CreateStatus, ReorderStatuses, RestoreStatus, StatusOfLane, UpdateStatus,
+};
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};
 pub use work::{

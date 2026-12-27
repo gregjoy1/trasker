@@ -32,12 +32,17 @@ CREATE TABLE lanes (
     next_task_number INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
+-- An archived status stays on its closed tasks. The domain checks that a name is
+-- unique, as for a label.
 CREATE TABLE statuses (
     id TEXT PRIMARY KEY,
     lane_id TEXT NOT NULL REFERENCES lanes (id),
     name TEXT NOT NULL,
     type TEXT NOT NULL,
-    position INTEGER NOT NULL
+    position INTEGER NOT NULL,
+    color TEXT,
+    description TEXT,
+    is_archived INTEGER NOT NULL
 ) STRICT;
 
 CREATE INDEX statuses_by_lane ON statuses (lane_id, position);

@@ -31,7 +31,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::RevokedToken(changed) => revoked_token(connection, changed.object())?,
             Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed)?,
-            Change::Status(changed) => status(connection, changed.object())?,
+            Change::Status(changed) => status(connection, changed)?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
         }
@@ -247,21 +247,36 @@ fn lane(connection: &Connection, changed: &Changed<Lane>) -> Result<(), StoreErr
     check_saved(saved, "lane", lane.id())
 }
 
-fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO statuses (id, lane_id, name, type, position)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            status.id().to_string(),
-            status.lane().to_string(),
-            status.name().as_str(),
-            status.status_type().stored_name(),
-            status.position(),
-        ])?;
+const NEW_STATUS: &str = "INSERT INTO statuses
+     (id, lane_id, name, type, position, color, description, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 
-    Ok(())
+/// It has the same values as `NEW_STATUS`.
+const EXISTING_STATUS: &str = "UPDATE statuses SET
+     lane_id = ?2, name = ?3, type = ?4, position = ?5, color = ?6, description = ?7,
+     is_archived = ?8
+     WHERE id = ?1";
+
+fn status(connection: &Connection, changed: &Changed<Status>) -> Result<(), StoreError> {
+    let status = changed.object();
+    let sql = if changed.is_new() {
+        NEW_STATUS
+    } else {
+        EXISTING_STATUS
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        status.id().to_string(),
+        status.lane().to_string(),
+        status.name().as_str(),
+        status.status_type().stored_name(),
+        status.position(),
+        status.color().map(Color::as_str),
+        status.description().map(ShortText::as_str),
+        status.is_archived(),
+    ])?;
+
+    check_saved(saved, "status", status.id())
 }
 
 /// The version 0 is not a number of an event. If no event gives a new task its
