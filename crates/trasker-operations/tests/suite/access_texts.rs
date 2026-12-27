@@ -157,8 +157,9 @@ impl Objects {
         objects
     }
 
-    /// Changes each text, and keeps its word.
-    fn change_all(&self, workspace: &TestWorkspace) {
+    /// Changes each text, and keeps its word. The mention at the end waits for the
+    /// agent, which does nothing after it.
+    fn change_all(&mut self, workspace: &TestWorkspace) {
         let by = |sender: &Sender, operation, request: Value| {
             send(workspace, sender, operation, &request).unwrap();
         };
@@ -187,6 +188,10 @@ impl Objects {
                 by(&greg, operation, json!({"artifact": self.ids[name]}));
             }
         }
+
+        let last = json!({"task": self.task(), "body": format!("{} @agent", self.word("mention"))});
+
+        self.add(workspace, &greg, "mention", Operation::CommentAdd, &last);
     }
 
     fn accept(&self, workspace: &TestWorkspace) {
@@ -203,10 +208,10 @@ fn with_two_groups() -> (TestWorkspace, [Objects; 2]) {
 
     workspace.give_agent(Level::Work, Scope::Workspace);
 
-    let groups = [("amber", "ENG", "Launch"), ("quartz", "HR", "Dismissals")]
+    let mut groups = [("amber", "ENG", "Launch"), ("quartz", "HR", "Dismissals")]
         .map(|(prefix, lane, project)| Objects::add_all(&workspace, prefix, lane, project));
 
-    for objects in &groups {
+    for objects in &mut groups {
         objects.change_all(&workspace);
     }
 
@@ -290,7 +295,7 @@ fn no_reply_shows_a_text_or_an_identifier_of_a_hidden_object() {
     .unwrap();
 
     assert_eq!(task["project"], Value::Null);
-    assert_eq!([&task["comment_count"], &task["artifact_count"]], [5, 2]);
+    assert_eq!([&task["comment_count"], &task["artifact_count"]], [6, 2]);
 
     // Such a name gives an empty list and no error, so it must be the same as for a
     // name that no object has.
@@ -692,7 +697,7 @@ fn the_history_of_a_moved_task_has_all_its_objects_and_hides_the_old_lanes() {
 
     workspace.give_agent(Level::Work, Scope::Workspace);
 
-    let objects = Objects::add_all(&workspace, "amber", "ENG", "Launch");
+    let mut objects = Objects::add_all(&workspace, "amber", "ENG", "Launch");
 
     objects.change_all(&workspace);
 
