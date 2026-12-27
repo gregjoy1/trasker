@@ -14,7 +14,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{CalculatedValues, ErrorBody, ErrorClass, Task, TaskOrKey};
 
-use crate::common::{NOW, TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{NOW, TestWorkspace, all_events, read, stored_changes};
 
 const MINUTE: i64 = 60_000;
 /// `NOW`, in the form of a reply.
@@ -601,7 +601,7 @@ fn a_holder_without_access_can_do_nothing_and_an_admin_can_release_the_task() {
     let (workspace, _) = with_task();
     let held = full(take(&workspace, &workspace.agent()));
 
-    change_store(&workspace, "DELETE FROM grants WHERE level = 'work'");
+    workspace.revoke_all_of_agent();
     assert_eq!(
         error(release(&workspace, &workspace.agent(), &held)).code,
         "not_found"

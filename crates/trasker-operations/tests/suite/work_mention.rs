@@ -296,7 +296,7 @@ fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
         ("ENG", "ENG-1", &["mentions ENG-2"][..]),
         ("OPS", "OPS-1", &[]),
     ] {
-        change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+        workspace.revoke_all_of_agent();
         workspace.give_agent(Level::Admin, workspace.lane_scope(lane));
 
         assert_eq!(links_as(&workspace, &agent, task), expected);

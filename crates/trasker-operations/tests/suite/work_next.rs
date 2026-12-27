@@ -19,7 +19,7 @@ use trasker_operations::{
 use trasker_protocol::{ErrorBody, ErrorClass, Operation, TakenTask, Task, TaskOrKey};
 
 use crate::{
-    common::{TestWorkspace, all_events, change_store, path, read},
+    common::{TestWorkspace, all_events, path, read},
     random::{LANES, check, contents},
     takes::{Given, assert_each_was_given_once},
     wrong_store::WrongStore,
@@ -264,10 +264,8 @@ fn a_repeat_gives_the_same_task_and_takes_no_second_one() {
     );
 
     // The rules of each other repeat, after a loss of access.
-    change_store(
-        &workspace,
-        "UPDATE grants SET level = 'submit' WHERE level = 'work'",
-    );
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Submit, workspace.lane_scope("ENG"));
     assert_eq!(
         next(&workspace, &agent, &request).result.unwrap().task,
         Some(TaskOrKey::Key {
