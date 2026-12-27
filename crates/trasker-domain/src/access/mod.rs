@@ -13,7 +13,10 @@ pub use grant::{Grant, Level, Scope};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
 pub use readable::Readable;
-pub use token::{StoredToken, Token, TokenInvalid, TokenKind};
+pub use token::{
+    AdminTokens, LastAdminToken, NewToken, StoredToken, SystemHasNoToken, Token, TokenInvalid,
+    TokenKind,
+};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 
 use thiserror::Error;

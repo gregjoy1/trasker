@@ -156,6 +156,7 @@ impl History {
                 self.workspace = Some(Workspace::from_stored(change.workspace, name));
             }
             EventData::TokenCreated(_)
+            | EventData::TokenRevoked(_)
             | EventData::LaneCreated(_)
             | EventData::StatusCreated(_) => {}
             EventData::ActorCreated(actor) => {

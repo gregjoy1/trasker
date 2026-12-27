@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{
     ActorId, GrantId, HistoryId, LaneId, Name, Timestamp, TokenId,
-    access::{Grant, Handle, Level, Scope, Token, TokenKind, WorkspaceName},
+    access::{Grant, Handle, Level, NewToken, Scope, Token, WorkspaceName},
     events::{Cause, Event, EventNumber},
     flow::LaneKey,
 };
@@ -191,15 +191,17 @@ impl TestWorkspace {
     /// No operation makes a token yet.
     fn add_token(&self, actor: ActorId) -> Sender {
         let secret = Secret::generate().unwrap();
-        let token = Token::create(
-            TokenId::new(self.ids.next()),
-            Name::new("test").unwrap(),
-            actor,
-            TokenKind::Agent,
-            NOW,
-        );
+        let actor = self.test.store.reader().unwrap().actor(actor).unwrap();
+        let new = NewToken {
+            id: TokenId::new(self.ids.next()),
+            name: None,
+            kind: None,
+            created_at: NOW,
+            expires_at: None,
+        };
+        let token = Token::create(new, &actor.unwrap()).unwrap();
 
-        self.save_as_system(Change::Token(token, secret.hash()));
+        self.save_as_system(Change::NewToken(token, secret.hash()));
 
         sender(&secret)
     }

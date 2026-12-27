@@ -31,7 +31,9 @@ pub enum Change {
     Actor(Changed<Actor>),
     Grant(Changed<Grant>),
     /// The hash is not a part of the token, so no event can contain it.
-    Token(Changed<Token>, SecretHash),
+    NewToken(Changed<Token>, SecretHash),
+    /// The hash of a token never changes.
+    RevokedToken(Changed<Token>),
     Label(Changed<Label>),
     Lane(Changed<Lane>),
     Status(Changed<Status>),
@@ -79,7 +81,9 @@ impl Changes {
             Change::Workspace(changed) => new_events(ids, changed),
             Change::Actor(changed) => new_events(ids, changed),
             Change::Grant(changed) => new_events(ids, changed),
-            Change::Token(changed, _) => new_events(ids, changed),
+            Change::NewToken(changed, _) | Change::RevokedToken(changed) => {
+                new_events(ids, changed)
+            }
             Change::Label(changed) => new_events(ids, changed),
             Change::Lane(changed) => new_events(ids, changed),
             Change::Status(changed) => new_events(ids, changed),

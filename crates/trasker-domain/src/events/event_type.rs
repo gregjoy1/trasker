@@ -70,6 +70,7 @@ event_types! {
     }
     Token = "token" {
         TokenCreated = "token.created",
+        TokenRevoked = "token.revoked",
     }
     Label = "label" {
         LabelCreated = "label.created",

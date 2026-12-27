@@ -93,6 +93,7 @@ pub enum EventData {
     ActorUpdated(ActorUpdated),
     GrantGiven(Grant),
     TokenCreated(Token),
+    TokenRevoked(TokenRevoked),
     LabelCreated(Label),
     LabelUpdated(LabelUpdated),
     LabelArchived(LabelArchiving),
@@ -140,6 +141,14 @@ pub struct WorkspaceUpdated {
 pub struct ActorUpdated {
     pub actor: ActorId,
     pub display_name: Replaced<Name>,
+}
+
+/// The end of a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Token` describe the values")]
+pub struct TokenRevoked {
+    pub token: TokenId,
+    pub revoked_at: Timestamp,
 }
 
 /// New values of a label. A value that did not change is `None`.
@@ -273,6 +282,7 @@ impl EventData {
             Self::ActorUpdated(_) => EventType::ActorUpdated,
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::TokenCreated(_) => EventType::TokenCreated,
+            Self::TokenRevoked(_) => EventType::TokenRevoked,
             Self::LabelCreated(_) => EventType::LabelCreated,
             Self::LabelUpdated(_) => EventType::LabelUpdated,
             Self::LabelArchived(_) => EventType::LabelArchived,
@@ -306,6 +316,7 @@ impl EventData {
             Self::ActorUpdated(change) => Subject::Actor(change.actor),
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
+            Self::TokenRevoked(change) => Subject::Token(change.token),
             Self::LabelCreated(label) => Subject::Label(label.id()),
             Self::LabelUpdated(change) => Subject::Label(change.label),
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
@@ -369,7 +380,8 @@ impl EventData {
             | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
             | Self::ActorUpdated(_)
-            | Self::TokenCreated(_) => Vec::new(),
+            | Self::TokenCreated(_)
+            | Self::TokenRevoked(_) => Vec::new(),
         }
     }
 
@@ -389,6 +401,7 @@ impl EventData {
             | Self::ActorUpdated(_)
             | Self::GrantGiven(_)
             | Self::TokenCreated(_)
+            | Self::TokenRevoked(_)
             | Self::LabelCreated(_)
             | Self::LabelUpdated(_)
             | Self::LabelArchived(_)
