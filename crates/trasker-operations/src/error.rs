@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
-    access::{Handle, HandleTaken, Level, Scope, TokenInvalid},
+    access::{Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneKey, LaneKeyTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
@@ -58,6 +58,12 @@ pub enum OperationError {
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The workspace would have no active admin.
+    #[error(
+        "This would end the access of the last workspace admin. First give this level to a \
+         different actor: trasker grant give <actor> admin --whole-workspace"
+    )]
+    LastAdmin(#[from] LastAdmin),
     /// The name belongs to a label. A lane and the workspace share their names.
     #[error(
         "The label name {} is not available, because each name must mean one label for a task. \
@@ -266,6 +272,10 @@ impl OperationError {
                     .with("object", "lane")
                     .with("key", key.as_str())
             }
+            Self::LastAdmin(LastAdmin) => ErrorBody::new(ErrorClass::Refused, "last_one", message)
+                .with("object", "grant")
+                .with("level", level_name(Level::Admin))
+                .with("scope", json!({"type": "workspace"})),
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")

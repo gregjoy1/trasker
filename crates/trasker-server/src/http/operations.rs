@@ -14,7 +14,8 @@ use axum::{
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
     access::{
-        create_actor, list_actors, show_actor, show_workspace, update_actor, update_workspace,
+        create_actor, give_grant, list_actors, list_grants, revoke_grant, show_actor,
+        show_workspace, update_actor, update_workspace,
     },
     events::list_events,
     fields::{FromFields, ResponseTo},
@@ -66,6 +67,9 @@ fn handler(operation: Operation) -> Handler {
         Operation::ActorShow => query(show_actor),
         Operation::ActorUpdate => command(update_actor),
         Operation::EventList => query(list_events),
+        Operation::GrantGive => command(give_grant),
+        Operation::GrantList => query(list_grants),
+        Operation::GrantRevoke => command(revoke_grant),
         Operation::LabelArchive => command(archive_label),
         Operation::LabelCreate => command(create_label),
         Operation::LabelList => query(list_labels),

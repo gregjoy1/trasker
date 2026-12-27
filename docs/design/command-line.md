@@ -20,7 +20,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Arguments**
 
-1. The object comes first, then a maximum of one main value. All other values are flags.
+1. The object comes first, then a maximum of one main value. All other values are flags. `grant give` is an exception, with two values: the actor and the level.
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
 
    Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
@@ -43,6 +43,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
 20. `workspace show` and `workspace update --name <name>` name no workspace, because a server has only one. `--workspace` selects the server, by its [local name](running.md#client-configuration). After `workspace update`, a notice says that this local name and all files stay as they are.
 21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`.
+22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
 
 **Wrong arguments**
 
