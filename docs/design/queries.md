@@ -68,7 +68,8 @@ The other lists have a fixed order. Equal rows also use the `id`.
 
 | List | Order |
 | --- | --- |
-| Comments, replies, open questions, artifacts, relations | Oldest first |
+| Comments, replies, open questions, artifacts | Oldest first |
+| Relations | Oldest first. Those to tasks that the caller cannot read are last, by key. |
 | Events | By number, oldest first. A caller can ask for the newest first. |
 | Lanes | By key |
 | Actors | By handle |
