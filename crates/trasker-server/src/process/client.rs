@@ -13,10 +13,6 @@ use tokio::{net::UnixStream, runtime, time::timeout};
 use trasker_operations::store::{StoreError, sqlite::StoreLock};
 use trasker_protocol::ServerState;
 
-/// How long a server can take for its reply. A server that starts can accept a
-/// connection a little before it answers.
-const REPLY_LIMIT: Duration = Duration::from_secs(5);
-
 /// What a server says about itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
@@ -28,13 +24,13 @@ pub(super) enum Answer {
     Ready,
 }
 
-pub(super) fn ask(socket: &Path, store: &Path) -> Result<Answer, ClientError> {
+pub(super) fn ask(socket: &Path, store: &Path, limit: Duration) -> Result<Answer, ClientError> {
     block_on(async {
         let Some((stream, _)) = connect_to_server(socket, store).await? else {
             return Ok(Answer::Nothing);
         };
 
-        match timeout(REPLY_LIMIT, get_state(stream)).await {
+        match timeout(limit, get_state(stream)).await {
             Ok(Ok((StatusCode::OK, body))) => serde_json::from_slice::<ServerState>(&body)
                 .map(|state| {
                     if state.ready {

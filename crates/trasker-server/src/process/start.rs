@@ -25,21 +25,36 @@ use crate::{
 /// upgrades its store answers, so it can take longer.
 const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long a server can take for its reply. A server that starts can accept a
+/// connection a little before it answers.
+const REPLY_LIMIT: Duration = Duration::from_secs(5);
+
 /// Starts a server in the background, unless one runs, and waits until it is
 /// ready.
 pub(crate) fn start(arguments: ServerArguments) -> Result<(), StartError> {
     let workspace = ConfiguredWorkspace::find(arguments)?;
+
+    start_server(&workspace, SILENCE_LIMIT, REPLY_LIMIT)?;
+
+    writeln!(io::stdout(), "The server of {} runs.", workspace.name).map_err(StartError::Terminal)
+}
+
+fn start_server(
+    workspace: &ConfiguredWorkspace,
+    silence_limit: Duration,
+    reply_limit: Duration,
+) -> Result<(), StartError> {
     let store = workspace.configuration.store();
     let socket = &workspace.configuration.socket;
     let mut server: Option<BackgroundServer> = None;
     let mut last_answer = Instant::now();
 
     loop {
-        match ask(socket, &store)? {
-            Answer::Ready => break,
+        match ask(socket, &store, reply_limit)? {
+            Answer::Ready => return Ok(()),
             Answer::NotReady => last_answer = Instant::now(),
             Answer::Nothing if server.is_none() && !StoreLock::is_held(&store)? => {
-                server = Some(BackgroundServer::start(&workspace)?);
+                server = Some(BackgroundServer::start(workspace)?);
             }
             Answer::Nothing => {
                 if let Some(old) = find_server(socket, &store)?
@@ -60,14 +75,12 @@ pub(crate) fn start(arguments: ServerArguments) -> Result<(), StartError> {
             server = None;
         }
 
-        if last_answer.elapsed() > SILENCE_LIMIT {
-            return Err(StartError::NoAnswer);
+        if last_answer.elapsed() > silence_limit {
+            return Err(StartError::NoAnswer(silence_limit));
         }
 
         thread::sleep(CHECK_INTERVAL);
     }
-
-    writeln!(io::stdout(), "The server of {} runs.", workspace.name).map_err(StartError::Terminal)
 }
 
 struct BackgroundServer {
@@ -165,8 +178,45 @@ pub(crate) enum StartError {
     Log { path: PathBuf, source: io::Error },
     #[error("the server stopped before it was ready: {output}\nIts log is {}", log.display())]
     Stopped { log: PathBuf, output: String },
-    #[error("the server did not answer in {} seconds", SILENCE_LIMIT.as_secs())]
-    NoAnswer,
+    #[error("the server did not answer in {} seconds", .0.as_secs())]
+    NoAnswer(Duration),
     #[error("cannot use the terminal")]
     Terminal(#[source] io::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use trasker_domain::access::WorkspaceName;
+
+    use super::*;
+    use crate::configuration::ServerConfiguration;
+
+    #[test]
+    fn the_wait_for_an_answer_has_a_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let socket = path.join("socket");
+        let workspace = ConfiguredWorkspace {
+            name: WorkspaceName::new("personal").unwrap(),
+            path: path.join("personal.toml"),
+            configuration: ServerConfiguration::new(path, &socket, path),
+        };
+        let limit = Duration::from_millis(5);
+        let _lock = StoreLock::acquire(&workspace.configuration.store()).unwrap();
+        let refuses = || {
+            matches!(
+                start_server(&workspace, limit, limit),
+                Err(StartError::NoAnswer(_))
+            )
+        };
+
+        assert!(refuses());
+
+        // This one accepts connections, but never answers.
+        let _listener = UnixListener::bind(&socket).unwrap();
+
+        assert!(refuses());
+    }
 }

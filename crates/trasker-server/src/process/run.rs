@@ -60,13 +60,23 @@ pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
         .enable_all()
         .build()
         .map_err(RunError::Runtime)?
-        .block_on(serve(&configuration.socket, lock.clone()))
+        .block_on(serve(
+            &configuration.socket,
+            lock.clone(),
+            DIRECTORY_LIMIT,
+            STOP_LIMIT,
+        ))
 }
 
-async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
+async fn serve(
+    socket: &Path,
+    lock: StoreLock,
+    directory_limit: Duration,
+    stop_limit: Duration,
+) -> Result<(), RunError> {
     let mut stop_signals = StopSignals::listen().map_err(RunError::Runtime)?;
     let listener = tokio::select! {
-        listener = bind(socket, lock.store()) => listener?,
+        listener = bind(socket, lock.store(), directory_limit) => listener?,
         () = stop_signals.next() => return Ok(()),
     };
 
@@ -93,7 +103,7 @@ async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
 
     drop(stop);
 
-    if timeout(STOP_LIMIT, serving).await.is_err() {
+    if timeout(stop_limit, serving).await.is_err() {
         log("stopped before all connections were closed");
     }
 
@@ -128,11 +138,15 @@ async fn operate(
 /// Replaces the socket file of a server that stopped without its last steps.
 /// The caller has the lock, so no server of this store uses the file. But a
 /// different process can listen on it.
-async fn bind(socket: &Path, store: &Path) -> Result<UnixListener, RunError> {
+async fn bind(
+    socket: &Path,
+    store: &Path,
+    directory_limit: Duration,
+) -> Result<UnixListener, RunError> {
     // Two servers with the same socket path have different store locks. Without
     // this lock, one could remove the new socket of the other. It ends with the
     // function.
-    let _lock = lock_directory(socket, DIRECTORY_LIMIT).await?;
+    let _lock = lock_directory(socket, directory_limit).await?;
 
     match fs::symlink_metadata(socket) {
         Ok(metadata) if metadata.file_type().is_socket() => {
