@@ -166,12 +166,12 @@ The server uses `axum`, and the client uses `hyper` directly. Both operate on a 
 - The server has 8 connections for reads. More reads wait.
 - A stream opens a short `Reader` for each group of events. An open one would let the WAL file grow, and would delay the clean-up after a redaction.
 
-**Maintenance.** One maintenance thread makes the snapshots, does the redactions and removes unused files. It does one job at a time, so these jobs never operate together.
+**Maintenance.** One maintenance task makes the snapshots, does the redactions and removes unused files. It does one job at a time, so these jobs never operate together. It is a `tokio` task, and its slow work uses the threads for blocking work.
 
 | Work | Thread | Writes during it |
 | --- | --- | --- |
 | Copy the store, and copy artifact files to a snapshot | Maintenance, with its own connection | Continue |
-| The transaction of a redaction, `erase_deleted`, and each deletion of an artifact file | Write thread, for the maintenance thread | Wait in the queue |
+| The transaction of a redaction, `erase_deleted`, and each deletion of an artifact file | Write thread, for the maintenance task | Wait in the queue |
 
 - A redaction waits for its turn before its transaction starts. Thus a snapshot in progress does not stop other writes.
 - `erase_deleted` needs a moment without readers. The SQLite driver lets no new `Reader` open, waits until the open ones close, and empties the WAL file. Then readers can open again. It stops no query, and streams stay connected.

@@ -35,6 +35,7 @@ use crate::{
     configuration::{ConfigurationError, ConfiguredWorkspace},
     http::{Shared, VERSION, router},
     log::log,
+    maintenance,
     open_store::OpenStore,
 };
 
@@ -44,6 +45,9 @@ const STOP_LIMIT: Duration = Duration::from_secs(10);
 /// How long a server waits for the directory of its socket. A different server
 /// needs it for milliseconds. `start` waits longer, so it shows the error.
 const DIRECTORY_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long unused files wait for the next clean-up.
+const CLEAN_UP_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Runs the server until a signal stops it.
 pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
@@ -128,13 +132,18 @@ async fn operate(
 
     let store = OpenStore::new(store, artifacts).map_err(RunError::Runtime)?;
 
-    shared.store.get_or_init(|| store);
+    let store = shared.store.get_or_init(|| store);
+
     log(&format!(
         "trasker-server {VERSION} is ready on {}",
         socket.display()
     ));
 
-    stop_signals.next().await;
+    tokio::select! {
+        () = maintenance::run(store, CLEAN_UP_INTERVAL) => {}
+        () = stop_signals.next() => {}
+    }
+
     log("trasker-server stops");
 
     Ok(())

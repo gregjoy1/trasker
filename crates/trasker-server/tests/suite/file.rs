@@ -1,10 +1,10 @@
 //! Uploads and downloads over the socket, with the exact bytes of HTTP.
 
 use std::{
-    fs,
+    fs::{self, File},
     io::{Read, Write},
     os::unix::net::UnixStream,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use serde_json::{Value, json};
@@ -185,4 +185,58 @@ fn an_upload_in_progress_delays_no_write_and_a_lost_one_leaves_nothing() {
         "b",
     );
     assert_eq!(uploads(&home), 0);
+}
+
+#[test]
+fn a_started_server_removes_unused_files_and_survives_a_failure() {
+    let home = Home::new();
+
+    home.init("personal");
+
+    let artifacts = home.path("data/trasker/personal/data/artifacts");
+    let [actor, first, second, third] =
+        [1, 2, 3, 4].map(|number| format!("01900000-0000-7000-8000-00000000000{number}"));
+    let hash = |digit: &str| digit.repeat(64);
+    let new = format!("uploads/{actor}.{first}.{}", hash("a"));
+    let old = format!("uploads/{actor}.{second}.{}", hash("a"));
+    let abandoned = format!("uploads/{actor}.{third}.part");
+    let unused = format!("files/{}", hash("b"));
+    // A directory cannot be removed like a file.
+    let fault = format!("files/{}", hash("c"));
+
+    fs::create_dir_all(artifacts.join("uploads")).unwrap();
+    fs::create_dir_all(artifacts.join(&fault)).unwrap();
+
+    for name in [&new, &old, &abandoned, &unused] {
+        fs::write(artifacts.join(name), "report").unwrap();
+    }
+
+    let two_days = Duration::from_hours(48);
+
+    File::open(artifacts.join(&old))
+        .unwrap()
+        .set_modified(SystemTime::now() - two_days)
+        .unwrap();
+
+    let server = home.serve("personal");
+
+    // This line is the last step of the clean-up.
+    wait_until("the clean-up ended", || {
+        server
+            .log()
+            .contains("the clean-up of unused files is not complete")
+    });
+
+    for (name, exists) in [
+        (&new, true),
+        (&old, false),
+        (&abandoned, false),
+        (&unused, false),
+        (&fault, true),
+    ] {
+        assert_eq!(artifacts.join(name).exists(), exists, "{name}");
+    }
+
+    assert!(server.log().contains(&fault), "{}", server.log());
+    assert!(server.is_ready());
 }
