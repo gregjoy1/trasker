@@ -62,6 +62,7 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A task of each status type.
 - A new hold, and a hold that is three days old.
 - A reserved, a blocked and a ready task, and a sub-task in a different lane.
+- A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
 - A task mention, an actor mention, an artifact and external text.
 - An actor that can read only one lane, a stopped subscription and a complete redaction.

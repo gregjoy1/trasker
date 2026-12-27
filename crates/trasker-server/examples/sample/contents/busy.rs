@@ -1,7 +1,9 @@
 //! A small company with a web shop. Its steps are in the order of their times.
 //! Each build step adds its own objects.
 
-use trasker_protocol::{CreateTask, ExternalOrigin, Priority, StatusType};
+use std::collections::BTreeMap;
+
+use trasker_protocol::{Choice, CreateTask, ExternalOrigin, Priority, RelationType, StatusType};
 
 use super::{
     SampleError,
@@ -18,13 +20,22 @@ pub(crate) const STARTED: Span = Span::days(45);
 pub(crate) fn fill(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     make_lanes(workspace)?;
     first_weeks(workspace)?;
-    last_week(workspace)?;
+    two_weeks_ago(workspace)?;
+
+    let bank_transfer = a_week_ago(workspace)?;
+
+    five_days_ago(workspace)?;
+    three_days_ago(workspace, &bank_transfer)?;
+    yesterday(workspace, &bank_transfer)?;
     today(workspace)
 }
 
 fn make_lanes(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     workspace.lane("SHOP", "Web shop", "The shop that customers see.")?;
     workspace.lane("OPS", "Operations", "Servers, payments and backups.")?;
+    workspace.label(None, "bug", "Something does not operate as it must.")?;
+    workspace.label(None, "customer", "A customer asked for it.")?;
+    workspace.label(Some("SHOP"), "payment", "It changes how customers pay.")?;
 
     workspace.go_to(Span::days(40))?;
     workspace.lane("DOCS", "Documentation", "Help pages for customers.")
@@ -36,6 +47,7 @@ fn first_weeks(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         Human,
         &CreateTask {
             priority: Some(Priority::High),
+            labels: labels(&["bug"]),
             description: Some(
                 "Customers lose their cart when they sign in.\n\n\
                  - Keep the cart of the visitor.\n\
@@ -65,6 +77,7 @@ fn first_weeks(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         Human,
         &CreateTask {
             priority: Some(Priority::Low),
+            labels: labels(&["customer"]),
             ..task("SHOP", StatusType::Backlog, "Show products in a dark theme")
         },
     )?;
@@ -77,7 +90,17 @@ fn first_weeks(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         ),
     )?;
 
+    let new_server = workspace.task(
+        Human,
+        &task("OPS", StatusType::Todo, "Move the shop to the new server"),
+    )?;
+
+    workspace.go_to(Span::days(24))?;
+    workspace.take(Agent("ops-1"), &new_server)?;
+    workspace.move_to(Agent("ops-1"), &new_server, StatusType::Active)?;
+
     workspace.go_to(Span::days(19))?;
+    workspace.move_to(Agent("ops-1"), &new_server, StatusType::Done)?;
     workspace.task(
         Human,
         &CreateTask {
@@ -91,20 +114,89 @@ fn first_weeks(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             priority: Some(Priority::Low),
             ..task("DOCS", StatusType::Backlog, "Translate the help pages")
         },
-    )
+    )?;
+
+    Ok(())
 }
 
-fn last_week(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+/// Work from start to end, in all lanes.
+fn two_weeks_ago(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    let work = [
+        ("SHOP", "shop-1", "Sort products by price"),
+        ("SHOP", "shop-1", "Show how many products are left"),
+        ("SHOP", "shop-2", "Correct the total of a large order"),
+        ("OPS", "ops-1", "Save a copy of the orders each night"),
+        ("OPS", "ops-1", "Update the database"),
+        ("DOCS", "docs-1", "List the countries of delivery"),
+    ];
+    let mut started = Vec::new();
+
+    workspace.go_to(Span::days(14))?;
+
+    for (lane, session, title) in work {
+        let key = workspace.task(Human, &task(lane, StatusType::Todo, title))?;
+
+        workspace.take(Agent(session), &key)?;
+        workspace.move_to(Agent(session), &key, StatusType::Active)?;
+        started.push((session, key));
+    }
+
+    workspace.go_to(Span::days(11))?;
+
+    for (session, key) in &started {
+        workspace.move_to(Agent(session), key, StatusType::Done)?;
+    }
+
+    Ok(())
+}
+
+/// Plans the payment by bank transfer, and gives the key of this task.
+fn a_week_ago(workspace: &SampleWorkspace) -> Result<String, SampleError> {
     workspace.go_to(Span::days(7))?;
-    workspace.task(
+
+    let bank_transfer = workspace.task(
         Human,
         &CreateTask {
             priority: Some(Priority::High),
             due_at: workspace.after_base(Span::days(5)),
+            labels: labels(&["customer", "payment"]),
             ..task(
                 "SHOP",
                 StatusType::Active,
                 "Accept payment by bank transfer",
+            )
+        },
+    )?;
+    let account = workspace.task(
+        Human,
+        &CreateTask {
+            parent: Some(bank_transfer.clone()),
+            ..task("OPS", StatusType::Todo, "Open an account for transfers")
+        },
+    )?;
+
+    workspace.task(
+        Human,
+        &CreateTask {
+            parent: Some(bank_transfer.clone()),
+            labels: labels(&["payment"]),
+            relations: related(RelationType::BlockedBy, &account),
+            ..task(
+                "SHOP",
+                StatusType::Todo,
+                "Show the account number after an order",
+            )
+        },
+    )?;
+    workspace.task(
+        Human,
+        &CreateTask {
+            parent: Some(bank_transfer.clone()),
+            labels: labels(&["payment"]),
+            ..task(
+                "SHOP",
+                StatusType::Todo,
+                "Send a reminder for an open transfer",
             )
         },
     )?;
@@ -123,12 +215,36 @@ fn last_week(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         },
     )?;
 
+    Ok(bank_transfer)
+}
+
+fn five_days_ago(workspace: &SampleWorkspace) -> Result<(), SampleError> {
     workspace.go_to(Span::days(5))?;
-    workspace.task(
+
+    let plural = workspace.task(
         Agent("shop-1"),
         &CreateTask {
             description: Some("The search finds `shoe`, but not `shoes`.".to_owned()),
+            labels: labels(&["bug"]),
+            metadata: [
+                ("ci.passed".to_owned(), true.into()),
+                ("git.branch".to_owned(), "search-plural".into()),
+            ]
+            .into(),
             ..task("SHOP", StatusType::Review, "Find the plural of a word")
+        },
+    )?;
+
+    workspace.task(
+        Agent("shop-1"),
+        &CreateTask {
+            priority: Some(Priority::Low),
+            relations: related(RelationType::SpawnedFrom, &plural),
+            ..task(
+                "SHOP",
+                StatusType::Backlog,
+                "Find a word with a typing mistake",
+            )
         },
     )?;
     workspace.task(
@@ -136,30 +252,70 @@ fn last_week(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         &task("DOCS", StatusType::Review, "Correct the delivery times"),
     )?;
 
-    workspace.go_to(Span::days(3))?;
-    workspace.task(
-        Agent("ops-1"),
-        &task("OPS", StatusType::Active, "Delete logs after 30 days"),
+    let photos = workspace.task(
+        Human,
+        &task("DOCS", StatusType::Todo, "Replace the old photos"),
     )?;
+
+    workspace.reserve_for_agent(&photos)
+}
+
+fn three_days_ago(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), SampleError> {
+    workspace.go_to(Span::days(3))?;
+
+    let logs = workspace.task(
+        Agent("ops-1"),
+        &task("OPS", StatusType::Todo, "Delete logs after 30 days"),
+    )?;
+
+    // Its agent stopped and never released it.
+    workspace.take(Agent("ops-1"), &logs)?;
+    workspace.move_to(Agent("ops-1"), &logs, StatusType::Active)?;
+
     workspace.task(
         Human,
         &CreateTask {
             due_at: workspace.after_base(Span::days(12)),
+            relations: related(RelationType::BlockedBy, bank_transfer),
             ..task(
                 "DOCS",
                 StatusType::Todo,
                 "Describe payment by bank transfer",
             )
         },
-    )
+    )?;
+
+    for (lane, title) in [
+        ("OPS", "Send an alarm when a disk is almost full"),
+        ("DOCS", "Explain the sizes of shoes"),
+        ("SHOP", "Remember the last delivery address"),
+    ] {
+        workspace.task(Human, &task(lane, StatusType::Todo, title))?;
+    }
+
+    Ok(())
 }
 
-fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+fn yesterday(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), SampleError> {
+    workspace.go_to(Span::hours(30))?;
+
+    let print = workspace.task(
+        Agent("docs-1"),
+        &task("DOCS", StatusType::Todo, "Make the help pages printable"),
+    )?;
+
+    workspace.take(Agent("docs-1"), &print)?;
+
+    workspace.go_to(Span::hours(26))?;
+    workspace.move_to(Agent("docs-1"), &print, StatusType::Done)?;
+
     workspace.go_to(Span::hours(20))?;
-    workspace.task(
+
+    let second_payment = workspace.task(
         Human,
         &CreateTask {
             priority: Some(Priority::Urgent),
+            labels: labels(&["bug", "payment"]),
             description: Some("Two customers paid the same order two times.".to_owned()),
             ..task(
                 "SHOP",
@@ -168,6 +324,7 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             )
         },
     )?;
+
     workspace.task(
         Human,
         &task(
@@ -176,33 +333,57 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             "Show the delivery date in the cart",
         ),
     )?;
-
-    workspace.go_to(Span::hours(9))?;
     workspace.task(
-        Agent("mail-1"),
+        Human,
         &CreateTask {
-            description: Some(
-                "Hello,\n\nmy order 1042 is not here yet. When does it come?\n\nKim".to_owned(),
-            ),
-            origin: Some(ExternalOrigin::External),
-            external_ref: Some("<order-1042@mail.example>".to_owned()),
-            metadata: [
-                ("mail.folder".to_owned(), "support".into()),
-                ("shop.order".to_owned(), 1042.into()),
-            ]
-            .into(),
-            ..task("SHOP", StatusType::Triage, "Where is my order 1042?")
+            priority: Some(Priority::High),
+            description: Some(format!(
+                "Look at these tasks before the meeting:\n\n\
+                 - #{bank_transfer}\n\
+                 - #{second_payment}"
+            )),
+            ..task("OPS", StatusType::Todo, "Prepare the meeting about payment")
         },
     )?;
 
+    Ok(())
+}
+
+fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    workspace.go_to(Span::hours(9))?;
+    import_emails(workspace)?;
+
     workspace.go_to(Span::hours(4))?;
+
+    let slow_page = workspace.task(
+        Agent("shop-2"),
+        &CreateTask {
+            labels: labels(&["bug"]),
+            ..task(
+                "SHOP",
+                StatusType::Triage,
+                "The page of an order is slow on a phone",
+            )
+        },
+    )?;
+
     workspace.task(
         Agent("shop-2"),
-        &task(
-            "SHOP",
-            StatusType::Triage,
-            "The page of an order is slow on a phone",
-        ),
+        &CreateTask {
+            relations: related(RelationType::RelatesTo, &slow_page),
+            ..task("OPS", StatusType::Triage, "Measure the time of each page")
+        },
+    )?;
+    workspace.task(
+        Agent("shop-2"),
+        &CreateTask {
+            relations: related(RelationType::Duplicates, &slow_page),
+            ..task(
+                "SHOP",
+                StatusType::Canceled,
+                "Orders load slowly on a phone",
+            )
+        },
     )?;
     workspace.task(
         Agent("shop-2"),
@@ -211,5 +392,63 @@ fn today(workspace: &SampleWorkspace) -> Result<(), SampleError> {
             StatusType::Triage,
             "The payment service sends each message two times",
         ),
-    )
+    )?;
+
+    workspace.go_to(Span::hours(1))?;
+
+    let empty_cart = workspace.task(
+        Human,
+        &CreateTask {
+            labels: labels(&["bug"]),
+            ..task(
+                "SHOP",
+                StatusType::Todo,
+                "Correct the text of an empty cart",
+            )
+        },
+    )?;
+
+    workspace.take(Agent("shop-2"), &empty_cart)?;
+    workspace.move_to(Agent("shop-2"), &empty_cart, StatusType::Active)
+}
+
+/// The agent `mail-1` makes one task from each email.
+fn import_emails(workspace: &SampleWorkspace) -> Result<(), SampleError> {
+    for (order, title, text) in [
+        (
+            1042,
+            "Where is my order 1042?",
+            "Hello,\n\nmy order 1042 is not here yet. When does it come?\n\nKim",
+        ),
+        (
+            1038,
+            "Wrong size in order 1038",
+            "Hello,\n\nthe shoes are too small. Can I get a different size?\n\nSam",
+        ),
+    ] {
+        workspace.task(
+            Agent("mail-1"),
+            &CreateTask {
+                description: Some(text.to_owned()),
+                origin: Some(ExternalOrigin::External),
+                external_ref: Some(format!("<order-{order}@mail.example>")),
+                metadata: [
+                    ("mail.folder".to_owned(), "support".into()),
+                    ("shop.order".to_owned(), order.into()),
+                ]
+                .into(),
+                ..task("SHOP", StatusType::Triage, title)
+            },
+        )?;
+    }
+
+    Ok(())
+}
+
+fn labels(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn related(relation_type: RelationType, other: &str) -> BTreeMap<&'static str, Vec<String>> {
+    [(relation_type.name(), vec![other.to_owned()])].into()
 }
