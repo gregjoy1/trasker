@@ -7,7 +7,9 @@ use std::{
 
 use crate::{
     arguments::CommonArguments,
-    configuration::{Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry},
+    configuration::{
+        Configuration, ConfigurationError, ConfiguredWorkspace, DirectoryEntry, MentionLimit,
+    },
     directory::Location,
     error::ClientError,
 };
@@ -29,6 +31,8 @@ pub(crate) struct Selection {
     pub(crate) session: Option<String>,
     /// The time for each reply.
     pub(crate) time_limit: Duration,
+    /// The maximum number of mentions in the client configuration.
+    configured_mentions: Option<MentionLimit>,
     /// The caller names the command itself, because it can be a repeat.
     pub(crate) request_id: Option<String>,
     /// The key of the lane in `TRASKER_LANE` or of the directory. A flag of the
@@ -75,6 +79,9 @@ impl Selection {
             .filter(|_| replaced.is_none())
             .map(|(name, _)| name.clone());
         let session = choose(common.session.as_ref(), "TRASKER_SESSION")?;
+        let configured_mentions = workspace
+            .as_ref()
+            .and_then(|(_, workspace)| workspace.mentions);
         let time_limit = time_limit(common, workspace.as_ref().map(|(_, workspace)| *workspace))?;
 
         let (socket, secret) = match (replaced, identity, workspace) {
@@ -103,6 +110,7 @@ impl Selection {
             secret,
             session,
             time_limit,
+            configured_mentions,
             request_id: common.request_id.clone(),
             lane,
         })
@@ -123,8 +131,27 @@ impl Selection {
             secret: Identity::find(common)?.secret(name, workspace)?,
             session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
             time_limit: time_limit(common, Some(workspace))?,
+            configured_mentions: workspace.mentions,
             request_id: common.request_id.clone(),
             lane: None,
+        })
+    }
+
+    /// The maximum number of mentions in the summary. Without one, the server
+    /// decides.
+    pub(crate) fn mentions(
+        &self,
+        flag: Option<MentionLimit>,
+    ) -> Result<Option<MentionLimit>, ClientError> {
+        const VARIABLE: &str = "TRASKER_MENTIONS";
+
+        Ok(match (flag, variable(VARIABLE)?) {
+            (Some(limit), _) => Some(limit),
+            (None, Some(text)) => Some(text.parse().map_err(|_| ClientError::Variable {
+                variable: VARIABLE,
+                problem: "is not a number from 0 to 200",
+            })?),
+            (None, None) => self.configured_mentions,
         })
     }
 }

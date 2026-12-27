@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{call_with, task};
 use crate::{
     arguments::CommonArguments,
+    configuration::MentionLimit,
     error::ClientError,
     output::Output,
     selection::Selection,
@@ -20,6 +21,11 @@ pub(crate) struct SummaryArguments {
     /// session does not hold
     #[arg(long)]
     mine: bool,
+
+    /// Show a maximum of this number of tasks that mention you, from 0 to 200.
+    /// Without it, 20 [variable: `TRASKER_MENTIONS`]
+    #[arg(long, value_name = "ROWS")]
+    mentions: Option<MentionLimit>,
 }
 
 pub(super) fn run(
@@ -38,7 +44,7 @@ pub(super) fn run(
 
     let request = ShowSummary {
         session,
-        mentions: None,
+        mentions: selection.mentions(arguments.mentions)?.map(u32::from),
     };
 
     call_with(&selection, output, &request, text)

@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::{
-    client_home::{ClientHome, Finished},
+    client_home::{ClientHome, Finished, finish},
     home::Server,
     task::{as_human, create, with_lane},
 };
@@ -275,4 +275,67 @@ fn a_mention_waits_until_its_command_runs() {
     let text = client.run(&["summary", "--session", "two"]).success();
 
     assert!(text.contains("Comments that mention you: none"), "{text}");
+}
+
+#[test]
+fn the_flag_then_the_variable_then_the_configuration_limit_the_mentions() {
+    let (client, _server) = with_lane();
+    let usual = client.usual_configuration();
+    let configure = |mentions: &str| {
+        client
+            .configure(&usual.replace("default_as", &format!("mentions = {mentions}\ndefault_as")));
+    };
+    let run = |flags: &[&str], variable: Option<&str>| {
+        let mut command = client.command(&[&["summary", "--json"], flags].concat());
+
+        command.env("TRASKER_WORKSPACE", "personal");
+
+        if let Some(mentions) = variable {
+            command.env("TRASKER_MENTIONS", mentions);
+        }
+
+        finish(&mut command)
+    };
+    let rows = |flags: &[&str], variable: Option<&str>| {
+        run(flags, variable).json()["attention"]["mentions"]["items"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+
+    as_human(
+        &client,
+        &["grant", "give", "agent", "comment", "--lane", "ENG"],
+    )
+    .success();
+
+    for _ in 0..21 {
+        let task = create(&client, &[]);
+
+        as_human(
+            &client,
+            &["comment", "add", task["key"].as_str().unwrap(), "@agent"],
+        )
+        .success();
+    }
+
+    assert_eq!(rows(&[], None), 20);
+    configure("3");
+    assert_eq!(rows(&[], None), 3);
+    assert_eq!(rows(&[], Some("2")), 2);
+    assert_eq!(rows(&["--mentions", "1"], Some("2")), 1);
+    assert_eq!(rows(&["--mentions", "0"], Some("2")), 0);
+    configure("200");
+    assert_eq!(rows(&[], None), 21);
+
+    for wrong in ["", "-1", "1.5", "201", "many"] {
+        run(&[], Some(wrong)).assert_error_json(2, "invalid_value");
+    }
+
+    run(&["--mentions", "201"], None).assert_error_json(2, "invalid_value");
+
+    for wrong in ["201", "-1", "\"20\""] {
+        configure(wrong);
+        run(&[], None).assert_error_json(2, "config_invalid");
+    }
 }
