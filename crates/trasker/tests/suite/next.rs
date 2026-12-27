@@ -87,6 +87,10 @@ fn with_nothing_to_take_next_succeeds_with_the_exit_code_3() {
 #[test]
 fn next_without_a_session_prints_a_warning() {
     let (client, _server) = with_lane();
+    let nothing = as_human(&client, &["task", "next"]);
+
+    // No hold started, so there is nothing to warn about.
+    assert_eq!((nothing.code, nothing.stderr.as_str()), (Some(3), ""));
 
     create(&client, &[]);
 

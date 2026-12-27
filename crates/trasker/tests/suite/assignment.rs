@@ -110,7 +110,11 @@ fn a_take_without_a_session_prints_a_warning_and_cannot_be_repeated() {
         "{taken:?}"
     );
     assert_eq!(taken.code, Some(0));
-    take().assert_error(1, "task_held");
+
+    let refused = take();
+
+    refused.assert_error(1, "task_held");
+    assert!(!refused.stderr.contains("Notice"), "{refused:?}");
 
     // The variable gives a session too, so there is no warning.
     let refused = finish(

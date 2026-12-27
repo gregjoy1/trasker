@@ -536,13 +536,13 @@ pub(super) fn run(
         TaskCommand::Take(arguments) => {
             let selection = Selection::find(common)?;
 
-            warn_without_session(&selection, output);
-
             let request = TakeTask {
                 task: key(&arguments.task),
             };
+            let reply = exchange(&selection, output, &request)?;
 
-            call_with(&selection, output, &request, taken)
+            warn_without_session(&selection, output);
+            output.reply(reply, taken)
         }
         TaskCommand::Update(arguments) => {
             let selection = Selection::find(common)?;
@@ -637,12 +637,14 @@ fn next(
         filter: filter.filter(),
     };
 
-    warn_without_session(&selection, output);
-
     let reply = exchange(&selection, output, &request)?;
     let completion = match reply.get("task") {
         Some(Value::Null) => Completion::NothingYet,
-        Some(_) => Completion::Done,
+        Some(_) => {
+            warn_without_session(&selection, output);
+
+            Completion::Done
+        }
         None => return Err(ClientError::ReplyNotKnown),
     };
 
