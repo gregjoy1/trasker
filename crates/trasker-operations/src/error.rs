@@ -250,8 +250,6 @@ pub enum OperationError {
     Store(#[from] StoreError),
 }
 
-/// A different token is sufficient after the end of a token. After the end of a
-/// grant or an actor, there must be a different admin.
 fn closed_message(closed: &QuestionClosed) -> String {
     let QuestionClosed { question, answer } = closed;
     let Some(answer) = answer else {
@@ -269,6 +267,8 @@ fn closed_message(closed: &QuestionClosed) -> String {
     )
 }
 
+/// A different token is sufficient after the end of a token. After the end of a
+/// grant or an actor, there must be a different admin.
 fn last_admin_message(ended: AdminEnd) -> &'static str {
     match ended {
         AdminEnd::Token => {
