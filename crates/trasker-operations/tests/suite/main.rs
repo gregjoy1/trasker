@@ -6,6 +6,7 @@
     reason = "clippy permits it only in a test itself"
 )]
 
+mod access_actor;
 mod access_workspace;
 mod common;
 mod events_list;

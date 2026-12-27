@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
-    access::{Handle, Level, Scope, TokenInvalid},
+    access::{Handle, HandleTaken, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{LaneArchived, LaneInUse, LaneKey, LaneKeyTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
@@ -49,6 +49,12 @@ pub enum OperationError {
         /// The scope in which the caller needs it.
         scope: DeniedScope,
     },
+    /// The handle belongs to an actor.
+    #[error(
+        "The handle {} is not available, and no handle is used again. Select a different one.",
+        .0.0
+    )]
+    HandleTaken(#[from] HandleTaken),
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
@@ -259,6 +265,11 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Denied, "access_denied", message)
                     .with("level", level_name(*level))
                     .with("scope", scope)
+            }
+            Self::HandleTaken(HandleTaken(handle)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "actor")
+                    .with("handle", handle.as_str())
             }
             Self::LaneKeyTaken(LaneKeyTaken(key)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)

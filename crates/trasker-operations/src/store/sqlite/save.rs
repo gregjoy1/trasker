@@ -25,7 +25,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
     for change in &command.objects {
         match change {
             Change::Workspace(changed) => workspace(connection, changed)?,
-            Change::Actor(changed) => actor(connection, changed.object())?,
+            Change::Actor(changed) => actor(connection, changed)?,
             Change::Grant(changed) => grant(connection, changed.object())?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
             Change::Label(changed) => label(connection, changed)?,
@@ -90,22 +90,32 @@ fn workspace(connection: &Connection, changed: &Changed<Workspace>) -> Result<()
     check_saved(saved, "workspace", workspace.id())
 }
 
-fn actor(connection: &Connection, actor: &Actor) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO actors (id, handle, display_name, kind, origin, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?
-        .execute(params![
-            actor.id().to_string(),
-            actor.handle().as_str(),
-            actor.display_name().as_str(),
-            actor.kind().stored_name(),
-            actor.origin().stored_name(),
-            actor.state().stored_name(),
-        ])?;
+const NEW_ACTOR: &str = "INSERT INTO actors (id, handle, display_name, kind, origin, state)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_ACTOR`.
+const EXISTING_ACTOR: &str = "UPDATE actors SET
+     handle = ?2, display_name = ?3, kind = ?4, origin = ?5, state = ?6
+     WHERE id = ?1";
+
+fn actor(connection: &Connection, changed: &Changed<Actor>) -> Result<(), StoreError> {
+    let actor = changed.object();
+    let sql = if changed.is_new() {
+        NEW_ACTOR
+    } else {
+        EXISTING_ACTOR
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        actor.id().to_string(),
+        actor.handle().as_str(),
+        actor.display_name().as_str(),
+        actor.kind().stored_name(),
+        actor.origin().stored_name(),
+        actor.state().stored_name(),
+    ])?;
+
+    check_saved(saved, "actor", actor.id())
 }
 
 fn grant(connection: &Connection, grant: &Grant) -> Result<(), StoreError> {

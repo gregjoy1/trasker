@@ -2,8 +2,8 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LabelId, TokenId, WorkspaceId,
     access::{
-        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, Scope, Token,
-        TokenKind, Workspace, WorkspaceName,
+        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, NewActor, Origin,
+        Scope, Token, TokenKind, Workspace, WorkspaceName,
     },
     events::Cause,
     work::{Label, LabelNameTaken, NewLabel},
@@ -51,9 +51,15 @@ pub fn initialize(
     let workspace = Workspace::initialize(WorkspaceId::new(ids.next()), name, existing.as_ref())?;
 
     let create_actor = |handle: Handle, kind| {
-        let display_name = handle.to_name();
+        let new = NewActor {
+            id: ActorId::new(ids.next()),
+            display_name: handle.to_name(),
+            handle,
+            kind,
+            origin: Origin::Internal,
+        };
 
-        Actor::create(ActorId::new(ids.next()), handle, display_name, kind, false)
+        Actor::create(new, false)
     };
     let system = Actor::system(ActorId::new(ids.next()));
     let human = create_actor(human_handle, ActorKind::Human)?;

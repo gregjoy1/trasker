@@ -13,7 +13,9 @@ use axum::{
 };
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    access::{show_workspace, update_workspace},
+    access::{
+        create_actor, list_actors, show_actor, show_workspace, update_actor, update_workspace,
+    },
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{archive_lane, create_lane, list_lanes, restore_lane, show_lane, update_lane},
@@ -39,9 +41,16 @@ type Handler = (Operation, MethodRouter<Arc<Shared>>);
 pub(super) type PathValues = Result<RawPathParams, RawPathParamsRejection>;
 
 pub(super) fn routes() -> Router<Arc<Shared>> {
+    // `create` is also a correct handle, and without this the route of
+    // `actor create` would hide the actor.
+    let actor_with_name_of_operation = Router::new().route(
+        Operation::ActorCreate.entry().path,
+        handler(Operation::ActorShow).1,
+    );
+
     Operation::ALL
         .into_iter()
-        .fold(Router::new(), |router, operation| {
+        .fold(actor_with_name_of_operation, |router, operation| {
             // The route of the steps. If `handler` has the wrong steps, two of
             // them have the same route, and the server does not start.
             let (operation, handler) = handler(operation);
@@ -52,6 +61,10 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 
 fn handler(operation: Operation) -> Handler {
     match operation {
+        Operation::ActorCreate => command(create_actor),
+        Operation::ActorList => query(list_actors),
+        Operation::ActorShow => query(show_actor),
+        Operation::ActorUpdate => command(update_actor),
         Operation::EventList => query(list_events),
         Operation::LabelArchive => command(archive_label),
         Operation::LabelCreate => command(create_label),
@@ -95,7 +108,7 @@ where
             let token = secret_hash(&headers)?;
             let mut fields = request::from_body(&headers, body).await?;
 
-            request::add_path(&mut fields, &uri, path)?;
+            request::add_path(&mut fields, Q::Call::OPERATION, &uri, path)?;
 
             let sender = Sender::of_command(token, Q::Call::OPERATION, &mut fields);
             let request = fields.read()?;
@@ -125,7 +138,7 @@ where
             let token = secret_hash(&headers)?;
             let mut fields = request::from_query(query.as_deref());
 
-            request::add_path(&mut fields, &uri, path)?;
+            request::add_path(&mut fields, Q::Call::OPERATION, &uri, path)?;
 
             let request = fields.read()?;
             let sender = Sender::of_query(token);

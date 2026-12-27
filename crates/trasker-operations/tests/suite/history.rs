@@ -83,6 +83,8 @@ struct History {
     labels: BTreeMap<LabelId, StoredLabel>,
     lanes: BTreeMap<LaneId, StoredLane>,
     grants: Vec<Grant>,
+    /// The display name of each actor.
+    actors: BTreeMap<ActorId, Name>,
     system: Option<ActorId>,
     /// The tasks that the text of each task named when it was written.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
@@ -159,17 +161,7 @@ impl History {
                 self.lanes.insert(lane.id(), stored_lane(lane));
             }
             EventData::LaneUpdated(change) => self.update_lane(change),
-            EventData::LaneArchived(id) => {
-                let has_open_tasks = self
-                    .tasks
-                    .values()
-                    .any(|task| task.lane == *id && !task.status_type.is_closed());
-                let lane = self.lanes.get_mut(id).unwrap();
-
-                assert!(!has_open_tasks, "{event:?}");
-                assert!(!lane.is_archived);
-                lane.is_archived = true;
-            }
+            EventData::LaneArchived(lane) => self.archive_lane(*lane),
             EventData::LaneRestored(id) => {
                 let lane = self.lanes.get_mut(id).unwrap();
 
@@ -177,11 +169,19 @@ impl History {
                 lane.is_archived = false;
             }
             EventData::ActorCreated(actor) => {
+                let second = self.actors.insert(actor.id(), actor.display_name().clone());
+
                 assert_eq!(actor.state(), ActorState::Active);
+                assert_eq!(second, None, "a second {actor:?}");
 
                 if actor.handle().as_str() == "system" {
                     self.system = Some(actor.id());
                 }
+            }
+            EventData::ActorUpdated(change) => {
+                let name = self.actors.get_mut(&change.actor).unwrap();
+
+                replace(name, &change.display_name);
             }
             EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
             EventData::LabelCreated(label) => {
@@ -332,6 +332,18 @@ impl History {
         replace_if(&mut lane.name, change.name.as_ref());
         replace_if(&mut lane.description, change.description.as_ref());
         replace_if(&mut lane.default_status, change.default_status.as_ref());
+    }
+
+    fn archive_lane(&mut self, id: LaneId) {
+        let has_open_tasks = self
+            .tasks
+            .values()
+            .any(|task| task.lane == id && !task.status_type.is_closed());
+        let lane = self.lanes.get_mut(&id).unwrap();
+
+        assert!(!has_open_tasks, "{lane:?}");
+        assert!(!lane.is_archived);
+        lane.is_archived = true;
     }
 
     fn relate(&mut self, new: Relation) {
@@ -558,6 +570,12 @@ impl History {
             for relation in reader.relations(id).unwrap() {
                 relations.insert(relation.id(), relation);
             }
+        }
+
+        for (id, display_name) in self.actors {
+            let actor = reader.actor(id).unwrap().unwrap();
+
+            assert_eq!(*actor.display_name(), display_name);
         }
 
         let labels: BTreeMap<_, _> = reader

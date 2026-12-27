@@ -65,6 +65,9 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("origin", name(actor.origin())),
             ("state", name(actor.state())),
         ]),
+        EventData::ActorUpdated(change) => {
+            replaced([("display_name", both(&change.display_name, text))])
+        }
         EventData::GrantGiven(grant) => created([
             ("actor", actor(grant.actor())),
             ("level", name(grant.level())),

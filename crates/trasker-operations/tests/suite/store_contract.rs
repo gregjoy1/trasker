@@ -73,6 +73,28 @@ fn a_commit_saves_a_change_with_its_event() {
     });
 }
 
+#[test]
+fn a_changed_actor_replaces_the_old_one() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let writer = store.writer().unwrap();
+        let load = |reader: &dyn Reader, handle| reader.actor_by_handle(&handle).unwrap().unwrap();
+        let system = load(&*writer, Handle::system());
+        let updated =
+            load(&*writer, Handle::first_agent()).update(Some(Name::new("Builder").unwrap()));
+        let expected = updated.object().clone();
+        let mut changes = Changes::new(Cause::system(system.id()), NOW);
+
+        changes.add(&ids, Change::Actor(updated));
+        writer.prepare(changes).unwrap().commit().unwrap();
+
+        let reader = store.reader().unwrap();
+
+        assert_eq!(load(&*reader, Handle::first_agent()), expected);
+        assert_eq!(load(&*reader, Handle::system()), system);
+    });
+}
+
 /// Saves two new tasks in one lane, and gives their identifiers.
 fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [TaskId; 2] {
     let lane = Lane::create(

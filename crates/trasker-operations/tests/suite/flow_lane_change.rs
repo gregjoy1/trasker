@@ -435,7 +435,9 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
     match operation {
         // Queries.
-        Operation::EventList
+        Operation::ActorList
+        | Operation::ActorShow
+        | Operation::EventList
         | Operation::LabelList
         | Operation::LaneList
         | Operation::LaneShow
@@ -444,6 +446,8 @@ fn changes_of(operation: Operation, label: &str) -> Vec<Value> {
         | Operation::TaskShow
         | Operation::WorkspaceShow
         // They do not change a lane that is archived already.
+        | Operation::ActorCreate
+        | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate
         | Operation::WorkspaceUpdate

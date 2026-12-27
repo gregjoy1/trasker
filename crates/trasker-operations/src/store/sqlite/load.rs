@@ -128,6 +128,17 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError> {
+        many(
+            self.connection(),
+            // Each handle comes after the empty text.
+            "SELECT id, handle, display_name, kind, origin, state FROM actors
+             WHERE handle > ?1 ORDER BY handle LIMIT ?2",
+            params![after.unwrap_or_default(), limit],
+            actor,
+        )
+    }
+
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),

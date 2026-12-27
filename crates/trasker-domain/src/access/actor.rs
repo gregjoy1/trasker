@@ -1,5 +1,8 @@
-use super::{Handle, HandleTaken};
-use crate::{ActorId, Changed, Name, events::EventData};
+use super::{Handle, HandleTaken, Level};
+use crate::{
+    ActorId, Changed, Name,
+    events::{ActorUpdated, EventData, Replaced},
+};
 
 /// The label that says what an actor is. It gives no access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +13,18 @@ pub enum ActorKind {
     Agent,
     /// The tracker itself.
     System,
+}
+
+impl ActorKind {
+    /// The level that a new actor gets on the workspace. An admin gives an agent
+    /// its grants.
+    #[must_use]
+    pub fn first_level(self) -> Option<Level> {
+        match self {
+            Self::Human => Some(Level::Work),
+            Self::Agent | Self::System => None,
+        }
+    }
 }
 
 /// Whether text came from inside or outside, such as an email.
@@ -60,6 +75,17 @@ pub struct StoredActor {
     pub state: ActorState,
 }
 
+/// The values that a caller gives to a new actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct NewActor {
+    pub id: ActorId,
+    pub handle: Handle,
+    pub display_name: Name,
+    pub kind: ActorKind,
+    pub origin: Origin,
+}
+
 impl Actor {
     /// Makes the actor that causes the calculated events and the events of
     /// offline commands. A workspace has only one.
@@ -68,37 +94,68 @@ impl Actor {
         let handle = Handle::system();
         let display_name = handle.to_name();
 
-        Self::new(id, handle, display_name, ActorKind::System)
+        Self::new(NewActor {
+            id,
+            handle,
+            display_name,
+            kind: ActorKind::System,
+            origin: Origin::Internal,
+        })
     }
 
-    /// Makes an active, internal actor. `handle_exists` says if the store
-    /// already has an actor with this handle.
+    /// Makes an active actor. `handle_exists` says if the store already has an
+    /// actor with this handle. A handle never changes, so no actor had it before
+    /// if none has it now.
     ///
     /// # Errors
     ///
     /// Refuses a handle of a different actor. The handle `system` always
     /// belongs to the actor of [`Actor::system`].
-    pub fn create(
-        id: ActorId,
-        handle: Handle,
-        display_name: Name,
-        kind: ActorKind,
-        handle_exists: bool,
-    ) -> Result<Changed<Self>, HandleTaken> {
-        if handle_exists || handle == Handle::system() {
-            return Err(HandleTaken(handle));
+    pub fn create(new: NewActor, handle_exists: bool) -> Result<Changed<Self>, HandleTaken> {
+        if handle_exists || new.handle == Handle::system() {
+            return Err(HandleTaken(new.handle));
         }
 
-        Ok(Self::new(id, handle, display_name, kind))
+        Ok(Self::new(new))
     }
 
-    fn new(id: ActorId, handle: Handle, display_name: Name, kind: ActorKind) -> Changed<Self> {
+    /// Changes the display name. `None` keeps it.
+    #[must_use]
+    pub fn update(&self, display_name: Option<Name>) -> Changed<Self> {
+        let old = self.display_name();
+        let Some(new) = display_name.filter(|new| new != old) else {
+            return Changed::existing(self.clone(), []);
+        };
+
+        let event = EventData::ActorUpdated(ActorUpdated {
+            actor: self.id(),
+            display_name: Replaced {
+                old: old.clone(),
+                new: new.clone(),
+            },
+        });
+        let updated = Self(StoredActor {
+            display_name: new,
+            ..self.0.clone()
+        });
+
+        Changed::existing(updated, [event])
+    }
+
+    fn new(new: NewActor) -> Changed<Self> {
+        let NewActor {
+            id,
+            handle,
+            display_name,
+            kind,
+            origin,
+        } = new;
         let actor = Self(StoredActor {
             id,
             handle,
             display_name,
             kind,
-            origin: Origin::Internal,
+            origin,
             state: ActorState::Active,
         });
 
@@ -169,6 +226,16 @@ mod tests {
         }
     }
 
+    fn new_actor(handle: &str) -> NewActor {
+        NewActor {
+            id: ActorId::new(Uuid::from_u128(1)),
+            handle: Handle::new(handle).unwrap(),
+            display_name: Name::new("Greg").unwrap(),
+            kind: ActorKind::Human,
+            origin: Origin::External,
+        }
+    }
+
     #[test]
     fn a_handle_has_one_actor() {
         for (handle, handle_exists, permitted) in [
@@ -176,15 +243,52 @@ mod tests {
             ("greg", true, false),
             ("system", false, false),
         ] {
-            let created = Actor::create(
-                ActorId::new(Uuid::from_u128(1)),
-                Handle::new(handle).unwrap(),
-                Name::new(handle).unwrap(),
-                ActorKind::Human,
-                handle_exists,
-            );
+            let created = Actor::create(new_actor(handle), handle_exists);
 
             assert_eq!(created.is_ok(), permitted, "{handle}");
         }
+    }
+
+    #[test]
+    fn only_a_new_human_gets_a_level() {
+        for (kind, level) in [
+            (ActorKind::Human, Some(Level::Work)),
+            (ActorKind::Agent, None),
+            (ActorKind::System, None),
+        ] {
+            assert_eq!(kind.first_level(), level, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_update_changes_only_the_display_name() {
+        let created = Actor::create(new_actor("greg"), false).unwrap();
+        let actor = created.object();
+        let [old, new] = ["Greg", "Greg Joy"].map(|name| Name::new(name).unwrap());
+
+        for same in [None, Some(old.clone())] {
+            let unchanged = actor.update(same);
+
+            assert_eq!(unchanged.object(), actor);
+            assert_eq!(unchanged.events(), []);
+        }
+
+        let updated = actor.update(Some(new.clone()));
+
+        assert!(!updated.is_new());
+        assert_eq!(
+            *updated.object(),
+            Actor(StoredActor {
+                display_name: new.clone(),
+                ..actor.0.clone()
+            })
+        );
+        assert_eq!(
+            updated.events(),
+            [EventData::ActorUpdated(ActorUpdated {
+                actor: actor.id(),
+                display_name: Replaced { old, new },
+            })]
+        );
     }
 }

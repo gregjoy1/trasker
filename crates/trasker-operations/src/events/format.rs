@@ -5,6 +5,7 @@
 //! older version.
 #![warn(clippy::wildcard_enum_match_arm)]
 
+mod actor;
 mod label;
 mod lane;
 pub(crate) mod relation;
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
-    access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
+    access::{Grant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, WorkspaceUpdated},
     flow::{Status, StoredStatus},
 };
@@ -127,15 +128,6 @@ struct WorkspaceChanges {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ActorChanges {
-    handle: Values<String>,
-    display_name: Values<String>,
-    kind: Values<String>,
-    origin: Values<String>,
-    state: Values<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 struct GrantChanges {
     actor: Values<Uuid>,
     level: Values<String>,
@@ -177,13 +169,8 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::WorkspaceUpdated(change) => serde_json::to_string(&WorkspaceChanges {
             name: replaced(&change.name, ToString::to_string),
         })?,
-        EventData::ActorCreated(actor) => serde_json::to_string(&ActorChanges {
-            handle: Values::created(actor.handle().to_string()),
-            display_name: Values::created(actor.display_name().to_string()),
-            kind: created_name(actor.kind()),
-            origin: created_name(actor.origin()),
-            state: created_name(actor.state()),
-        })?,
+        EventData::ActorCreated(actor) => actor::encode_created(actor)?,
+        EventData::ActorUpdated(change) => actor::encode_updated(change)?,
         EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges {
             actor: Values::created(grant.actor().as_uuid()),
             level: created_name(grant.level()),
@@ -267,22 +254,8 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .read_both("name", |name| WorkspaceName::new(name).ok())?,
             }))
         }
-        EventType::ActorCreated => {
-            let changes: ActorChanges = parse(stored)?;
-
-            Ok(EventData::ActorCreated(Actor::from_stored(StoredActor {
-                id: ActorId::new(subject),
-                handle: changes
-                    .handle
-                    .read("handle", |handle| Handle::new(handle).ok())?,
-                display_name: changes
-                    .display_name
-                    .read("display_name", |name| Name::new(name).ok())?,
-                kind: read_name(changes.kind, "kind")?,
-                origin: read_name(changes.origin, "origin")?,
-                state: read_name(changes.state, "state")?,
-            })))
-        }
+        EventType::ActorCreated => actor::decode_created(stored),
+        EventType::ActorUpdated => actor::decode_updated(stored),
         EventType::GrantGiven => {
             let changes: GrantChanges = parse(stored)?;
             let lane = changes.lane.new.map(LaneId::new);

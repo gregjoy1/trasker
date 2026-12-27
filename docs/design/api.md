@@ -37,6 +37,7 @@ These routes have a different form:
 
 - Free names are not permitted in a path, because they can contain `/` and spaces. The command line finds the `id` when a user gives a name.
 - The server always reads a value in the form of a UUID as an `id`.
+- A handle can also be the name of an operation. Thus `GET /v1/actors/create` reads the actor `create`.
 - An old task key operates. The reply contains the current key.
 
 ## Versions [first]
@@ -130,6 +131,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 
 - In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
 - `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
+- `GET /v1/actors` returns all actors. In each reply, the `origin` and the `state` of an actor are `null` if the caller [cannot read them](access.md#grant-first).
 - `GET /v1/lanes` returns the lanes that the caller can see, by key. `archived=true` adds the archived lanes.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
