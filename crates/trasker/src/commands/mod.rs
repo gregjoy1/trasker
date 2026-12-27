@@ -2,6 +2,7 @@
 //! makes the request, and one that writes the reply as text.
 
 pub(crate) mod actor;
+pub(crate) mod artifact;
 pub(crate) mod comment;
 pub(crate) mod event;
 pub(crate) mod grant;
@@ -57,6 +58,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
         Command::Actor(command) => actor::run(command, &common, output),
+        Command::Artifact(command) => artifact::run(command, &common, output),
         Command::Comment(command) => comment::run(command, &common, output),
         Command::Event(command) => event::run(command, &common, output),
         Command::Grant(command) => grant::run(command, &common, output),

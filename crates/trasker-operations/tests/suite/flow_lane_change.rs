@@ -7,7 +7,7 @@ use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
     Sender,
     access::{give_grant, revoke_grant},
-    collaboration::add_comment,
+    collaboration::{add_artifact, add_comment},
     events::list_events,
     flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
@@ -399,11 +399,19 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 
 /// The requests of an operation that would change the archived lane `ENG` or its
 /// contents. A new operation does not compile without them.
-fn changes_of(operation: Operation, label: &str, status: &str, comment: &str) -> Vec<Value> {
+fn changes_of(
+    operation: Operation,
+    label: &str,
+    status: &str,
+    comment: &str,
+    artifact: &str,
+) -> Vec<Value> {
     match operation {
         // Queries.
         Operation::ActorList
         | Operation::ActorShow
+        | Operation::ArtifactList
+        | Operation::ArtifactShow
         | Operation::CommentList
         | Operation::EventList
         | Operation::GrantList
@@ -438,6 +446,14 @@ fn changes_of(operation: Operation, label: &str, status: &str, comment: &str) ->
         | Operation::GrantRevoke
         // It ends the archive.
         | Operation::LaneRestore => Vec::new(),
+        Operation::ArtifactAdd => [("task", "ENG-1"), ("comment", comment)]
+            .map(|(parent, id)| {
+                json!({parent: id, "title": "New", "uri": "https://example.com", "usage": "input"})
+            })
+            .into(),
+        Operation::ArtifactArchive | Operation::ArtifactRestore => {
+            vec![json!({"artifact": artifact})]
+        }
         Operation::CommentAdd => vec![json!({"task": "ENG-1", "body": "Text"})],
         Operation::CommentEdit | Operation::CommentReply => {
             vec![json!({"comment": comment, "body": "Text"})]
@@ -503,6 +519,9 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
     let status = lane.statuses[0].id.to_string();
     let comment = json!({"task": "ENG-1", "body": "Before"});
     let comment = human(&workspace, add_comment, &comment).id.to_string();
+    let artifact =
+        json!({"task": "ENG-1", "title": "Before", "uri": "https://example.com", "usage": "input"});
+    let artifact = human(&workspace, add_artifact, &artifact).id.to_string();
 
     human(
         &workspace,
@@ -516,7 +535,7 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
         Operation::ALL
             .into_iter()
             .flat_map(|operation| {
-                changes_of(operation, &label, &status, &comment)
+                changes_of(operation, &label, &status, &comment, &artifact)
                     .into_iter()
                     .map(move |request| (operation, request))
             })

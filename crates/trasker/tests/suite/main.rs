@@ -17,6 +17,7 @@ mod home;
 mod takes;
 
 mod actor;
+mod artifact;
 mod assignment;
 mod client;
 mod client_home;

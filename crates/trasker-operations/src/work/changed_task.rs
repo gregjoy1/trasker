@@ -171,6 +171,9 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::TaskSubTasksClosed(_)
         | EventData::CommentAdded(_)
         | EventData::CommentEdited(_)
+        | EventData::ArtifactAdded(_)
+        | EventData::ArtifactArchived(_)
+        | EventData::ArtifactRestored(_)
         | EventData::RelationAdded(_)
         | EventData::RelationRemoved(_)
         // These give no version, so they are never a later change.

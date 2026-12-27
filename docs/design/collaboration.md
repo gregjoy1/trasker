@@ -62,6 +62,7 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 | `kind` | no | Free text, such as `email`, `pull_request`, `screenshot`, `transcript` or `report`. |
 | `origin` | yes | `internal` or `external`. |
 | `replaces` | no | The older artifact that this one replaces. |
+| `created_by`, `created_at` | yes | The actor that added it, and the time. |
 
 **Relationships.** Exactly 1 parent: a `Task`, a `Comment` or a `Project`.
 
@@ -71,6 +72,10 @@ The agent can [wait for the reply](command-line.md#wait-for-a-reply-first), or s
 - A caller uploads a file first, and gets a temporary upload identifier. Only the same actor can use it in a command. The tracker removes unused uploads after one day.
 - A file has a maximum size of 100 MB. The limit is fixed.
 - The content cannot change. To make a new version, add an artifact that `replaces` the old one.
+- The two artifacts belong to the same task, directly or through a comment on it, or to the same project. Thus they always have the same readers. The older one must not be archived.
+- A replacement does not change or archive the older artifact. Many artifacts can replace the same one.
+- An archived artifact is hidden in lists, but each reader of its parent can still read it.
+- The tracker never opens a link. It does not check its form, or that its target exists.
 - Users read files through the server, which applies the grants of the parent object.
 - The tracker stores files. It never runs or opens them for a user.
 - A client must never use `file_name` as a path without a check. A name from outside can point to a different directory.

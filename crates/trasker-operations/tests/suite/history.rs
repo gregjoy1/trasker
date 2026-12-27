@@ -10,14 +10,14 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId,
-    Timestamp, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId,
+    StatusId, TaskId, Timestamp, TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
-    collaboration::{Comment, StoredComment},
+    collaboration::{Artifact, ArtifactParent, Comment, StoredArtifact, StoredComment},
     events::{
-        AssignmentChange, CommentAdded, CommentEdited, Event, EventData, EventNumber, LabelUpdated,
-        LaneUpdated, ProjectUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged,
-        TaskUpdated,
+        ArtifactAdded, ArtifactArchiving, AssignmentChange, CommentAdded, CommentEdited, Event,
+        EventData, EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, Replaced, StatusUpdated,
+        TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -26,7 +26,7 @@ use trasker_domain::{
         StoredLabel, StoredTask, Task, TaskKey,
     },
 };
-use trasker_operations::store::{CommentSelection, Reader, Store};
+use trasker_operations::store::{ArtifactSelection, CommentSelection, Reader, Store};
 
 use crate::work_next::all_tasks;
 
@@ -99,6 +99,7 @@ struct History {
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
     comments: BTreeMap<CommentId, StoredComment>,
+    artifacts: BTreeMap<ArtifactId, StoredArtifact>,
     labels: BTreeMap<LabelId, StoredLabel>,
     projects: BTreeMap<ProjectId, StoredProject>,
     lanes: BTreeMap<LaneId, StoredLane>,
@@ -349,6 +350,9 @@ impl History {
             EventData::RelationAdded(change) => self.relate(change.relation),
             EventData::CommentAdded(change) => self.comment(event, change),
             EventData::CommentEdited(change) => self.edit_comment(event, change),
+            EventData::ArtifactAdded(change) => self.artifact(event, change),
+            EventData::ArtifactArchived(change) => self.set_archived(*change, true),
+            EventData::ArtifactRestored(change) => self.set_archived(*change, false),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -618,6 +622,47 @@ impl History {
         self.assert_can_comment(task, change.lane);
     }
 
+    fn artifact(&mut self, event: &Event, change: &ArtifactAdded) {
+        let artifact = stored_artifact(&change.artifact);
+        let parent = artifact.parent;
+
+        if let ArtifactParent::Comment { comment, task } = parent {
+            assert_eq!(self.comments[&comment].task, task);
+        }
+
+        if let Some(older) = artifact.replaces {
+            let older = &self.artifacts[&older];
+
+            assert!(!older.is_archived);
+            assert_eq!(older.parent.task(), parent.task());
+            assert_eq!(older.parent.project(), parent.project());
+        }
+
+        assert_eq!(artifact.created_by, event.cause.actor);
+        assert_eq!(artifact.created_at, event.occurred_at);
+        self.assert_is_work_of(parent, change.lane);
+        assert_eq!(self.artifacts.insert(artifact.id, artifact), None);
+    }
+
+    fn set_archived(&mut self, change: ArtifactArchiving, is_archived: bool) {
+        let artifact = self.artifacts.get_mut(&change.artifact).unwrap();
+        let parent = artifact.parent;
+
+        assert_ne!(artifact.is_archived, is_archived);
+        artifact.is_archived = is_archived;
+        self.assert_is_work_of(parent, change.lane);
+    }
+
+    fn assert_is_work_of(&self, parent: ArtifactParent, lane: Option<LaneId>) {
+        assert_eq!(parent.task().map(|task| self.tasks[&task].lane), lane);
+
+        if let Some(project) = parent.project() {
+            assert!(self.projects.contains_key(&project));
+        }
+
+        assert!(lane.is_none_or(|lane| !self.lanes[&lane].is_archived));
+    }
+
     fn assert_can_comment(&self, task: TaskId, lane: LaneId) {
         assert_eq!(self.tasks[&task].lane, lane);
         assert!(!self.lanes[&lane].is_archived);
@@ -876,6 +921,19 @@ impl History {
 
         let mut relations = BTreeMap::new();
         let mut comments = BTreeMap::new();
+        let mut artifacts = BTreeMap::new();
+        let mut add_artifacts = |parent| {
+            let selection = ArtifactSelection {
+                parent,
+                with_archived: true,
+                after: None,
+                limit: u32::MAX,
+            };
+
+            for listed in reader.artifacts(&selection).unwrap() {
+                artifacts.insert(listed.artifact.id(), stored_artifact(&listed.artifact));
+            }
+        };
 
         for (id, task) in self.tasks {
             let expected = SavedTask {
@@ -888,6 +946,8 @@ impl History {
             for relation in reader.relations(id).unwrap() {
                 relations.insert(relation.id(), relation);
             }
+
+            add_artifacts(ArtifactParent::Task(id));
 
             let of_task = CommentSelection {
                 task: id,
@@ -931,6 +991,10 @@ impl History {
             .map(|project| (project.id(), stored_project(project)))
             .collect();
 
+        for project in projects.keys() {
+            add_artifacts(ArtifactParent::Project(*project));
+        }
+
         let lanes: BTreeMap<_, _> = reader
             .lanes()
             .unwrap()
@@ -950,6 +1014,7 @@ impl History {
         assert_eq!(relations, self.relations);
         assert_eq!(projects, self.projects);
         assert_eq!(comments, self.comments);
+        assert_eq!(artifacts, self.artifacts);
         assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
     }
@@ -1013,6 +1078,22 @@ fn stored_task(task: &Task) -> StoredTask {
         created_by: task.created_by(),
         created_at: task.created_at(),
         updated_at: task.updated_at(),
+    }
+}
+
+fn stored_artifact(artifact: &Artifact) -> StoredArtifact {
+    StoredArtifact {
+        id: artifact.id(),
+        parent: artifact.parent(),
+        title: artifact.title().clone(),
+        uri: artifact.uri().clone(),
+        usage: artifact.usage(),
+        kind: artifact.kind().cloned(),
+        origin: artifact.origin(),
+        replaces: artifact.replaces(),
+        created_by: artifact.created_by(),
+        created_at: artifact.created_at(),
+        is_archived: artifact.is_archived(),
     }
 }
 

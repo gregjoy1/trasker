@@ -6,6 +6,7 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 mod actor;
+mod artifact;
 mod comment;
 mod label;
 mod lane;
@@ -243,11 +244,13 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::LabelArchived(_)
         | EventData::LaneArchived(_)
         | EventData::StatusArchived(_)
-        | EventData::ProjectArchived(_) => encode_archiving(true)?,
+        | EventData::ProjectArchived(_)
+        | EventData::ArtifactArchived(_) => encode_archiving(true)?,
         EventData::LabelRestored(_)
         | EventData::LaneRestored(_)
         | EventData::StatusRestored(_)
-        | EventData::ProjectRestored(_) => encode_archiving(false)?,
+        | EventData::ProjectRestored(_)
+        | EventData::ArtifactRestored(_) => encode_archiving(false)?,
         EventData::LaneCreated(lane) => lane::encode_created(lane)?,
         EventData::LaneUpdated(change) => lane::encode_updated(change)?,
         EventData::StatusCreated(status) => status::encode_created(status)?,
@@ -267,6 +270,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
         EventData::CommentAdded(change) => comment::encode_added(change)?,
         EventData::CommentEdited(change) => comment::encode_edited(change)?,
+        EventData::ArtifactAdded(change) => artifact::encode_added(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
@@ -380,6 +384,13 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::CommentAdded => comment::decode_added(stored),
         EventType::CommentEdited => comment::decode_edited(stored),
+        EventType::ArtifactAdded => artifact::decode_added(stored),
+        EventType::ArtifactArchived => {
+            artifact::decode_archiving(stored).map(EventData::ArtifactArchived)
+        }
+        EventType::ArtifactRestored => {
+            artifact::decode_archiving(stored).map(EventData::ArtifactRestored)
+        }
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),
@@ -471,5 +482,6 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Task(id) => id.as_uuid(),
         Subject::Relation(id) => id.as_uuid(),
         Subject::Comment(id) => id.as_uuid(),
+        Subject::Artifact(id) => id.as_uuid(),
     }
 }

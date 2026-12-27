@@ -81,7 +81,9 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
 
-**Origin.** `create`, and `add` or `reply` for a comment, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Artifacts.** `POST /v1/artifacts/add` has exactly one of `task`, `comment` and `project`. It also has `title`, `uri` and `usage`, and optionally `kind`, `origin` and `replaces`, the identifier of the older artifact. The list needs exactly one of the same three parents. With `archived=true`, it also contains the archived artifacts. In a reply, `parent` is `{"type": "task", "id": "...", "key": "ENG-40"}`, `{"type": "comment", "id": "...", "task": {"id": "...", "key": "ENG-40"}}` or `{"type": "project", "id": "...", "name": "Launch"}`. `replaces` is `{"id": "..."}` or `null`.
+
+**Origin.** `create`, `add` for a comment or an artifact, and `reply` for a comment accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 

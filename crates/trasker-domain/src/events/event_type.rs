@@ -123,6 +123,11 @@ event_types! {
         CommentAdded = "comment.added",
         CommentEdited = "comment.edited",
     }
+    Artifact = "artifact" {
+        ArtifactAdded = "artifact.added",
+        ArtifactArchived = "artifact.archived",
+        ArtifactRestored = "artifact.restored",
+    }
 }
 
 impl ObjectType {

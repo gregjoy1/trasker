@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
-    collaboration::Comment,
+    collaboration::{Artifact, ArtifactParent, Comment},
     events::{
         AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
         ProjectUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
@@ -116,11 +116,13 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::LabelArchived(_)
         | EventData::LaneArchived(_)
         | EventData::StatusArchived(_)
-        | EventData::ProjectArchived(_) => archiving(true),
+        | EventData::ProjectArchived(_)
+        | EventData::ArtifactArchived(_) => archiving(true),
         EventData::LabelRestored(_)
         | EventData::LaneRestored(_)
         | EventData::StatusRestored(_)
-        | EventData::ProjectRestored(_) => archiving(false),
+        | EventData::ProjectRestored(_)
+        | EventData::ArtifactRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -160,6 +162,7 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
         EventData::CommentAdded(change) => comment_added(&change.comment)?,
         EventData::CommentEdited(change) => comment_edited(change)?,
+        EventData::ArtifactAdded(change) => artifact_added(&change.artifact)?,
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -335,6 +338,31 @@ fn comment_added(comment: &Comment) -> Result<Changes, StoreError> {
         ("author", actor(comment.author())),
         ("origin", name(comment.origin())),
         ("created_at", time(comment.created_at())?),
+    ]))
+}
+
+fn artifact_added(artifact: &Artifact) -> Result<Changes, StoreError> {
+    let parent = match artifact.parent() {
+        ArtifactParent::Task(id) => json!({"type": "task", "id": id.to_string()}),
+        ArtifactParent::Comment { comment, .. } => {
+            json!({"type": "comment", "id": comment.to_string()})
+        }
+        ArtifactParent::Project(id) => json!({"type": "project", "id": id.to_string()}),
+    };
+
+    Ok(created([
+        ("parent", parent),
+        ("title", text(artifact.title())),
+        ("uri", text(artifact.uri())),
+        ("usage", name(artifact.usage())),
+        ("kind", optional(artifact.kind(), text)),
+        ("origin", name(artifact.origin())),
+        (
+            "replaces",
+            optional(artifact.replaces().as_ref(), |id| linked(id.as_uuid())),
+        ),
+        ("created_by", actor(artifact.created_by())),
+        ("created_at", time(artifact.created_at())?),
     ]))
 }
 

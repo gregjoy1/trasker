@@ -2,6 +2,7 @@
 //! and the clients share.
 
 mod actor;
+mod artifact;
 mod choice;
 mod comment;
 mod error;
@@ -24,6 +25,10 @@ mod workspace;
 pub use actor::{
     Actor, ActorKind, ActorState, CreateActor, DeactivateActor, LinkedActor, ListActors,
     NewActorKind, ReactivateActor, ShowActor, UpdateActor,
+};
+pub use artifact::{
+    AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, ListArtifacts,
+    RestoreArtifact, ShowArtifact,
 };
 pub use choice::Choice;
 pub use comment::{AddComment, Comment, CommentedTask, EditComment, ListComments, ReplyToComment};

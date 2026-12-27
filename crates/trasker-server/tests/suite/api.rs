@@ -576,10 +576,12 @@ fn each_query_gives_its_position() {
         let path = match entry.path {
             "/v1/relations" => "/v1/relations?task=ENG-999".to_owned(),
             "/v1/comments" => "/v1/comments?task=ENG-999".to_owned(),
+            "/v1/artifacts" => "/v1/artifacts?task=ENG-999".to_owned(),
             path => path
                 .replace("{task}", "ENG-999")
                 .replace("{actor}", "nobody")
                 .replace("{lane}", "NONE")
+                .replace("{artifact}", "00000000-0000-0000-0000-000000000999")
                 .replace("{project}", "00000000-0000-0000-0000-000000000999"),
         };
         let reply = get(&server, &path, &human);

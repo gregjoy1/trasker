@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use trasker_domain::{
     Changed, Color, LongText, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
-    collaboration::Comment,
+    collaboration::{Artifact, Comment},
     events::SavedRequest,
     flow::{Lane, Status},
     planning::Project,
@@ -38,6 +38,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
             Change::Comment(changed) => comment(connection, changed)?,
+            Change::Artifact(changed) => artifact(connection, changed)?,
         }
     }
 
@@ -483,6 +484,45 @@ fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), St
     ])?;
 
     check_saved(saved, "comment", comment.id())
+}
+
+const NEW_ARTIFACT: &str = "INSERT INTO artifacts
+     (id, task_id, comment_id, project_id, title, uri, usage, kind, origin, replaces_id,
+      created_by, created_at, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
+
+/// It has the same values as `NEW_ARTIFACT`.
+const EXISTING_ARTIFACT: &str = "UPDATE artifacts SET
+     task_id = ?2, comment_id = ?3, project_id = ?4, title = ?5, uri = ?6, usage = ?7, kind = ?8,
+     origin = ?9, replaces_id = ?10, created_by = ?11, created_at = ?12, is_archived = ?13
+     WHERE id = ?1";
+
+fn artifact(connection: &Connection, changed: &Changed<Artifact>) -> Result<(), StoreError> {
+    let artifact = changed.object();
+    let parent = artifact.parent();
+    let sql = if changed.is_new() {
+        NEW_ARTIFACT
+    } else {
+        EXISTING_ARTIFACT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        artifact.id().to_string(),
+        parent.task().map(|task| task.to_string()),
+        parent.comment().map(|comment| comment.to_string()),
+        parent.project().map(|project| project.to_string()),
+        artifact.title().as_str(),
+        artifact.uri().as_str(),
+        artifact.usage().stored_name(),
+        artifact.kind().map(ShortText::as_str),
+        artifact.origin().stored_name(),
+        artifact.replaces().map(|older| older.to_string()),
+        artifact.created_by().to_string(),
+        artifact.created_at().unix_millis(),
+        artifact.is_archived(),
+    ])?;
+
+    check_saved(saved, "artifact", artifact.id())
 }
 
 fn task_labels(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {

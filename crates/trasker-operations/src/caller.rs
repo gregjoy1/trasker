@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
+    ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
     access::{
         Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Scopes, Token,
         TokenInvalid,
@@ -25,7 +25,7 @@ use crate::{
     error::DeniedScope,
     fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
-    store::{Changes, Position, Reader, Store, StoreError, Writer},
+    store::{Changes, ListedArtifact, Position, Reader, Store, StoreError, Writer},
 };
 
 /// What an operation uses from outside.
@@ -538,6 +538,30 @@ impl Caller {
         let permit = self.check(reader, task.scope())?;
 
         Ok((comment, task, permit))
+    }
+
+    /// The same for the artifact that a request names. Its task or its project
+    /// decides the access.
+    pub(crate) fn artifact(
+        &self,
+        reader: &dyn Reader,
+        id: ArtifactId,
+    ) -> Result<(ListedArtifact, Permit<'_>), OperationError> {
+        let loaded = reader.artifact(id)?;
+
+        self.permit_object(reader, protocol::Artifact::OBJECT, &id, loaded)
+    }
+
+    /// The same without the level of the operation, for a caller that can read
+    /// the artifact.
+    pub(crate) fn readable_artifact(
+        &self,
+        reader: &dyn Reader,
+        id: ArtifactId,
+    ) -> Result<ListedArtifact, OperationError> {
+        let loaded = reader.artifact(id)?;
+
+        self.visible(protocol::Artifact::OBJECT, &id, loaded)
     }
 
     /// Loads a task that a request names, for a caller that can read it. The
