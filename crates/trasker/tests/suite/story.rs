@@ -3,28 +3,21 @@
 use std::{
     any::Any,
     fmt::Write,
-    fs::{self, File},
-    io::{Read, Seek},
-    mem,
+    fs, mem,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     process::Command,
     sync::Mutex,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::{
     client_home::{ClientHome, Finished},
-    home::{Home, Server, wait_until},
+    home::{Home, LIMIT_OF_COMMAND, Server, output_within, wait_until},
 };
 
 const WORKSPACE: &str = "personal";
 const LINES_OF_LOG: usize = 30;
-
-/// Longer than each limit of the programs, so that a program can print its own
-/// error first. A command waits two times for 30 seconds.
-const LIMIT_OF_COMMAND: Duration = Duration::from_secs(90);
 
 /// Each secret of trasker has this prefix, and then only hexadecimal digits.
 const SECRET_PREFIX: &str = "trasker_";
@@ -117,31 +110,15 @@ impl Story {
     /// secret, so a failed check of it cannot print one. After the limit, it
     /// kills the command, and the story fails.
     fn run(&self, command: &mut Command, limit: Duration) -> Finished {
-        // With pipes, a process that the command started could keep them open,
-        // and the wait for their end would have no limit.
-        let mut stdout = tempfile::tempfile().unwrap();
-        let mut stderr = tempfile::tempfile().unwrap();
-        let mut process = command
-            .stdout(stdout.try_clone().unwrap())
-            .stderr(stderr.try_clone().unwrap())
-            .spawn()
-            .unwrap();
-        let start = Instant::now();
-
-        while process.try_wait().unwrap().is_none() && start.elapsed() < limit {
-            thread::sleep(Duration::from_millis(5));
-        }
-
-        let in_time = process.try_wait().unwrap().is_some();
-
-        if !in_time {
-            process.kill().unwrap();
-        }
-
+        let (output, in_time) = match output_within(command, limit) {
+            Ok(output) => (output, true),
+            Err(output) => (output, false),
+        };
+        let printed = |bytes: &[u8]| without_secrets(&String::from_utf8_lossy(bytes));
         let finished = Finished {
-            code: process.wait().unwrap().code(),
-            stdout: printed(&mut stdout),
-            stderr: printed(&mut stderr),
+            code: output.status.code(),
+            stdout: printed(&output.stdout),
+            stderr: printed(&output.stderr),
         };
 
         self.step
@@ -177,16 +154,6 @@ impl Story {
             self.client.home.path("").display(),
         ))
     }
-}
-
-/// All that a command wrote to a file, without secrets.
-fn printed(file: &mut File) -> String {
-    let mut bytes = Vec::new();
-
-    file.rewind().unwrap();
-    file.read_to_end(&mut bytes).unwrap();
-
-    without_secrets(&String::from_utf8_lossy(&bytes))
 }
 
 fn record(command: &Command, finished: &Finished) -> String {

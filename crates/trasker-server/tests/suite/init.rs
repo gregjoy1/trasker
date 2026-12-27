@@ -240,11 +240,10 @@ fn init_refuses_wrong_values() {
 fn init_refuses_a_socket_path_that_is_too_long() {
     let home = Home::new();
     let data = home.path(&"d".repeat(100));
-    let output = home
-        .command(["init", "personal", "--yes"])
-        .env("XDG_DATA_HOME", &data)
-        .output()
-        .unwrap();
+    let output = home::output(
+        home.command(["init", "personal", "--yes"])
+            .env("XDG_DATA_HOME", &data),
+    );
     let socket = data.join("trasker/personal/run/socket");
     let actual = socket.as_os_str().as_bytes().len();
 

@@ -201,13 +201,12 @@ impl Fields {
 
     /// One of the values of a fixed list. The mistake names all of them.
     pub fn one_of<T: Choice>(&mut self, field: &str) -> Option<Option<T>> {
-        self.optional(field, |text| {
-            T::from_name(&text).ok_or_else(|| {
-                let names: Vec<_> = T::ALL.iter().map(|choice| choice.name()).collect();
+        self.optional(field, |text| choice_from(&text))
+    }
 
-                Problem::new(format!("must be one of these: {}", names.join(", ")))
-            })
-        })
+    /// The same for a field that can repeat.
+    pub fn some_of<T: Choice>(&mut self, field: &str) -> Option<Vec<T>> {
+        self.list(field, |text| choice_from(&text))
     }
 
     /// Adds a value that the path of the request contains.
@@ -221,8 +220,14 @@ impl Fields {
 
     /// A choice that is off if the request does not have it.
     pub fn choice(&mut self, field: &str) -> Option<bool> {
+        self.optional_choice(field).map(Option::unwrap_or_default)
+    }
+
+    /// The same if an absent choice is different from `false`. The outer `None`
+    /// says that it is wrong, and the inner one that it is absent.
+    pub fn optional_choice(&mut self, field: &str) -> Option<Option<bool>> {
         let choice = match self.values.remove(field) {
-            None | Some(Value::Null) => Some(false),
+            None | Some(Value::Null) => return Some(None),
             Some(Value::Bool(choice)) => Some(choice),
             Some(Value::String(text)) if self.are_texts => text.parse().ok(),
             Some(_) => None,
@@ -232,7 +237,7 @@ impl Fields {
             self.refuse(field, Problem::new("must be true or false"));
         }
 
-        choice
+        choice.map(Some)
     }
 
     /// A number inside its limits. The outer `None` says that it is wrong, and
@@ -339,11 +344,27 @@ impl Fields {
     }
 }
 
+fn choice_from<T: Choice>(text: &str) -> Result<T, Problem> {
+    T::from_name(text).ok_or_else(|| {
+        let names: Vec<_> = T::ALL.iter().map(|choice| choice.name()).collect();
+
+        Problem::new(format!("must be one of these: {}", names.join(", ")))
+    })
+}
+
 /// All mistakes in the format of one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mistakes(Vec<Mistake>);
 
 impl Mistakes {
+    /// A mistake that only the facts of the store can show.
+    pub(crate) fn one(field: &str, problem: Problem) -> Self {
+        Self(vec![Mistake {
+            field: field.to_owned(),
+            problem,
+        }])
+    }
+
     /// The names of the wrong fields.
     #[must_use]
     pub fn fields(&self) -> BTreeSet<&str> {

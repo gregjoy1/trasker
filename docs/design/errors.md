@@ -88,7 +88,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
 | | `connection_blocked` | A sandbox or a file permission blocks the socket |
-| | `outcome_unknown` | The reply was lost two times. See [Lost replies](command-line.md#lost-replies-first). |
+| | `outcome_unknown` | The reply was lost, and the repeat gave no result. See [Lost replies](command-line.md#lost-replies-first). |
 
 ## Order of the checks [first]
 
@@ -132,7 +132,7 @@ version_conflict: ENG-2 changed after version 4183. The current version is 4207.
 Read the task again before you change it: trasker task show ENG-2
 ```
 
-If there are no changes after the expected version, the task never had that version, and the message says so.
+If the task never had the expected version, the message says so and lists no changes.
 
 ## Why errors have this form
 

@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::home::{Home, Server, stderr};
+use crate::home::{Home, Server, output, stderr};
 
 pub(crate) struct ClientHome {
     pub(crate) home: Home,
@@ -77,7 +77,7 @@ pub(crate) struct Finished {
 }
 
 pub(crate) fn finish(command: &mut Command) -> Finished {
-    Finished::new(&command.output().unwrap())
+    Finished::new(&output(command))
 }
 
 impl Finished {

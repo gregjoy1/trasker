@@ -229,7 +229,7 @@ trait Prepared: Reader {
 - **Larger loads.** Start with small methods. Add a method that loads many facts together only when a measurement shows the need.
 
 **Rules in queries.** The domain decides every rule, with one exception. The store must select the ready and readable tasks itself, because 10,000 open tasks are too many to load.
-- For `next`, the store finds the first candidate. The domain then checks it with the same rule as `take`. If the two disagree, the caller gets `internal_error`, and no task is taken.
+- For `next`, the store finds the first candidate. The domain then checks it with its own rules: the filter selects the task, and nothing stops the caller from starting it. If the two disagree, the caller gets `internal_error`, and no task is taken.
 - For a list, only the query decides.
 - The test suite of the driver makes workspaces with random contents. It compares each of these queries with the domain function.
 

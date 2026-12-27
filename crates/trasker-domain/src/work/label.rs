@@ -82,6 +82,9 @@ pub enum LabelError {
     /// New data cannot use an archived label.
     #[error("the label {0} is archived")]
     Archived(Name),
+    /// One request adds and removes this label, perhaps with two of its names.
+    #[error("the request adds and removes the label {0}")]
+    AddedAndRemoved(Name),
 }
 
 impl Label {
@@ -246,6 +249,15 @@ impl Label {
 }
 
 impl LabelChoice {
+    /// Says if the choice means this label. In all lanes, a name can mean many.
+    #[must_use]
+    pub fn names(&self, label: &Label) -> bool {
+        match self {
+            Self::Id(id) => label.id() == *id,
+            Self::Name(name) => label.name().is_same_name(name),
+        }
+    }
+
     /// Gives a label to a task of the lane. `labels` has all labels that the
     /// caller can use. An archived label stays on a task that has it.
     pub(super) fn add_to(
@@ -253,7 +265,7 @@ impl LabelChoice {
         task_labels: &mut BTreeSet<LabelId>,
         lane: LaneId,
         labels: &[Label],
-    ) -> Result<(), LabelError> {
+    ) -> Result<LabelId, LabelError> {
         let label = self.find(lane, labels)?;
 
         if label.is_archived() && !task_labels.contains(&label.id()) {
@@ -262,17 +274,25 @@ impl LabelChoice {
 
         task_labels.insert(label.id());
 
-        Ok(())
+        Ok(label.id())
     }
 
-    /// Takes a label from a task of the lane. The task can be without it.
+    /// Takes a label from a task of the lane. The task can be without it, but
+    /// the same request cannot add it.
     pub(super) fn remove_from(
         &self,
         task_labels: &mut BTreeSet<LabelId>,
+        added: &BTreeSet<LabelId>,
         lane: LaneId,
         labels: &[Label],
     ) -> Result<(), LabelError> {
-        task_labels.remove(&self.find(lane, labels)?.id());
+        let label = self.find(lane, labels)?;
+
+        if added.contains(&label.id()) {
+            return Err(LabelError::AddedAndRemoved(label.name().clone()));
+        }
+
+        task_labels.remove(&label.id());
 
         Ok(())
     }
@@ -283,10 +303,7 @@ impl LabelChoice {
         labels
             .iter()
             .filter(|label| label.scope().covers(Scope::Lane(lane)))
-            .find(|label| match self {
-                Self::Id(id) => label.id() == *id,
-                Self::Name(name) => label.name().is_same_name(name),
-            })
+            .find(|label| self.names(label))
             .ok_or_else(|| LabelError::Unknown(self.clone()))
     }
 }

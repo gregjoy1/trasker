@@ -7,8 +7,9 @@ use clap::{
 use serde_json::Value;
 use trasker_protocol::{
     AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
-    ListTasks, NextTask, Origin, Page, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
-    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskOrKey, TaskRow, UpdateTask,
+    ListTasks, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
+    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
+    TaskSort, UpdateTask,
 };
 
 use super::{
@@ -20,7 +21,7 @@ use crate::{
     output::Output,
     selection::Selection,
     text_argument::TextArguments,
-    time::{length_since, local_time, time_argument},
+    time::{length_since, local_time, time_argument, time_before_argument},
 };
 
 #[derive(Debug, Subcommand)]
@@ -29,10 +30,12 @@ pub(crate) enum TaskCommand {
     Assign(AssignArguments),
     /// Make a task, and print its key
     Create(CreateArguments),
-    /// List the open tasks that you can read, by priority and then by age
-    List(ListArguments),
+    /// List the open tasks that you can read, by priority and then by age. A task
+    /// must match all filters
+    List(Box<ListArguments>),
     /// Take the ready task with the highest priority, and then the oldest one, and
-    /// print it in full. The exit code 3 says that no task is ready
+    /// print it in full. The exit code 3 says that no task is ready. The task must
+    /// match all filters
     Next(NextArguments),
     /// Remove the assignee of a task, so that others can take it
     Release(ReleaseArguments),
@@ -108,6 +111,7 @@ pub(crate) struct CreateArguments {
 }
 
 #[derive(Debug, Args)]
+#[expect(clippy::struct_excessive_bools, reason = "each one is a flag")]
 pub(crate) struct ListArguments {
     /// The key of a lane. It can repeat. Without it, the lane of the directory,
     /// or all lanes if there is none [variable: `TRASKER_LANE`]
@@ -118,12 +122,147 @@ pub(crate) struct ListArguments {
     #[arg(long)]
     all_lanes: bool,
 
-    /// Add the closed tasks
+    /// Add the closed tasks. `--status` and `--type` do not need it
     #[arg(long)]
     closed: bool,
 
     #[command(flatten)]
+    filter: FilterArguments,
+
+    /// Only tasks that this actor holds, or that are reserved for it. It can
+    /// repeat, for one of these actors
+    #[arg(long, value_name = "ACTOR", help_heading = FILTERS)]
+    assignee: Vec<String>,
+
+    /// Only tasks that this session holds. It can repeat, for one of these
+    /// sessions
+    #[arg(long, value_name = "NAME", help_heading = FILTERS)]
+    assignee_session: Vec<String>,
+
+    /// Only tasks that no one holds
+    #[arg(long, help_heading = FILTERS)]
+    unheld: bool,
+
+    /// Only tasks with this priority. It can repeat, for one of these priorities
+    #[arg(long, value_parser = choices::<Priority>(), help_heading = FILTERS)]
+    priority: Vec<Priority>,
+
+    /// Only tasks that were created after this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_argument, help_heading = FILTERS)]
+    created_after: Option<String>,
+
+    /// Only tasks that were created before this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_before_argument, help_heading = FILTERS)]
+    created_before: Option<String>,
+
+    /// Only tasks that changed last after this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_argument, help_heading = FILTERS)]
+    updated_after: Option<String>,
+
+    /// Only tasks that changed last before this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_before_argument, help_heading = FILTERS)]
+    updated_before: Option<String>,
+
+    /// Only tasks that are due after this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_argument, help_heading = FILTERS)]
+    due_after: Option<String>,
+
+    /// Only tasks that are due before this day or this time
+    #[arg(long, value_name = "TIME", value_parser = time_before_argument, help_heading = FILTERS)]
+    due_before: Option<String>,
+
+    /// Only tasks that you can take now
+    #[arg(long, help_heading = FILTERS)]
+    ready: bool,
+
+    /// Only tasks that an open task blocks
+    #[arg(long, help_heading = FILTERS)]
+    blocked: bool,
+
+    /// Only tasks of the type `review` that no one holds
+    #[arg(long, help_heading = FILTERS)]
+    waits_for_review: bool,
+
+    /// The value that decides the order. Without it, `priority`
+    #[arg(long, value_name = "VALUE", value_parser = choices::<TaskSort>())]
+    sort: Option<TaskSort>,
+
+    /// Reverse the order. Tasks without a due date are still last
+    #[arg(long)]
+    reverse: bool,
+
+    #[command(flatten)]
     page: PageArguments,
+}
+
+const FILTERS: &str = "Filters";
+
+/// The filters that `task list` and `task next` share.
+#[derive(Debug, Args)]
+#[command(next_help_heading = FILTERS)]
+pub(crate) struct FilterArguments {
+    /// Only tasks with this status, in any case of its name. It can repeat, for
+    /// one of these statuses
+    #[arg(long, value_name = "NAME")]
+    status: Vec<String>,
+
+    /// Only tasks whose status has this type. It can repeat, for one of these
+    /// types
+    #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
+    status_type: Vec<StatusType>,
+
+    /// Only direct sub-tasks of this task. It can repeat, for one of these
+    /// parents
+    #[arg(long, value_name = "TASK")]
+    parent: Vec<String>,
+
+    /// Only tasks at all levels below this task. It can repeat, for one of these
+    /// tasks
+    #[arg(long, value_name = "TASK")]
+    below: Vec<String>,
+
+    /// Only tasks with this label. It can repeat, for all of these labels
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
+
+    /// Only tasks without this label. It can repeat, for none of these labels
+    #[arg(long, value_name = "NAME")]
+    without_label: Vec<String>,
+
+    /// Only tasks with this text in a metadata key. It can repeat. Two values for
+    /// one key mean one of these values
+    #[arg(long, value_name = "KEY=TEXT")]
+    metadata: Vec<String>,
+
+    /// The same for a number, or for true or false
+    #[arg(long, value_name = "KEY=JSON")]
+    metadata_json: Vec<String>,
+}
+
+impl FilterArguments {
+    fn filter(self) -> TaskFilter {
+        let Self {
+            status,
+            status_type,
+            parent,
+            below,
+            label,
+            without_label,
+            metadata,
+            metadata_json,
+        } = self;
+
+        TaskFilter {
+            status,
+            status_type,
+            parent: keys(&parent),
+            below: keys(&below),
+            label,
+            without_label,
+            metadata,
+            metadata_json,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -148,6 +287,10 @@ pub(crate) struct NextArguments {
     /// Look in all lanes, also in a directory with a lane
     #[arg(long)]
     all_lanes: bool,
+
+    /// Without `--status` and `--type`, only tasks of the type `todo`
+    #[command(flatten)]
+    filter: FilterArguments,
 }
 
 #[derive(Debug, Args)]
@@ -357,28 +500,7 @@ pub(super) fn run(
 
             call_with(&selection, output, &request, changed)
         }
-        TaskCommand::List(arguments) => {
-            let selection = Selection::find(common)?;
-            let ListArguments {
-                lane,
-                all_lanes,
-                closed,
-                page,
-            } = arguments;
-            let lane = selected_lanes(lane, all_lanes, &selection);
-
-            list(
-                &selection,
-                output,
-                page,
-                |page| ListTasks {
-                    lane: lane.clone(),
-                    closed,
-                    page,
-                },
-                rows,
-            )
-        }
+        TaskCommand::List(arguments) => list_tasks(*arguments, common, output),
         TaskCommand::Next(arguments) => return next(arguments, common, output),
         TaskCommand::Release(arguments) => {
             let selection = Selection::find(common)?;
@@ -430,15 +552,82 @@ pub(super) fn run(
     .map(|()| Completion::Done)
 }
 
+fn list_tasks(
+    arguments: ListArguments,
+    common: &CommonArguments,
+    output: Output,
+) -> Result<(), ClientError> {
+    let selection = Selection::find(common)?;
+    let ListArguments {
+        lane,
+        all_lanes,
+        closed,
+        filter,
+        assignee,
+        assignee_session,
+        unheld,
+        priority,
+        created_after,
+        created_before,
+        updated_after,
+        updated_before,
+        due_after,
+        due_before,
+        ready,
+        blocked,
+        waits_for_review,
+        sort,
+        reverse,
+        page,
+    } = arguments;
+    let request = ListTasks {
+        lane: selected_lanes(lane, all_lanes, &selection),
+        closed,
+        filter: filter.filter(),
+        assignee,
+        assignee_session,
+        held: unheld.then_some(false),
+        priority,
+        created_after,
+        created_before,
+        updated_after,
+        updated_before,
+        due_after,
+        due_before,
+        ready: ready.then_some(true),
+        blocked: blocked.then_some(true),
+        waits_for_review: waits_for_review.then_some(true),
+        sort,
+        reverse,
+        page: PageRequest::default(),
+    };
+
+    list(
+        &selection,
+        output,
+        page,
+        |page| ListTasks {
+            page,
+            ..request.clone()
+        },
+        rows,
+    )
+}
+
 fn next(
     arguments: NextArguments,
     common: &CommonArguments,
     output: Output,
 ) -> Result<Completion, ClientError> {
-    let NextArguments { lane, all_lanes } = arguments;
+    let NextArguments {
+        lane,
+        all_lanes,
+        filter,
+    } = arguments;
     let selection = Selection::find(common)?;
     let request = NextTask {
         lane: selected_lanes(lane, all_lanes, &selection),
+        filter: filter.filter(),
     };
 
     warn_without_session(&selection, output);
@@ -515,7 +704,11 @@ fn selected_lanes(named: Vec<String>, all: bool, selection: &Selection) -> Vec<S
         selection.lane.iter().cloned().collect()
     };
 
-    lanes.iter().map(|lane| key(lane)).collect()
+    keys(&lanes)
+}
+
+fn keys(texts: &[String]) -> Vec<String> {
+    texts.iter().map(|text| key(text)).collect()
 }
 
 fn show(arguments: &ShowArguments) -> ShowTask {
@@ -791,8 +984,13 @@ fn send_change<C: Call>(
     text: impl FnOnce(&C::Response) -> String,
 ) -> Result<(), ClientError> {
     call_with(selection, output, request, text).map_err(|error| match error {
-        ClientError::OutcomeUnknown { request_id, .. } => ClientError::OutcomeUnknown {
+        ClientError::OutcomeUnknown {
             request_id,
+            repeat_error,
+            ..
+        } => ClientError::OutcomeUnknown {
+            request_id,
+            repeat_error,
             read: Box::new(read),
         },
         other => other,
@@ -851,6 +1049,10 @@ fn row(task: &TaskRow) -> String {
         }
         None => format!("reserved for {}", assignee.handle),
     }));
+
+    if task.calculated.is_blocked {
+        facts.push("blocked".to_owned());
+    }
 
     if task.origin == Origin::External {
         facts.push("external".to_owned());
@@ -952,6 +1154,10 @@ fn summary(task: &Task) -> String {
         };
 
         lines.push(format!("  Assignee: {} ({state})", assignee.handle));
+    }
+
+    if task.calculated.is_blocked {
+        lines.push("  Blocked: yes".to_owned());
     }
 
     lines.push(format!("  Origin: {}", task.origin.name()));

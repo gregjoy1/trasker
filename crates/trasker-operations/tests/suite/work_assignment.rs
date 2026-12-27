@@ -12,7 +12,7 @@ use trasker_operations::{
         set_task_status, show_task, take_task, update_task,
     },
 };
-use trasker_protocol::{ErrorBody, ErrorClass, Task, TaskOrKey};
+use trasker_protocol::{CalculatedValues, ErrorBody, ErrorClass, Task, TaskOrKey};
 
 use crate::common::{NOW, TestWorkspace, all_events, change_store, read, stored_changes};
 
@@ -145,6 +145,10 @@ fn a_take_shows_the_holder_and_does_not_change_the_version() {
             assignee_session: Some("worker 1".to_owned()),
             taken_at: Some("2027-01-15T08:01:00.000Z".to_owned()),
             updated_at: "2027-01-15T08:01:00.000Z".to_owned(),
+            calculated: CalculatedValues {
+                is_ready: false,
+                ..before.calculated
+            },
             ..before
         }
     );
@@ -413,6 +417,7 @@ fn a_release_records_its_reason_and_the_old_hold() {
         let mut free = held;
 
         (free.assignee, free.assignee_session, free.taken_at) = (None, None, None);
+        free.calculated.is_ready = true;
         free
     });
     assert_eq!(

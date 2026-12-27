@@ -4,6 +4,7 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,
 };
@@ -15,6 +16,7 @@ use trasker_domain::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, Replaced,
         TaskMetadataChanged, TaskUpdated,
     },
+    flow::StatusType,
     work::{
         Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
         StoredTask, Task,
@@ -26,8 +28,11 @@ use crate::work_next::all_tasks;
 
 /// Replays all events of a store. It checks the rules after each event, and at
 /// the end the state of the store. `nexts` has the `request_id` of each command
-/// `next`.
-pub(crate) fn assert_events_explain(store: &dyn Store, nexts: &BTreeSet<String>) -> Vec<Event> {
+/// `next`, and the type of the tasks that it can take.
+pub(crate) fn assert_events_explain(
+    store: &dyn Store,
+    nexts: &BTreeMap<String, StatusType>,
+) -> Vec<Event> {
     let reader = store.reader().unwrap();
     let events = reader.events_after(EventNumber::START, u32::MAX).unwrap();
     let mut history = History::default();
@@ -86,7 +91,7 @@ struct History {
 }
 
 impl History {
-    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeSet<String>) {
+    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, StatusType>) {
         let command = event.cause.request_id.as_ref();
 
         if command.is_none() || command != self.command.as_ref() {
@@ -351,7 +356,12 @@ impl History {
             .collect()
     }
 
-    fn assert_can_take(&self, event: &Event, change: &AssignmentChange, nexts: &BTreeSet<String>) {
+    fn assert_can_take(
+        &self,
+        event: &Event,
+        change: &AssignmentChange,
+        nexts: &BTreeMap<String, StatusType>,
+    ) {
         let caller = event.cause.actor;
         let task = &self.tasks[&change.task];
         let taken = change.assignment.new.as_ref().unwrap();
@@ -368,18 +378,22 @@ impl History {
         assert_eq!(hold.session, event.cause.session);
         assert_eq!(hold.taken_at, event.occurred_at);
 
-        let is_next = event
+        let next = event
             .cause
             .request_id
             .as_ref()
-            .is_some_and(|id| nexts.contains(id.as_str()));
+            .and_then(|id| nexts.get(id.as_str()));
 
-        if is_next {
-            assert_eq!(Some(change.task), self.first_ready_for(caller), "{event:?}");
+        if let Some(status_type) = next {
+            assert_eq!(
+                Some(change.task),
+                self.first_free_for(caller, *status_type),
+                "{event:?}"
+            );
         }
     }
 
-    fn first_ready_for(&self, actor: ActorId) -> Option<TaskId> {
+    fn first_free_for(&self, actor: ActorId, status_type: StatusType) -> Option<TaskId> {
         let grants = self.grants.iter().filter(|grant| grant.actor() == actor);
         let access = Access::new(grants.cloned().collect());
         let blocked = self.blocked();
@@ -391,8 +405,9 @@ impl History {
             .map(Task::from_stored)
             .filter(|task| access.permits(Level::Work, Scope::Lane(task.lane())))
             .filter(|task| !blocked.contains(&task.id()) && !parents.contains(&task.id()))
-            .filter(|task| task.is_ready_for(actor, Obstacles::default()))
-            .min_by_key(Task::place)
+            .filter(|task| task.status_type() == status_type)
+            .filter(|task| task.is_free_for(actor, Obstacles::default()))
+            .min_by_key(|task| (Reverse(task.priority()), task.created_at(), task.id()))
             .map(|task| task.id())
     }
 

@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    LaneId, TaskId, Timestamp,
+    LaneId, TaskId,
     access::{Level, Scope},
     flow::StatusType,
-    work::{Task, TaskPlace},
+    work::{Task, TaskFilter, TaskOrder, TaskSort},
 };
 use trasker_operations::{
     Credentials, OperationError,
@@ -407,10 +407,27 @@ impl Random {
     }
 }
 
+const ORDERS: [TaskOrder; 8] = {
+    const fn order(sort: TaskSort, is_reversed: bool) -> TaskOrder {
+        TaskOrder { sort, is_reversed }
+    }
+
+    [
+        order(TaskSort::Priority, false),
+        order(TaskSort::Priority, true),
+        order(TaskSort::CreatedAt, false),
+        order(TaskSort::CreatedAt, true),
+        order(TaskSort::UpdatedAt, false),
+        order(TaskSort::UpdatedAt, true),
+        order(TaskSort::DueAt, false),
+        order(TaskSort::DueAt, true),
+    ]
+};
+
 /// The store selects and sorts, so compare it with the rules of the domain:
 /// `docs/design/architecture.md`, "Rules in queries".
 #[test]
-fn the_query_agrees_with_the_domain() {
+fn each_order_of_the_query_agrees_with_the_domain() {
     for seed in 0..3 {
         let workspace = TestWorkspace::new();
         let mut random = Random(seed);
@@ -427,8 +444,11 @@ fn the_query_agrees_with_the_domain() {
             change_store(
                 &workspace,
                 &format!(
-                    "UPDATE tasks SET created_at = {} WHERE title = '{number}'",
-                    random.choose(&[0, 1, 2, 3])
+                    "UPDATE tasks SET created_at = {}, updated_at = {}, due_at = {}
+                     WHERE title = '{number}'",
+                    random.choose(&[0, 1, 2, 3]),
+                    random.choose(&[4, 5, 6]),
+                    random.choose(&["7", "8", "9", "NULL"]),
                 ),
             );
         }
@@ -441,34 +461,26 @@ fn the_query_agrees_with_the_domain() {
             .collect();
 
         assert_eq!(all.len(), 50);
-        all.sort_by_key(Task::place);
 
-        for lanes in [&all_lanes[..], &all_lanes[1..2], &[]] {
-            for closed in [false, true] {
-                let types: Vec<_> = StatusType::ALL
-                    .into_iter()
-                    .filter(|status_type| closed || !status_type.is_closed())
-                    .collect();
-                let after = TaskPlace::new(
-                    all[25].priority(),
-                    Timestamp::from_unix_millis(2),
-                    all[25].id(),
-                );
+        for order in ORDERS {
+            all.sort_by_key(|task| task.place(order));
 
-                for after in [None, Some(after)] {
+            for lanes in [&all_lanes[..], &all_lanes[1..2], &[]] {
+                for after in [None, Some(all[25].place(order))] {
                     let expected: Vec<_> = all
                         .iter()
                         .filter(|task| lanes.contains(&task.lane()))
-                        .filter(|task| closed || !task.status_type().is_closed())
-                        .filter(|task| after.is_none_or(|after| task.place() > after))
+                        .filter(|task| after.is_none_or(|after| task.place(order) > after))
                         .map(Task::id)
                         .take(15)
                         .collect();
                     let selected: Vec<_> = reader
                         .tasks(&TaskSelection {
                             lanes,
-                            status_types: &types,
+                            filter: &TaskFilter::default(),
+                            readable_lanes: &[],
                             free_for: None,
+                            order,
                             after,
                             limit: 15,
                         })
@@ -477,7 +489,7 @@ fn the_query_agrees_with_the_domain() {
                         .map(|task| task.id)
                         .collect();
 
-                    assert_eq!(selected, expected, "seed {seed}");
+                    assert_eq!(selected, expected, "seed {seed}, {order:?}");
                 }
             }
         }
@@ -487,8 +499,10 @@ fn the_query_agrees_with_the_domain() {
 fn ids_of_all_tasks(reader: &dyn Reader, lanes: &[LaneId]) -> BTreeSet<TaskId> {
     let selection = TaskSelection {
         lanes,
-        status_types: &StatusType::ALL,
+        filter: &TaskFilter::default(),
+        readable_lanes: lanes,
         free_for: None,
+        order: TaskOrder::default(),
         after: None,
         limit: 1_000,
     };

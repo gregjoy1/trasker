@@ -11,9 +11,9 @@ use trasker_domain::{Timestamp, access::Level};
 use trasker_operations::{
     Answer, Context, Credentials,
     fields::{FromFields, ResponseTo},
-    work::{assign_task, create_task, take_task},
+    work::{assign_task, create_label, create_task, take_task},
 };
-use trasker_protocol::TaskOrKey;
+use trasker_protocol::{TaskOrKey, time_to_text};
 
 use crate::common::{NOW, TestWorkspace, read};
 
@@ -67,6 +67,28 @@ struct RandomTask {
     /// Selects an older task. With one for each new task, there is no loop.
     relation: Option<(&'static str, Index)>,
     worker: Worker,
+    details: Details,
+}
+
+/// The values that no rule for ready tasks uses, but a filter or an order does.
+#[derive(Clone, Debug)]
+struct Details {
+    labels: Vec<&'static str>,
+    /// The value of `METADATA_KEY`.
+    metadata: Option<Value>,
+    due_after: Option<i64>,
+    /// When the worker starts, after the task was created.
+    changed_after: i64,
+}
+
+/// A label of the workspace, and one name that each lane has for its own label.
+pub(crate) const LABELS: [&str; 2] = ["ready-for-agent", "area"];
+
+pub(crate) const METADATA_KEY: &str = "ci.run";
+
+/// The text `1` and the number `1` are different values.
+pub(crate) fn metadata_values() -> Vec<Value> {
+    vec![json!(1), json!("1"), json!(true)]
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +116,21 @@ pub(crate) fn contents(tasks: std::ops::RangeInclusive<usize>) -> impl Strategy<
         .prop_map(|(agent, tasks)| Contents { agent, tasks })
 }
 
+fn details() -> impl Strategy<Value = Details> {
+    (
+        prop::sample::subsequence(LABELS.to_vec(), 0..=LABELS.len()),
+        prop::option::of(prop::sample::select(metadata_values())),
+        prop::option::of(0..4_i64),
+        0..4_i64,
+    )
+        .prop_map(|(labels, metadata, due_after, changed_after)| Details {
+            labels,
+            metadata,
+            due_after,
+            changed_after,
+        })
+}
+
 fn random_task() -> impl Strategy<Value = RandomTask> {
     let status_type = prop_oneof![
         6 => Just("todo"),
@@ -118,18 +155,27 @@ fn random_task() -> impl Strategy<Value = RandomTask> {
         prop::option::weighted(0.5, any::<Index>()),
         prop::option::weighted(0.4, relation),
         worker,
+        details(),
     )
         .prop_map(
-            |(lane, status_type, priority, created_after, parent, relation, worker)| RandomTask {
-                lane,
-                status_type,
-                priority,
-                created_after,
-                parent,
-                relation,
-                worker,
+            |(lane, status_type, priority, created_after, parent, relation, worker, details)| {
+                RandomTask {
+                    lane,
+                    status_type,
+                    priority,
+                    created_after,
+                    parent,
+                    relation,
+                    worker,
+                    details,
+                }
             },
         )
+}
+
+/// One of the few times that the tasks have, in the form of a request.
+pub(crate) fn random_time(after: i64) -> String {
+    time_to_text(Timestamp::from_unix_millis(NOW.unix_millis() + after)).unwrap()
 }
 
 impl Contents {
@@ -142,6 +188,14 @@ impl Contents {
             if let Some(level) = level {
                 workspace.give_agent(level, lane);
             }
+
+            create_label(
+                workspace.context(),
+                &workspace.human(),
+                read(&json!({"name": "area", "lane": key})).unwrap(),
+            )
+            .result
+            .unwrap();
         }
 
         let mut older = Vec::new();
@@ -153,6 +207,9 @@ impl Contents {
 
             let key = task.create(&workspace, &older);
 
+            workspace.set_time(Timestamp::from_unix_millis(
+                created_at + task.details.changed_after,
+            ));
             task.set_worker(&workspace, &key);
             older.push(key);
         }
@@ -170,6 +227,9 @@ impl RandomTask {
             "status_type": self.status_type,
             "priority": self.priority,
             "parent": self.parent.as_ref().and_then(find),
+            "labels": self.details.labels,
+            "metadata": {METADATA_KEY: self.details.metadata},
+            "due_at": self.details.due_after.map(random_time),
         });
 
         if let Some((relation_type, other)) = &self.relation

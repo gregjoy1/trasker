@@ -1,6 +1,4 @@
-use rusqlite::{
-    Connection, OptionalExtension, Params, Row, params, params_from_iter, types::Value as SqlValue,
-};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
@@ -11,22 +9,22 @@ use trasker_domain::{
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
-        Assignment, ExternalRef, Hold, Label, Priority, Relation, RelationType, SavedTask,
-        StoredLabel, StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
+        Assignment, ExternalRef, Hold, Label, Obstacles, Priority, Relation, RelationType,
+        SavedTask, StoredLabel, StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
     },
 };
 use uuid::Uuid;
 
-use super::{HasConnection, events};
+use super::{HasConnection, events, tasks};
 use crate::{
     access::SecretHash,
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkSelection, ListedLink, ListedTask, OtherTask, Position,
-        Reader, StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
+        Position, Reader, StoreError, TaskSelection,
     },
-    stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
+    stored_name::{StoredName, priority_from_number, stored_scope},
 };
 
 /// Selects the values of tasks. A `WHERE` can follow it.
@@ -40,59 +38,6 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
-
-/// Finds the page in the index `tasks_by_status` alone, and then loads only the
-/// rows of the page.
-///
-/// `condition` can select fewer tasks. For one task with a condition, `SQLite`
-/// reads each status only until it finds the first one.
-fn page_of_tasks(condition: &str) -> String {
-    format!(
-        "WITH page AS MATERIALIZED (
-        SELECT id FROM tasks
-        WHERE status_id IN (
-            SELECT id FROM statuses
-            WHERE lane_id IN (SELECT value FROM json_each(?1))
-                AND type IN (SELECT value FROM json_each(?2))
-        ) AND (priority, created_at, id) > (?3, ?4, ?5)
-        {condition}
-        ORDER BY priority, created_at, id LIMIT ?6
-     )
-     SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
-        statuses.name AS status_name, statuses.type AS status_type, priority, due_at,
-        assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
-        tasks.origin, external_ref, created_by, actors.handle AS creator, created_at, updated_at,
-        version,
-        (SELECT json_group_array(json_array(labels.id, labels.name))
-         FROM task_labels JOIN labels ON labels.id = label_id
-         WHERE task_id = tasks.id) AS labels
-     FROM page
-     JOIN tasks ON tasks.id = page.id
-     JOIN lanes ON lanes.id = tasks.lane_id
-     JOIN statuses ON statuses.id = tasks.status_id
-     JOIN actors ON actors.id = tasks.created_by
-     LEFT JOIN actors AS assignees ON assignees.id = tasks.assignee_id
-     ORDER BY priority, created_at, tasks.id"
-    )
-}
-
-/// The rule of `Task::is_free_for` for open tasks. The type of the status is in
-/// `page_of_tasks`. A test with random workspaces compares the two rules.
-const IS_FREE: &str = "AND taken_at IS NULL AND (assignee_id IS NULL OR assignee_id = ?7)
-        AND NOT EXISTS (
-            SELECT 1 FROM relations
-            JOIN tasks AS blockers ON blockers.id = source_id
-            JOIN statuses ON statuses.id = blockers.status_id
-            WHERE target_id = tasks.id AND relations.type = ?8
-                AND statuses.type NOT IN (SELECT value FROM json_each(?9))
-        )
-        AND NOT EXISTS (
-            SELECT 1 FROM tasks AS sub_tasks
-            JOIN statuses ON statuses.id = sub_tasks.status_id
-            WHERE sub_tasks.parent_id = tasks.id
-                AND statuses.type NOT IN (SELECT value FROM json_each(?9))
-        )";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -108,17 +53,23 @@ const LINKS: &str = "WITH links AS (
         UNION ALL
         SELECT id, 'parent_of', NULL, id, created_at
         FROM tasks WHERE parent_id = ?1
+     ), placed AS (
+        SELECT links.type AS link_type, is_source, is_hidden,
+            iif(is_hidden, 0, links.created_at) AS place_time,
+            iif(is_hidden, format('%s-%020d %s', lanes.key, tasks.number, links.type), links.id)
+                AS place_name,
+            tasks.id, lanes.key AS lane_key, tasks.number, title, tasks.lane_id, status_id
+        FROM links
+        JOIN (SELECT *, lane_id NOT IN (SELECT value FROM json_each(?7)) AS is_hidden FROM tasks)
+            AS tasks ON tasks.id = links.other_id
+        JOIN lanes ON lanes.id = tasks.lane_id
      )
-     SELECT links.id AS link_id, links.type AS link_type, is_source,
-        links.created_at AS linked_at, tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.lane_id, status_id, statuses.name AS status_name, statuses.type AS status_type
-     FROM links
-     JOIN tasks ON tasks.id = links.other_id
-     JOIN lanes ON lanes.id = tasks.lane_id
-     JOIN statuses ON statuses.id = tasks.status_id
-     WHERE (links.created_at, links.id) > (?2, ?3)
-        AND (links.type <> ?5 OR tasks.lane_id IN (SELECT value FROM json_each(?6)))
-     ORDER BY links.created_at, links.id LIMIT ?4";
+     SELECT placed.*, statuses.name AS status_name, statuses.type AS status_type
+     FROM placed
+     JOIN statuses ON statuses.id = status_id
+     WHERE (is_hidden, place_time, place_name) > (?2, ?3, ?4)
+        AND NOT (is_hidden AND link_type = ?6)
+     ORDER BY is_hidden, place_time, place_name LIMIT ?5";
 
 /// Finds the open sub-tasks of a task. The second parameter has the types of
 /// closed statuses. `TASKS` can follow it.
@@ -371,48 +322,11 @@ impl<T: HasConnection> Reader for T {
     }
 
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError> {
-        let TaskSelection {
-            lanes,
-            status_types,
-            free_for,
-            after,
-            limit,
-        } = *selection;
-        // A closed task is never free.
-        let status_types = status_types
-            .iter()
-            .filter(|status_type| free_for.is_none() || !status_type.is_closed());
-        // No task has the priority 0, so all tasks come after this place.
-        let (priority, created_at, id) = after.map_or((0, 0, String::new()), |place| {
-            (
-                priority_number(place.priority()),
-                place.created_at().unix_millis(),
-                place.id().to_string(),
-            )
-        });
-
-        let mut values: Vec<SqlValue> = vec![
-            json_list(lanes).into(),
-            json_list(status_types.map(|status| status.stored_name())).into(),
-            priority.into(),
-            created_at.into(),
-            id.into(),
-            limit.into(),
-        ];
-        let mut condition = "";
-
-        if let Some(actor) = free_for {
-            condition = IS_FREE;
-            values.extend([
-                actor.to_string().into(),
-                RelationType::Blocks.stored_name().to_owned().into(),
-                closed_types().into(),
-            ]);
-        }
+        let (sql, values) = tasks::query(selection);
 
         many(
             self.connection(),
-            &page_of_tasks(condition),
+            &sql,
             params_from_iter(values),
             listed_task,
         )
@@ -527,8 +441,8 @@ impl<T: HasConnection> Reader for T {
             after,
             limit,
         } = *selection;
-        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
-            (time.unix_millis(), id.to_string())
+        let (is_hidden, time, name) = after.map_or((false, i64::MIN, ""), |place| {
+            (place.is_hidden, place.time, place.name.as_str())
         });
 
         many(
@@ -536,8 +450,9 @@ impl<T: HasConnection> Reader for T {
             LINKS,
             params![
                 task.to_string(),
+                is_hidden,
                 time,
-                id,
+                name,
                 limit,
                 RelationType::Mentions.stored_name(),
                 json_list(readable_lanes),
@@ -679,6 +594,7 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         key: TaskKey::new(lane_key, task_number(row, "number")?),
         title: checked(row, "title", |title| Title::new(title).ok())?,
         has_description: row.get("has_description")?,
+        obstacles: Obstacles::from_stored(row.get("is_blocked")?, row.get("has_open_sub_tasks")?),
         lane: LaneId::new(uuid(row, "lane_id")?),
         status: StatusId::new(uuid(row, "status_id")?),
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
@@ -747,9 +663,12 @@ fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
     let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
 
     Ok(ListedLink {
-        id: uuid(row, "link_id")?,
+        place: LinkPlace {
+            is_hidden: row.get("is_hidden")?,
+            time: row.get("place_time")?,
+            name: row.get("place_name")?,
+        },
         kind: link_kind(row)?,
-        created_at: Timestamp::from_unix_millis(row.get("linked_at")?),
         other: OtherTask {
             id: TaskId::new(uuid(row, "id")?),
             key: TaskKey::new(lane_key, task_number(row, "number")?),

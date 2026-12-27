@@ -11,13 +11,19 @@ A caller can list tasks with these filters, and can combine them:
 | Lane, project | Tasks in one or more of them |
 | Status, status type | Tasks in one or more of them |
 | Parent | Direct sub-tasks of a task, or all levels below it |
-| Label | Tasks that have all the given labels, or do not have a label |
+| Label | Tasks that have all the given labels, or have none of the given labels |
 | Holder | Tasks held by or assigned to one actor or session, or tasks that no one holds |
 | Priority, `created_at`, `updated_at`, `due_at` | Tasks in a range |
 | Metadata | Tasks with the exact value of a key |
 | Calculated value | Ready, blocked, or waits for review |
 
-- **Access.** The result contains only tasks that the caller can read.
+- **Access.** The result contains only tasks that the caller can read. If a filter names a hidden object, the caller gets the error of a missing one.
+- **Closed tasks.** Without a filter for the status or the type, the list has only open tasks, and the caller can add the closed ones. A filter for the status or the type selects exactly what it names. Thus `status_type=done` gives the tasks that are done, and the caller does not also ask for closed tasks.
+- **Names in many lanes.** A status or a label name selects the statuses or labels with this name in all lanes that the caller can read. An archived label operates too, because old tasks keep it. A name that no lane has is an error, because an empty list would hide a misspelled name.
+- **All levels below.** The filter follows a parent link only if the caller can read one of its two tasks. Otherwise the result would show that two hidden tasks are linked.
+- **Ranges.** A range does not include its limits. A task without a due date is in no range of due dates. For the priority, the caller names each value.
+- **Metadata.** Two values for one key select the tasks with one of them. Two keys select the tasks that match both.
+- **`next`.** It accepts the filters for the status, the type, the label, the parent and the metadata, with the same meaning. A closed task is never free, so `next` finds nothing with a closed status.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
 - **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
 - **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit. A workspace admin also sees a warning about a [failed snapshot](storage.md#snapshots-and-restore-first) or an [incomplete redaction](events.md#an-incomplete-redaction-first).
@@ -56,7 +62,7 @@ A caller can select the order of a task list, and can reverse it:
 | `updated_at` | The last changed task |
 | `due_at` | The earliest date. Tasks without a date are last, also in the reversed order. |
 
-If two tasks are equal, the older one is first. If they have the same age, the `id` decides.
+If two tasks are equal, the older one is first. If they have the same age, the `id` decides. The reversed order changes only the direction of the value in the table. Thus the reversed priority starts with the lowest priority, and in each priority the oldest task is still first.
 
 The other lists have a fixed order. Equal rows also use the `id`.
 
@@ -80,7 +86,7 @@ Each list and each search returns one page. The rules are the same for all of th
 1. A page has 50 rows, unless the caller asks for a different number from 1 to 200. The server refuses other numbers. The limits are fixed.
 2. If there are more rows, the reply contains a cursor. The caller sends it to get the next page. A caller must not read or change the content of a cursor.
 3. The reply does not give the total number of rows.
-4. A cursor belongs to one list, with its filters and order. The server refuses it for a different one.
+4. A cursor belongs to one list, with its filters and order. The server refuses it for a different one. The order of repeated values and the case of a name have no effect.
 5. A cursor does not expire, and the server does not store it. The server checks access again for each page.
 
 **Changes between two pages.** Rows that appear or disappear do not move the other rows. But if the sort value of a row changes, the row can appear two times or not at all. For example, someone changes the priority of a task. In a search, this can occur more often, because each change to a text can change the order. A program that must not miss a change follows the [events](events.md#subscription-first).

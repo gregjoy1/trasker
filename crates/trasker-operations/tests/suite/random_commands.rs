@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use trasker_domain::{
     Name,
     events::{EventType, ObjectType},
+    flow::StatusType,
     work::{Label, TaskKey},
 };
 use trasker_operations::{
@@ -65,6 +66,9 @@ const REFUSALS: [&str; 16] = [
     "version_conflict",
 ];
 
+/// The type in the filter of some commands `next`.
+const REVIEW: &str = "review";
+
 /// For the commands of one workspace, which usually need a few seconds.
 const TIME_LIMIT: Duration = Duration::from_secs(120);
 
@@ -98,7 +102,7 @@ fn command() -> impl Strategy<Value = Command> {
         5 => relation(Operation::RelationAdd),
         2 => relation(Operation::RelationRemove),
         2 => metadata(),
-        2 => label(),
+        4 => label(),
     ];
     let index = any::<Index>;
 
@@ -230,8 +234,13 @@ fn new_status() -> impl Strategy<Value = Request> {
 
 fn next() -> impl Strategy<Value = Request> {
     // Without a lane, an actor without grants also gets an answer.
-    prop::sample::select(vec![json!({}), json!({"lane": LANES})])
-        .prop_map(|request| (Operation::TaskNext, request))
+    let requests = vec![
+        json!({}),
+        json!({"lane": LANES}),
+        json!({"status_type": REVIEW}),
+    ];
+
+    prop::sample::select(requests).prop_map(|request| (Operation::TaskNext, request))
 }
 
 /// Most of them can make a loop.
@@ -623,7 +632,15 @@ fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
     let nexts = sent
         .iter()
         .filter(|sent| sent.operation == Operation::TaskNext)
-        .map(|sent| sent.id.to_string())
+        .map(|sent| {
+            let status_type = if sent.request["status_type"] == REVIEW {
+                StatusType::Review
+            } else {
+                StatusType::Todo
+            };
+
+            (sent.id.to_string(), status_type)
+        })
         .collect();
     let events = assert_events_explain(store, &nexts);
     let with_events: BTreeSet<_> = events

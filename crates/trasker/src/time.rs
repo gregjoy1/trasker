@@ -1,6 +1,6 @@
 //! Times in the time zone of the user.
 
-use jiff::{Timestamp as Instant, civil::Date, tz::TimeZone};
+use jiff::{Timestamp as Instant, ZonedDateTime, civil::Date, tz::TimeZone};
 use trasker_domain::Timestamp;
 use trasker_protocol::{length_to_text, time_from_text, time_to_text};
 
@@ -10,8 +10,21 @@ const PERMITTED: &str = "it must be a date, such as 2026-12-31, or a time with a
 /// Reads a date or a time in an argument, and gives it in the form of a request.
 /// A date becomes the end of that day.
 pub(crate) fn time_argument(text: &str) -> Result<String, String> {
+    time_or_date(text, ZonedDateTime::end_of_day)
+}
+
+/// The same for the end of a period. A date becomes the start of that day, so
+/// `before` a date does not include the day.
+pub(crate) fn time_before_argument(text: &str) -> Result<String, String> {
+    time_or_date(text, ZonedDateTime::start_of_day)
+}
+
+fn time_or_date(
+    text: &str,
+    limit_of_day: fn(&ZonedDateTime) -> Result<ZonedDateTime, jiff::Error>,
+) -> Result<String, String> {
     let time = match date(text) {
-        Some(date) => end_of_day(date)?,
+        Some(date) => time_of_day(date, limit_of_day)?,
         None => time_from_text(text).map_err(|_| PERMITTED)?,
     };
 
@@ -25,18 +38,21 @@ fn date(text: &str) -> Option<Date> {
     (date.to_string() == text).then_some(date)
 }
 
-fn end_of_day(date: Date) -> Result<Timestamp, String> {
+fn time_of_day(
+    date: Date,
+    limit_of_day: fn(&ZonedDateTime) -> Result<ZonedDateTime, jiff::Error>,
+) -> Result<Timestamp, String> {
     // A wrong time zone would give a wrong day, so there is no second choice.
     let zone = TimeZone::try_system().map_err(|error| {
         format!("the time zone of this computer is not known ({error}). Give a time with an offset")
     })?;
-    let end = date
+    let time = date
         .to_zoned_datetime(zone)
-        .and_then(|start| start.end_of_day())
+        .and_then(|day| limit_of_day(&day))
         .map_err(|_| PERMITTED)?;
 
     Ok(Timestamp::from_unix_millis(
-        end.timestamp().as_millisecond(),
+        time.timestamp().as_millisecond(),
     ))
 }
 

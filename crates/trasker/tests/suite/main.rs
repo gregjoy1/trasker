@@ -20,6 +20,7 @@ mod assignment;
 mod client;
 mod client_home;
 mod event;
+mod guide;
 mod init;
 mod kill;
 mod label;
@@ -33,6 +34,7 @@ mod story;
 mod sub_tasks;
 mod task;
 mod task_change;
+mod task_filter;
 mod task_metadata;
 
 /// `home` finds the server with this function. Cargo gives a test only the path
