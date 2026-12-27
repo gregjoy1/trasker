@@ -314,34 +314,12 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
-    fn open_task_count_in(&self, status: StatusId) -> Result<u32, StoreError> {
-        let closed = tasks::closed_types();
-        let count = one(
-            self.connection(),
-            &format!(
-                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
-                 WHERE statuses.id = ?1 AND type NOT IN {closed}"
-            ),
-            params![status.to_string()],
-            |row| Ok(row.get("count")?),
-        )?;
-
-        Ok(count.unwrap_or_default())
+    fn open_tasks_with_status(&self, status: StatusId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.id", status.as_uuid())
     }
 
-    fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError> {
-        let closed = tasks::closed_types();
-        let count = one(
-            self.connection(),
-            &format!(
-                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
-                 WHERE statuses.lane_id = ?1 AND type NOT IN {closed}"
-            ),
-            params![lane.to_string()],
-            |row| Ok(row.get("count")?),
-        )?;
-
-        Ok(count.unwrap_or_default())
+    fn open_tasks_in_lane(&self, lane: LaneId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.lane_id", lane.as_uuid())
     }
 
     fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError> {
@@ -620,6 +598,22 @@ impl<T: HasConnection> Reader for T {
             event,
         )
     }
+}
+
+/// Counts the open tasks whose status has this value in a column.
+fn open_task_count(connection: &Connection, column: &str, id: Uuid) -> Result<u32, StoreError> {
+    let closed = tasks::closed_types();
+    let count = one(
+        connection,
+        &format!(
+            "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
+             WHERE {column} = ?1 AND type NOT IN {closed}"
+        ),
+        params![id.to_string()],
+        |row| Ok(row.get("count")?),
+    )?;
+
+    Ok(count.unwrap_or_default())
 }
 
 fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {

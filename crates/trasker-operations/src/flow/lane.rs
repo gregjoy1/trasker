@@ -221,7 +221,7 @@ pub fn archive_lane(
 ) -> Answer<protocol::Lane> {
     context.command(sender, request, |reader, caller, request| {
         let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
-        let archived = lane.archive(reader.open_task_count(lane.id())?)?;
+        let archived = lane.archive(reader.open_tasks_in_lane(lane.id())?)?;
 
         let mut changes = permit.changes();
 

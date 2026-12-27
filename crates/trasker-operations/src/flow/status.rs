@@ -214,7 +214,7 @@ pub fn archive_status(
         let archived = status.archive(
             lane.default_status(),
             &reader.lane_statuses(lane.id())?,
-            reader.open_task_count_in(status.id())?,
+            reader.open_tasks_with_status(status.id())?,
         )?;
 
         let mut changes = permit.changes();
