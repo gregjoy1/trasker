@@ -8,7 +8,7 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
     events::{
         AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged, TaskOfLane,
-        TaskStatusChanged, TaskUpdated,
+        TaskParentChanged, TaskStatusChanged, TaskUpdated,
     },
     work::{Assignment, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title},
 };
@@ -30,6 +30,7 @@ struct TaskChanges {
     lane: Values<Uuid>,
     status: Values<Uuid>,
     status_type: Values<String>,
+    parent: Values<Uuid>,
     priority: Values<String>,
     labels: Values<Vec<Uuid>>,
     due_at: Values<i64>,
@@ -54,6 +55,11 @@ struct TaskContentChanges {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct TaskParentChanges {
+    parent: Values<Uuid>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
@@ -64,6 +70,12 @@ struct TaskStatusChanges {
 #[derive(Debug, Serialize)]
 struct TaskBlockedChanges {
     blocked: Values<bool>,
+}
+
+/// The same for the sub-tasks.
+#[derive(Debug, Serialize)]
+struct TaskSubTasksChanges {
+    has_open_sub_tasks: Values<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -100,6 +112,7 @@ pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
         lane: Values::created(task.lane().as_uuid()),
         status: Values::created(task.status().as_uuid()),
         status_type: created_name(task.status_type()),
+        parent: Values::created_optional(task.parent().map(TaskId::as_uuid)),
         priority: created_name(task.priority()),
         labels: Values::created(uuids(task.labels())),
         due_at: Values::created_optional(task.due_at().map(Timestamp::unix_millis)),
@@ -129,6 +142,12 @@ pub(super) fn encode_updated(change: &TaskUpdated) -> serde_json::Result<String>
             .due_at
             .as_ref()
             .map(|due_at| replaced_optional(due_at, |time| time.unix_millis())),
+    })
+}
+
+pub(super) fn encode_parent_changed(change: &TaskParentChanged) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskParentChanges {
+        parent: replaced_optional(&change.parent, |parent| parent.as_uuid()),
     })
 }
 
@@ -212,6 +231,15 @@ pub(super) fn encode_metadata_changed(change: &TaskMetadataChanged) -> serde_jso
     })
 }
 
+pub(super) fn encode_sub_tasks_closed() -> serde_json::Result<String> {
+    serde_json::to_string(&TaskSubTasksChanges {
+        has_open_sub_tasks: Values {
+            old: Some(true),
+            new: Some(false),
+        },
+    })
+}
+
 /// Reads the task of a calculated event.
 pub(super) fn decode_task_of_lane(stored: &StoredData) -> Result<TaskOfLane, FormatError> {
     Ok(TaskOfLane {
@@ -243,6 +271,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
             .status
             .read("status", |id| Some(StatusId::new(id)))?,
         status_type: read_name(changes.status_type, "status_type")?,
+        parent: changes.parent.new.map(TaskId::new),
         priority: read_name(changes.priority, "priority")?,
         labels: changes.labels.read("labels", |ids| Some(labels(ids)))?,
         due_at: changes.due_at.new.map(Timestamp::from_unix_millis),
@@ -284,6 +313,18 @@ pub(super) fn decode_updated(stored: &StoredData) -> Result<EventData, FormatErr
                 })
             })
             .transpose()?,
+    }))
+}
+
+pub(super) fn decode_parent_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskParentChanges = parse(stored)?;
+
+    Ok(EventData::TaskParentChanged(TaskParentChanged {
+        task: TaskId::new(stored.subject),
+        lane: only_lane(stored)?,
+        parent: changes
+            .parent
+            .read_both_optional("parent", |id| Some(TaskId::new(id)))?,
     }))
 }
 

@@ -30,7 +30,7 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<(), ClientErro
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
-        Command::Task(command) => task::run(command, &common, output),
+        Command::Task(command) => task::run(*command, &common, output),
     }
 }
 

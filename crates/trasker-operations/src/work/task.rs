@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use trasker_domain::{
     LaneId, LongText, Name, StatusId, TaskId, Timestamp,
-    access::{LaneSight, Origin},
+    access::{LaneSight, Level, Origin, Scope},
     flow::{LaneKey, StatusChoice, StatusType},
     work::{
         CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey, MetadataValue, NewTask,
@@ -12,8 +12,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, ExternalOrigin, LinkedActor, LinkedLane, LinkedStatus, Page,
-    TaskOrKey, time_from_text, time_to_text,
+    self as protocol, Choice, ExternalOrigin, LinkedActor, LinkedLane, LinkedStatus, LinkedTask,
+    Page, TaskOrKey, time_from_text, time_to_text,
 };
 use uuid::Uuid;
 
@@ -21,7 +21,8 @@ use super::{
     holder::ReplyAssignment,
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
-    relation::{NewRelations, RequestedRelation, others_of_new_task},
+    relation::{NewRelations, RequestedRelation, linked_task, others_of_new_task},
+    sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
     Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
@@ -32,7 +33,7 @@ use crate::{
     metadata,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, ListedTask, Reader, StoreError, TaskSelection},
+    store::{Change, ListedTask, OtherTask, Reader, StoreError, TaskSelection},
 };
 
 /// The checked form of [`protocol::CreateTask`].
@@ -46,6 +47,7 @@ pub struct CreateTask {
     pub due_at: Option<Timestamp>,
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
+    pub parent: Option<TaskReference>,
     pub relations: Vec<RequestedRelation>,
     pub labels: Vec<LabelChoice>,
     pub origin: Option<Origin>,
@@ -65,6 +67,7 @@ impl FromFields for CreateTask {
         let priority = fields.one_of("priority");
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
+        let parent = fields.optional("parent", TaskReference::of_task);
         let relations = RequestedRelation::all_of_new_task(fields);
         let labels = label_choices(fields, "labels");
         let origin = fields.one_of("origin");
@@ -78,6 +81,7 @@ impl FromFields for CreateTask {
             priority: priority?.map(requested_priority),
             due_at: due_at?,
             status: status?,
+            parent: parent?,
             relations: relations?,
             labels: labels?,
             origin: origin?.map(requested_origin),
@@ -135,6 +139,10 @@ pub fn create_task(
             return Ok((permit.changes(), first));
         }
 
+        let parent = match &request.parent {
+            Some(parent) => Some(requested_parent(reader, caller, parent)?),
+            None => None,
+        };
         let others = others_of_new_task(reader, caller, request.relations)?;
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
@@ -143,6 +151,7 @@ pub fn create_task(
             title: request.title,
             description: request.description,
             status: request.status,
+            parent,
             priority: request.priority.unwrap_or_default(),
             labels: request.labels,
             due_at: request.due_at,
@@ -157,6 +166,7 @@ pub fn create_task(
         let task = Task::create(&lane, &statuses, &labels, new).map_err(|error| match error {
             CreateTaskError::StatusUnknown(unknown) => status_unknown(unknown),
             CreateTaskError::Label(error) => label_error(error),
+            CreateTaskError::ParentClosed(error) => parent_closed(reader, error),
         })?;
 
         let mut changes = permit.changes();
@@ -188,7 +198,7 @@ impl Reply for TaskOrKey {
         };
 
         Ok(match caller.access.sight_of(task.task.lane()) {
-            Some(LaneSight::Full) => Some(Self::Task(Box::new(reply(reader, &task)?))),
+            Some(LaneSight::Full) => Some(Self::Task(Box::new(reply(reader, caller, &task)?))),
             Some(LaneSight::ForSubmit) => Some(Self::Key {
                 key: task.task.key().to_string(),
             }),
@@ -377,12 +387,16 @@ pub fn show_task(
     context.query(credentials, request, |reader, caller, request| {
         let (task, _permit) = caller.task(reader, &request.task)?;
 
-        Ok(reply(reader, &task)?)
+        Ok(reply(reader, caller, &task)?)
     })
 }
 
 /// The full task, for a caller that can read it.
-fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, StoreError> {
+fn reply(
+    reader: &dyn Reader,
+    caller: &Caller,
+    saved: &SavedTask,
+) -> Result<protocol::Task, StoreError> {
     let SavedTask { task, version } = saved;
     let missing =
         |object| StoreError::Damaged(format!("the {object} of {} is missing", task.key()));
@@ -400,6 +414,10 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         .collect();
 
     let assignment = ReplyAssignment::load(reader, task)?;
+    let parent = task
+        .parent()
+        .map(|parent| linked_parent(reader, caller, parent))
+        .transpose()?;
 
     Ok(protocol::Task {
         id: task.id().as_uuid(),
@@ -411,6 +429,7 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         },
         status: status.map(linked_status).ok_or_else(|| missing("status"))?,
         version: version.get(),
+        parent,
         priority: priority(task.priority()),
         labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
@@ -430,6 +449,33 @@ fn reply(reader: &dyn Reader, saved: &SavedTask) -> Result<protocol::Task, Store
         created_at: time_text(task.created_at())?,
         updated_at: time_text(task.updated_at())?,
     })
+}
+
+fn linked_parent(
+    reader: &dyn Reader,
+    caller: &Caller,
+    parent: TaskId,
+) -> Result<LinkedTask, StoreError> {
+    let parent = stored_parent(reader, parent)?;
+    let status = reader
+        .lane_statuses(parent.lane())?
+        .into_iter()
+        .find(|status| status.id() == parent.status())
+        .ok_or_else(|| StoreError::Damaged(format!("the status of {} is missing", parent.key())))?;
+    let is_readable = caller
+        .access
+        .permits(Level::Read, Scope::Lane(parent.lane()));
+    let other = OtherTask {
+        id: parent.id(),
+        key: parent.key().clone(),
+        title: parent.title().clone(),
+        lane: parent.lane(),
+        status: status.id(),
+        status_name: status.name().clone(),
+        status_type: status.status_type(),
+    };
+
+    Ok(linked_task(&other, is_readable))
 }
 
 pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {

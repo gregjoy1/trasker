@@ -2,7 +2,10 @@ use std::{cmp::Reverse, collections::BTreeSet};
 
 use thiserror::Error;
 
-use super::{Assignment, Label, LabelChoice, LabelError, Metadata, TaskKey, TaskNumber};
+use super::{
+    Assignment, Label, LabelChoice, LabelError, Metadata, ParentClosed, TaskKey, TaskNumber,
+    sub_tasks,
+};
 use crate::{
     ActorId, Changed, LabelId, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
@@ -85,6 +88,7 @@ pub struct StoredTask {
     pub lane: LaneId,
     pub status: StatusId,
     pub status_type: StatusType,
+    pub parent: Option<TaskId>,
     pub priority: Priority,
     pub labels: BTreeSet<LabelId>,
     pub due_at: Option<Timestamp>,
@@ -120,6 +124,7 @@ pub struct NewTask {
     pub description: Option<LongText>,
     /// Without one, the task gets the default status of the lane.
     pub status: Option<StatusChoice>,
+    pub parent: Option<Task>,
     pub priority: Priority,
     pub labels: Vec<LabelChoice>,
     pub due_at: Option<Timestamp>,
@@ -144,6 +149,8 @@ pub enum CreateTaskError {
     StatusUnknown(#[from] StatusUnknown),
     #[error(transparent)]
     Label(#[from] LabelError),
+    #[error(transparent)]
+    ParentClosed(#[from] ParentClosed),
 }
 
 impl Task {
@@ -152,8 +159,8 @@ impl Task {
     ///
     /// # Errors
     ///
-    /// Refuses a status that the lane does not have, and a label that its tasks
-    /// cannot get.
+    /// Refuses a status that the lane does not have, a label that its tasks
+    /// cannot get, and an open task below a closed parent.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
@@ -176,6 +183,8 @@ impl Task {
             choice.add_to(&mut task_labels, lane.id(), labels)?;
         }
 
+        sub_tasks::refuse_closed(new.parent.as_ref(), status.status_type().is_closed())?;
+
         let task = Self(StoredTask {
             id: new.id,
             key: TaskKey::new(lane.key().clone(), new.number),
@@ -184,6 +193,7 @@ impl Task {
             lane: lane.id(),
             status: status.id(),
             status_type: status.status_type(),
+            parent: new.parent.as_ref().map(Self::id),
             priority: new.priority,
             labels: task_labels,
             due_at: new.due_at,
@@ -245,6 +255,12 @@ impl Task {
     #[must_use]
     pub fn status_type(&self) -> StatusType {
         self.0.status_type
+    }
+
+    /// The task that this one is a part of. It can be in any lane.
+    #[must_use]
+    pub fn parent(&self) -> Option<TaskId> {
+        self.0.parent
     }
 
     /// How important the task is.
@@ -352,6 +368,7 @@ mod tests {
             title: Title::new("Fix login").unwrap(),
             description: None,
             status,
+            parent: None,
             priority: Priority::default(),
             labels: Vec::new(),
             due_at: None,

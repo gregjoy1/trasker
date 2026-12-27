@@ -14,7 +14,7 @@ use trasker_protocol::{ErrorBody, ErrorClass};
 use crate::{
     fields::Mistakes,
     store::{Reader, StoreError},
-    work::{ChangedMetadata, ChangedTask, TaskHolder},
+    work::{ChangedMetadata, ChangedTask, OpenWork, TaskHolder},
 };
 
 /// The reason that an operation did not succeed.
@@ -123,6 +123,12 @@ pub enum OperationError {
         /// The lane of the task.
         lane: LaneKey,
     },
+    /// The task closes, but its sub-tasks are open.
+    #[error("{0}")]
+    SubTasksOpen(Box<OpenWork>),
+    /// An open task would be below a closed one. It gives the closed parent.
+    #[error("{0} is closed, so it cannot have an open sub-task. Reopen {0} first.")]
+    ParentClosed(TaskKey),
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -300,6 +306,17 @@ impl OperationError {
                 )
                 .with("lane", lane.as_str())
                 .with("level", level_name(Level::Work)),
+            Self::SubTasksOpen(open) => {
+                let body = ErrorBody::new(ErrorClass::Refused, "sub_tasks_open", message);
+
+                open.details()
+                    .into_iter()
+                    .fold(body, |body, (name, value)| body.with(name, value))
+            }
+            Self::ParentClosed(parent) => {
+                ErrorBody::new(ErrorClass::Refused, "parent_closed", message)
+                    .with("parent", parent.to_string())
+            }
             Self::MetadataChanged(ChangedMetadata {
                 task,
                 key,

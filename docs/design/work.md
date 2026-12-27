@@ -72,8 +72,8 @@ The rules for tasks, relations and labels.
 - A task can have any number of sub-tasks, at any depth. Loops are not permitted.
 - A sub-task can be in a different lane from its parent.
 - A parent cannot become `done` while it has open sub-tasks.
-- If a caller cancels a parent, it must also choose to cancel its open sub-tasks. Otherwise the tracker refuses. This applies at all depths, and the caller must have `work` on each of these sub-tasks. Each one gets the first `canceled` status, by position, of its own lane.
-- When the number of open sub-tasks becomes zero, the tracker publishes `task.sub_tasks_closed` for the parent. The cause can also be a sub-task that got a different parent. The tracker does not move the parent.
+- If a caller cancels a parent, it must also choose to cancel its open sub-tasks. Otherwise the tracker refuses. This applies at all depths, and the caller must have `work` on each of these sub-tasks. Each one gets the first `canceled` status, by position, of its own lane. The tracker cancels the deepest ones first, so no event shows open work below closed work. This choice has no effect if the new status has a different type.
+- When the number of open sub-tasks becomes zero, the tracker publishes `task.sub_tasks_closed` for the parent. The cause can also be a sub-task that got a different parent. The tracker does not move the parent. If a command cancels a parent and its sub-tasks, each of these parents gets the event too.
 - Open sub-tasks do not stop other status changes of the parent. An actor can list them before it moves the parent.
 
 **Move to a different lane**
@@ -181,7 +181,7 @@ A user writes `#EMAIL-12` in the description or a comment of a task. [Names and 
 8. External text makes no mentions. Otherwise an email could connect itself to internal tasks.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
-Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open.
+Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open. The parent has the name `sub_task_of`, and a sub-task has the name `parent_of`. `update` changes the parent, and the commands of `Relation` do not accept these names.
 
 ## `Label` [first]
 

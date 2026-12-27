@@ -214,9 +214,11 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
+        EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
         EventData::TaskStatusChanged(change) => task::encode_status_changed(change)?,
         EventData::TaskBlocked(_) => task::encode_blocked(true)?,
         EventData::TaskUnblocked(_) => task::encode_blocked(false)?,
+        EventData::TaskSubTasksClosed(_) => task::encode_sub_tasks_closed()?,
         EventData::RelationAdded(change) => relation::encode_added(change)?,
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
@@ -286,21 +288,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                     .read("scope", |name| stored_scope(&name, lane))?,
             )))
         }
-        EventType::TokenCreated => {
-            let changes: TokenChanges = parse(stored)?;
-
-            Ok(EventData::TokenCreated(Token::from_stored(StoredToken {
-                id: TokenId::new(subject),
-                name: changes.name.read("name", |name| Name::new(name).ok())?,
-                actor: changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
-                kind: read_name(changes.kind, "kind")?,
-                created_at: changes.created_at.read("created_at", |millis| {
-                    Some(Timestamp::from_unix_millis(millis))
-                })?,
-                expires_at: changes.expires_at.new.map(Timestamp::from_unix_millis),
-                revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
-            })))
-        }
+        EventType::TokenCreated => decode_token(stored),
         EventType::LabelCreated => label::decode_created(stored),
         EventType::LabelUpdated => label::decode_updated(stored),
         EventType::LabelArchived => Ok(EventData::LabelArchived(label::decode_archiving(stored)?)),
@@ -333,9 +321,13 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
+        EventType::TaskParentChanged => task::decode_parent_changed(stored),
         EventType::TaskStatusChanged => task::decode_status_changed(stored),
         EventType::TaskBlocked => task::decode_task_of_lane(stored).map(EventData::TaskBlocked),
         EventType::TaskUnblocked => task::decode_task_of_lane(stored).map(EventData::TaskUnblocked),
+        EventType::TaskSubTasksClosed => {
+            task::decode_task_of_lane(stored).map(EventData::TaskSubTasksClosed)
+        }
         EventType::RelationAdded => relation::decode_added(stored).map(EventData::RelationAdded),
         EventType::RelationRemoved => {
             relation::decode_removed(stored).map(EventData::RelationRemoved)
@@ -346,6 +338,22 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::TaskAssigned => Ok(EventData::TaskAssigned(task::decode_assignment(stored)?)),
         EventType::TaskMetadataChanged => task::decode_metadata_changed(stored),
     }
+}
+
+fn decode_token(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TokenChanges = parse(stored)?;
+
+    Ok(EventData::TokenCreated(Token::from_stored(StoredToken {
+        id: TokenId::new(stored.subject),
+        name: changes.name.read("name", |name| Name::new(name).ok())?,
+        actor: changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
+        kind: read_name(changes.kind, "kind")?,
+        created_at: changes.created_at.read("created_at", |millis| {
+            Some(Timestamp::from_unix_millis(millis))
+        })?,
+        expires_at: changes.expires_at.new.map(Timestamp::from_unix_millis),
+        revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
+    })))
 }
 
 /// The lane of an event that concerns exactly one.

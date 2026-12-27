@@ -122,6 +122,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .into_iter()
         .filter_map(|(field, is_changed)| is_changed.then_some(field))
         .collect(),
+        EventData::TaskParentChanged(_) => vec!["parent"],
         EventData::TaskStatusChanged(_) => vec!["status"],
         EventData::TaskLabelsChanged(_) => vec!["labels"],
         EventData::WorkspaceInitialized(_)
@@ -137,6 +138,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::TaskCreated(_)
         | EventData::TaskBlocked(_)
         | EventData::TaskUnblocked(_)
+        | EventData::TaskSubTasksClosed(_)
         | EventData::RelationAdded(_)
         | EventData::RelationRemoved(_)
         // These give no version, so they are never a later change.

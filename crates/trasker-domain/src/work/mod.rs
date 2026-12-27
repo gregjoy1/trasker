@@ -6,6 +6,7 @@ mod label;
 mod link_loop;
 mod metadata;
 mod relation;
+mod sub_tasks;
 mod task;
 mod task_change;
 mod task_key;
@@ -25,10 +26,14 @@ pub use metadata::{
 pub use relation::{
     AddRelationError, NewRelation, Relation, RelationFacts, RelationType, StoredRelation,
 };
+pub use sub_tasks::{OpenSubTasks, ParentClosed};
 pub use task::{
     CreateTaskError, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task,
     TaskPlace, Title,
 };
 use task_change::replace;
-pub use task_change::{Edit, SetStatusError, TaskUpdate, UpdateTaskError, VersionConflict};
+pub use task_change::{
+    ChangedStatus, Edit, NewParent, SetStatusError, StatusFacts, SubTaskChoice, TaskUpdate,
+    UpdateTaskError, VersionConflict,
+};
 pub use task_key::{TaskKey, TaskKeyError, TaskNumber};

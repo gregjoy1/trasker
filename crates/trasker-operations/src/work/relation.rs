@@ -8,7 +8,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedStatus, LinkedTask, Operation, Page, TaskLink,
+    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, Operation, Page, ParentLinkType,
+    TaskLink,
 };
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::{
     flow::reply_type,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
+    store::{Change, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
 };
 
 /// A relation in a request: what the task is to the other one.
@@ -294,14 +295,14 @@ fn row(caller: &Caller, link: &ListedLink) -> TaskLink {
         .permits(Level::Read, Scope::Lane(link.other.lane));
 
     TaskLink {
-        link_type: name(link.relation_type, link.is_source),
+        link_type: link_type(link.kind),
         task: linked_task(&link.other, is_readable),
     }
 }
 
 /// Rule 3 of `docs/design/access.md`: a hidden task shows only its key and
 /// whether it is open.
-fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
+pub(super) fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
     LinkedTask {
         id: is_readable.then(|| task.id.as_uuid()),
         key: task.key.to_string(),
@@ -418,11 +419,13 @@ pub(super) fn loop_error(
     }
 }
 
-/// The blockers of each task that this one blocks. A new status of this task
+/// Adds the blockers of each task that this one blocks. A new status of this task
 /// can change if they are blocked.
-pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blockers, StoreError> {
-    let mut blockers = Blockers::default();
-
+pub(super) fn know_blockers_after(
+    reader: &dyn Reader,
+    blockers: &mut Blockers,
+    task: TaskId,
+) -> Result<(), StoreError> {
     for relation in reader.relations(task)? {
         if relation.relation_type() != RelationType::Blocks || relation.source() != task {
             continue;
@@ -432,10 +435,10 @@ pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blocke
             .task(relation.target())?
             .ok_or_else(|| StoreError::Damaged("a relation has no task".to_owned()))?;
 
-        know_blockers(reader, &mut blockers, &blocked.task)?;
+        know_blockers(reader, blockers, &blocked.task)?;
     }
 
-    Ok(blockers)
+    Ok(())
 }
 
 fn know_blockers(
@@ -474,6 +477,17 @@ fn sides<T>(relation_type: protocol::RelationType, task: T, other: T) -> (Relati
         protocol::RelationType::RelatesTo => (RelationType::RelatesTo, task, other),
         protocol::RelationType::SpawnedFrom => (RelationType::SpawnedFrom, task, other),
         protocol::RelationType::Spawned => (RelationType::SpawnedFrom, other, task),
+    }
+}
+
+fn link_type(kind: LinkKind) -> LinkType {
+    match kind {
+        LinkKind::Relation {
+            relation_type,
+            is_source,
+        } => LinkType::Relation(name(relation_type, is_source)),
+        LinkKind::ParentOf => LinkType::Parent(ParentLinkType::ParentOf),
+        LinkKind::SubTaskOf => LinkType::Parent(ParentLinkType::SubTaskOf),
     }
 }
 

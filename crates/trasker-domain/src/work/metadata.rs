@@ -382,6 +382,7 @@ mod tests {
                 lane: LaneId::new(Uuid::from_u128(1)),
                 status: StatusId::new(Uuid::from_u128(10)),
                 status_type: StatusType::Todo,
+                parent: None,
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,

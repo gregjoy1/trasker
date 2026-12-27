@@ -10,8 +10,9 @@ use trasker_domain::{
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
-        Blockers, Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
-        Priority, SavedTask, Task, TaskNumber, TaskUpdate, Title,
+        Label, Metadata, MetadataKey, MetadataUpdate, MetadataValue, NewLabel, NewTask,
+        OpenSubTasks, Priority, SavedTask, StatusFacts, SubTaskChoice, Task, TaskNumber,
+        TaskUpdate, Title,
     },
 };
 use trasker_operations::{
@@ -96,6 +97,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             title: Title::new("Fix login").unwrap(),
             description: None,
             status: None,
+            parent: None,
             priority: Priority::Medium,
             labels: Vec::new(),
             due_at: None,
@@ -142,7 +144,9 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
             priority: Some(Priority::High),
             ..TaskUpdate::default()
         };
-        let updated = before.update(before.version, update, &[], later).unwrap();
+        let updated = before
+            .update(before.version, update, &[], OpenSubTasks::default(), later)
+            .unwrap();
         let updated_task = SavedTask {
             task: updated.object().clone(),
             version: before.version,
@@ -152,11 +156,15 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
             .set_status(
                 before.version,
                 active,
-                &statuses,
-                &mut Blockers::default(),
+                SubTaskChoice::Keep,
+                StatusFacts {
+                    statuses: [(before.task.lane(), statuses)].into(),
+                    ..StatusFacts::default()
+                },
                 later,
             )
-            .unwrap();
+            .unwrap()
+            .task;
         let session = Some(Name::new("worker 1").unwrap());
         let taken = moved.object().take(system, session, later).unwrap();
         let expected = taken.object().clone();

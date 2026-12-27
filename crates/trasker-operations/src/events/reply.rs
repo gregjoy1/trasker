@@ -8,7 +8,7 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::Scope,
     events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
-    work::{Assignment, Hold, Relation},
+    work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
 use uuid::Uuid;
@@ -99,23 +99,14 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("type", name(status.status_type())),
             ("position", status.position().into()),
         ]),
-        EventData::TaskCreated(task) => created([
-            ("key", text(task.key())),
-            ("title", text(task.title())),
-            ("description", optional(task.description(), text)),
-            ("lane", lane(task.lane())),
-            ("status", status(task.status())),
-            ("status_type", name(task.status_type())),
-            ("priority", name(task.priority())),
-            ("labels", labels(task.labels())),
-            ("due_at", optional_time(task.due_at())?),
-            ("origin", name(task.origin())),
-            ("external_ref", optional(task.external_ref(), text)),
-            ("metadata", metadata::to_json(task.metadata()).into()),
-            ("created_by", actor(task.created_by())),
-            ("created_at", time(task.created_at())?),
-        ]),
+        EventData::TaskCreated(task) => task_created(task)?,
         EventData::TaskUpdated(change) => updated(change)?,
+        EventData::TaskParentChanged(change) => replaced([(
+            "parent",
+            both(&change.parent, |parent| {
+                optional(parent.as_ref(), |id| task(*id))
+            }),
+        )]),
         EventData::TaskStatusChanged(change) => replaced([
             ("status", both(&change.status, |id| status(*id))),
             (
@@ -125,6 +116,13 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         ]),
         EventData::TaskBlocked(_) => blocked(true),
         EventData::TaskUnblocked(_) => blocked(false),
+        EventData::TaskSubTasksClosed(_) => replaced([(
+            "has_open_sub_tasks",
+            Change {
+                old: true.into(),
+                new: false.into(),
+            },
+        )]),
         EventData::RelationAdded(change) => created(relation(&change.relation)?),
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
         EventData::TaskLabelsChanged(change) => {
@@ -149,6 +147,29 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
     };
 
     Ok(changes)
+}
+
+fn task_created(task: &Task) -> Result<Changes, StoreError> {
+    Ok(created([
+        ("key", text(task.key())),
+        ("title", text(task.title())),
+        ("description", optional(task.description(), text)),
+        ("lane", lane(task.lane())),
+        ("status", status(task.status())),
+        ("status_type", name(task.status_type())),
+        (
+            "parent",
+            optional(task.parent().as_ref(), |id| self::task(*id)),
+        ),
+        ("priority", name(task.priority())),
+        ("labels", labels(task.labels())),
+        ("due_at", optional_time(task.due_at())?),
+        ("origin", name(task.origin())),
+        ("external_ref", optional(task.external_ref(), text)),
+        ("metadata", metadata::to_json(task.metadata()).into()),
+        ("created_by", actor(task.created_by())),
+        ("created_at", time(task.created_at())?),
+    ]))
 }
 
 fn blocked(is_blocked: bool) -> Changes {

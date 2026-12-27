@@ -308,6 +308,7 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
                 "priority": created(json!("medium")),
                 "due_at": created(Value::Null),
                 "labels": created(json!([])),
+                "parent": created(Value::Null),
                 "origin": created(json!("internal")),
                 "external_ref": created(Value::Null),
                 "metadata": created(json!({})),

@@ -57,6 +57,8 @@ The number in the path is the version of the API.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 
+**Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
+
 **Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
 
 ```json
@@ -107,7 +109,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
-- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by`, and the other task. For a hidden task, all fields except `key` and `is_open` are `null`.
+- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. A sub-task has the place of its creation in the order, also if it got its parent later. For a hidden task, all fields except `key` and `is_open` are `null`.
 - A row of a task list has `has_description`, and not the description.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 

@@ -99,9 +99,11 @@ pub enum EventData {
     StatusCreated(Status),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
+    TaskParentChanged(TaskParentChanged),
     TaskStatusChanged(TaskStatusChanged),
     TaskBlocked(TaskOfLane),
     TaskUnblocked(TaskOfLane),
+    TaskSubTasksClosed(TaskOfLane),
     RelationAdded(RelationChanged),
     RelationRemoved(RelationChanged),
     TaskLabelsChanged(TaskLabelsChanged),
@@ -149,6 +151,16 @@ pub struct TaskUpdated {
     pub description: Option<Replaced<Option<LongText>>>,
     pub priority: Option<Replaced<Priority>>,
     pub due_at: Option<Replaced<Option<Timestamp>>>,
+}
+
+/// A task that got a different parent, or has none now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskParentChanged {
+    pub task: TaskId,
+    /// The lane of the task at the time of the change.
+    pub lane: LaneId,
+    pub parent: Replaced<Option<TaskId>>,
 }
 
 /// The move of a task to a different status of its lane.
@@ -246,9 +258,11 @@ impl EventData {
             Self::StatusCreated(_) => EventType::StatusCreated,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
+            Self::TaskParentChanged(_) => EventType::TaskParentChanged,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
             Self::TaskBlocked(_) => EventType::TaskBlocked,
             Self::TaskUnblocked(_) => EventType::TaskUnblocked,
+            Self::TaskSubTasksClosed(_) => EventType::TaskSubTasksClosed,
             Self::RelationAdded(_) => EventType::RelationAdded,
             Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
@@ -276,8 +290,11 @@ impl EventData {
             Self::StatusCreated(status) => Subject::Status(status.id()),
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(change) => Subject::Task(change.task),
+            Self::TaskParentChanged(change) => Subject::Task(change.task),
             Self::TaskStatusChanged(change) => Subject::Task(change.task),
-            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => Subject::Task(of.task),
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) | Self::TaskSubTasksClosed(of) => {
+                Subject::Task(of.task)
+            }
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 Subject::Relation(change.relation.id())
             }
@@ -298,8 +315,11 @@ impl EventData {
             Self::StatusCreated(status) => vec![status.lane()],
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(change) => vec![change.lane],
+            Self::TaskParentChanged(change) => vec![change.lane],
             Self::TaskStatusChanged(change) => vec![change.lane],
-            Self::TaskBlocked(of) | Self::TaskUnblocked(of) => vec![of.lane],
+            Self::TaskBlocked(of) | Self::TaskUnblocked(of) | Self::TaskSubTasksClosed(of) => {
+                vec![of.lane]
+            }
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 let [source, target] = change.lanes;
 
@@ -333,6 +353,7 @@ impl EventData {
         match self {
             Self::TaskCreated(task) => Some(task.id()),
             Self::TaskUpdated(change) => Some(change.task),
+            Self::TaskParentChanged(change) => Some(change.task),
             Self::TaskStatusChanged(change) => Some(change.task),
             Self::TaskLabelsChanged(change) => Some(change.task),
             Self::WorkspaceInitialized(_)
@@ -347,6 +368,7 @@ impl EventData {
             | Self::StatusCreated(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)
+            | Self::TaskSubTasksClosed(_)
             | Self::RelationAdded(_)
             | Self::RelationRemoved(_)
             | Self::TaskTaken(_)

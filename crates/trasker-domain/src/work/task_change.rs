@@ -1,15 +1,19 @@
-use std::mem;
+use std::{collections::BTreeMap, mem};
 
 use thiserror::Error;
 
 use super::{
-    Blockers, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, Priority, SavedTask,
-    StatusUnknown, Task, Title,
+    Blockers, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
+    OpenSubTasks, ParentClosed, Priority, SavedTask, StatusUnknown, Task, Title, link_loop,
+    sub_tasks,
 };
 use crate::{
-    Changed, LongText, Timestamp,
-    events::{EventData, EventNumber, Replaced, TaskLabelsChanged, TaskStatusChanged, TaskUpdated},
-    flow::{Status, StatusChoice},
+    Changed, LaneId, LongText, TaskId, Timestamp,
+    events::{
+        EventData, EventNumber, Replaced, TaskLabelsChanged, TaskParentChanged, TaskStatusChanged,
+        TaskUpdated,
+    },
+    flow::{Status, StatusChoice, StatusType},
 };
 
 /// What a command does with a value that an object does not need.
@@ -36,6 +40,17 @@ pub struct TaskUpdate {
     pub add_labels: Vec<LabelChoice>,
     /// The labels that it must not have. They win over the others.
     pub remove_labels: Vec<LabelChoice>,
+    pub parent: Edit<NewParent>,
+}
+
+/// A new parent of a task, with the facts for the check of a loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewParent {
+    /// The parent.
+    pub task: Task,
+    /// Each parent link on the path from the parent upward, as the sub-task and
+    /// its parent.
+    pub ancestors: Vec<(TaskId, TaskId)>,
 }
 
 /// The caller read a different version of the task (R3).
@@ -56,6 +71,48 @@ pub enum UpdateTaskError {
     VersionConflict(#[from] VersionConflict),
     #[error(transparent)]
     Label(#[from] LabelError),
+    #[error(transparent)]
+    Loop(#[from] LinkLoop),
+    #[error(transparent)]
+    ParentClosed(#[from] ParentClosed),
+}
+
+/// What the caller decides about the open sub-tasks of a task that it cancels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubTaskChoice {
+    /// Refuse the command if there is one.
+    #[default]
+    Keep,
+    /// Cancel them too, at all depths.
+    Cancel,
+}
+
+/// The facts for a new status of a task.
+#[derive(Clone, Debug, Default)]
+pub struct StatusFacts {
+    /// All statuses of the lane of the task, and of the lane of each open
+    /// sub-task.
+    pub statuses: BTreeMap<LaneId, Vec<Status>>,
+    /// The parent of the task.
+    pub parent: Option<Task>,
+    /// The open sub-tasks at all depths. Each one comes after its own parent.
+    pub sub_tasks: Vec<Task>,
+    /// The blockers of each task that this task or an open sub-task blocks.
+    pub blockers: Blockers,
+    /// The direct open sub-tasks of the parent, of the task and of each open
+    /// sub-task.
+    pub open: OpenSubTasks,
+}
+
+/// The result of a new status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedStatus {
+    /// The sub-tasks that the caller chose to cancel. Each one comes before its
+    /// own parent, and all come before the task, so that no open work is ever
+    /// below closed work.
+    pub canceled: Vec<Changed<Task>>,
+    /// The task itself.
+    pub task: Changed<Task>,
 }
 
 /// The reason that a task does not get a different status.
@@ -68,21 +125,28 @@ pub enum SetStatusError {
     StatusUnknown(#[from] StatusUnknown),
     #[error(transparent)]
     Holder(#[from] HolderCheckError),
+    #[error(transparent)]
+    ParentClosed(#[from] ParentClosed),
+    #[error("the task has open sub-tasks")]
+    SubTasksOpen,
 }
 
 impl SavedTask {
     /// Changes the content of the task. `expected` is the version that the
-    /// caller read, and `labels` has all labels that the caller can use.
+    /// caller read, and `labels` has all labels that the caller can use. `open`
+    /// has the direct open sub-tasks of the parent that the task has now.
     ///
     /// # Errors
     ///
     /// Refuses each version except the current one, also if the command changes
-    /// nothing. Refuses a label that the task cannot get.
+    /// nothing. Refuses a label that the task cannot get, a loop of parents, and
+    /// an open task below a closed parent.
     pub fn update(
         &self,
         expected: EventNumber,
         update: TaskUpdate,
         labels: &[Label],
+        open: OpenSubTasks,
         now: Timestamp,
     ) -> Result<Changed<Task>, UpdateTaskError> {
         self.check_version(expected)?;
@@ -94,6 +158,7 @@ impl SavedTask {
             due_at,
             add_labels,
             remove_labels,
+            parent,
         } = update;
         let mut task = self.task.clone();
         let values = &mut task.0;
@@ -131,39 +196,66 @@ impl SavedTask {
                 labels,
             })
         });
+        let parent = self.task.checked_parent(parent)?;
 
-        Ok(Changed::existing(
-            task,
-            content.into_iter().chain(new_labels),
-        ))
+        Ok(
+            Changed::existing(task, content.into_iter().chain(new_labels))
+                .and_then(|task| task.with_parent(parent, open, now)),
+        )
     }
 
     /// Moves the task to a status of its lane. `expected` is the version that
-    /// the caller read, and `statuses` has all statuses of the lane. `blockers`
-    /// has the blockers of each task that this one blocks.
+    /// the caller read.
     ///
     /// # Errors
     ///
     /// Refuses each version except the current one, and a status that the lane
-    /// does not have.
+    /// does not have. Refuses to close a task above open work, and to open one
+    /// below closed work (R6).
     pub fn set_status(
         &self,
         expected: EventNumber,
         choice: StatusChoice,
-        statuses: &[Status],
-        blockers: &mut Blockers,
+        sub_tasks: SubTaskChoice,
+        facts: StatusFacts,
         now: Timestamp,
-    ) -> Result<Changed<Task>, SetStatusError> {
+    ) -> Result<ChangedStatus, SetStatusError> {
         self.check_version(expected)?;
 
-        let status = choice
-            .find(statuses)
-            .filter(|status| status.lane() == self.task.lane());
-        let Some(status) = status else {
-            return Err(StatusUnknown(Some(choice)).into());
-        };
+        let StatusFacts {
+            statuses,
+            parent,
+            sub_tasks: open_sub_tasks,
+            mut blockers,
+            mut open,
+        } = facts;
+        let status = find_status(&statuses, self.task.lane(), choice)?;
+        let new_type = status.status_type();
 
-        Ok(self.task.move_to(status, blockers, now))
+        sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
+
+        let cancels = new_type == StatusType::Canceled && sub_tasks == SubTaskChoice::Cancel;
+
+        if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
+            return Err(SetStatusError::SubTasksOpen);
+        }
+
+        let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };
+        let canceled: Result<_, SetStatusError> = to_cancel
+            .iter()
+            .rev()
+            .map(|task| {
+                let choice = StatusChoice::Type(StatusType::Canceled);
+                let status = find_status(&statuses, task.lane(), choice)?;
+
+                Ok(task.move_to(status, &mut blockers, &mut open, now))
+            })
+            .collect();
+
+        Ok(ChangedStatus {
+            canceled: canceled?,
+            task: self.task.move_to(status, &mut blockers, &mut open, now),
+        })
     }
 
     /// Moves the task like `set_status`, and also releases it.
@@ -175,17 +267,21 @@ impl SavedTask {
         &self,
         expected: EventNumber,
         choice: StatusChoice,
-        statuses: &[Status],
-        blockers: &mut Blockers,
+        sub_tasks: SubTaskChoice,
+        facts: StatusFacts,
         check: &HolderCheck<'_>,
         now: Timestamp,
-    ) -> Result<Changed<Task>, SetStatusError> {
+    ) -> Result<ChangedStatus, SetStatusError> {
         self.check_version(expected)?;
         self.task.check_holder(check)?;
 
-        let moved = self.set_status(expected, choice, statuses, blockers, now)?;
+        let ChangedStatus { canceled, task } =
+            self.set_status(expected, choice, sub_tasks, facts, now)?;
 
-        Ok(moved.and_then(|task| task.without_assignment(None, now)))
+        Ok(ChangedStatus {
+            canceled,
+            task: task.and_then(|task| task.without_assignment(None, now)),
+        })
     }
 
     pub(super) fn check_version(&self, expected: EventNumber) -> Result<(), VersionConflict> {
@@ -201,10 +297,55 @@ impl SavedTask {
 }
 
 impl Task {
+    /// Checks the new parent of this task.
+    fn checked_parent(&self, parent: Edit<NewParent>) -> Result<Edit<TaskId>, UpdateTaskError> {
+        Ok(match parent {
+            Edit::Keep => Edit::Keep,
+            Edit::Clear => Edit::Clear,
+            Edit::Set(NewParent { task, ancestors }) => {
+                link_loop::refuse(self.id(), task.id(), &ancestors)?;
+                sub_tasks::refuse_closed(Some(&task), self.status_type().is_closed())?;
+
+                Edit::Set(task.id())
+            }
+        })
+    }
+
+    fn with_parent(
+        &self,
+        parent: Edit<TaskId>,
+        mut open: OpenSubTasks,
+        now: Timestamp,
+    ) -> Changed<Self> {
+        let mut task = self.clone();
+        let Some(parent) = parent.apply(&mut task.0.parent) else {
+            return Changed::existing(task, []);
+        };
+        let event = TaskParentChanged {
+            task: task.id(),
+            lane: task.lane(),
+            parent,
+        };
+        let is_open = !task.status_type().is_closed();
+
+        task.0.updated_at = now;
+
+        Changed::existing(task, [EventData::TaskParentChanged(event)]).calculate(|_| {
+            // Only an open task is one of the open sub-tasks.
+            is_open.then(|| open.follow_parent(&event)).flatten()
+        })
+    }
+
     /// Decides what a different status changes. Each command that gives a task
     /// a status of the same lane must come here. A task that closes is always
     /// released.
-    fn move_to(&self, status: &Status, blockers: &mut Blockers, now: Timestamp) -> Changed<Self> {
+    fn move_to(
+        &self,
+        status: &Status,
+        blockers: &mut Blockers,
+        open: &mut OpenSubTasks,
+        now: Timestamp,
+    ) -> Changed<Self> {
         let mut task = self.clone();
         let Some(status_change) = replace(&mut task.0.status, status.id()) else {
             return Changed::existing(task, []);
@@ -223,8 +364,14 @@ impl Task {
 
         task.0.updated_at = now;
 
-        let moved = Changed::existing(task, [EventData::TaskStatusChanged(event)])
-            .calculate(|_| blockers.follow(&event));
+        let moved =
+            Changed::existing(task, [EventData::TaskStatusChanged(event)]).calculate(|_| {
+                let mut effects = blockers.follow(&event);
+
+                effects.extend(open.follow_status(self.parent(), &event));
+
+                effects
+            });
 
         if status.status_type().is_closed() {
             moved.and_then(|task| task.without_assignment(None, now))
@@ -232,6 +379,19 @@ impl Task {
             moved
         }
     }
+}
+
+/// Finds the selected status among the statuses of a lane.
+fn find_status(
+    statuses: &BTreeMap<LaneId, Vec<Status>>,
+    lane: LaneId,
+    choice: StatusChoice,
+) -> Result<&Status, StatusUnknown> {
+    statuses
+        .get(&lane)
+        .and_then(|statuses| choice.find(statuses))
+        .filter(|status| status.lane() == lane)
+        .ok_or(StatusUnknown(Some(choice)))
 }
 
 impl<T: Clone + PartialEq> Edit<T> {
@@ -264,9 +424,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        ActorId, LabelId, LaneId, Name, StatusId, TaskId,
+        ActorId, LabelId, Name, StatusId,
         access::{Origin, Scope},
-        flow::{StatusType, StoredStatus},
+        flow::StoredStatus,
         work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
 
@@ -305,6 +465,7 @@ mod tests {
                 lane: LANE,
                 status: statuses()[0].id(),
                 status_type: StatusType::Todo,
+                parent: None,
                 priority: Priority::Medium,
                 labels: BTreeSet::new(),
                 due_at: None,
@@ -318,6 +479,17 @@ mod tests {
             }),
             version: VERSION,
         }
+    }
+
+    fn facts(statuses: &[Status]) -> StatusFacts {
+        StatusFacts {
+            statuses: [(LANE, statuses.to_vec())].into(),
+            ..StatusFacts::default()
+        }
+    }
+
+    fn update_of(before: &SavedTask, update: TaskUpdate) -> Result<Changed<Task>, UpdateTaskError> {
+        before.update(VERSION, update, &[], OpenSubTasks::default(), NOW)
     }
 
     fn title(text: &str) -> Title {
@@ -339,7 +511,7 @@ mod tests {
             due_at: Edit::Set(NOW),
             ..TaskUpdate::default()
         };
-        let changed = before.update(VERSION, update, &[], NOW).unwrap();
+        let changed = update_of(&before, update).unwrap();
         let task = changed.object();
 
         assert_eq!(task.title(), &title("Fix the login"));
@@ -382,7 +554,7 @@ mod tests {
                 ..TaskUpdate::default()
             },
         ] {
-            let changed = before.update(VERSION, update, &[], NOW).unwrap();
+            let changed = update_of(&before, update).unwrap();
 
             assert_eq!(changed.object(), &before.task);
             assert_eq!(changed.events(), []);
@@ -397,11 +569,12 @@ mod tests {
             .set_status(
                 VERSION,
                 named("planning"),
-                &statuses(),
-                &mut Blockers::default(),
+                SubTaskChoice::Keep,
+                facts(&statuses()),
                 NOW,
             )
-            .unwrap();
+            .unwrap()
+            .task;
         let task = changed.object();
 
         assert_eq!(task.status(), planning.id());
@@ -431,8 +604,15 @@ mod tests {
         let [_, planning, execute, _] = statuses();
         let mut set = |choice| {
             let changed = task
-                .set_status(VERSION, choice, &statuses(), &mut Blockers::default(), NOW)
-                .unwrap();
+                .set_status(
+                    VERSION,
+                    choice,
+                    SubTaskChoice::Keep,
+                    facts(&statuses()),
+                    NOW,
+                )
+                .unwrap()
+                .task;
 
             task.task = changed.object().clone();
             (task.task.status(), changed.events().len())
@@ -458,8 +638,8 @@ mod tests {
             let refused = saved().set_status(
                 VERSION,
                 choice.clone(),
-                from_ref(&elsewhere),
-                &mut Blockers::default(),
+                SubTaskChoice::Keep,
+                facts(from_ref(&elsewhere)),
                 NOW,
             );
 
@@ -477,7 +657,13 @@ mod tests {
             };
 
             assert_eq!(
-                saved().update(expected, TaskUpdate::default(), &[], NOW),
+                saved().update(
+                    expected,
+                    TaskUpdate::default(),
+                    &[],
+                    OpenSubTasks::default(),
+                    NOW
+                ),
                 Err(conflict.into())
             );
 
@@ -486,8 +672,8 @@ mod tests {
                     saved().set_status(
                         expected,
                         named(name),
-                        &statuses(),
-                        &mut Blockers::default(),
+                        SubTaskChoice::Keep,
+                        facts(&statuses()),
                         NOW
                     ),
                     Err(conflict.into())
@@ -536,7 +722,9 @@ mod tests {
             remove_labels: vec![label_named("ui")],
             ..TaskUpdate::default()
         };
-        let changed = before.update(VERSION, update, &labels, NOW).unwrap();
+        let changed = before
+            .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+            .unwrap();
 
         assert_eq!(changed.object().labels(), &[bug, api].into());
         assert_eq!(changed.object().updated_at(), NOW);
@@ -578,7 +766,9 @@ mod tests {
                 remove_labels: vec![label_named("ui")],
                 ..TaskUpdate::default()
             };
-            let changed = before.update(VERSION, update, &labels, NOW).unwrap();
+            let changed = before
+                .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+                .unwrap();
 
             assert_eq!(changed.object(), &before.task);
             assert_eq!(changed.events(), []);
@@ -609,7 +799,7 @@ mod tests {
             unknown(label_named("missing")),
         ] {
             assert_eq!(
-                saved().update(VERSION, adds(choice), &labels, NOW),
+                saved().update(VERSION, adds(choice), &labels, OpenSubTasks::default(), NOW),
                 Err(error.into())
             );
         }
@@ -619,6 +809,7 @@ mod tests {
                 EventNumber::new(39),
                 adds(label_named("missing")),
                 &labels,
+                OpenSubTasks::default(),
                 NOW
             ),
             Err(UpdateTaskError::VersionConflict(_))
@@ -640,7 +831,13 @@ mod tests {
             ..TaskUpdate::default()
         };
         let changed = before
-            .update(VERSION, update, from_ref(&archived), NOW)
+            .update(
+                VERSION,
+                update,
+                from_ref(&archived),
+                OpenSubTasks::default(),
+                NOW,
+            )
             .unwrap();
 
         assert_eq!(changed.object().labels(), &BTreeSet::new());
