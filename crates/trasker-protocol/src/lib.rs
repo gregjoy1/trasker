@@ -3,6 +3,7 @@
 
 mod actor;
 mod choice;
+mod comment;
 mod error;
 mod event;
 mod grant;
@@ -24,6 +25,7 @@ pub use actor::{
     NewActorKind, ReactivateActor, ShowActor, UpdateActor,
 };
 pub use choice::Choice;
+pub use comment::{AddComment, Comment, CommentedTask, EditComment, ListComments, ReplyToComment};
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{
     Change, EVENT_FORMAT_VERSION, Event, EventLane, HiddenValue, ListEvents, ObjectId,

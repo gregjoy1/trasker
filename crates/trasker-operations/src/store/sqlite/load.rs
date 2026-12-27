@@ -1,12 +1,13 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
-    ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name,
+    RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
         Workspace, WorkspaceName,
     },
+    collaboration::{Comment, StoredComment},
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
@@ -23,8 +24,9 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, Reader, StoreError, TaskSelection, TokenSelection,
+        CommentSelection, EventSelection, LinkKind, LinkPlace, LinkSelection, ListedComment,
+        ListedGrant, ListedLink, ListedTask, OtherTask, Position, Reader, StoreError,
+        TaskSelection, TokenSelection,
     },
     stored_name::{StoredName, scope_name, stored_scope},
 };
@@ -65,6 +67,12 @@ const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title
      FROM tasks
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id";
+
+/// Selects the values of comments. A `WHERE` can follow it.
+const COMMENTS: &str = "SELECT comments.id, task_id, parent_id, body, author_id, comments.origin,
+        created_at, edited_at, actors.handle
+     FROM comments
+     JOIN actors ON actors.id = author_id";
 
 /// The links of a task, in both directions. `UNION ALL` can add other types of
 /// links with the same columns.
@@ -560,6 +568,33 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn comment(&self, id: CommentId) -> Result<Option<ListedComment>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{COMMENTS} WHERE comments.id = ?1"),
+            params![id.to_string()],
+            listed_comment,
+        )
+    }
+
+    fn comments(&self, selection: &CommentSelection) -> Result<Vec<ListedComment>, StoreError> {
+        let CommentSelection { task, after, limit } = selection;
+        let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
+            (time.unix_millis(), id.to_string())
+        });
+
+        many(
+            self.connection(),
+            &format!(
+                "{COMMENTS}
+                 WHERE task_id = ?1 AND (created_at, comments.id) > (?2, ?3)
+                 ORDER BY created_at, comments.id LIMIT ?4"
+            ),
+            params![task.to_string(), time, id, limit],
+            listed_comment,
+        )
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),
@@ -786,6 +821,24 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         created_at: Timestamp::from_unix_millis(row.get("created_at")?),
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
+    })
+}
+
+fn listed_comment(row: &Row<'_>) -> Result<ListedComment, StoreError> {
+    let edited_at: Option<i64> = row.get("edited_at")?;
+
+    Ok(ListedComment {
+        comment: Comment::from_stored(StoredComment {
+            id: CommentId::new(uuid(row, "id")?),
+            task: TaskId::new(uuid(row, "task_id")?),
+            parent: optional_uuid(row, "parent_id")?.map(CommentId::new),
+            body: checked(row, "body", |text| LongText::new(text).ok())?,
+            author: ActorId::new(uuid(row, "author_id")?),
+            origin: named(row, "origin")?,
+            created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+            edited_at: edited_at.map(Timestamp::from_unix_millis),
+        }),
+        author: checked(row, "handle", |handle| Handle::new(handle).ok())?,
     })
 }
 

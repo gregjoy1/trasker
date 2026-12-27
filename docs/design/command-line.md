@@ -20,8 +20,8 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Arguments**
 
-1. The object comes first, then a maximum of one main value. All other values are flags. `grant give` is an exception, with two values: the actor and the level.
-2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
+1. The object comes first, then a maximum of one main value. All other values are flags. There are two exceptions. `grant give` has two values: the actor and the level. A command that writes a comment or a question has its text as the second value.
+2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, the text of a comment, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
 
    Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
 3. `task set-status` takes a status name, or a type with `--type done`. In `task create`, the name is a flag too: `--status Backlog`. A type selects the first status of that type in the lane, by position.
@@ -46,6 +46,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
 23. The commands of `status` need `--lane`, and ignore the lane of the directory and `TRASKER_LANE`, because they change the work of all actors in the lane. `status update`, `status archive` and `status restore` take the name of the status, or its identifier, which needs no lane. `status create` takes the name, and needs `--type`. `status reorder` takes the complete new [order](flow.md#status-first), with one `--status` for each status, such as `status reorder --lane EMAIL --status Triage --status Planning --status Done --status Canceled`. `lane show` lists the statuses.
 24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`. If the task is already in this lane, the command changes nothing, so it does not warn or ask. The server then refuses a different status, and the error names `trasker task set-status`.
+25. `comment add` takes the task and the text, and `comment reply` and `comment edit` take the identifier of a comment and the text. `comment add` prints this identifier. `--origin external` marks the text of a new comment as external. `comment list` takes the task. It shows the comments and their replies, the oldest first. Each line of a text has an indent, so a text cannot look like the start of a different comment.
 
 **Wrong arguments**
 

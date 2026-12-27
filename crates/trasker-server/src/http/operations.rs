@@ -18,6 +18,7 @@ use trasker_operations::{
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
+    collaboration::{add_comment, edit_comment, list_comments, reply_to_comment},
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{
@@ -73,6 +74,10 @@ fn handler(operation: Operation) -> Handler {
         Operation::ActorReactivate => command(reactivate_actor),
         Operation::ActorShow => query(show_actor),
         Operation::ActorUpdate => command(update_actor),
+        Operation::CommentAdd => command(add_comment),
+        Operation::CommentEdit => command(edit_comment),
+        Operation::CommentList => query(list_comments),
+        Operation::CommentReply => command(reply_to_comment),
         Operation::EventList => query(list_events),
         Operation::GrantGive => command(give_grant),
         Operation::GrantList => query(list_grants),

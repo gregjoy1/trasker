@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
+    collaboration::Comment,
     events::{
-        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, ObjectType, Replaced,
-        StatusUpdated, TaskLaneChanged, TaskUpdated,
+        AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
+        Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
     },
     flow::{Status, StatusType},
     work::{Assignment, Hold, Relation, Task},
@@ -145,6 +146,8 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         )]),
         EventData::RelationAdded(change) => created(relation(&change.relation)?),
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
+        EventData::CommentAdded(change) => comment_added(&change.comment)?,
+        EventData::CommentEdited(change) => comment_edited(change)?,
         EventData::TaskLabelsChanged(change) => {
             replaced([("labels", both(&change.labels, labels))])
         }
@@ -281,6 +284,32 @@ fn relation(relation: &Relation) -> Result<[(&'static str, Value); 4], StoreErro
         ("target", task(relation.target())),
         ("created_at", time(relation.created_at())?),
     ])
+}
+
+fn comment_added(comment: &Comment) -> Result<Changes, StoreError> {
+    Ok(created([
+        ("task", task(comment.task())),
+        (
+            "parent",
+            optional(comment.parent().as_ref(), |id| linked(id.as_uuid())),
+        ),
+        ("body", text(comment.body())),
+        ("author", actor(comment.author())),
+        ("origin", name(comment.origin())),
+        ("created_at", time(comment.created_at())?),
+    ]))
+}
+
+fn comment_edited(change: &CommentEdited) -> Result<Changes, StoreError> {
+    let edited_at = Change {
+        old: optional_time(change.edited_at.old)?,
+        new: optional_time(change.edited_at.new)?,
+    };
+
+    Ok(replaced([
+        ("body", both(&change.body, text)),
+        ("edited_at", edited_at),
+    ]))
 }
 
 /// It has only the fields that changed.

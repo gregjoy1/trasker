@@ -3,6 +3,7 @@
 use trasker_domain::{
     ActorId, Changed, EventId, Timestamp,
     access::{Actor, Deactivated, Grant, Token, Workspace},
+    collaboration::Comment,
     events::{Cause, EventData, SavedRequest},
     flow::{Lane, NewLane, Status},
     work::{ChangedStatus, Label, Relation, Task},
@@ -39,6 +40,7 @@ pub enum Change {
     Status(Changed<Status>),
     Task(Changed<Task>),
     Relation(Changed<Relation>),
+    Comment(Changed<Comment>),
 }
 
 /// An event that has no number yet.
@@ -100,6 +102,7 @@ impl Changes {
             Change::Status(changed) => new_events(ids, changed),
             Change::Task(changed) => new_events(ids, changed),
             Change::Relation(changed) => new_events(ids, changed),
+            Change::Comment(changed) => new_events(ids, changed),
         };
 
         let first = events.first()?.id;

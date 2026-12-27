@@ -60,6 +60,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
 | | `last_one` | A command that would leave no [usable workspace admin](access.md#actor-first). Also the removal of a necessary status or the default status. | Add or select another one first. For a token, make a new one first. |
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
+| | `not_author` | An edit of the comment of a different actor. No level permits it, so the class is not `denied`. | Add a reply |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
 | | `answer_accepted` | An edit of an accepted answer | Reply again, and replace the answer |

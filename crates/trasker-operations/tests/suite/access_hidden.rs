@@ -25,6 +25,7 @@ struct Names {
     status: String,
     label_id: String,
     status_id: String,
+    comment: String,
     grant: String,
     token: String,
     /// The identifiers of all objects, which `event list` accepts.
@@ -82,6 +83,10 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         json!({"lane": "ENG", "title": "One", "description": "#HR-1"}),
     );
 
+    let comment = id(&human(
+        Operation::CommentAdd,
+        json!({"task": "HR-1", "body": "Tom knows it"}),
+    ));
     let grant = id(&human(
         Operation::GrantGive,
         json!({"actor": "builder", "level": "read", "lane": "HR"}),
@@ -98,7 +103,7 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         .collect();
     let task = id(&task);
 
-    subjects.extend([&lane, &label, &status, &task, &grant, &token].map(Clone::clone));
+    subjects.extend([&lane, &label, &status, &task, &comment, &grant, &token].map(Clone::clone));
 
     let names = |[lane, task, label_name, status_name]: [&str; 4]| Names {
         lane: lane.to_owned(),
@@ -107,6 +112,7 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         status: status_name.to_owned(),
         label_id: label.clone(),
         status_id: status.clone(),
+        comment: comment.clone(),
         grant: grant.clone(),
         token: token.clone(),
         subjects: subjects.clone(),
@@ -133,9 +139,10 @@ fn missing_names() -> [Names; 2] {
             status: status.to_owned(),
             label_id: missing(),
             status_id: missing(),
+            comment: missing(),
             grant: missing(),
             token: missing(),
-            subjects: vec![missing(); 8],
+            subjects: vec![missing(); 9],
         }
     })
 }
@@ -154,6 +161,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         status,
         label_id,
         status_id,
+        comment,
         grant,
         token,
         subjects,
@@ -179,6 +187,10 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         | Operation::WorkspaceUpdate
         // Only a workspace admin can learn that a key is in use.
         | Operation::LaneCreate => Vec::new(),
+        Operation::CommentAdd => vec![of_task(json!({"task": task, "body": "New"}))],
+        Operation::CommentEdit | Operation::CommentReply => {
+            vec![(json!({"comment": comment, "body": "New"}), comment.clone())]
+        }
         Operation::EventList => subjects
             .iter()
             .chain([lane, task])
@@ -211,7 +223,10 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
             // This relation exists, between two hidden tasks.
             of_task(json!({"task": task, "type": "relates_to", "other": "HR-2"})),
         ],
-        Operation::RelationList | Operation::TaskShow | Operation::TaskTake => {
+        Operation::CommentList
+        | Operation::RelationList
+        | Operation::TaskShow
+        | Operation::TaskTake => {
             vec![of_task(json!({"task": task}))]
         }
         Operation::StatusArchive | Operation::StatusRestore => {
@@ -385,7 +400,7 @@ fn views(operation: Operation) -> Vec<Value> {
             json!({}),
             json!({"newest_first": true}),
             json!({"lane": "ENG"}),
-            json!({"type": ["relation", "grant", "token"]}),
+            json!({"type": ["relation", "comment", "grant", "token"]}),
         ],
         Operation::ActorList
         | Operation::GrantList
@@ -400,7 +415,7 @@ fn views(operation: Operation) -> Vec<Value> {
             json!({"below": "ENG-1"}),
             json!({"blocked": true}),
         ],
-        Operation::RelationList | Operation::TaskShow => {
+        Operation::CommentList | Operation::RelationList | Operation::TaskShow => {
             vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
         }
         other => unreachable!("{other:?} has no view"),
@@ -460,6 +475,18 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
         ),
         (Operation::LabelArchive, json!({"label": names.label_id})),
         (Operation::LabelCreate, json!({"lane": "HR", "name": "new"})),
+        (
+            Operation::CommentAdd,
+            json!({"task": "HR-1", "body": "Third"}),
+        ),
+        (
+            Operation::CommentReply,
+            json!({"comment": names.comment, "body": "Yes"}),
+        ),
+        (
+            Operation::CommentEdit,
+            json!({"comment": names.comment, "body": "Ann knows it"}),
+        ),
         (Operation::GrantRevoke, json!({"grant": names.grant})),
         (
             Operation::GrantGive,

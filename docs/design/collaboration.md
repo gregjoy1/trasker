@@ -13,8 +13,12 @@ The rules for comments, questions and artifacts.
 **Commands.** `add`, `reply`, `edit`, `redact`. A question has its own commands: `ask`, `reply`, `accept`, `withdraw`, `redact`.
 
 **Constraints**
-- Replies have one level. A reply always belongs to a top-level comment.
-- Only the author can edit a comment. The event keeps the old text. An accepted answer cannot be edited.
+- Replies have one level. A reply always belongs to a top-level comment. A reply to a reply is not an error: it belongs to the same top-level comment, and has it as its parent. Thus a caller can reply to any comment.
+- Only the author can edit a comment, also if a different caller is an admin. The tracker refuses the others with `not_author`. The author also needs `comment` on the current lane of the task.
+- An edit replaces the text and sets `edited_at`. The event keeps the old text. The same text changes nothing. An accepted answer cannot be edited.
+- A comment does not change its task: the version and `updated_at` stay the same.
+- The `origin` of a reply does not depend on the comment above it. An edit keeps the `origin`, so an actor that puts external text into an internal comment does not mark it. It must add a new comment.
+- An open or a closed task accepts comments. An [archived lane](flow.md#lane-first) refuses a new comment, a reply and an edit.
 - Users cannot delete a comment.
 - A mention of an actor, such as `@greg`, publishes `comment.mentioned`, and adds a row to the [attention list](queries.md#attention-list-first) of that actor. It does not give access. A mention of a task, such as `#EMAIL-12`, makes a relation. See [Mentions in text](text.md#mentions-in-text-first) and [Relation](work.md#relation-first).
 

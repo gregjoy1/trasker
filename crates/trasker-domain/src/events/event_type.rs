@@ -112,6 +112,10 @@ event_types! {
         RelationAdded = "relation.added",
         RelationRemoved = "relation.removed",
     }
+    Comment = "comment" {
+        CommentAdded = "comment.added",
+        CommentEdited = "comment.edited",
+    }
 }
 
 impl ObjectType {

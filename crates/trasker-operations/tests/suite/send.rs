@@ -10,6 +10,7 @@ use trasker_operations::{
         list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
         update_actor, update_workspace,
     },
+    collaboration::{add_comment, edit_comment, list_comments, reply_to_comment},
     events::list_events,
     fields::FromFields,
     flow::{
@@ -42,6 +43,10 @@ pub(crate) fn send(
         Operation::ActorReactivate => run(workspace, sender, reactivate_actor, request),
         Operation::ActorShow => run(workspace, sender, show_actor, request),
         Operation::ActorUpdate => run(workspace, sender, update_actor, request),
+        Operation::CommentAdd => run(workspace, sender, add_comment, request),
+        Operation::CommentEdit => run(workspace, sender, edit_comment, request),
+        Operation::CommentList => run(workspace, sender, list_comments, request),
+        Operation::CommentReply => run(workspace, sender, reply_to_comment, request),
         Operation::EventList => run(workspace, sender, list_events, request),
         Operation::GrantGive => run(workspace, sender, give_grant, request),
         Operation::GrantList => run(workspace, sender, list_grants, request),
