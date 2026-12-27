@@ -170,14 +170,22 @@ pub(super) struct AttachArguments {
     usage: Option<ArtifactUsage>,
 }
 
-/// The title of an artifact, with its path or its link.
-type Attached = (String, String);
+/// One artifact of a new object.
+#[derive(Clone, Debug)]
+struct Attached {
+    title: String,
+    /// The path of a file, or a link.
+    target: String,
+}
 
 /// A link often contains `=`, so only the first one is a separator.
 fn attached(argument: &str) -> Result<Attached, String> {
     argument
         .split_once('=')
-        .map(|(title, content)| (title.to_owned(), content.to_owned()))
+        .map(|(title, target)| Attached {
+            title: title.to_owned(),
+            target: target.to_owned(),
+        })
         .ok_or_else(|| "write a title, then `=`, then the path or the link".to_owned())
 }
 
@@ -305,8 +313,8 @@ pub(super) fn attach(
     let Some(usage) = usage else {
         return Ok(Vec::new());
     };
-    let files = files.into_iter().map(|(title, path)| {
-        let path = Path::new(&path);
+    let files = files.into_iter().map(|Attached { title, target }| {
+        let path = Path::new(&target);
         // Only a path such as `..` has no name.
         let name = name_of(path).map_err(|_| ClientError::NotAFile(path.to_owned()))?;
 
@@ -314,7 +322,7 @@ pub(super) fn attach(
     });
     let links = links
         .into_iter()
-        .map(|(title, uri)| Ok(new_link(title, usage, Some(uri))));
+        .map(|Attached { title, target }| Ok(new_link(title, usage, Some(target))));
 
     files.chain(links).collect()
 }
