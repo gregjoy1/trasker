@@ -52,6 +52,7 @@ The limits are fixed. A long text has a limit in KB, which is 1,024 bytes of UTF
 | Reason of a release, `external_ref` | 1,000 |
 | `file_name`, `media_type` | 255 |
 | `uri` | 4,000 |
+| `text` of a search | 1,000 |
 
 [Metadata](work.md#task-first) and [files](collaboration.md#artifact-first) have their own limits. Put a longer text in an artifact.
 
@@ -60,7 +61,7 @@ The limits are fixed. A long text has a limit in KB, which is 1,024 bytes of UTF
 The tracker never cuts or repairs a text. It refuses the command. The error names the field, and for a size it gives the limit and the actual size.
 
 - **All text** must be valid UTF-8 without the NUL character.
-- **Short text** is one line. It has no control characters, and no spaces at its start or end. A required one cannot be empty.
+- **Short text** is one line. It has no control characters, and no spaces at its start or end. A required one cannot be empty. The `text` of a search is an exception, because no object stores it: it can have any space and any control character except NUL.
 - **Long text** is stored exactly as the caller sent it. It cannot be empty: a caller leaves out the field, or sends `null`.
 - **A color** is `#` and 6 hexadecimal digits, such as `#d73a4a`.
 

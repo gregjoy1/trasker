@@ -7,6 +7,7 @@ mod file;
 mod question;
 
 pub use ambiguous::AmbiguousQuestions;
+pub(crate) use artifact::reply_parent;
 pub use artifact::{
     AddArtifact, ArchiveArtifact, ArtifactParentReference, ListArtifacts, RequestedContent,
     RestoreArtifact, ShowArtifact, add_artifact, archive_artifact, list_artifacts,

@@ -2,9 +2,12 @@
 
 use std::{collections::BTreeMap, path::Path, process};
 
-use crate::common::{
-    FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
-    lock, open, path, read, stored_changes,
+use crate::{
+    common::{
+        FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, assert_search_is_complete,
+        change_store, empty, initialized, lock, open, path, read, stored_changes,
+    },
+    send::send,
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -25,7 +28,7 @@ use trasker_operations::{
     },
     work::{CreateTask, SetTaskMetadata, create_task, set_task_metadata},
 };
-use trasker_protocol::TaskOrKey;
+use trasker_protocol::{Operation, TaskOrKey};
 use uuid::Uuid;
 
 #[test]
@@ -282,6 +285,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
         .result
     };
     let before = all_events(&workspace);
+    let database = Connection::open(path(&workspace.test.directory)).unwrap();
 
     for refusal in [
         "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
@@ -301,6 +305,7 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
             "{failed:?}"
         );
         assert_eq!(all_events(&workspace), before);
+        assert_search_is_complete(&database);
     }
 
     let TaskOrKey::Task(created) = create().unwrap() else {
@@ -457,4 +462,80 @@ fn a_failed_open_releases_the_lock() {
 
     assert!(SqliteStore::open(lock(&path)).is_err());
     assert!(!StoreLock::is_held(&path).unwrap());
+}
+
+/// Reads the raw blocks of the search index, also those that no query finds.
+fn index_contains(database: &Connection, text: &str) -> bool {
+    database
+        .query_row(
+            "SELECT count(*) > 0 FROM search_data WHERE instr(block, CAST(?1 AS BLOB)) > 0",
+            [text],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// If this is not on from the start, a deleted text stays in the index, and also
+/// `VACUUM` keeps it.
+#[test]
+fn a_new_store_deletes_old_texts_from_the_search_index() {
+    let test = empty();
+    let database = Connection::open(path(&test.directory)).unwrap();
+    let setting: i64 = database
+        .query_row(
+            "SELECT v FROM search_config WHERE k = 'secure-delete'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(setting, 1);
+}
+
+#[test]
+fn an_edit_removes_the_old_text_from_the_search_index() {
+    let workspace = TestWorkspace::new();
+    let human =
+        |operation, request| send(&workspace, &workspace.human(), operation, &request).unwrap();
+
+    workspace.add_lane("ENG");
+
+    let task = human(
+        Operation::TaskCreate,
+        json!({"lane": "ENG", "title": "aardvark", "description": "buffalo"}),
+    );
+    let comment = human(
+        Operation::CommentAdd,
+        json!({"task": "ENG-1", "body": "crocodile"}),
+    );
+    let project = human(
+        Operation::ProjectCreate,
+        json!({"name": "dromedary", "description": "elephant"}),
+    );
+    let old = ["aardvark", "buffalo", "crocodile", "dromedary", "elephant"];
+    let database = Connection::open(path(&workspace.test.directory)).unwrap();
+
+    for text in old {
+        assert!(index_contains(&database, text), "{text}");
+    }
+
+    human(
+        Operation::TaskUpdate,
+        json!({"task": "ENG-1", "version": task["version"], "title": "New",
+               "description": "New"}),
+    );
+    human(
+        Operation::CommentEdit,
+        json!({"comment": comment["id"], "body": "New"}),
+    );
+    human(
+        Operation::ProjectUpdate,
+        json!({"project": project["id"], "name": "New", "description": null}),
+    );
+
+    for text in old {
+        assert!(!index_contains(&database, text), "{text}");
+    }
+
+    assert_search_is_complete(&database);
 }

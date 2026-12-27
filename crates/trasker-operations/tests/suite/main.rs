@@ -30,6 +30,7 @@ mod planning_project;
 mod random;
 mod random_commands;
 mod repeat;
+mod search;
 mod send;
 mod size;
 mod store_contract;

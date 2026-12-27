@@ -121,6 +121,48 @@ impl fmt::Display for LongText {
     }
 }
 
+/// The words that a caller looks for. It accepts spaces and line ends in each
+/// place, because no object stores the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchText(String);
+
+impl SearchText {
+    /// The maximum number of characters.
+    pub const MAX: usize = 1_000;
+
+    /// Accepts a text that obeys the rules.
+    ///
+    /// # Errors
+    ///
+    /// Gives the first rule that the text breaks.
+    pub fn new(text: impl Into<String>) -> Result<Self, TextError> {
+        let text = text.into();
+        let actual = text.chars().count();
+
+        if text.is_empty() {
+            return Err(TextError::Empty);
+        }
+
+        if actual > Self::MAX {
+            return Err(TextError::TooLong {
+                limit: Self::MAX,
+                actual,
+            });
+        }
+
+        if text.contains('\0') {
+            return Err(TextError::Nul);
+        }
+
+        Ok(Self(text))
+    }
+
+    /// The parts between the spaces. An object matches if it has all of them.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.0.split_whitespace()
+    }
+}
+
 /// U+2028 and U+2029 are not control characters, but they start a new line.
 fn breaks_line(character: char) -> bool {
     character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
@@ -200,6 +242,24 @@ mod tests {
             Err(TextError::TooManyBytes {
                 limit: 65_536,
                 actual: 65_537
+            })
+        );
+    }
+
+    #[test]
+    fn a_search_text_has_words_between_any_spaces() {
+        let text = SearchText::new(" \"fix\"\n login\t").unwrap();
+
+        assert_eq!(text.words().collect::<Vec<_>>(), ["\"fix\"", "login"]);
+        assert_eq!(SearchText::new(" ").unwrap().words().count(), 0);
+        assert_eq!(SearchText::new(""), Err(TextError::Empty));
+        assert_eq!(SearchText::new("a\0b"), Err(TextError::Nul));
+        assert!(SearchText::new("ä".repeat(1_000)).is_ok());
+        assert_eq!(
+            SearchText::new("ä".repeat(1_001)),
+            Err(TextError::TooLong {
+                limit: 1_000,
+                actual: 1_001
             })
         );
     }
