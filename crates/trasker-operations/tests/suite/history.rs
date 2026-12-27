@@ -156,7 +156,9 @@ impl History {
                 replace(&mut name, &change.name);
                 self.workspace = Some(Workspace::from_stored(change.workspace, name));
             }
-            EventData::TokenCreated(_) | EventData::StatusCreated(_) => {}
+            EventData::TokenCreated(_)
+            | EventData::TokenRevoked(_)
+            | EventData::StatusCreated(_) => {}
             EventData::LaneCreated(lane) => {
                 self.lanes.insert(lane.id(), stored_lane(lane));
             }

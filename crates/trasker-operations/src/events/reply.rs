@@ -78,6 +78,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("expires_at", optional_time(token.expires_at())?),
             ("revoked_at", optional_time(token.revoked_at())?),
         ]),
+        EventData::TokenRevoked(change) => created([("revoked_at", time(change.revoked_at)?)]),
         EventData::LabelCreated(label) => created([
             ("name", text(label.name())),
             (

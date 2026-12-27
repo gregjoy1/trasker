@@ -14,6 +14,7 @@ mod relation;
 mod reply;
 mod server;
 mod time;
+mod token;
 mod work;
 mod workspace;
 
@@ -41,6 +42,7 @@ pub use relation::{
 pub use reply::Reply;
 pub use server::ServerState;
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
+pub use token::{CreateToken, CreatedToken, ListTokens, NewSecret, RevokeToken, Token, TokenKind};
 pub use work::{
     AssignTask, CalculatedValues, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks,
     NextTask, Origin, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask,

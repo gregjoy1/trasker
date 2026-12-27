@@ -270,7 +270,7 @@ fn a_request_id_is_forgotten_after_7_days() {
 fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
     let workspace = TestWorkspace::new();
     let lane = workspace.add_lane("ENG");
-    let agent = workspace.agent();
+    let (token, agent) = workspace.add_token("agent", &json!({}));
     let lane_request = json!({"key": "OPS", "name": "Operations", "request_id": "second"});
     let create_ops =
         || -> Answer<Lane> { send(workspace.context(), &agent, create_lane, &lane_request) };
@@ -327,7 +327,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
 
     assert_eq!((partly.key.as_str(), partly.default_status), ("OPS", None));
 
-    change_store(&workspace, "UPDATE tokens SET revoked_at = 1");
+    workspace.revoke_token(&token.id.to_string());
 
     let refused = create(&workspace, &agent, &task_request("first"));
 

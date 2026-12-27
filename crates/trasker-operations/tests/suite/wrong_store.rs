@@ -1,7 +1,7 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, TaskId,
+    ActorId, GrantId, LabelId, LaneId, Name, TaskId, TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -11,7 +11,7 @@ use trasker_operations::{
     access::SecretHash,
     store::{
         Changes, EventSelection, LinkSelection, ListedGrant, ListedLink, ListedTask, Position,
-        Prepared, Reader, Store, StoreError, TaskSelection, Writer,
+        Prepared, Reader, Store, StoreError, TaskSelection, TokenSelection, Writer,
     },
 };
 
@@ -87,6 +87,9 @@ impl Reader for WrongWriter<'_> {
         grant(id: GrantId) -> Option<ListedGrant>;
         all_grants() -> Vec<ListedGrant>;
         token_by_hash(hash: &SecretHash) -> Option<Token>;
+        token(id: TokenId) -> Option<Token>;
+        tokens(selection: &TokenSelection) -> Vec<Token>;
+        admin_tokens() -> Vec<Token>;
         label(id: LabelId) -> Option<Label>;
         labels() -> Vec<Label>;
         lane(id: LaneId) -> Option<Lane>;

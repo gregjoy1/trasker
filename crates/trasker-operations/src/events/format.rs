@@ -16,7 +16,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
-    events::{EventData, EventType, Replaced, Subject, WorkspaceUpdated},
+    events::{EventData, EventType, Replaced, Subject, TokenRevoked, WorkspaceUpdated},
     flow::{Status, StoredStatus},
 };
 use uuid::Uuid;
@@ -179,6 +179,11 @@ struct TokenChanges {
     revoked_at: Values<i64>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct TokenEnd {
+    revoked_at: Values<i64>,
+}
+
 /// An archive or a restore.
 #[derive(Debug, Serialize)]
 struct ArchivingChanges {
@@ -216,6 +221,9 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             created_at: Values::created(token.created_at().unix_millis()),
             expires_at: Values::created_optional(token.expires_at().map(Timestamp::unix_millis)),
             revoked_at: Values::created_optional(token.revoked_at().map(Timestamp::unix_millis)),
+        })?,
+        EventData::TokenRevoked(change) => serde_json::to_string(&TokenEnd {
+            revoked_at: Values::created(change.revoked_at.unix_millis()),
         })?,
         EventData::LabelCreated(label) => label::encode_created(label)?,
         EventData::LabelUpdated(change) => label::encode_updated(change)?,
@@ -302,6 +310,16 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 .map(EventData::GrantRevoked)
         }
         EventType::TokenCreated => decode_token(stored),
+        EventType::TokenRevoked => {
+            let changes: TokenEnd = parse(stored)?;
+
+            Ok(EventData::TokenRevoked(TokenRevoked {
+                token: TokenId::new(subject),
+                revoked_at: changes.revoked_at.read("revoked_at", |millis| {
+                    Some(Timestamp::from_unix_millis(millis))
+                })?,
+            }))
+        }
         EventType::LabelCreated => label::decode_created(stored),
         EventType::LabelUpdated => label::decode_updated(stored),
         EventType::LabelArchived => Ok(EventData::LabelArchived(label::decode_archiving(stored)?)),

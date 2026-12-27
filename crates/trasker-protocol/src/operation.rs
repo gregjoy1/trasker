@@ -40,6 +40,9 @@ pub enum Operation {
     TaskShow,
     TaskTake,
     TaskUpdate,
+    TokenCreate,
+    TokenList,
+    TokenRevoke,
     WorkspaceShow,
     WorkspaceUpdate,
 }
@@ -84,7 +87,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 37] = [
         Self::ActorCreate,
         Self::ActorList,
         Self::ActorShow,
@@ -117,6 +120,9 @@ impl Operation {
         Self::TaskShow,
         Self::TaskTake,
         Self::TaskUpdate,
+        Self::TokenCreate,
+        Self::TokenList,
+        Self::TokenRevoke,
         Self::WorkspaceShow,
         Self::WorkspaceUpdate,
     ];
@@ -359,6 +365,28 @@ impl Operation {
                 path: "/v1/tasks/{task}/update",
                 level: Some(Level::Work),
             },
+            Self::TokenCreate => Entry {
+                object: "token",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/tokens/create",
+                level: Some(Level::Admin),
+            },
+            // Each actor can read its own tokens.
+            Self::TokenList => Entry {
+                object: "token",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/tokens",
+                level: None,
+            },
+            Self::TokenRevoke => Entry {
+                object: "token",
+                name: "revoke",
+                method: Method::Post,
+                path: "/v1/tokens/{token}/revoke",
+                level: Some(Level::Admin),
+            },
             // Each valid token can read the name, also without grants.
             Self::WorkspaceShow => Entry {
                 object: "workspace",
@@ -375,6 +403,14 @@ impl Operation {
                 level: Some(Level::Admin),
             },
         }
+    }
+
+    /// Says if a `request_id` can make a repeat of this command safe. The tracker
+    /// does not keep the secret of a token, so it could not give the first reply
+    /// again. A client must never repeat such a command.
+    #[must_use]
+    pub const fn accepts_request_id(self) -> bool {
+        !matches!(self, Self::TokenCreate)
     }
 }
 

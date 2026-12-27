@@ -22,6 +22,8 @@ const USUAL_TIME_LIMIT: u32 = 30;
 /// configuration.
 #[derive(Debug)]
 pub(crate) struct Selection {
+    /// The local name of the workspace. A replaced connection has none.
+    pub(crate) workspace: Option<String>,
     pub(crate) socket: PathBuf,
     pub(crate) secret: Secret,
     pub(crate) session: Option<String>,
@@ -68,6 +70,10 @@ impl Selection {
                 }),
             })
             .transpose()?;
+        let workspace_name = workspace
+            .as_ref()
+            .filter(|_| replaced.is_none())
+            .map(|(name, _)| name.clone());
         let session = choose(common.session.as_ref(), "TRASKER_SESSION")?;
         let time_limit = time_limit(common, workspace.as_ref().map(|(_, workspace)| *workspace))?;
 
@@ -92,6 +98,7 @@ impl Selection {
         };
 
         Ok(Self {
+            workspace: workspace_name,
             socket,
             secret,
             session,
@@ -108,11 +115,10 @@ impl Selection {
         name: &str,
         workspace: &ConfiguredWorkspace,
     ) -> Result<Self, ClientError> {
-        if replaced_connection(common)?.is_some() {
-            return Err(ClientError::ConnectionReplaced);
-        }
+        refuse_replaced_connection(common)?;
 
         Ok(Self {
+            workspace: Some(name.to_owned()),
             socket: socket_in(name, workspace)?,
             secret: Identity::find(common)?.secret(name, workspace)?,
             session: choose(common.session.as_ref(), "TRASKER_SESSION")?,
@@ -133,6 +139,14 @@ pub(crate) fn configuration_path(common: &CommonArguments) -> Result<Option<Path
 
 fn replaced_connection(common: &CommonArguments) -> Result<Option<String>, ClientError> {
     choose(common.connection.as_ref(), "TRASKER_CONNECTION")
+}
+
+/// For a command that uses more of the client configuration than its connection.
+pub(crate) fn refuse_replaced_connection(common: &CommonArguments) -> Result<(), ClientError> {
+    match replaced_connection(common)? {
+        Some(_) => Err(ClientError::ConnectionReplaced),
+        None => Ok(()),
+    }
 }
 
 fn time_limit(

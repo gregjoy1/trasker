@@ -15,7 +15,7 @@ use crate::{directory::Location, error::list};
 
 /// The client configuration: the connection and the saved tokens of each
 /// workspace, and the workspace and the lane of each directory.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Configuration {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -38,7 +38,7 @@ pub(crate) struct ConfiguredWorkspace {
 }
 
 /// Connects a directory, and everything below it, to a workspace.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DirectoryEntry {
     pub(crate) path: PathBuf,
@@ -168,6 +168,27 @@ impl ConfiguredWorkspace {
     }
 }
 
+/// The usual file for the secret of a new saved token.
+pub(crate) fn usual_token_file(workspace: &str, name: &str) -> Result<PathBuf, ConfigurationError> {
+    let no_directory = |problem| ConfigurationError::NoTokenDirectory {
+        workspace: workspace.to_owned(),
+        problem,
+    };
+
+    // Another name could be a path to a different place.
+    if WorkspaceName::new(workspace).is_err() {
+        return Err(no_directory(
+            "its local name must start with a lowercase letter, and have only lowercase letters, \
+             digits and single hyphens",
+        ));
+    }
+
+    let workspaces =
+        usual_workspaces().ok_or_else(|| no_directory("HOME is not an absolute path"))?;
+
+    Ok(workspaces.join(workspace).join("tokens").join(name))
+}
+
 /// The names of the workspaces in the usual place. A place that no one can read
 /// has none, because the names are only a help.
 pub(crate) fn usual_workspace_names() -> Vec<String> {
@@ -267,17 +288,24 @@ pub(crate) enum ConfigurationError {
     SocketNotText(PathBuf),
     #[error(
         "Cannot add to the client configuration {} in its current form, so nothing changed. Write \
-         its workspaces and directories as tables, such as [[directories]], then run trasker init \
-         again. It adds this:\n\n{text}",
+         its workspaces, tokens and directories as tables, such as [[directories]], then {again} It \
+         adds this:\n\n{text}",
         path.display()
     )]
-    CannotAdd { path: PathBuf, text: String },
+    CannotAdd {
+        path: PathBuf,
+        text: String,
+        again: &'static str,
+    },
     #[error(
-        "Cannot write the client configuration {}: {source}. Correct this, then run trasker init \
-         again. It uses the lane if that exists already.",
+        "Cannot write the client configuration {}: {source}. Correct this, then {again}",
         path.display()
     )]
-    Write { path: PathBuf, source: io::Error },
+    Write {
+        path: PathBuf,
+        source: io::Error,
+        again: &'static str,
+    },
     #[error(
         "The client configuration {} is a symbolic link to a file that does not exist. Make that \
          file, or remove the link.",
@@ -286,17 +314,43 @@ pub(crate) enum ConfigurationError {
     LinkBroken(PathBuf),
     #[error(
         "Cannot write the client configuration {}: another program keeps a lock on the directory \
-         {}. Wait for that program or stop it, then run trasker init again. It uses the lane if \
-         that exists already.",
+         {}. Wait for that program or stop it, then {again}",
         path.display(), directory.display()
     )]
-    Locked { path: PathBuf, directory: PathBuf },
+    Locked {
+        path: PathBuf,
+        directory: PathBuf,
+        again: &'static str,
+    },
     #[error(
         "The client configuration {} changed during this command, so the command did not write \
-         it. Run trasker init again. It uses the lane if that exists already.",
-        .0.display()
+         it. Read the file, then {again}",
+        path.display()
     )]
-    Changed(PathBuf),
+    Changed { path: PathBuf, again: &'static str },
+    #[error("A new saved token of the workspace {workspace} has no place for its file: {problem}.")]
+    NoTokenDirectory {
+        workspace: String,
+        problem: &'static str,
+    },
+    #[error("The path {} for a saved token is not UTF-8 text.", .0.display())]
+    TokenPathNotText(PathBuf),
+    #[error(
+        "The file {} exists, but the client configuration has no saved token {name}. A different \
+         configuration can use the file, so nothing changed. Select a different name.",
+        path.display()
+    )]
+    TokenFileExists { name: String, path: PathBuf },
+    #[error(
+        "Cannot write the file {} for the saved token {name}: {source}. Correct this, then run the \
+         command again.",
+        path.display()
+    )]
+    TokenFileWrite {
+        name: String,
+        path: PathBuf,
+        source: io::Error,
+    },
     #[error("The connection {address} of the workspace {workspace} is wrong: {problem}.")]
     Connection {
         workspace: String,

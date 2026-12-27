@@ -12,7 +12,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
+    ActorId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -81,6 +81,15 @@ pub trait Reader {
 
     /// The token with this hash. It can be expired or revoked.
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError>;
+
+    /// The token with this identifier.
+    fn token(&self, id: TokenId) -> Result<Option<Token>, StoreError>;
+
+    /// The tokens of a selection, from the oldest to the newest.
+    fn tokens(&self, selection: &TokenSelection) -> Result<Vec<Token>, StoreError>;
+
+    /// The tokens of each actor that has `admin` on the workspace.
+    fn admin_tokens(&self) -> Result<Vec<Token>, StoreError>;
 
     /// The label with this identifier.
     fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError>;
@@ -170,6 +179,18 @@ pub trait Reader {
 
     /// The events of a selection.
     fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError>;
+}
+
+/// Selects one page of tokens.
+#[derive(Clone, Copy, Debug)]
+pub struct TokenSelection {
+    /// Selects only the tokens of this actor.
+    pub actor: Option<ActorId>,
+    /// Selects only the tokens after this one, which is a time of creation and an
+    /// identifier.
+    pub after: Option<(Timestamp, TokenId)>,
+    /// The maximum number of tokens.
+    pub limit: u32,
 }
 
 /// A grant with the names of its linked objects.
