@@ -151,7 +151,8 @@ fn a_human_sees_what_waits_and_each_command_resolves_its_row() {
     assert!(
         text.starts_with(
             "Questions that wait for you: none\n\nTasks that are reserved for you: none\n\n\
-             Tasks that wait for your review: none\n\nHeld tasks:\n"
+             Tasks that wait for your review: none\n\nComments that mention you: none\n\n\
+             Held tasks:\n"
         ),
         "{text}"
     );
@@ -234,4 +235,44 @@ fn each_part_with_more_rows_names_a_command_that_lists_them() {
             assert!(all.as_array().unwrap().len() > 20, "{}", part["more"]);
         }
     }
+}
+
+#[test]
+fn a_mention_waits_until_its_command_runs() {
+    let (client, _server) = with_lane();
+
+    as_human(
+        &client,
+        &["grant", "give", "agent", "comment", "--lane", "ENG"],
+    )
+    .success();
+    create(&client, &[]);
+    as_human(
+        &client,
+        &["comment", "add", "ENG-1", "@agent,\nplease look"],
+    )
+    .success();
+
+    let json = client.run(&["summary", "--json"]).json();
+    let mention = &json["attention"]["mentions"]["items"][0];
+    let id = mention["id"].as_str().unwrap();
+    let text = client.run(&["summary"]).success();
+
+    assert_eq!(mention["reason"], "mentioned_you");
+    assert!(
+        text.contains(&format!(
+            "\n\nComments that mention you:\n  \
+             {id}  ENG-1  @agent, please look\n    \
+             Reason: {} mentions you. Waits for less than a minute\n    \
+             Command: trasker comment reply {id} \"<your reply>\"\n\nHeld tasks",
+            human(&client)
+        )),
+        "{text}"
+    );
+
+    follow(&client, &mention["command"], &["--session", "one"]).success();
+
+    let text = client.run(&["summary", "--session", "two"]).success();
+
+    assert!(text.contains("Comments that mention you: none"), "{text}");
 }

@@ -4,22 +4,24 @@
 use trasker_domain::{
     LaneId, Name,
     access::Handle,
+    collaboration::{Comment, QuestionState},
     flow::StatusType,
     work::{TaskFilter, TaskWait},
 };
 use trasker_protocol::{
-    self as protocol, Attention, AttentionReason, AttentionRow, QuestionRow, Summary, SummaryPart,
-    TaskRow,
+    self as protocol, Attention, AttentionReason, AttentionRow, MAX_MENTIONS, MentionPart,
+    QuestionRow, Summary, SummaryPart, TaskRow,
 };
 
 use crate::{
     Answer, Context, OperationError, Sender,
     caller::Caller,
-    collaboration::question_row,
+    collaboration::{comment_reply, question_row},
     events::recent_changes,
     fields::{Fields, FromFields},
     store::{
-        QuestionWaitSelection, Reader, StoreError, WaitSelection, WaitingQuestion, WaitingTask,
+        ListedComment, MentionSelection, QuestionWaitSelection, Reader, StoreError, WaitSelection,
+        WaitingMention, WaitingQuestion, WaitingTask,
     },
     work::{task_row, time_text},
 };
@@ -31,19 +33,27 @@ const MAX_ROWS: usize = 20;
 #[expect(clippy::cast_possible_truncation, reason = "the number is small")]
 const ROWS_TO_LOAD: u32 = MAX_ROWS as u32 + 1;
 
+/// The maximum number of mentions, if the caller does not give a different one.
+const USUAL_MENTIONS: u32 = 20;
+
 /// The checked form of [`protocol::ShowSummary`].
 #[derive(Clone, Debug, Default)]
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct ShowSummary {
     pub session: Option<Name>,
+    pub mentions: Option<u32>,
 }
 
 impl FromFields for ShowSummary {
     type Call = protocol::ShowSummary;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let session = fields.optional("session", Name::new);
+        let mentions = fields.number("mentions", 0..=MAX_MENTIONS);
+
         Some(Self {
-            session: fields.optional("session", Name::new)?,
+            session: session?,
+            mentions: mentions?,
         })
     }
 }
@@ -65,6 +75,12 @@ pub fn show_summary(
             questions: questions(reader, caller, &lanes, session)?,
             reserved_tasks: attention_tasks(reader, caller, &lanes, handle, &RESERVED)?,
             reviews: attention_tasks(reader, caller, &lanes, handle, &REVIEW)?,
+            mentions: mentions(
+                reader,
+                caller,
+                &lanes,
+                request.mentions.unwrap_or(USUAL_MENTIONS),
+            )?,
         };
 
         Ok(Summary {
@@ -188,6 +204,55 @@ fn attention_tasks(
             })
         },
     )
+}
+
+fn mentions(
+    reader: &dyn Reader,
+    caller: &Caller,
+    lanes: &[LaneId],
+    limit: u32,
+) -> Result<MentionPart, StoreError> {
+    let found = reader.waiting_mentions(&MentionSelection {
+        actor: caller.actor(),
+        readable_lanes: lanes,
+        limit,
+    })?;
+    let items: Result<_, StoreError> = found
+        .into_iter()
+        .map(|WaitingMention { comment, since }| {
+            Ok(AttentionRow {
+                command: answer_to(reader, &comment)?,
+                object: comment_reply(&comment)?,
+                reason: AttentionReason::MentionedYou,
+                waiting_since: time_text(since)?,
+            })
+        })
+        .collect();
+
+    Ok(MentionPart { items: items? })
+}
+
+/// The command that writes back to the author of a comment. A withdrawn question
+/// accepts no reply, also not below one of its replies.
+fn answer_to(reader: &dyn Reader, listed: &ListedComment) -> Result<String, StoreError> {
+    let is_withdrawn = |comment: &Comment| {
+        comment
+            .question()
+            .is_some_and(|question| question.state == QuestionState::Withdrawn)
+    };
+    let ListedComment { comment, task, .. } = listed;
+    let accepts_no_reply = match comment.parent() {
+        Some(parent) => reader
+            .comment(parent)?
+            .is_some_and(|parent| is_withdrawn(&parent.comment)),
+        None => is_withdrawn(comment),
+    };
+
+    Ok(if accepts_no_reply {
+        format!("trasker comment add {task} \"<your comment>\"")
+    } else {
+        format!("trasker comment reply {} \"<your reply>\"", comment.id())
+    })
 }
 
 fn held_tasks(

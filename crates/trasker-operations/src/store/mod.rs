@@ -211,6 +211,13 @@ pub trait Reader {
         selection: &QuestionWaitSelection<'_>,
     ) -> Result<Vec<WaitingQuestion>, StoreError>;
 
+    /// The newest mentions of an actor, on tasks where it did nothing since then.
+    /// Each task has a maximum of one, and the newest is first.
+    fn waiting_mentions(
+        &self,
+        selection: &MentionSelection<'_>,
+    ) -> Result<Vec<WaitingMention>, StoreError>;
+
     /// All open questions on a task, from the oldest to the newest.
     fn open_questions(&self, task: TaskId) -> Result<Vec<ListedComment>, StoreError>;
 
@@ -308,6 +315,26 @@ pub struct WaitingQuestion {
     /// The question.
     pub question: ListedComment,
     /// When a different actor wrote first after the last text of this one.
+    pub since: Timestamp,
+}
+
+/// Selects the mentions of an actor that it did not react to.
+#[derive(Clone, Copy, Debug)]
+pub struct MentionSelection<'a> {
+    /// The mentioned actor.
+    pub actor: ActorId,
+    /// The lanes whose tasks the actor can read.
+    pub readable_lanes: &'a [LaneId],
+    /// The maximum number of mentions.
+    pub limit: u32,
+}
+
+/// A mention that waits for an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingMention {
+    /// The comment whose text mentions the actor.
+    pub comment: ListedComment,
+    /// When it did. An edit can add a mention later than the comment.
     pub since: Timestamp,
 }
 

@@ -398,7 +398,7 @@ pub(super) fn visible_comment(
     Ok(is_visible.then_some(listed))
 }
 
-pub(super) fn reply(listed: &ListedComment) -> Result<protocol::Comment, StoreError> {
+pub(crate) fn reply(listed: &ListedComment) -> Result<protocol::Comment, StoreError> {
     let ListedComment {
         comment,
         author,

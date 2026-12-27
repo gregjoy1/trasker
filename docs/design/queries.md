@@ -52,15 +52,17 @@ The tracker calculates the list for each request. It stores no list and no "seen
 
 Other changes, such as a new priority or a different status of the same type, do not change the wait. If two waits are equal, the older object is first.
 
-**Commands.** The command for a question is `question reply` for the asked actor. For the asker it is `question accept` with the last reply. If this reply is not the answer, the asker replies again. For a task, the command is `task take`.
+**Commands.** The command for a question is `question reply` for the asked actor. For the asker it is `question accept` with the last reply. If this reply is not the answer, the asker replies again. For a task, the command is `task take`. For a mention it is `comment reply`. A withdrawn question accepts no reply, so for a mention in it or below it, the command is `comment add`.
 
 **Mentions**
 
-1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label.
+1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. An event of a relation or of a sub-task does not remove it. Otherwise a text on a different task, such as `#ENG-12`, would remove the row.
 2. Reading does not remove the row, because the tracker does not record reads.
 3. A task has only one row, for its newest mention. Thus one event removes all earlier mentions on that task.
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
-5. An actor that mentions itself gets no row.
+5. An actor that mentions itself gets no row. [External text](collaboration.md#comment-first) mentions no one.
+6. The row stays if the task closes, or if its author removes the mention from the text. It shows the text of the comment now. Its place is the time of the mention, because an edit can add one to an old comment.
+7. The row disappears while the caller cannot read the task.
 
 **Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions of the caller asked. Of the held tasks, only those of this session stay. The questions to the actor, and the tasks that are assigned to it, stay too, because they wait for each of its sessions. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 
