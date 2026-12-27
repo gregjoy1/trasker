@@ -740,8 +740,13 @@ fn send_change<C: Call>(
     text: impl FnOnce(&C::Response) -> String,
 ) -> Result<(), ClientError> {
     call_with(selection, output, request, text).map_err(|error| match error {
-        ClientError::OutcomeUnknown { request_id, .. } => ClientError::OutcomeUnknown {
+        ClientError::OutcomeUnknown {
             request_id,
+            repeat_error,
+            ..
+        } => ClientError::OutcomeUnknown {
+            request_id,
+            repeat_error,
             read: Box::new(read),
         },
         other => other,

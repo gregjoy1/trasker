@@ -171,14 +171,19 @@ pub(crate) enum ClientError {
     #[error("Cannot use the socket {}: {source}.", socket.display())]
     Socket { socket: PathBuf, source: io::Error },
     #[error(
-        "The server gave no reply to the command and to its repeat, so the command could have \
-         succeeded. To learn the result, run the same command again with --request-id \
-         {request_id}{}. The server never does it two times. It remembers this request_id for 7 \
-         days.",
+        "The reply to the command was lost, and {}, so the command could have succeeded. To learn \
+         the result, run the same command again with --request-id {request_id}{}. The server \
+         never does it two times. It remembers this request_id for 7 days.",
+        .repeat_error.as_ref().map_or_else(
+            || "its repeat got no reply".to_owned(),
+            |code| format!("its repeat got the error {code}"),
+        ),
         .read
     )]
     OutcomeUnknown {
         request_id: String,
+        /// The code of the error that the repeat got.
+        repeat_error: Option<String>,
         read: Box<ReadValues>,
     },
     #[error(
@@ -243,9 +248,14 @@ impl ClientError {
                 new(Unavailable, "server_unreachable")
             }
             Self::ConnectionBlocked(_) => new(Unavailable, "connection_blocked"),
-            Self::OutcomeUnknown { request_id, read } => {
-                let body =
-                    new(Unavailable, "outcome_unknown").with("request_id", request_id.as_str());
+            Self::OutcomeUnknown {
+                request_id,
+                repeat_error,
+                read,
+            } => {
+                let body = new(Unavailable, "outcome_unknown")
+                    .with("request_id", request_id.as_str())
+                    .with("repeat_error", repeat_error.clone());
 
                 read.add_to(body)
             }

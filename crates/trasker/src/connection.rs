@@ -51,14 +51,20 @@ pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply,
                 return first;
             };
 
-            match attempt(selection, request).await {
-                Ok(reply) if reply.is_from_operation() => Ok(reply),
-                // Nothing here says what became of the first command.
-                Ok(_) | Err(_) => Err(ClientError::OutcomeUnknown {
-                    request_id,
-                    read: Box::default(),
-                }),
-            }
+            let repeat_error = match attempt(selection, request).await {
+                Ok(reply) => match reply.unrelated_error() {
+                    Some(error) => Some(error.code.clone()),
+                    None => return Ok(reply),
+                },
+                Err(_) => None,
+            };
+
+            // Nothing here says what became of the first command.
+            Err(ClientError::OutcomeUnknown {
+                request_id,
+                repeat_error,
+                read: Box::default(),
+            })
         })
 }
 
@@ -86,13 +92,24 @@ async fn attempt(
 }
 
 impl Reply {
-    /// Says that the server looked for the command and gave a usable answer. The
-    /// other errors can come before that, for example while the server starts.
-    fn is_from_operation(&self) -> bool {
+    /// The error, if it says nothing about an earlier attempt. The server can give
+    /// it before it looks for the `request_id`: it starts, a human revoked the
+    /// token, or it has a fault. All other errors come after that, or are the same
+    /// for each attempt.
+    fn unrelated_error(&self) -> Option<&ErrorBody> {
         self.result
             .as_ref()
             .err()
-            .is_none_or(|error| error.class != ErrorClass::Unavailable)
+            .filter(|error| match error.class {
+                ErrorClass::Unavailable | ErrorClass::Unauthenticated | ErrorClass::Internal => {
+                    true
+                }
+                ErrorClass::Invalid
+                | ErrorClass::Denied
+                | ErrorClass::NotFound
+                | ErrorClass::Conflict
+                | ErrorClass::Refused => false,
+            })
     }
 }
 
