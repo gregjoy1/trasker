@@ -171,6 +171,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::TaskSubTasksClosed(_)
         | EventData::CommentAdded(_)
         | EventData::CommentEdited(_)
+        | EventData::CommentMentioned(_)
         | EventData::QuestionAsked(_)
         | EventData::QuestionReplied(_)
         | EventData::RelationAdded(_)

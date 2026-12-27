@@ -1,9 +1,9 @@
 use serde_json::json;
 use trasker_domain::{
-    Changed, CommentId, LongText, Timestamp,
+    Changed, CommentId, LongText, TaskId, Timestamp,
     access::{Guarded, Origin},
     collaboration::{Comment, NewComment},
-    work::Task,
+    work::{Task, TaskKey},
 };
 use trasker_protocol::{
     self as protocol, CommentQuestion, CommentedTask, LinkedActor, ObjectId, Page,
@@ -18,7 +18,7 @@ use crate::{
     page::ListIdentity,
     reply::Reply,
     store::{Change, Changes, CommentSelection, ListedComment, Reader, StoreError},
-    work::time_text,
+    work::{add_mentions, follow_mentions, time_text},
 };
 
 /// The checked form of [`protocol::AddComment`].
@@ -55,13 +55,13 @@ pub fn add_comment(
     context.command(sender, request, |reader, caller, request| {
         let AddComment { task, body, origin } = request;
         let (task, permit) = caller.task(reader, &task)?;
-        let comment = new_comment(context, caller, &task.task, None, body, origin);
-        let id = comment.object().id();
-        let mut changes = permit.changes();
+        let message = Message {
+            reply_to: None,
+            body,
+            origin,
+        };
 
-        changes.add(context.ids, Change::Comment(comment));
-
-        Ok((changes, id))
+        add(context, reader, caller, &permit, &task.task, message)
     })
 }
 
@@ -104,45 +104,56 @@ pub fn reply_to_comment(
         } = request;
         let (other, task, permit) = caller.comment(reader, comment)?;
 
-        add_reply(
-            context, reader, caller, &permit, &task.task, &other, body, origin,
-        )
+        let message = Message {
+            reply_to: Some(&other),
+            body,
+            origin,
+        };
+
+        add(context, reader, caller, &permit, &task.task, message)
     })
 }
 
-/// Adds a comment below a different one. If this answers a question, the
-/// question records it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a comment and a question have different requests with the same values"
-)]
-pub(super) fn add_reply(
+/// What the caller gives for a new comment.
+pub(super) struct Message<'a> {
+    pub(super) reply_to: Option<&'a Comment>,
+    pub(super) body: LongText,
+    pub(super) origin: Option<Origin>,
+}
+
+/// Adds a comment to a task. If this answers a question, the question records it.
+pub(super) fn add(
     context: Context<'_>,
     reader: &dyn Reader,
     caller: &Caller,
     permit: &Permit<'_>,
     task: &Task,
-    other: &Comment,
-    body: LongText,
-    origin: Option<Origin>,
+    message: Message<'_>,
 ) -> Result<(Changes, CommentId), OperationError> {
-    let reply = new_comment(context, caller, task, Some(other), body, origin);
-    let id = reply.object().id();
-    let question = match other.parent() {
-        Some(parent) => {
-            let parent = reader.comment(parent)?.ok_or_else(|| {
-                StoreError::Damaged(format!("the comment {} has no parent", other.id()))
-            })?;
-
-            parent.comment.record_reply(reply.object(), task.lane())
-        }
-        None => other.record_reply(reply.object(), task.lane()),
+    let Message {
+        reply_to,
+        body,
+        origin,
+    } = message;
+    let id = CommentId::new(context.ids.next());
+    let comment = Comment::add(NewComment {
+        id,
+        task,
+        reply_to,
+        body,
+        author: caller.actor(),
+        origin: caller.origin.of_new_object(origin),
+        created_at: caller.now,
+    });
+    let question = match comment.object().parent() {
+        Some(parent) => reader
+            .comment(parent)?
+            .and_then(|parent| parent.comment.record_reply(comment.object(), task.lane())),
+        None => None,
     };
-    let mut changes = permit.changes();
+    let mut changes = with_mentions(context, reader, caller, permit, task, comment)?;
 
     // The question points to the reply, so the store needs the reply first.
-    changes.add(context.ids, Change::Comment(reply));
-
     if let Some(question) = question {
         changes.add(context.ids, Change::Comment(question));
     }
@@ -150,23 +161,23 @@ pub(super) fn add_reply(
     Ok((changes, id))
 }
 
-fn new_comment(
+/// The changes for a new comment and for what its text mentions.
+pub(super) fn with_mentions(
     context: Context<'_>,
+    reader: &dyn Reader,
     caller: &Caller,
+    permit: &Permit<'_>,
     task: &Task,
-    reply_to: Option<&Comment>,
-    body: LongText,
-    origin: Option<Origin>,
-) -> Changed<Comment> {
-    Comment::add(NewComment {
-        id: CommentId::new(context.ids.next()),
-        task,
-        reply_to,
-        body,
-        author: caller.actor(),
-        origin: caller.origin.of_new_object(origin),
-        created_at: caller.now,
-    })
+    comment: Changed<Comment>,
+) -> Result<Changes, StoreError> {
+    let comment = mention_actors(reader, comment, None, task)?;
+    let keys = comment.object().mentioned_keys();
+    let mut changes = permit.changes();
+
+    changes.add(context.ids, Change::Comment(comment));
+    add_mentions(context, reader, caller, task, &keys, &mut changes)?;
+
+    Ok(changes)
 }
 
 /// The checked form of [`protocol::EditComment`].
@@ -202,12 +213,67 @@ pub fn edit_comment(
         let edited = comment
             .edit(caller.actor(), request.body, task.task.lane(), caller.now)
             .map_err(|_| OperationError::NotAuthor(comment.id()))?;
+        let edited = mention_actors(reader, edited, Some(&comment), &task.task)?;
+        let body_changes = edited.object().body() != comment.body();
+        let keys = edited.object().mentioned_keys();
         let mut changes = permit.changes();
 
         changes.add(context.ids, Change::Comment(edited));
 
+        if body_changes {
+            let mut other_keys = task.task.mentioned_keys();
+
+            other_keys.extend(keys_in_comments(
+                reader,
+                task.task.id(),
+                Some(comment.id()),
+            )?);
+            follow_mentions(
+                context,
+                reader,
+                caller,
+                &task.task,
+                &keys,
+                &other_keys,
+                &mut changes,
+            )?;
+        }
+
         Ok((changes, comment.id()))
     })
+}
+
+/// Adds the events for the actors that the text newly mentions. An unknown handle
+/// is only text. `before` is the comment before an edit.
+fn mention_actors(
+    reader: &dyn Reader,
+    comment: Changed<Comment>,
+    before: Option<&Comment>,
+    task: &Task,
+) -> Result<Changed<Comment>, StoreError> {
+    let actors = reader.actors_by_handles(&comment.object().new_handles(before))?;
+
+    Ok(comment.mention(&actors, task.lane()))
+}
+
+/// The keys of the tasks that the saved comments of a task mention. `except` is a
+/// comment whose saved text is old.
+pub(crate) fn keys_in_comments(
+    reader: &dyn Reader,
+    task: TaskId,
+    except: Option<CommentId>,
+) -> Result<Vec<TaskKey>, StoreError> {
+    let comments = reader.comments(&CommentSelection {
+        task,
+        after: None,
+        limit: u32::MAX,
+    })?;
+
+    Ok(comments
+        .iter()
+        .filter(|listed| Some(listed.comment.id()) != except)
+        .flat_map(|listed| listed.comment.mentioned_keys())
+        .collect())
 }
 
 /// The checked form of [`protocol::ListComments`].

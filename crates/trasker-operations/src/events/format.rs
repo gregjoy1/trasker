@@ -267,6 +267,7 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
         EventData::CommentAdded(change) => comment::encode_added(change)?,
         EventData::CommentEdited(change) => comment::encode_edited(change)?,
+        EventData::CommentMentioned(change) => comment::encode_mentioned(change)?,
         EventData::QuestionAsked(change) => comment::encode_asked(change)?,
         EventData::QuestionReplied(change) => comment::encode_replied(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
@@ -382,6 +383,7 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::CommentAdded => comment::decode_added(stored),
         EventType::CommentEdited => comment::decode_edited(stored),
+        EventType::CommentMentioned => comment::decode_mentioned(stored),
         EventType::QuestionAsked => comment::decode_asked(stored),
         EventType::QuestionReplied => comment::decode_replied(stored),
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),

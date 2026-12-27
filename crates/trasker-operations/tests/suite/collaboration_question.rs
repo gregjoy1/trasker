@@ -18,8 +18,8 @@ use trasker_protocol::{ErrorClass, Origin, Page, Question, QuestionRow, Question
 
 use crate::{
     common::{
-        NOW, TestWorkspace, all_events, full, human, refused, run, stored_changes, types,
-        with_version,
+        NOW, TestWorkspace, all_events, full, human, refused, run, run_with_request_id,
+        stored_changes, types, with_version,
     },
     history::assert_events_explain,
 };
@@ -596,4 +596,53 @@ fn the_stored_events_of_a_question_keep_their_form() {
         stored("question.replied"),
         json!({"last_reply": new(json!(replied.replies[0].id))})
     );
+}
+
+#[test]
+fn a_question_and_its_reply_mention_tasks_and_actors() {
+    let workspace = with_task();
+    let greg = workspace.human();
+
+    for _ in 0..2 {
+        add_task(&workspace);
+    }
+
+    // The replay finds the end of a command from its `request_id`.
+    let question = run_with_request_id(
+        &workspace,
+        &greg,
+        ask_question,
+        &json!({"task": "ENG-1", "asked_actor": "agent", "body": "As in #ENG-2 @greg"}),
+    )
+    .unwrap();
+
+    run_with_request_id(
+        &workspace,
+        &greg,
+        reply_to_question,
+        &json!({"question": question.row.id, "body": "Or #ENG-3 @agent"}),
+    )
+    .unwrap();
+
+    let events = human(
+        &workspace,
+        list_events,
+        &json!({"type": ["comment", "question", "relation"]}),
+    )
+    .items;
+
+    assert_eq!(
+        types(&events),
+        [
+            "question.asked",
+            "comment.mentioned",
+            "relation.added",
+            "comment.added",
+            "comment.mentioned",
+            "relation.added",
+            "question.replied"
+        ]
+    );
+    assert_eq!(events[1].subject.id, question.row.id);
+    explain(&workspace);
 }

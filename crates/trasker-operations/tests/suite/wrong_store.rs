@@ -83,6 +83,7 @@ impl Reader for WrongWriter<'_> {
         workspace() -> Option<Workspace>;
         actor(id: ActorId) -> Option<Actor>;
         actor_by_handle(handle: &Handle) -> Option<Actor>;
+        actors_by_handles(handles: &[Handle]) -> Vec<ActorId>;
         actors(after: Option<&str>, limit: u32) -> Vec<Actor>;
         grants(actor: ActorId) -> Vec<Grant>;
         grant(id: GrantId) -> Option<ListedGrant>;

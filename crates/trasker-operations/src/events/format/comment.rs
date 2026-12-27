@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use trasker_domain::{
     ActorId, CommentId, LongText, TaskId, Timestamp,
     collaboration::{Comment, Question, StoredComment},
-    events::{CommentAdded, CommentEdited, EventData, QuestionAsked, QuestionReplied},
+    events::{
+        CommentAdded, CommentEdited, CommentMentioned, EventData, QuestionAsked, QuestionReplied,
+    },
 };
 use uuid::Uuid;
 
@@ -27,6 +29,11 @@ struct CommentChanges {
 struct CommentTextChanges {
     body: Values<String>,
     edited_at: Values<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CommentMentionChanges {
+    actor: Values<Uuid>,
 }
 
 /// The values of the comment that asks, and those that only a question has.
@@ -84,6 +91,12 @@ pub(super) fn encode_edited(change: &CommentEdited) -> serde_json::Result<String
     serde_json::to_string(&CommentTextChanges {
         body: replaced(&change.body, ToString::to_string),
         edited_at: replaced_optional(&change.edited_at, |time| time.unix_millis()),
+    })
+}
+
+pub(super) fn encode_mentioned(change: &CommentMentioned) -> serde_json::Result<String> {
+    serde_json::to_string(&CommentMentionChanges {
+        actor: Values::created(change.actor.as_uuid()),
     })
 }
 
@@ -158,5 +171,15 @@ pub(super) fn decode_edited(stored: &StoredData) -> Result<EventData, FormatErro
             .read_both_optional("edited_at", |millis| {
                 Some(Timestamp::from_unix_millis(millis))
             })?,
+    }))
+}
+
+pub(super) fn decode_mentioned(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: CommentMentionChanges = parse(stored)?;
+
+    Ok(EventData::CommentMentioned(CommentMentioned {
+        comment: CommentId::new(stored.subject),
+        lane: only_lane(stored)?,
+        actor: changes.actor.read("actor", |id| Some(ActorId::new(id)))?,
     }))
 }

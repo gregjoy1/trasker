@@ -15,9 +15,9 @@ use trasker_domain::{
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
     collaboration::{Comment, LastReply, StoredComment},
     events::{
-        AssignmentChange, CommentAdded, CommentEdited, Event, EventData, EventNumber, LabelUpdated,
-        LaneUpdated, ProjectUpdated, QuestionAsked, QuestionReplied, Replaced, StatusUpdated,
-        TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        AssignmentChange, CommentAdded, CommentEdited, CommentMentioned, Event, EventData,
+        EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated, QuestionAsked, QuestionReplied,
+        Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -112,7 +112,7 @@ struct History {
     /// The actors that cannot send commands.
     deactivated: BTreeSet<ActorId>,
     system: Option<ActorId>,
-    /// The tasks that the text of each task named when it was written.
+    /// The tasks that each task must have a `mentions` relation to.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
     /// The `request_id` of the command that the last event belongs to.
     command: Option<Name>,
@@ -349,6 +349,7 @@ impl History {
             EventData::RelationAdded(change) => self.relate(change.relation),
             EventData::CommentAdded(change) => self.comment(event, change),
             EventData::CommentEdited(change) => self.edit_comment(event, change),
+            EventData::CommentMentioned(change) => self.mention_actor(event, *change),
             EventData::QuestionAsked(change) => self.ask(event, change),
             EventData::QuestionReplied(change) => self.reply_to_question(event, change),
             EventData::RelationRemoved(change) => {
@@ -399,7 +400,7 @@ impl History {
         self.assert_can_get(task.lane(), task.labels().clone());
         self.assert_can_move_to(task.status(), task.status_type());
         self.tasks.insert(task.id(), stored_task(task));
-        self.read_mentions(task.id());
+        self.read_mentions(task.id(), None);
     }
 
     fn update(&mut self, change: &TaskUpdated, now: Timestamp) {
@@ -419,7 +420,7 @@ impl History {
         replace_if(&mut values.due_at, due_at.as_ref());
 
         if description.is_some() {
-            self.read_mentions(of.task);
+            self.read_mentions(of.task, None);
         }
     }
 
@@ -605,7 +606,11 @@ impl History {
         assert_eq!(comment.created_at, event.occurred_at);
         self.assert_can_comment(comment.task, change.lane);
         assert_eq!(comment.question, None);
-        assert_eq!(self.comments.insert(comment.id, comment), None);
+
+        let (id, task) = (comment.id, comment.task);
+
+        assert_eq!(self.comments.insert(id, comment), None);
+        self.read_mentions(task, Some(id));
     }
 
     fn ask(&mut self, event: &Event, change: &QuestionAsked) {
@@ -619,7 +624,11 @@ impl History {
         assert_eq!(question.session, event.cause.session);
         assert!(!self.deactivated.contains(&question.asked), "{event:?}");
         self.assert_can_comment(comment.task, change.lane);
-        assert_eq!(self.comments.insert(comment.id, comment), None);
+
+        let (id, task) = (comment.id, comment.task);
+
+        assert_eq!(self.comments.insert(id, comment), None);
+        self.read_mentions(task, Some(id));
     }
 
     fn reply_to_question(&mut self, event: &Event, change: &QuestionReplied) {
@@ -658,6 +667,17 @@ impl History {
         assert_eq!(comment.edited_at, change.edited_at.old);
         comment.edited_at = change.edited_at.new;
         self.assert_can_comment(task, change.lane);
+        self.read_mentions(task, Some(change.comment));
+    }
+
+    fn mention_actor(&self, event: &Event, change: CommentMentioned) {
+        let comment = &self.comments[&change.comment];
+
+        assert_eq!(comment.author, event.cause.actor);
+        assert_eq!(comment.origin, Origin::Internal);
+        assert!(comment.body.as_str().contains('@'), "{event:?}");
+        assert!(self.actors.contains_key(&change.actor), "{event:?}");
+        self.assert_can_comment(comment.task, change.lane);
     }
 
     fn assert_can_comment(&self, task: TaskId, lane: LaneId) {
@@ -665,30 +685,54 @@ impl History {
         assert!(!self.lanes[&lane].is_archived);
     }
 
-    /// Reads the text again when it changes. The random texts contain a mention
-    /// only as a word, so this needs no Markdown.
-    fn read_mentions(&mut self, id: TaskId) {
-        let task = &self.tasks[&id];
-        let text = match &task.description {
-            Some(description) if description.origin == Origin::Internal => {
-                description.text.as_str()
+    /// Follows a new text of a task: a comment, or the description. Only the new
+    /// text adds relations, and any text of the task can keep one.
+    fn read_mentions(&mut self, id: TaskId, changed: Option<CommentId>) {
+        let description = self.tasks[&id]
+            .description
+            .as_ref()
+            .map(|description| (None, description.origin, &description.text));
+        let comments = self
+            .comments
+            .values()
+            .filter(|comment| comment.task == id)
+            .map(|comment| (Some(comment.id), comment.origin, &comment.body));
+        let mut new = BTreeSet::new();
+        let mut all = BTreeSet::new();
+
+        for (place, origin, text) in description.into_iter().chain(comments) {
+            if origin == Origin::Internal {
+                let named = self.named_tasks(id, text.as_str());
+
+                if place == changed {
+                    new.clone_from(&named);
+                }
+
+                all.extend(named);
             }
-            Some(_) | None => "",
-        };
+        }
+
+        let mentioned = self.mentioned.entry(id).or_default();
+
+        mentioned.retain(|task| all.contains(task));
+        mentioned.extend(new);
+    }
+
+    /// The tasks that a text names now, except its own. The texts contain a
+    /// mention only as a word, so this needs no Markdown.
+    fn named_tasks(&self, own: TaskId, text: &str) -> BTreeSet<TaskId> {
         let keys: BTreeSet<_> = text
             .split_whitespace()
             .filter_map(|word| word.strip_prefix('#'))
             .collect();
-        let named = self
-            .tasks
+
+        self.tasks
             .values()
             .map(|other| (other.key.to_string(), other.id))
             .chain(self.old_keys.iter().map(|(key, id)| (key.clone(), *id)))
-            .filter(|(key, other)| *other != id && keys.contains(key.as_str()))
+            .filter(|(key, other)| *other != own && keys.contains(key.as_str()))
             .map(|(_, other)| other)
-            .collect();
-
-        self.mentioned.insert(id, named);
+            .collect()
     }
 
     fn blockers(&self, task: TaskId) -> Vec<TaskId> {

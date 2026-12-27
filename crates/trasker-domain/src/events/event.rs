@@ -128,6 +128,7 @@ pub enum EventData {
     RelationRemoved(RelationChanged),
     CommentAdded(CommentAdded),
     CommentEdited(CommentEdited),
+    CommentMentioned(CommentMentioned),
     QuestionAsked(QuestionAsked),
     QuestionReplied(QuestionReplied),
     TaskLabelsChanged(TaskLabelsChanged),
@@ -339,6 +340,17 @@ pub struct CommentEdited {
     pub edited_at: Replaced<Option<Timestamp>>,
 }
 
+/// An actor that the new text of a comment names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentMentioned {
+    /// The comment with the text.
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    /// The mentioned actor.
+    pub actor: ActorId,
+}
+
 /// A new question. It has no `CommentAdded`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionAsked {
@@ -446,6 +458,7 @@ impl EventData {
             Self::RelationRemoved(_) => EventType::RelationRemoved,
             Self::CommentAdded(_) => EventType::CommentAdded,
             Self::CommentEdited(_) => EventType::CommentEdited,
+            Self::CommentMentioned(_) => EventType::CommentMentioned,
             Self::QuestionAsked(_) => EventType::QuestionAsked,
             Self::QuestionReplied(_) => EventType::QuestionReplied,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
@@ -505,6 +518,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
             Self::CommentEdited(change) => Subject::Comment(change.comment),
+            Self::CommentMentioned(change) => Subject::Comment(change.comment),
             Self::QuestionAsked(change) => Subject::Question(change.question.id()),
             Self::QuestionReplied(change) => Subject::Question(change.question),
         }
@@ -545,6 +559,7 @@ impl EventData {
             }
             Self::CommentAdded(change) => vec![change.lane],
             Self::CommentEdited(change) => vec![change.lane],
+            Self::CommentMentioned(change) => vec![change.lane],
             Self::QuestionAsked(change) => vec![change.lane],
             Self::QuestionReplied(change) => vec![change.lane],
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
@@ -616,6 +631,7 @@ impl EventData {
             | Self::RelationRemoved(_)
             | Self::CommentAdded(_)
             | Self::CommentEdited(_)
+            | Self::CommentMentioned(_)
             | Self::QuestionAsked(_)
             | Self::QuestionReplied(_)
             | Self::TaskTaken(_)

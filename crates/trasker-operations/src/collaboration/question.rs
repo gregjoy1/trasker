@@ -6,7 +6,7 @@ use trasker_domain::{
 };
 use trasker_protocol::{self as protocol, LinkedActor, Page, QuestionRow};
 
-use super::comment::{add_reply, commented_task, reply as comment_reply};
+use super::comment::{Message, add, commented_task, reply as comment_reply, with_mentions};
 use crate::{
     ActorReference, Answer, Context, OperationError, PageRequest, Sender, TaskReference,
     access::{find_actor, reply_origin, requested_origin},
@@ -14,7 +14,7 @@ use crate::{
     fields::{Fields, FromFields},
     page::ListIdentity,
     reply::Reply,
-    store::{Change, ListedComment, QuestionSelection, Reader, StoreError},
+    store::{ListedComment, QuestionSelection, Reader, StoreError},
     work::time_text,
 };
 
@@ -79,9 +79,7 @@ pub fn ask_question(
                 OperationError::actor_lacks_access(&asked, Level::Comment, task.task.key().lane())
             }
         })?;
-        let mut changes = permit.changes();
-
-        changes.add(context.ids, Change::Comment(question));
+        let changes = with_mentions(context, reader, caller, &permit, &task.task, question)?;
 
         Ok((changes, id))
     })
@@ -125,9 +123,12 @@ pub fn reply_to_question(
             origin,
         } = request;
         let (question, task, permit) = caller.question(reader, question)?;
-        let (changes, _) = add_reply(
-            context, reader, caller, &permit, &task.task, &question, body, origin,
-        )?;
+        let message = Message {
+            reply_to: Some(&question),
+            body,
+            origin,
+        };
+        let (changes, _) = add(context, reader, caller, &permit, &task.task, message)?;
 
         Ok((changes, question.id()))
     })

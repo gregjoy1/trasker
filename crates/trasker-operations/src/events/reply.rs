@@ -160,6 +160,7 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::RelationRemoved(change) => removed(relation(&change.relation)?),
         EventData::CommentAdded(change) => comment_added(&change.comment)?,
         EventData::CommentEdited(change) => comment_edited(change)?,
+        EventData::CommentMentioned(change) => created([("actor", actor(change.actor))]),
         EventData::QuestionAsked(change) => question_asked(&change.question)?,
         EventData::QuestionReplied(change) => replaced([(
             "last_reply",
