@@ -516,6 +516,9 @@ pub struct Task {
     pub metadata: BTreeMap<String, Value>,
     /// The number of its comments, with the replies. `ListComments` gives them.
     pub comment_count: u32,
+    /// The number of its artifacts and of those of its comments, without the
+    /// archived ones. `ListArtifacts` gives them.
+    pub artifact_count: u32,
     /// What the tracker calculates for this reply.
     #[serde(flatten)]
     pub calculated: CalculatedValues,

@@ -332,11 +332,12 @@ fn an_artifact_is_external_if_its_actor_is_or_if_the_caller_says_so() {
 }
 
 #[test]
-fn an_artifact_does_not_change_the_task() {
+fn an_artifact_does_not_change_the_task_and_only_its_number_is_in_the_task() {
     let (mut workspace, comment) = with_work();
     let show = |workspace: &TestWorkspace| human(workspace, show_task, &json!({"task": "ENG-1"}));
     let before = show(&workspace);
 
+    assert_eq!(before.artifact_count, 0);
     workspace.set_time(later(1));
 
     let first = add(&workspace, &json!({"task": "ENG-1"}));
@@ -344,10 +345,17 @@ fn an_artifact_does_not_change_the_task() {
     add(&workspace, &json!({"comment": comment}));
     add(&workspace, &json!({"task": "ENG-2"}));
 
+    let with_count = |count| {
+        let mut task = before.clone();
+
+        task.artifact_count = count;
+        task
+    };
+
     // The version and `updated_at` are equal too.
-    assert_eq!(show(&workspace), before);
+    assert_eq!(show(&workspace), with_count(2));
     archive(&workspace, &first);
-    assert_eq!(show(&workspace), before);
+    assert_eq!(show(&workspace), with_count(1));
 }
 
 #[test]

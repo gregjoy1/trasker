@@ -198,6 +198,10 @@ pub trait Reader {
     /// The artifacts of a selection, from the oldest to the newest.
     fn artifacts(&self, selection: &ArtifactSelection) -> Result<Vec<ListedArtifact>, StoreError>;
 
+    /// The number of the artifacts of a task and of its comments, without the
+    /// archived ones.
+    fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;

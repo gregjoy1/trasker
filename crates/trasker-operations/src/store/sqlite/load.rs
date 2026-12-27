@@ -675,6 +675,15 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn artifact_count(&self, task: TaskId) -> Result<u32, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT count(*) FROM artifacts WHERE task_id = ?1 AND NOT is_archived",
+            )?
+            .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),

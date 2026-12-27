@@ -98,7 +98,7 @@ fn a_human_adds_replaces_archives_and_restores() {
     assert!(
         as_human(&client, &["task", "show", "ENG-1"])
             .success()
-            .contains("\n  Comments: 1\n")
+            .contains("\n  Comments: 1\n  Artifacts: 2\n")
     );
     assert_eq!(
         artifact(&client, &["archive", id(&first)]).success(),

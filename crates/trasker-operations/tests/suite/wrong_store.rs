@@ -122,6 +122,7 @@ impl Reader for WrongWriter<'_> {
         comment_count(task: TaskId) -> u32;
         artifact(id: ArtifactId) -> Option<ListedArtifact>;
         artifacts(selection: &ArtifactSelection) -> Vec<ListedArtifact>;
+        artifact_count(task: TaskId) -> u32;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;
         task_events_after(task: TaskId, after: EventNumber) -> Vec<Event>;
