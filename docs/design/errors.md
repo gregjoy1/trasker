@@ -132,7 +132,7 @@ version_conflict: ENG-2 changed after version 4183. The current version is 4207.
 Read the task again before you change it: trasker task show ENG-2
 ```
 
-If there are no changes after the expected version, the task never had that version, and the message says so.
+If the task never had the expected version, the message says so and lists no changes.
 
 ## Why errors have this form
 
