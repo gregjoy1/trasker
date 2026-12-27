@@ -73,7 +73,9 @@ impl ConfigurationFile {
         let existing = read_contents(&target)?.unwrap_or_default();
 
         self.contents_with(&existing, additions)?;
-        check_writable(&target).map_err(|source| self.write_error(source))
+        check_writable(&target).map_err(|source| self.write_error(source))?;
+
+        Ok(())
     }
 
     /// Adds to the end of the file. Thus the text and the comments of the user
@@ -346,12 +348,13 @@ fn resolve(path: &Path) -> Result<PathBuf, ConfigurationError> {
     }
 }
 
-/// A rename needs no permission on the file itself, so it would also replace a
-/// read-only file.
-fn check_writable(target: &Path) -> io::Result<()> {
+/// Refuses a read-only file, and says if the file exists. A rename needs no
+/// permission on the file itself, so it would also replace a read-only one.
+pub(crate) fn check_writable(target: &Path) -> io::Result<bool> {
     match OpenOptions::new().write(true).open(target) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
