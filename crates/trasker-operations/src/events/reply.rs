@@ -268,27 +268,11 @@ fn label_updated(change: &LabelUpdated) -> Changes {
     } = change;
     let fields = [
         ("name", name.as_ref().map(|name| both(name, text))),
-        (
-            "color",
-            color
-                .as_ref()
-                .map(|color| both(color, |color| optional(color.as_ref(), text))),
-        ),
-        (
-            "description",
-            description.as_ref().map(|description| {
-                both(description, |description| {
-                    optional(description.as_ref(), text)
-                })
-            }),
-        ),
+        ("color", color.as_ref().map(both_optional)),
+        ("description", description.as_ref().map(both_optional)),
     ];
 
-    replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    )
+    changed(fields)
 }
 
 /// It has only the fields that changed.
@@ -301,14 +285,7 @@ fn lane_updated(change: &LaneUpdated) -> Changes {
     } = change;
     let fields = [
         ("name", name.as_ref().map(|name| both(name, text))),
-        (
-            "description",
-            description.as_ref().map(|description| {
-                both(description, |description| {
-                    optional(description.as_ref(), text)
-                })
-            }),
-        ),
+        ("description", description.as_ref().map(both_optional)),
         (
             "default_status",
             default_status
@@ -317,11 +294,7 @@ fn lane_updated(change: &LaneUpdated) -> Changes {
         ),
     ];
 
-    replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    )
+    changed(fields)
 }
 
 /// It has only the fields that changed.
@@ -336,20 +309,8 @@ fn status_updated(change: &StatusUpdated) -> Changes {
     } = change;
     let fields = [
         ("name", name.as_ref().map(|name| both(name, text))),
-        (
-            "color",
-            color
-                .as_ref()
-                .map(|color| both(color, |color| optional(color.as_ref(), text))),
-        ),
-        (
-            "description",
-            description.as_ref().map(|description| {
-                both(description, |description| {
-                    optional(description.as_ref(), text)
-                })
-            }),
-        ),
+        ("color", color.as_ref().map(both_optional)),
+        ("description", description.as_ref().map(both_optional)),
         (
             "position",
             position
@@ -358,11 +319,7 @@ fn status_updated(change: &StatusUpdated) -> Changes {
         ),
     ];
 
-    replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    )
+    changed(fields)
 }
 
 fn archiving(is_archived: bool) -> Changes {
@@ -419,11 +376,7 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
         ("due_at", due_at),
     ];
 
-    Ok(replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    ))
+    Ok(changed(fields))
 }
 
 fn assignment(change: &AssignmentChange) -> Result<[(&'static str, Change); 3], StoreError> {
@@ -460,6 +413,15 @@ fn assignment(change: &AssignmentChange) -> Result<[(&'static str, Change); 3], 
     ])
 }
 
+/// Leaves out each field that did not change.
+fn changed<const N: usize>(fields: [(&str, Option<Change>); N]) -> Changes {
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
 fn replaced<'a>(fields: impl IntoIterator<Item = (&'a str, Change)>) -> Changes {
     fields
         .into_iter()
@@ -472,6 +434,11 @@ fn both<T>(values: &Replaced<T>, write: impl Fn(&T) -> Value) -> Change {
         old: write(&values.old),
         new: write(&values.new),
     }
+}
+
+/// The same for texts that the object can be without.
+fn both_optional(values: &Replaced<Option<impl ToString>>) -> Change {
+    both(values, |value| optional(value.as_ref(), text))
 }
 
 /// The fields of a new object, which have no old values.
