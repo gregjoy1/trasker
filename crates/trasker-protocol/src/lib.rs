@@ -14,6 +14,7 @@ mod reply;
 mod server;
 mod time;
 mod work;
+mod workspace;
 
 pub use access::LinkedActor;
 pub use choice::Choice;
@@ -37,6 +38,7 @@ pub use work::{
     NextTask, Origin, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask,
     TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort, UpdateTask,
 };
+pub use workspace::{ShowWorkspace, UpdateWorkspace, Workspace};
 
 /// The version of the HTTP API. It is also the first part of each path, such as
 /// `/v1`.

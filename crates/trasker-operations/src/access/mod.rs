@@ -4,4 +4,7 @@ mod secret;
 mod workspace;
 
 pub use secret::{Secret, SecretError, SecretHash};
-pub use workspace::{InitializeError, Initialized, initialize};
+pub use workspace::{
+    InitializeError, Initialized, ShowWorkspace, UpdateWorkspace, initialize, show_workspace,
+    update_workspace,
+};

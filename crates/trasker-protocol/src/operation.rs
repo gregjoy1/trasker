@@ -29,6 +29,8 @@ pub enum Operation {
     TaskShow,
     TaskTake,
     TaskUpdate,
+    WorkspaceShow,
+    WorkspaceUpdate,
 }
 
 /// The facts about one operation.
@@ -71,7 +73,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::EventList,
         Self::LabelArchive,
         Self::LabelCreate,
@@ -93,6 +95,8 @@ impl Operation {
         Self::TaskShow,
         Self::TaskTake,
         Self::TaskUpdate,
+        Self::WorkspaceShow,
+        Self::WorkspaceUpdate,
     ];
 
     /// The facts about this operation.
@@ -250,6 +254,21 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/tasks/{task}/update",
                 level: Some(Level::Work),
+            },
+            // Each valid token can read the name, also without grants.
+            Self::WorkspaceShow => Entry {
+                object: "workspace",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/workspace",
+                level: None,
+            },
+            Self::WorkspaceUpdate => Entry {
+                object: "workspace",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/workspace/update",
+                level: Some(Level::Admin),
             },
         }
     }
