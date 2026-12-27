@@ -56,6 +56,7 @@ The number in the path is the version of the API.
 - **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
+- **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
 

@@ -34,7 +34,7 @@ What a caller gets when a command fails, and what it must do next.
 | Class | Code | Cause | Next step in the message |
 | --- | --- | --- | --- |
 | `invalid` | `invalid_value` | A bad format, a missing or unknown field, or a page size outside the limits | Correct the field. The error gives the permitted values. |
-| | `too_large` | A text or a file above its limit | Shorten it, or use an artifact. The error gives the limit and the actual size. |
+| | `too_large` | A text, a list or a file above its limit | Shorten it, or use an artifact for a long text. The error gives the limit and the actual size. |
 | | `route_unknown` | An unknown path, or a wrong method | Use a route that the message names |
 | | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
 | | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
