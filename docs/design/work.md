@@ -16,7 +16,7 @@ The rules for tasks, relations and labels.
 | `lane`, `status` | yes | The status must belong to the lane. |
 | `version` | yes | A value that prevents lost changes: the number of the last event that changed the task. See [R3](events.md#rules-for-all-changes) for the changes that count. |
 | `origin` | yes | `internal` or `external`. See [External content](external-content.md). |
-| `created_by`, `created_at`, `updated_at` | yes | The server sets them. |
+| `created_by`, `created_at`, `updated_at` | yes | The server sets them. A take, a release and an assignment set `updated_at`, but do not change the `version`. |
 | `description` | no | Markdown. |
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
 | `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
