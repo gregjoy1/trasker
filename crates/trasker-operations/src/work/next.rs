@@ -1,16 +1,16 @@
 use std::fmt::Display;
 
 use trasker_domain::{
-    LaneId, TaskId,
+    TaskId,
     access::{Level, Scope},
-    flow::{LaneKey, StatusType},
+    flow::StatusType,
     work::TaskOrder,
 };
 use trasker_protocol::{self as protocol, TakenTask, TaskOrKey};
 
 use super::filter::{RequestedFilter, UsedFilters, task_facts};
 use crate::{
-    Answer, Context, LaneReference, Reference, Sender,
+    Answer, Context, LaneReference, Sender,
     caller::{Caller, Outcome},
     fields::{Fields, FromFields},
     reply::Reply,
@@ -29,9 +29,7 @@ impl FromFields for NextTask {
     type Call = protocol::NextTask;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let filter = RequestedFilter::from_fields(fields);
 
         Some(Self {

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use trasker_domain::{
-    LaneId, LongText, Name, StatusId, TaskId, Timestamp,
+    LongText, Name, StatusId, TaskId, TextError, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
-    flow::{LaneKey, StatusChoice, StatusType},
+    flow::{StatusChoice, StatusType},
     work::{
         CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
         MetadataValue, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskOrder, TaskPlace,
@@ -58,9 +58,7 @@ impl FromFields for CreateTask {
     type Call = protocol::CreateTask;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lane = fields.required("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lane = fields.required("lane", LaneReference::of_lane);
         let title = fields.required("title", Title::new);
         let description = fields.optional("description", LongText::new);
         let priority = fields.one_of("priority");
@@ -94,15 +92,21 @@ impl FromFields for CreateTask {
     }
 }
 
+/// Reads the name or the identifier of a status.
+pub(super) fn named_status(text: String) -> Result<StatusChoice, TextError> {
+    Ok(match Reference::parse(text, StatusId::new, Name::new)? {
+        Reference::Id(id) => StatusChoice::Id(id),
+        Reference::Name(name) => StatusChoice::Name(name),
+    })
+}
+
 /// Reads the status that a request selects, with its name or with its type.
 #[expect(
     clippy::option_option,
     reason = "the same meaning as in `Fields::optional`"
 )]
 pub(super) fn status_choice(fields: &mut Fields) -> Option<Option<StatusChoice>> {
-    let status = fields.optional("status", |text| {
-        Reference::parse(text, StatusId::new, Name::new)
-    });
+    let status = fields.optional("status", named_status);
     let status_type = fields.one_of("status_type");
 
     if let (Some(Some(_)), Some(Some(_))) = (&status, &status_type) {
@@ -111,13 +115,9 @@ pub(super) fn status_choice(fields: &mut Fields) -> Option<Option<StatusChoice>>
         fields.refuse("status_type", problem);
     }
 
-    let status = status?.map(|status| match status {
-        Reference::Id(id) => StatusChoice::Id(id),
-        Reference::Name(name) => StatusChoice::Name(name),
-    });
     let status_type = status_type?.map(requested_type).map(StatusChoice::Type);
 
-    Some(status.or(status_type))
+    Some(status?.or(status_type))
 }
 
 /// Makes a task. A caller with only `submit` gets its key and nothing else.
@@ -232,9 +232,7 @@ impl FromFields for ListTasks {
     type Call = protocol::ListTasks;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let closed = fields.choice("closed");
         let filter = RequestedFilter::from_fields(fields);
         let assignees = fields.list("assignee", actor_reference);

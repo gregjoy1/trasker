@@ -2,7 +2,7 @@ use serde_json::Map;
 use trasker_domain::{
     Color, LabelId, LaneId, Name, Summary,
     access::{Guarded, Scope},
-    flow::{Lane, LaneKey},
+    flow::Lane,
     work::{Label, LabelChoice, LabelError, LabelUpdate, NewLabel},
 };
 use trasker_protocol::{self as protocol, LinkedLabel, LinkedLane, Page};
@@ -32,9 +32,7 @@ impl FromFields for CreateLabel {
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let name = fields.required("name", Name::new);
-        let lane = fields.optional("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lane = fields.optional("lane", LaneReference::of_lane);
         let color = fields.optional("color", Color::new);
         let description = fields.optional("description", Summary::new);
 
@@ -299,9 +297,7 @@ impl FromFields for ListLabels {
     type Call = protocol::ListLabels;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let name = fields.optional("name", Name::new);
         let archived = fields.choice("archived");
         let page = PageRequest::from_fields(fields);

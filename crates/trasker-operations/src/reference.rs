@@ -3,7 +3,7 @@ use std::fmt;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
     access::Handle,
-    flow::LaneKey,
+    flow::{LaneKey, LaneKeyError},
     work::{TaskKey, TaskKeyError},
 };
 use uuid::Uuid;
@@ -25,6 +25,13 @@ pub type TaskReference = Reference<TaskId, TaskKey>;
 
 /// Names an actor.
 pub type ActorReference = Reference<ActorId, Handle>;
+
+impl LaneReference {
+    /// Reads the key or the identifier of a lane.
+    pub(crate) fn of_lane(text: String) -> Result<Self, LaneKeyError> {
+        Self::parse(text, LaneId::new, LaneKey::new)
+    }
+}
 
 impl TaskReference {
     /// Reads the key or the identifier of a task.

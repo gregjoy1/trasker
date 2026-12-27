@@ -7,7 +7,7 @@ use trasker_domain::{
     LaneId,
     access::{Level, Scope},
     events::{EventNumber, EventType, ObjectType},
-    flow::{Lane, LaneKey, StatusType},
+    flow::{Lane, StatusType},
 };
 use trasker_protocol::{self as protocol, Page};
 use uuid::Uuid;
@@ -37,9 +37,7 @@ impl FromFields for ListEvents {
     type Call = protocol::ListEvents;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
-        let lanes = fields.list("lane", |text| {
-            Reference::parse(text, LaneId::new, LaneKey::new)
-        });
+        let lanes = fields.list("lane", LaneReference::of_lane);
         let types = fields.list("type", |text| TypeFilter::parse(&text));
         let subjects = fields.list("subject", |text| SubjectReference::parse(&text));
         let position = fields.optional("position", |text| {
