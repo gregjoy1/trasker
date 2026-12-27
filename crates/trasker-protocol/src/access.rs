@@ -66,6 +66,32 @@ impl Call for UpdateActor {
     type Response = Actor;
 }
 
+/// Stops all tokens of an actor. Its history, grants and tasks stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeactivateActor {
+    /// The handle or the identifier. It is a part of the path.
+    pub actor: String,
+}
+
+impl Call for DeactivateActor {
+    const OPERATION: Operation = Operation::ActorDeactivate;
+
+    type Response = Actor;
+}
+
+/// Permits a deactivated actor to operate again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReactivateActor {
+    /// The handle or the identifier. It is a part of the path.
+    pub actor: String,
+}
+
+impl Call for ReactivateActor {
+    const OPERATION: Operation = Operation::ActorReactivate;
+
+    type Response = Actor;
+}
+
 /// A user of the tracker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {

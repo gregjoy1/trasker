@@ -1,15 +1,18 @@
 use serde_json::json;
 use trasker_domain::{
     ActorId, GrantId, Name,
-    access::{Actor, ActorKind, ActorState, Grant, Handle, NewActor, Origin, Scope},
+    access::{
+        Actor, ActorKind, ActorState, DeactivateError, Grant, Handle, NewActor, Origin, Scope,
+    },
     events::ObjectType,
 };
 use trasker_protocol::{self as protocol, ExternalOrigin, NewActorKind, Page};
 
+use super::token::workspace_admins;
 use crate::{
     ActorReference, Answer, Context, OperationError, PageRequest, Reference, Sender,
     caller::Caller,
-    fields::{Fields, FromFields},
+    fields::{Fields, FromFields, Mistakes, Problem},
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
@@ -128,6 +131,83 @@ pub fn update_actor(
             context.ids,
             Change::Actor(actor.update(request.display_name)),
         );
+
+        Ok((changes, actor.id()))
+    })
+}
+
+/// The checked form of [`protocol::DeactivateActor`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct DeactivateActor {
+    pub actor: ActorReference,
+}
+
+impl FromFields for DeactivateActor {
+    type Call = protocol::DeactivateActor;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            actor: fields.required("actor", ActorReference::of_actor)?,
+        })
+    }
+}
+
+/// Stops all tokens of an actor, from the next command.
+pub fn deactivate_actor(
+    context: Context<'_>,
+    sender: &Sender,
+    request: DeactivateActor,
+) -> Answer<protocol::Actor> {
+    context.command(sender, request, |reader, caller, request| {
+        let actor = find_actor(reader, &request.actor)?;
+        let permit = caller.check(reader, Scope::Workspace)?;
+        let deactivated = actor
+            .deactivate(&workspace_admins(reader)?, caller.now)
+            .map_err(|error| match error {
+                DeactivateError::System => {
+                    Mistakes::one("actor", Problem::new(error.to_string())).into()
+                }
+                DeactivateError::LastAdmin(error) => OperationError::from(error),
+            })?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Actor(deactivated));
+
+        Ok((changes, actor.id()))
+    })
+}
+
+/// The checked form of [`protocol::ReactivateActor`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ReactivateActor {
+    pub actor: ActorReference,
+}
+
+impl FromFields for ReactivateActor {
+    type Call = protocol::ReactivateActor;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            actor: fields.required("actor", ActorReference::of_actor)?,
+        })
+    }
+}
+
+/// Permits the tokens and the grants of an actor to operate again.
+pub fn reactivate_actor(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ReactivateActor,
+) -> Answer<protocol::Actor> {
+    context.command(sender, request, |reader, caller, request| {
+        let actor = find_actor(reader, &request.actor)?;
+        let permit = caller.check(reader, Scope::Workspace)?;
+        let reactivated = actor.reactivate();
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Actor(reactivated));
 
         Ok((changes, actor.id()))
     })

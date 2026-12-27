@@ -1,7 +1,10 @@
 use thiserror::Error;
 
-use super::{Actor, Handle};
-use crate::{ActorId, Changed, GrantId, LaneId, events::EventData};
+use super::{Actor, Handle, LastAdmin, WorkspaceAdmins};
+use crate::{
+    ActorId, Changed, GrantId, LaneId, Timestamp,
+    events::{EventData, ObjectType},
+};
 
 /// How much a grant permits. A later level is higher, but `Submit` is not a
 /// part of `Read` and `Comment`.
@@ -123,13 +126,24 @@ impl Grant {
     ///
     /// # Errors
     ///
-    /// Refuses to end the grant of the last workspace admin.
-    pub fn revoke(&self, admins: &WorkspaceAdmins) -> Result<Changed<Self>, LastAdmin> {
+    /// Refuses to end the access of the last workspace admin that has a usable
+    /// token.
+    pub fn revoke(
+        &self,
+        admins: &WorkspaceAdmins,
+        now: Timestamp,
+    ) -> Result<Changed<Self>, LastAdmin> {
         if self.is_revoked() {
             return Ok(Changed::existing(self.clone(), []));
         }
 
-        admins.check_without(self)?;
+        // An actor has a level in a scope only one time, so no second grant keeps
+        // it an admin.
+        if (self.level(), self.scope()) == (Level::Admin, Scope::Workspace) {
+            admins.check_without(now, ObjectType::Grant, |actor, _| {
+                actor.id() == self.actor()
+            })?;
+        }
 
         let revoked = Self(StoredGrant {
             is_revoked: true,
@@ -179,38 +193,6 @@ impl Grant {
     }
 }
 
-/// The grants of `admin` on the workspace that active actors have now. Without
-/// one, no one could give access again, so each command that can end the last
-/// one must ask here.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceAdmins(Vec<Grant>);
-
-impl WorkspaceAdmins {
-    /// `grants` must be all grants of the workspace that fit.
-    #[must_use]
-    pub fn new(grants: Vec<Grant>) -> Self {
-        Self(grants)
-    }
-
-    /// Checks that a workspace admin stays if this grant ends. A grant that
-    /// makes no one an admin can always end.
-    fn check_without(&self, ended: &Grant) -> Result<(), LastAdmin> {
-        let (ending, staying): (Vec<_>, Vec<_>) =
-            self.0.iter().partition(|grant| grant.id() == ended.id());
-
-        if !ending.is_empty() && staying.is_empty() {
-            return Err(LastAdmin);
-        }
-
-        Ok(())
-    }
-}
-
-/// The change would leave the workspace without an active admin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("the workspace must keep an active actor with admin")]
-pub struct LastAdmin;
-
 /// The `system` actor can have no grants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("is the tracker itself, and it can have no grants. Select a different actor")]
@@ -222,10 +204,11 @@ mod tests {
 
     use super::*;
     use crate::{
-        Name,
-        access::{ActorKind, NewActor, Origin},
+        Name, TokenId,
+        access::{ActorKind, NewActor, NewToken, Origin, Token},
     };
 
+    const NOW: Timestamp = Timestamp::from_unix_millis(1_000);
     const LANE: Scope = Scope::Lane(LaneId::new(Uuid::from_u128(1)));
 
     fn grant_id(id: u128) -> GrantId {
@@ -272,7 +255,7 @@ mod tests {
     fn a_grant_ends_one_time_and_can_be_given_again() {
         let given = give(1, Level::Admin, LANE, &[]).object().clone();
         let none = WorkspaceAdmins::new(Vec::new());
-        let revoked = given.revoke(&none).unwrap();
+        let revoked = given.revoke(&none, NOW).unwrap();
 
         assert!(!revoked.is_new());
         assert!(revoked.object().is_revoked());
@@ -281,7 +264,7 @@ mod tests {
             [EventData::GrantRevoked(revoked.object().clone())]
         );
 
-        let again = revoked.object().revoke(&none).unwrap();
+        let again = revoked.object().revoke(&none, NOW).unwrap();
 
         assert_eq!(
             (again.object(), again.events()),
@@ -291,21 +274,27 @@ mod tests {
     }
 
     #[test]
-    fn the_last_workspace_admin_stays() {
-        let [first, second] = [1, 2].map(|id| {
-            give(id, Level::Admin, Scope::Workspace, &[])
-                .object()
-                .clone()
-        });
-        let work = give(3, Level::Work, Scope::Workspace, &[]).object().clone();
-        let both = WorkspaceAdmins::new(vec![first.clone(), second.clone()]);
-        let one = WorkspaceAdmins::new(vec![first.clone()]);
+    fn only_a_grant_that_makes_the_last_admin_must_stay() {
+        let actor = agent();
+        let new = NewToken {
+            id: TokenId::new(Uuid::from_u128(1)),
+            name: None,
+            kind: None,
+            created_at: NOW,
+            expires_at: None,
+        };
+        let token = Token::create(new, &actor).unwrap().object().clone();
+        let admins = WorkspaceAdmins::new(vec![(actor, token)]);
 
-        assert!(first.revoke(&both).is_ok());
-        assert_eq!(first.revoke(&one), Err(LastAdmin));
-        // The actor of the second one is not active, so it is not an admin.
-        assert!(second.revoke(&one).is_ok());
-        assert!(work.revoke(&one).is_ok());
+        for (level, scope, permitted) in [
+            (Level::Admin, Scope::Workspace, false),
+            (Level::Work, Scope::Workspace, true),
+            (Level::Admin, LANE, true),
+        ] {
+            let revoked = give(1, level, scope, &[]).object().revoke(&admins, NOW);
+
+            assert_eq!(revoked.is_ok(), permitted, "{level:?} {scope:?}");
+        }
     }
 
     #[test]

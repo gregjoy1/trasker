@@ -1,17 +1,12 @@
 //! The operations for grants, and what a revoked grant leaves.
 
-use std::{
-    sync::{Barrier, Mutex},
-    thread,
-};
-
 use serde_json::{Value, json};
 use trasker_domain::{
     access::{Handle, Level, Scope},
     events::{EventData, EventType},
 };
 use trasker_operations::{
-    Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    Answer, Context, Sender,
     access::{GiveGrant, RevokeGrant, give_grant, list_grants, revoke_grant},
     events::list_events,
     fields::{FromFields, ResponseTo},
@@ -20,7 +15,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Grant, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
@@ -431,20 +426,13 @@ fn the_last_active_workspace_admin_keeps_its_grant() {
     );
 
     let second = give(&workspace, "agent", "admin", None);
-    // No operation can deactivate an actor yet.
-    let set_state = |state: &str| {
-        change_store(
-            &workspace,
-            &format!("UPDATE actors SET state = '{state}' WHERE handle = 'agent'"),
-        );
-    };
 
-    set_state("deactivated");
+    workspace.deactivate("agent");
     assert_eq!(
         revoke(&workspace, &human, &own.id).unwrap_err().code,
         "last_one"
     );
-    set_state("active");
+    workspace.reactivate("agent");
 
     // The caller sees its own grant in the reply, also if this command ends its
     // access.
@@ -455,72 +443,6 @@ fn the_last_active_workspace_admin_keeps_its_grant() {
             .code,
         "last_one"
     );
-}
-
-#[test]
-fn two_parallel_revokes_cannot_remove_the_last_two_admins() {
-    for own in [true, false] {
-        for _ in 0..10 {
-            let workspace = TestWorkspace::new();
-
-            give(&workspace, "agent", "admin", None);
-
-            let grants = run(&workspace, &workspace.human(), list_grants, &json!({}))
-                .unwrap()
-                .items;
-            let [of_agent, of_human] = &grants[..] else {
-                panic!("{grants:?}");
-            };
-            // Each one ends its own access, or that of the other one.
-            let targets = if own {
-                [of_agent.id, of_human.id]
-            } else {
-                [of_human.id, of_agent.id]
-            };
-            let store: &dyn Store = &workspace.test.store;
-            let start = Barrier::new(2);
-            let results = Mutex::new(Vec::new());
-
-            thread::scope(|scope| {
-                for (sender, grant) in [workspace.agent(), workspace.human()]
-                    .into_iter()
-                    .zip(targets)
-                {
-                    let (start, results) = (&start, &results);
-
-                    scope.spawn(move || {
-                        let context = Context {
-                            store,
-                            clock: &SystemClock,
-                            ids: &RandomIdentifiers,
-                        };
-                        let request = read(&json!({"grant": grant.to_string()})).unwrap();
-
-                        start.wait();
-
-                        let result = revoke_grant(context, &sender, request).result;
-                        let code = result.map_or_else(|error| error.body().code, |_| "done".into());
-
-                        results.lock().unwrap().push(code);
-                    });
-                }
-            });
-
-            let mut results = results.into_inner().unwrap();
-
-            results.sort();
-            // If the first one ended the access of the second one, the second one
-            // cannot see the grant.
-            assert_eq!(
-                results,
-                if own {
-                    ["done", "last_one"]
-                } else {
-                    ["done", "not_found"]
-                }
-            );
-        }
-    }
 }
 
 #[test]

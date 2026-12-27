@@ -136,6 +136,8 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::WorkspaceUpdated(_)
         | EventData::ActorCreated(_)
         | EventData::ActorUpdated(_)
+        | EventData::ActorDeactivated(_)
+        | EventData::ActorReactivated(_)
         | EventData::GrantGiven(_)
         | EventData::GrantRevoked(_)
         | EventData::TokenCreated(_)

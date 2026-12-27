@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
-    access::{Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
+    access::{ActorState, Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, TokenRevoked, WorkspaceUpdated},
     flow::{Status, StoredStatus},
 };
@@ -29,6 +29,18 @@ pub(crate) const FORMAT_VERSION: i64 = 1;
 /// The place of the new status type in the changes of `task.status_changed`. A
 /// filter reads it there.
 pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
+
+/// The change of `actor.deactivated`.
+pub(crate) const DEACTIVATED: Replaced<ActorState> = Replaced {
+    old: ActorState::Active,
+    new: ActorState::Deactivated,
+};
+
+/// The change of `actor.reactivated`.
+pub(crate) const REACTIVATED: Replaced<ActorState> = Replaced {
+    old: ActorState::Deactivated,
+    new: ActorState::Active,
+};
 
 /// The stored form of what changed.
 #[derive(Debug)]
@@ -210,6 +222,8 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::ActorCreated(actor) => actor::encode_created(actor)?,
         EventData::ActorUpdated(change) => actor::encode_updated(change)?,
+        EventData::ActorDeactivated(_) => actor::encode_state(DEACTIVATED)?,
+        EventData::ActorReactivated(_) => actor::encode_state(REACTIVATED)?,
         EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges::given(grant))?,
         EventData::GrantRevoked(grant) => {
             serde_json::to_string(&GrantChanges::given(grant).reversed())?
@@ -296,6 +310,8 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         }
         EventType::ActorCreated => actor::decode_created(stored),
         EventType::ActorUpdated => actor::decode_updated(stored),
+        EventType::ActorDeactivated => Ok(EventData::ActorDeactivated(ActorId::new(subject))),
+        EventType::ActorReactivated => Ok(EventData::ActorReactivated(ActorId::new(subject))),
         EventType::GrantGiven => {
             let changes: GrantChanges = parse(stored)?;
 

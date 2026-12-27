@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use serde_json::json;
 use trasker_domain::{
     ActorId, Name, Timestamp, TokenId,
-    access::{Actor, AdminTokens, NewToken, Readable, Scope, Token, TokenKind},
+    access::{Actor, NewToken, Readable, Scope, Token, TokenKind, WorkspaceAdmins},
     events::ObjectType,
 };
 use trasker_protocol::{self as protocol, LinkedActor, NewSecret, Page, time_from_text};
@@ -121,19 +121,25 @@ pub fn revoke_token(
 ) -> Answer<protocol::Token> {
     context.command(sender, request, |reader, caller, request| {
         let (token, permit) = caller.token(reader, request.token)?;
-        let mut actors = Actors::new(reader);
-        let admin_tokens: Result<Vec<_>, StoreError> = reader
-            .admin_tokens()?
-            .into_iter()
-            .map(|token| Ok((actors.of(&token)?.clone(), token)))
-            .collect();
-        let revoked = token.revoke(&AdminTokens::new(admin_tokens?), caller.now)?;
+        let revoked = token.revoke(&workspace_admins(reader)?, caller.now)?;
         let mut changes = permit.changes();
 
         changes.add(context.ids, Change::RevokedToken(revoked));
 
         Ok((changes, token.id()))
     })
+}
+
+/// Loads what each command needs that can end the access of an admin.
+pub(super) fn workspace_admins(reader: &dyn Reader) -> Result<WorkspaceAdmins, StoreError> {
+    let mut actors = Actors::new(reader);
+    let tokens: Result<_, StoreError> = reader
+        .admin_tokens()?
+        .into_iter()
+        .map(|token| Ok((actors.of(&token)?.clone(), token)))
+        .collect();
+
+    tokens.map(WorkspaceAdmins::new)
 }
 
 /// The checked form of [`protocol::ListTokens`].

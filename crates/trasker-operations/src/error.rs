@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
-    access::{Handle, HandleTaken, LastAdmin, LastAdminToken, Level, Scope, TokenInvalid},
-    events::RequestIdReused,
+    access::{Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    events::{ObjectType, RequestIdReused},
     flow::{LaneArchived, LaneInUse, LaneKey, LaneKeyTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
@@ -56,23 +56,14 @@ pub enum OperationError {
         .0.0
     )]
     HandleTaken(#[from] HandleTaken),
-    /// No workspace admin could use a token after the command.
-    #[error(
-        "This is the last token that a workspace admin can use, so nothing changed. First make a \
-         new token for a workspace admin: trasker token create <actor>"
-    )]
-    LastAdminToken(#[from] LastAdminToken),
     /// The computer cannot make a secret.
     #[error(transparent)]
     Secret(#[from] SecretError),
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
-    /// The workspace would have no active admin.
-    #[error(
-        "This would end the access of the last workspace admin. First give this level to a \
-         different actor: trasker grant give <actor> admin --whole-workspace"
-    )]
+    /// The workspace would have no active admin that has a usable token.
+    #[error("{}", last_admin_message(.0.0))]
     LastAdmin(#[from] LastAdmin),
     /// The name belongs to a label. A lane and the workspace share their names.
     #[error(
@@ -144,8 +135,8 @@ pub enum OperationError {
     TaskClosed(TaskKey),
     /// The new assignee cannot do the task.
     #[error(
-        "The actor {handle} does not have the level work on the lane {lane}. Select a different \
-         actor."
+        "The actor {handle} is deactivated, or does not have the level work on the lane {lane}. \
+         Select a different actor."
     )]
     ActorLacksAccess {
         /// The permanent identifier of the actor.
@@ -193,6 +184,20 @@ pub enum OperationError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// A different token is sufficient after the end of a token. After the end of a
+/// grant or an actor, there must be a different admin.
+fn last_admin_message(ended: ObjectType) -> &'static str {
+    if ended == ObjectType::Token {
+        "This is the last token that a workspace admin can use, so nothing changed. First make a \
+         new token for a workspace admin: trasker token create <actor>"
+    } else {
+        "This would end the access of the last workspace admin that has a usable token, so \
+         nothing changed. First give this level to a different active actor: trasker grant give \
+         <actor> admin --whole-workspace. If that actor has no usable token, also make one: \
+         trasker token create <actor>"
+    }
 }
 
 /// A [`Scope`] with the name that a person knows.
@@ -287,18 +292,17 @@ impl OperationError {
                     .with("object", "actor")
                     .with("handle", handle.as_str())
             }
-            Self::LastAdminToken(LastAdminToken) => {
-                ErrorBody::new(ErrorClass::Refused, "last_one", message).with("object", "token")
-            }
             Self::LaneKeyTaken(LaneKeyTaken(key)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
             }
-            Self::LastAdmin(LastAdmin) => ErrorBody::new(ErrorClass::Refused, "last_one", message)
-                .with("object", "grant")
-                .with("level", level_name(Level::Admin))
-                .with("scope", json!({"type": "workspace"})),
+            Self::LastAdmin(LastAdmin(ended)) => {
+                ErrorBody::new(ErrorClass::Refused, "last_one", message)
+                    .with("object", ended.name())
+                    .with("level", level_name(Level::Admin))
+                    .with("scope", json!({"type": "workspace"}))
+            }
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")

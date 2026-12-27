@@ -17,8 +17,8 @@ use trasker_domain::{
 use trasker_operations::{
     Clock, Context, Identifiers, Reference, Sender,
     access::{
-        GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token, give_grant,
-        initialize, revoke_grant, revoke_token,
+        GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token,
+        deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant, revoke_token,
     },
     fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
@@ -209,6 +209,24 @@ impl TestWorkspace {
         let request = read(&json!({"token": token})).unwrap();
 
         revoke_token(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Deactivates an actor with `actor deactivate`, as the human.
+    pub(crate) fn deactivate(&self, actor: &str) {
+        let request = read(&json!({"actor": actor})).unwrap();
+
+        deactivate_actor(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Reactivates an actor with `actor reactivate`, as the human.
+    pub(crate) fn reactivate(&self, actor: &str) {
+        let request = read(&json!({"actor": actor})).unwrap();
+
+        reactivate_actor(self.context(), &self.human(), request)
             .result
             .unwrap();
     }

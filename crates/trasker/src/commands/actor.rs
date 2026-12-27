@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    Actor, Choice, CreateActor, ExternalOrigin, ListActors, NewActorKind, Origin, Page, ShowActor,
-    UpdateActor,
+    Actor, ActorState, Choice, CreateActor, DeactivateActor, ExternalOrigin, ListActors,
+    NewActorKind, Origin, Page, ReactivateActor, ShowActor, UpdateActor,
 };
 
 use super::{PageArguments, call, choices, list};
@@ -21,6 +21,12 @@ pub(crate) enum ActorCommand {
     Show(ActorArguments),
     /// Change the display name of an actor. It needs `admin` on the workspace
     Update(UpdateArguments),
+    /// Stop all tokens of an actor. Its history, grants and tasks stay. It needs
+    /// `admin` on the workspace
+    Deactivate(ActorArguments),
+    /// Permit a deactivated actor to operate again. It needs `admin` on the
+    /// workspace
+    Reactivate(ActorArguments),
 }
 
 /// Selects one actor.
@@ -87,6 +93,12 @@ pub(super) fn run(
             call(common, output, &ShowActor { actor }, full)
         }
         ActorCommand::Update(arguments) => call(common, output, &update(arguments)?, full),
+        ActorCommand::Deactivate(ActorArguments { actor }) => {
+            call(common, output, &DeactivateActor { actor }, full)
+        }
+        ActorCommand::Reactivate(ActorArguments { actor }) => {
+            call(common, output, &ReactivateActor { actor }, full)
+        }
     }
 }
 
@@ -152,7 +164,13 @@ fn rows(page: &Page<Actor>) -> String {
                 ""
             };
 
-            format!("{}{external}", row(actor))
+            let deactivated = if actor.state == Some(ActorState::Deactivated) {
+                "  (deactivated)"
+            } else {
+                ""
+            };
+
+            format!("{}{external}{deactivated}", row(actor))
         })
         .collect::<Vec<_>>()
         .join("\n")

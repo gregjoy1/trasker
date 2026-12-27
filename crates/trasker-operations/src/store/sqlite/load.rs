@@ -4,8 +4,8 @@ use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
     ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
-        Actor, ActorState, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken,
-        Token, Workspace, WorkspaceName,
+        Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
+        Workspace, WorkspaceName,
     },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
@@ -154,22 +154,6 @@ impl<T: HasConnection> Reader for T {
             "SELECT id, actor_id, level, scope, lane_id, is_revoked FROM grants
              WHERE actor_id = ?1 AND NOT is_revoked ORDER BY id",
             params![actor.to_string()],
-            grant,
-        )
-    }
-
-    fn workspace_admin_grants(&self) -> Result<Vec<Grant>, StoreError> {
-        many(
-            self.connection(),
-            "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked
-             FROM grants JOIN actors ON actors.id = actor_id
-             WHERE level = ?1 AND scope = ?2 AND NOT is_revoked AND state = ?3
-             ORDER BY grants.id",
-            params![
-                Level::Admin.stored_name(),
-                scope_name(Scope::Workspace),
-                ActorState::Active.stored_name(),
-            ],
             grant,
         )
     }

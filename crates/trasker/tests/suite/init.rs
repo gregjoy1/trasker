@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::{
     client_home::{ClientHome, Finished, finish},
     home::run_in_terminal,
+    task::as_human,
 };
 
 const CONFIGURATION: &str = "config/trasker/cli/config.toml";
@@ -671,4 +672,27 @@ fn the_path_of_an_entry_must_be_absolute() {
 
     refused.assert_error(2, "config_invalid");
     assert!(refused.stderr.contains("absolute"));
+}
+
+#[test]
+fn a_deactivated_local_agent_gets_work_that_operates_after_a_reactivate() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let create = ["task", "create", "Fix login"];
+
+    as_human(&client, &["actor", "deactivate", "agent"]).success();
+    run_in(&client, &shop, &AS_HUMAN).success();
+
+    let grants = as_human(&client, &["grant", "list"]).success();
+
+    assert!(
+        grants
+            .lines()
+            .any(|line| line.contains("agent") && line.contains("work") && line.contains("SHOP")),
+        "{grants}"
+    );
+    run_in(&client, &shop, &create).assert_error(1, "token_invalid");
+    as_human(&client, &["actor", "reactivate", "agent"]).success();
+    run_in(&client, &shop, &create).success();
 }

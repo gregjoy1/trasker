@@ -6,7 +6,7 @@ use std::thread;
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
     ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
-    access::{AdminTokens, Handle, NewToken, Origin, Scope, Token, TokenKind},
+    access::{Handle, NewToken, Origin, Scope, Token, TokenKind, WorkspaceAdmins},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
@@ -121,7 +121,7 @@ fn a_token_keeps_its_values_and_its_hash_after_a_revoke() {
         assert!(admins.iter().all(|token| token.actor() == greg.id()));
         assert_eq!(admins.len(), 1);
 
-        let admins = AdminTokens::new(vec![(greg.clone(), admins[0].clone())]);
+        let admins = WorkspaceAdmins::new(vec![(greg.clone(), admins[0].clone())]);
         let revoked = token.revoke(&admins, NOW).unwrap();
         let expected = revoked.object().clone();
         let mut changes = Changes::new(Cause::system(system), NOW);

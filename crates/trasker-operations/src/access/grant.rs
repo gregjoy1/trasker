@@ -1,12 +1,12 @@
 use serde_json::json;
 use trasker_domain::{
     GrantId,
-    access::{Grant, Level, Scope, WorkspaceAdmins},
+    access::{Grant, Level, Scope},
 };
 use trasker_protocol::{self as protocol, GrantScope, LinkedActor, LinkedLane, Page};
 use uuid::Uuid;
 
-use super::find_actor;
+use super::{find_actor, token::workspace_admins};
 use crate::{
     ActorReference, Answer, Context, LaneReference, PageRequest, Sender,
     caller::Caller,
@@ -116,10 +116,10 @@ pub fn revoke_grant(
 ) -> Answer<protocol::Grant> {
     context.command(sender, request, |reader, caller, request| {
         let (grant, permit) = caller.grant(reader, request.grant)?;
-        let admins = WorkspaceAdmins::new(reader.workspace_admin_grants()?);
+        let revoked = grant.revoke(&workspace_admins(reader)?, caller.now)?;
         let mut changes = permit.changes();
 
-        changes.add(context.ids, Change::Grant(grant.revoke(&admins)?));
+        changes.add(context.ids, Change::Grant(revoked));
 
         Ok((changes, grant.id()))
     })

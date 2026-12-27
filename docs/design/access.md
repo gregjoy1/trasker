@@ -19,7 +19,9 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external, also a new actor. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
 - **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
-- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.
+- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The `system` actor cannot be deactivated.
+- **Last admin.** The tracker refuses a command that would leave no usable workspace admin, with the code `last_one`. A usable admin is an active actor that has `admin` on the workspace and a token that operates. This one rule applies to `grant revoke`, `actor deactivate` and `token revoke`. A token that expires later counts until then.
+- **Deactivate.** All tokens of the actor stop from the next command. The actor keeps its grants, its tokens and its tasks. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. A repeat of either command changes nothing.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]
@@ -33,7 +35,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
 - **Time limit.** `create` accepts an optional `expires_at`. The token does not operate from that time. Without it, only `revoke` stops the token.
 - **Revoke.** The token does not operate from the next command, also for a command that already waits. No one can start it again. A second `revoke` changes nothing.
-- **Last admin token.** The tracker refuses to revoke the last token that an active workspace admin can use, with the code `last_one`. An expired or revoked token does not count. A token that expires later counts until then. Make a new token first.
+- **Last admin token.** The tracker refuses to revoke the last token of the [last admin](#actor-first). Make a new token first.
 - **Usable.** A reply says in `is_usable` if the token operates now: it is not expired or revoked, and its actor is active.
 - **Lost token.** An admin makes a new token for any other actor. If the admin token itself is lost, `trasker-server reset-token` replaces it. This offline command needs access to the data directory. See [Reset a lost admin token](running.md#reset-a-lost-admin-token-first).
 
@@ -60,7 +62,7 @@ A lane can represent a department. Roles then show who can see it:
 - **Commands.** `give`, `revoke`.
 - **Give.** The caller always names the scope: one lane, or the whole workspace. No default selects it, so that no one gives access by mistake. If the actor already has a grant with the same level and scope, nothing changes. A different level in the same scope is a second grant.
 - **Revoke.** A revoked grant gives no access, and lists do not show it. It never operates again: a new `give` makes a new grant.
-- **Constraints.** The `system` actor has no token, so it can have no grants. The tracker refuses to revoke the last `admin` on the workspace of an active actor.
+- **Constraints.** The `system` actor has no token, so it can have no grants. The tracker refuses to revoke the grant of the [last admin](#actor-first).
 
 **Levels**
 

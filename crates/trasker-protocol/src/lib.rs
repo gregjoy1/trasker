@@ -19,8 +19,8 @@ mod work;
 mod workspace;
 
 pub use access::{
-    Actor, ActorKind, ActorState, CreateActor, LinkedActor, ListActors, NewActorKind, ShowActor,
-    UpdateActor,
+    Actor, ActorKind, ActorState, CreateActor, DeactivateActor, LinkedActor, ListActors,
+    NewActorKind, ReactivateActor, ShowActor, UpdateActor,
 };
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};

@@ -1,9 +1,9 @@
 use thiserror::Error;
 
-use super::{Actor, ActorKind, ActorState};
+use super::{Actor, ActorKind, ActorState, LastAdmin, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, Name, Timestamp, TokenId,
-    events::{EventData, TokenRevoked},
+    events::{EventData, ObjectType, TokenRevoked},
 };
 
 /// The label that shows who uses the actor. It gives no access.
@@ -102,14 +102,14 @@ impl Token {
     /// Refuses to stop the last token that a workspace admin can use.
     pub fn revoke(
         &self,
-        admins: &AdminTokens,
+        admins: &WorkspaceAdmins,
         now: Timestamp,
-    ) -> Result<Changed<Self>, LastAdminToken> {
+    ) -> Result<Changed<Self>, LastAdmin> {
         if self.revoked_at().is_some() {
             return Ok(Changed::existing(self.clone(), []));
         }
 
-        admins.check_without(now, |_, token| token.id() == self.id())?;
+        admins.check_without(now, ObjectType::Token, |_, token| token.id() == self.id())?;
 
         let event = EventData::TokenRevoked(TokenRevoked {
             token: self.id(),
@@ -188,50 +188,6 @@ impl Token {
         self.0.revoked_at
     }
 }
-
-/// The tokens of all workspace admins, each with its actor. It can also have the
-/// tokens that do not operate.
-///
-/// Without a usable one, no command could give anyone the access of an admin
-/// again.
-#[derive(Clone, Debug)]
-pub struct AdminTokens(Vec<(Actor, Token)>);
-
-impl AdminTokens {
-    /// Takes the tokens from a store.
-    #[must_use]
-    pub fn new(tokens: Vec<(Actor, Token)>) -> Self {
-        Self(tokens)
-    }
-
-    /// Checks that an admin can still use a token after a change. `is_lost` says
-    /// which tokens stop to operate, or are not those of an admin any more.
-    ///
-    /// # Errors
-    ///
-    /// Fails if no usable token remains.
-    pub fn check_without(
-        &self,
-        now: Timestamp,
-        is_lost: impl Fn(&Actor, &Token) -> bool,
-    ) -> Result<(), LastAdminToken> {
-        let one_remains = self
-            .0
-            .iter()
-            .any(|(actor, token)| token.check(actor, now).is_ok() && !is_lost(actor, token));
-
-        if one_remains {
-            Ok(())
-        } else {
-            Err(LastAdminToken)
-        }
-    }
-}
-
-/// No workspace admin could use a token after the change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("no workspace admin would have a token that operates")]
-pub struct LastAdminToken;
 
 /// The `system` actor is the tracker itself, so no one can act as it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -357,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_second_revoke_keeps_the_time_of_the_first_one() {
-        let admins = AdminTokens::new(vec![(
+        let admins = WorkspaceAdmins::new(vec![(
             actor(7, ActorState::Active),
             Token::from_stored(StoredToken {
                 id: TokenId::new(Uuid::from_u128(2)),
@@ -404,7 +360,7 @@ mod tests {
         ] {
             let last = with_id(1, None, None);
             let tokens = [(active(), last.clone())].into_iter().chain(other);
-            let admins = AdminTokens::new(tokens.collect());
+            let admins = WorkspaceAdmins::new(tokens.collect());
 
             assert_eq!(last.revoke(&admins, NOW).is_ok(), permitted, "{admins:?}");
         }

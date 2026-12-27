@@ -1,7 +1,9 @@
-use super::{Handle, HandleTaken, Level};
+use thiserror::Error;
+
+use super::{Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
 use crate::{
-    ActorId, Changed, Name,
-    events::{ActorUpdated, EventData, Replaced},
+    ActorId, Changed, Name, Timestamp,
+    events::{ActorUpdated, EventData, ObjectType, Replaced},
 };
 
 /// The label that says what an actor is. It gives no access.
@@ -86,6 +88,17 @@ pub struct NewActor {
     pub origin: Origin,
 }
 
+/// The reason that an actor stays active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum DeactivateError {
+    /// The `system` actor causes the calculated events.
+    #[error("is the tracker itself, and it stays active. Select a different actor")]
+    System,
+    /// No one could give access again.
+    #[error(transparent)]
+    LastAdmin(#[from] LastAdmin),
+}
+
 impl Actor {
     /// Makes the actor that causes the calculated events and the events of
     /// offline commands. A workspace has only one.
@@ -140,6 +153,52 @@ impl Actor {
         });
 
         Changed::existing(updated, [event])
+    }
+
+    /// Stops all tokens of the actor. It keeps its grants, its tokens and its
+    /// tasks.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the `system` actor, and the last workspace admin that has a usable
+    /// token.
+    pub fn deactivate(
+        &self,
+        admins: &WorkspaceAdmins,
+        now: Timestamp,
+    ) -> Result<Changed<Self>, DeactivateError> {
+        if self.kind() == ActorKind::System {
+            return Err(DeactivateError::System);
+        }
+
+        if self.state() == ActorState::Active {
+            admins.check_without(now, ObjectType::Actor, |actor, _| actor.id() == self.id())?;
+        }
+
+        Ok(self.with_state(ActorState::Deactivated, EventData::ActorDeactivated))
+    }
+
+    /// Permits the tokens and the grants of the actor to operate again.
+    #[must_use]
+    pub fn reactivate(&self) -> Changed<Self> {
+        self.with_state(ActorState::Active, EventData::ActorReactivated)
+    }
+
+    fn with_state(
+        &self,
+        state: ActorState,
+        event: impl FnOnce(ActorId) -> EventData,
+    ) -> Changed<Self> {
+        if self.state() == state {
+            return Changed::existing(self.clone(), []);
+        }
+
+        let actor = Self(StoredActor {
+            state,
+            ..self.0.clone()
+        });
+
+        Changed::existing(actor, [event(self.id())])
     }
 
     fn new(new: NewActor) -> Changed<Self> {
@@ -208,7 +267,13 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        TokenId,
+        access::{NewToken, Token},
+    };
     use uuid::Uuid;
+
+    const NOW: Timestamp = Timestamp::from_unix_millis(1_000);
 
     #[test]
     fn no_mark_makes_the_object_of_an_external_actor_internal() {
@@ -289,6 +354,79 @@ mod tests {
                 actor: actor.id(),
                 display_name: Replaced { old, new },
             })]
+        );
+    }
+
+    /// The tokens of `other` do not depend on the actor that a test changes.
+    fn admins_with(other: u128) -> WorkspaceAdmins {
+        let actor = Actor::from_stored(StoredActor {
+            id: ActorId::new(Uuid::from_u128(other)),
+            ..Actor::create(new_actor("greg"), false)
+                .unwrap()
+                .object()
+                .0
+                .clone()
+        });
+        let new = NewToken {
+            id: TokenId::new(Uuid::from_u128(1)),
+            name: None,
+            kind: None,
+            created_at: NOW,
+            expires_at: None,
+        };
+        let token = Token::create(new, &actor).unwrap().object().clone();
+
+        WorkspaceAdmins::new(vec![(actor, token)])
+    }
+
+    #[test]
+    fn a_state_changes_one_time_and_nothing_else_changes() {
+        let created = Actor::create(new_actor("greg"), false).unwrap();
+        let active = created.object();
+        let admins = admins_with(2);
+        let deactivated = active.deactivate(&admins, NOW).unwrap();
+
+        assert_eq!(
+            *deactivated.object(),
+            Actor(StoredActor {
+                state: ActorState::Deactivated,
+                ..active.0.clone()
+            })
+        );
+        assert_eq!(
+            deactivated.events(),
+            [EventData::ActorDeactivated(active.id())]
+        );
+
+        let again = deactivated.object().deactivate(&admins, NOW).unwrap();
+
+        assert_eq!(
+            (again.object(), again.events()),
+            (deactivated.object(), &[][..])
+        );
+
+        let reactivated = deactivated.object().reactivate();
+
+        assert_eq!(reactivated.object(), active);
+        assert_eq!(
+            reactivated.events(),
+            [EventData::ActorReactivated(active.id())]
+        );
+        assert_eq!(active.reactivate().events(), []);
+    }
+
+    #[test]
+    fn the_system_actor_and_the_last_admin_stay_active() {
+        let system = Actor::system(ActorId::new(Uuid::from_u128(9)));
+        let greg = Actor::create(new_actor("greg"), false).unwrap();
+
+        assert_eq!(
+            system.object().deactivate(&admins_with(2), NOW),
+            Err(DeactivateError::System)
+        );
+        assert_eq!(
+            greg.object().deactivate(&admins_with(1), NOW),
+            Err(DeactivateError::LastAdmin(LastAdmin(ObjectType::Actor)))
         );
     }
 }

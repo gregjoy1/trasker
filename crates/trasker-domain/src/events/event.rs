@@ -91,6 +91,8 @@ pub enum EventData {
     WorkspaceUpdated(WorkspaceUpdated),
     ActorCreated(Actor),
     ActorUpdated(ActorUpdated),
+    ActorDeactivated(ActorId),
+    ActorReactivated(ActorId),
     GrantGiven(Grant),
     GrantRevoked(Grant),
     TokenCreated(Token),
@@ -294,6 +296,8 @@ impl EventData {
             Self::WorkspaceUpdated(_) => EventType::WorkspaceUpdated,
             Self::ActorCreated(_) => EventType::ActorCreated,
             Self::ActorUpdated(_) => EventType::ActorUpdated,
+            Self::ActorDeactivated(_) => EventType::ActorDeactivated,
+            Self::ActorReactivated(_) => EventType::ActorReactivated,
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::GrantRevoked(_) => EventType::GrantRevoked,
             Self::TokenCreated(_) => EventType::TokenCreated,
@@ -332,6 +336,7 @@ impl EventData {
             Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
             Self::ActorUpdated(change) => Subject::Actor(change.actor),
+            Self::ActorDeactivated(actor) | Self::ActorReactivated(actor) => Subject::Actor(*actor),
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::TokenRevoked(change) => Subject::Token(change.token),
@@ -404,6 +409,8 @@ impl EventData {
             | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
             | Self::ActorUpdated(_)
+            | Self::ActorDeactivated(_)
+            | Self::ActorReactivated(_)
             | Self::TokenCreated(_)
             | Self::TokenRevoked(_) => Vec::new(),
         }
@@ -423,6 +430,8 @@ impl EventData {
             | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
             | Self::ActorUpdated(_)
+            | Self::ActorDeactivated(_)
+            | Self::ActorReactivated(_)
             | Self::GrantGiven(_)
             | Self::GrantRevoked(_)
             | Self::TokenCreated(_)
