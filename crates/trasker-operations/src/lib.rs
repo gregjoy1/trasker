@@ -16,6 +16,7 @@ pub mod planning;
 mod reference;
 mod reply;
 mod search;
+mod short_line;
 pub mod store;
 mod stored_name;
 pub mod summary;

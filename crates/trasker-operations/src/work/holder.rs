@@ -250,7 +250,8 @@ pub(super) fn holder_refused(
     }
 }
 
-fn needs_admin(reader: &dyn Reader, lane: LaneId) -> OperationError {
+/// The error for a command that only an admin of the lane can do.
+pub(crate) fn needs_admin(reader: &dyn Reader, lane: LaneId) -> OperationError {
     match DeniedScope::load(reader, Scope::Lane(lane)) {
         Ok(scope) => OperationError::AccessDenied {
             level: Level::Admin,

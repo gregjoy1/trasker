@@ -28,7 +28,7 @@ use clap::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::{Call, Choice, Edit, MAX_PAGE_ROWS, Page, PageRequest};
+use trasker_protocol::{Call, Choice, Edit, ExternalOrigin, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
@@ -131,6 +131,14 @@ fn accept(output: Output, reply: Reply) -> Result<Value, ClientError> {
     }
 
     Ok(body)
+}
+
+/// The flag of each command that writes a text.
+#[derive(Debug, Args)]
+pub(crate) struct OriginArguments {
+    /// Mark the text as external, because it came from outside, such as an email
+    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
+    origin: Option<ExternalOrigin>,
 }
 
 /// The flags of each list.

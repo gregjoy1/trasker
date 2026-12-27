@@ -1,4 +1,5 @@
 //! The search for objects by their words: `docs/design/queries.md`, "Search".
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use serde_json::json;
 use trasker_domain::{SearchText, access::Origin};
@@ -10,6 +11,7 @@ use crate::{
     collaboration::reply_parent,
     fields::{Fields, FromFields},
     page::ListIdentity,
+    short_line::short_line,
     store::{ListedComment, Reader, SearchResult, SearchSelection, SearchedId, StoreError},
 };
 
@@ -71,7 +73,10 @@ fn row(reader: &dyn Reader, result: &SearchResult) -> Result<SearchRow, StoreErr
 
     Ok(SearchRow {
         object,
-        excerpt: result.excerpt.as_deref().map(one_short_line),
+        excerpt: result
+            .excerpt
+            .as_deref()
+            .map(|text| short_line(text, EXCERPT)),
         origin: reply_origin(origin),
     })
 }
@@ -83,18 +88,13 @@ fn found_object(
     Ok(match object {
         SearchedId::Task(id) => reader.task(id)?.map(|saved| {
             let task = saved.task;
-            let of_description = task.description().map(|description| description.origin);
             let object = FoundObject::Task {
                 id: id.as_uuid(),
                 key: task.key().to_string(),
                 title: task.title().to_string(),
             };
-            let origin = match of_description {
-                Some(Origin::External) => Origin::External,
-                _ => task.origin(),
-            };
 
-            (object, origin)
+            (object, task.origin_of_texts())
         }),
         SearchedId::Comment(id) => reader.comment(id)?.map(|listed| {
             let ListedComment { comment, task, .. } = listed;
@@ -132,14 +132,4 @@ fn found_object(
             (object, artifact.origin())
         }),
     })
-}
-
-fn one_short_line(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    if line.chars().count() <= EXCERPT {
-        return line;
-    }
-
-    line.chars().take(EXCERPT - 1).chain(['…']).collect()
 }

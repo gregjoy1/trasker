@@ -4,7 +4,11 @@ use serde_json::{Value, json};
 use trasker_domain::{CommentId, work::TaskKey};
 use trasker_protocol::LinkedActor;
 
-use crate::store::ListedComment;
+use crate::{short_line::short_line, store::ListedComment};
+
+/// The maximum number of characters of a question in the error. They are
+/// sufficient to know it again.
+const START: usize = 80;
 
 /// The key of a task does not name one question, because the task has no open
 /// question to or from the caller, or more than one.
@@ -72,7 +76,7 @@ impl OpenQuestion {
                 id: comment.question()?.asked.as_uuid(),
                 handle: asked.as_ref()?.to_string(),
             },
-            start: start_of(comment.body().as_str()),
+            start: short_line(comment.body().as_str(), START),
         })
     }
 }
@@ -106,17 +110,5 @@ impl fmt::Display for AmbiguousQuestions {
         }
 
         Ok(())
-    }
-}
-
-/// The start of a long text on one line, which is sufficient to know it again.
-fn start_of(text: &str) -> String {
-    const MAX_CHARACTERS: usize = 80;
-
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    match line.char_indices().nth(MAX_CHARACTERS) {
-        Some((end, _)) => format!("{}...", &line[..end]),
-        None => line,
     }
 }

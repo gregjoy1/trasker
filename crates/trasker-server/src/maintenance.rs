@@ -39,21 +39,34 @@ async fn clean_up(store: &OpenStore) -> Result<(), CleanUpError> {
         .await??;
     let mut first_error = None;
     let mut failures = 0;
+    let mut stopped_by = None;
 
     for file in unused {
         let removed = store
             .write(move |store, artifacts| remove_unused(store, artifacts, &file))
-            .await?;
+            .await;
 
-        if let Err(error) = removed {
-            failures += 1;
-            first_error.get_or_insert(error);
+        match removed {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                failures += 1;
+                first_error.get_or_insert(error);
+            }
+            Err(failure) => {
+                stopped_by = Some(failure);
+                break;
+            }
         }
     }
 
-    match first_error {
-        Some(first) => Err(CleanUpError::Files { failures, first }),
-        None => Ok(()),
+    match (first_error, stopped_by) {
+        (Some(first), stopped_by) => Err(CleanUpError::Files {
+            failures,
+            stopped_by,
+            first,
+        }),
+        (None, Some(failure)) => Err(failure.into()),
+        (None, None) => Ok(()),
     }
 }
 
@@ -63,9 +76,16 @@ enum CleanUpError {
     Store(#[from] StoreError),
     #[error(transparent)]
     WriteThread(#[from] Failure),
-    #[error("it cannot remove some files ({failures}). The first error")]
+    #[error(
+        "it cannot remove some files ({failures}){}. The first error",
+        .stopped_by.map_or_default(|failure| {
+            format!(", and it did not try the others, because {failure}")
+        })
+    )]
     Files {
         failures: usize,
+        /// The write thread refused the next deletion.
+        stopped_by: Option<Failure>,
         #[source]
         first: StoreError,
     },
@@ -74,11 +94,14 @@ enum CleanUpError {
 #[cfg(test)]
 mod tests {
     use std::{
+        error::Error as _,
         fs,
+        future::poll_fn,
         io::Read,
         path::PathBuf,
+        pin::pin,
         sync::{Arc, Mutex, mpsc},
-        task::{Context, Waker},
+        task::{Context, Poll, Waker},
         time::Instant,
     };
 
@@ -95,6 +118,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::open_store::QUEUE_LIMIT;
 
     const LIMIT: Duration = Duration::from_secs(30);
 
@@ -203,6 +227,65 @@ mod tests {
         drop(permit);
         runtime.block_on(clean_up).unwrap().unwrap();
         assert_eq!(fs::read_dir(files).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_full_queue_does_not_hide_an_earlier_failure() {
+        let (started, has_started) = mpsc::channel();
+        let (permit, permission) = mpsc::channel();
+        let (_directory, files, store, runtime) = open(|artifacts| SlowRemoval {
+            artifacts,
+            started,
+            permission: Mutex::new(permission),
+        });
+
+        // A directory with the name of a file cannot be removed like a file.
+        for number in 0..2 {
+            fs::create_dir(files.join(unused_file(number))).unwrap();
+        }
+
+        // Only the test polls the clean-up, so the queue is full before the
+        // second deletion.
+        let mut clean_up = Box::pin(clean_up(&store));
+
+        runtime.block_on(poll_fn(|context| {
+            assert!(clean_up.as_mut().poll(context).is_pending());
+
+            if has_started.try_recv().is_ok() {
+                return Poll::Ready(());
+            }
+
+            context.waker().wake_by_ref();
+            Poll::Pending
+        }));
+
+        let (release, released) = mpsc::channel::<()>();
+        let (blocked, is_blocked) = mpsc::channel();
+        let mut hold = pin!(store.write(move |_, _| {
+            blocked.send(()).unwrap();
+            released.recv().ok();
+        }));
+        let mut context = Context::from_waker(Waker::noop());
+
+        assert!(hold.as_mut().poll(&mut context).is_pending());
+        permit.send(()).unwrap();
+        is_blocked.recv_timeout(LIMIT).unwrap();
+
+        let mut waiting: Vec<_> = (0..QUEUE_LIMIT)
+            .map(|_| Box::pin(store.write(|_, _| ())))
+            .collect();
+
+        for command in &mut waiting {
+            assert!(command.as_mut().poll(&mut context).is_pending());
+        }
+
+        let error = runtime.block_on(clean_up).unwrap_err();
+        let message = with_causes(&error);
+
+        drop(release);
+        assert!(message.contains("some files (1)"), "{message}");
+        assert!(message.contains("too many commands wait"), "{message}");
+        assert!(error.source().is_some());
     }
 
     #[test]

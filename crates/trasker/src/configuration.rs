@@ -46,12 +46,17 @@ pub(crate) struct ConfiguredWorkspace {
 #[serde(try_from = "u32", into = "u32")]
 pub(crate) struct MentionLimit(u32);
 
-impl TryFrom<u32> for MentionLimit {
-    type Error = String;
+/// The server refuses a larger maximum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("it must be a number from 0 to {}", MAX_MENTIONS)]
+pub(crate) struct MentionLimitError;
 
-    fn try_from(number: u32) -> Result<Self, String> {
+impl TryFrom<u32> for MentionLimit {
+    type Error = MentionLimitError;
+
+    fn try_from(number: u32) -> Result<Self, MentionLimitError> {
         if number > MAX_MENTIONS {
-            return Err(format!("it must be a number from 0 to {MAX_MENTIONS}"));
+            return Err(MentionLimitError);
         }
 
         Ok(Self(number))
@@ -59,9 +64,9 @@ impl TryFrom<u32> for MentionLimit {
 }
 
 impl FromStr for MentionLimit {
-    type Err = String;
+    type Err = MentionLimitError;
 
-    fn from_str(text: &str) -> Result<Self, String> {
+    fn from_str(text: &str) -> Result<Self, MentionLimitError> {
         // A text that is not a number gets the same error as one that is too large.
         text.parse().unwrap_or(u32::MAX).try_into()
     }

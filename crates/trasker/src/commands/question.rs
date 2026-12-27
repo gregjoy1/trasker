@@ -1,13 +1,13 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AcceptReply, AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question,
-    QuestionRow, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
+    AcceptReply, AskQuestion, Choice, ListQuestions, Origin, Page, Question, QuestionRow,
+    ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
 
 use super::{
-    PageArguments,
+    OriginArguments, PageArguments,
     artifact::{AttachArguments, attach},
-    call, call_with, choices, comment, indented, key, list,
+    call, call_with, comment, indented, key, list,
 };
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
@@ -28,10 +28,10 @@ pub(crate) enum QuestionCommand {
     /// Reply to a question
     Reply(ReplyArguments),
     /// Show one question with all its replies
-    Show(ShowArguments),
+    Show(QuestionArguments),
     /// End an open question without an answer. The asker or an admin of the lane
     /// can do this, and no one can undo it
-    Withdraw(WithdrawArguments),
+    Withdraw(QuestionArguments),
 }
 
 #[derive(Debug, Args)]
@@ -60,9 +60,8 @@ pub(crate) struct AskArguments {
     #[arg(long, value_name = "ACTOR")]
     to: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 
     #[command(flatten)]
     artifacts: AttachArguments,
@@ -92,9 +91,8 @@ pub(crate) struct ReplyArguments {
     /// The message, in Markdown. `-` reads standard input
     body: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 
     /// Also make the reply the answer. Only the asker and the asked actor can do
     /// this
@@ -107,13 +105,7 @@ pub(crate) struct ReplyArguments {
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct ShowArguments {
-    /// The identifier of the question
-    question: String,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct WithdrawArguments {
+pub(crate) struct QuestionArguments {
     /// The identifier of the question
     question: String,
 }
@@ -137,13 +129,13 @@ pub(super) fn run(
                 replace,
             };
 
-            call(common, output, &request, |question| heading(&question.row))
+            call(common, output, &request, short)
         }
         QuestionCommand::Ask(AskArguments {
             task,
             body,
             to,
-            origin,
+            origin: OriginArguments { origin },
             artifacts,
         }) => {
             let selection = Selection::find(common)?;
@@ -156,9 +148,7 @@ pub(super) fn run(
                 artifacts: attach(artifacts, &selection, output)?,
             };
 
-            call_with(&selection, output, &request, |question| {
-                heading(&question.row)
-            })
+            call_with(&selection, output, &request, short)
         }
         QuestionCommand::List(ListArguments {
             my_turn,
@@ -166,13 +156,7 @@ pub(super) fn run(
             page,
         }) => {
             let selection = Selection::find(common)?;
-            let session = if mine {
-                let session = selection.session.clone();
-
-                Some(session.ok_or(ClientError::SessionRequired)?)
-            } else {
-                None
-            };
+            let session = selection.session_for_mine(mine)?;
             let request = |page| ListQuestions {
                 task: None,
                 my_turn,
@@ -185,7 +169,7 @@ pub(super) fn run(
         QuestionCommand::Reply(ReplyArguments {
             question,
             body,
-            origin,
+            origin: OriginArguments { origin },
             accept,
             replace,
         }) => {
@@ -197,15 +181,13 @@ pub(super) fn run(
                 replace,
             };
 
-            call(common, output, &request, |question| heading(&question.row))
+            call(common, output, &request, short)
         }
-        QuestionCommand::Show(ShowArguments { question }) => {
+        QuestionCommand::Show(QuestionArguments { question }) => {
             call(common, output, &ShowQuestion { question }, full)
         }
-        QuestionCommand::Withdraw(WithdrawArguments { question }) => {
-            call(common, output, &WithdrawQuestion { question }, |question| {
-                heading(&question.row)
-            })
+        QuestionCommand::Withdraw(QuestionArguments { question }) => {
+            call(common, output, &WithdrawQuestion { question }, short)
         }
     }
 }
@@ -220,6 +202,11 @@ fn full(question: &Question) -> String {
         .join("\n\n")
 }
 
+/// Does not repeat the texts, because the caller knows them.
+fn short(question: &Question) -> String {
+    heading(&question.row)
+}
+
 fn rows(page: &Page<QuestionRow>) -> String {
     if page.items.is_empty() {
         return "No open questions.".to_owned();
@@ -232,7 +219,7 @@ pub(super) fn row(question: &QuestionRow) -> String {
     format!("{}\n{}", heading(question), indented(&question.body))
 }
 
-/// It does not have the text. After a command, the caller knows it.
+/// It does not have the text.
 fn heading(question: &QuestionRow) -> String {
     let mut facts = vec![
         format!(

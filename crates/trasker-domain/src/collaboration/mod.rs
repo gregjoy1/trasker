@@ -15,5 +15,5 @@ pub use file::{
 };
 pub use question::{
     AnswerError, AskError, LastReply, NewQuestion, OldAnswer, Question, QuestionClosed,
-    QuestionState,
+    QuestionState, WithdrawError,
 };

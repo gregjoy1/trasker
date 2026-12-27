@@ -33,14 +33,14 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 
 1. The content hash, a SHA-256, is the name of the file. The same content is stored one time.
 2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name. If the content exists, the move replaces it with the same content. This also repairs a damaged file. Next, it saves the `Artifact` and its event.
-3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
+3. The same thread does all deletions of complete uploads and of files in `files/`. It also removes the uploads that a killed server left. Thus no file disappears between the check and the save, and an artifact never points to a missing file. An upload that stops or fails removes its own `.part` file without this thread, because no command can use that file yet.
 4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
 5. A failure can leave an unused file. The server removes such files when it starts, and then each hour:
    - a file that no artifact uses. An archived artifact uses its file.
    - an upload that was complete for one day, and that no command used.
    - an upload that is not complete, if this server does not receive it. A server that was killed leaves such files. An upload in progress stays, however long it takes.
 
-   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files.
+   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files. If the write thread refuses a deletion, because too many commands wait, the server writes that too, and tries the others at the next clean-up.
 6. The driver checks the hash when it writes and when it copies. To check a write, it reads the full temporary file again, before the write thread has any work.
 7. Only a redaction deletes a file that an artifact uses.
 8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.

@@ -63,8 +63,7 @@ impl ChangedTask {
         };
         let changes: Result<_, StoreError> = later
             .iter()
-            .filter(|event| is_visible(&event.data, &caller.access))
-            .map(|event| LaterChange::load(reader, event))
+            .filter_map(|event| LaterChange::load(reader, &caller.access, event).transpose())
             .collect();
 
         Ok(Self {
@@ -100,7 +99,18 @@ impl ChangedTask {
 }
 
 impl LaterChange {
-    fn load(reader: &dyn Reader, event: &Event) -> Result<Self, StoreError> {
+    /// Gives nothing if the caller cannot see any changed field.
+    fn load(
+        reader: &dyn Reader,
+        access: &Access,
+        event: &Event,
+    ) -> Result<Option<Self>, StoreError> {
+        let fields = visible_fields(&event.data, access);
+
+        if fields.is_empty() {
+            return Ok(None);
+        }
+
         let actor = event.cause.actor;
         let handle = reader
             .actor(actor)?
@@ -108,35 +118,19 @@ impl LaterChange {
             .handle()
             .clone();
 
-        Ok(Self {
-            fields: changed_fields(&event.data),
+        Ok(Some(Self {
+            fields,
             actor,
             handle,
             occurred_at: event.occurred_at,
             time: time_text(event.occurred_at)?,
-        })
+        }))
     }
 }
 
-/// Says if a caller with this access can know about a change to a task that it
-/// can read. The list of events has the same rule.
-fn is_visible(data: &EventData, access: &Access) -> bool {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "only the project can be hidden from a reader of the task"
-    )]
-    match data {
-        EventData::TaskProjectChanged(change) => {
-            let Replaced { old, new } = change.project;
-
-            access.visible_project(old).is_some() || access.visible_project(new).is_some()
-        }
-        _ => true,
-    }
-}
-
-/// The names of the changed fields in the API.
-fn changed_fields(data: &EventData) -> Vec<&'static str> {
+/// The names of the changed fields in the API, without those that a caller with
+/// this access cannot know about. The list of events has the same rule.
+fn visible_fields(data: &EventData, access: &Access) -> Vec<&'static str> {
     match data {
         EventData::TaskUpdated(TaskUpdated {
             of: _,
@@ -154,7 +148,14 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .filter_map(|(field, is_changed)| is_changed.then_some(field))
         .collect(),
         EventData::TaskParentChanged(_) => vec!["parent"],
-        EventData::TaskProjectChanged(_) => vec!["project"],
+        // The access to the task does not show its project.
+        EventData::TaskProjectChanged(change) => {
+            let Replaced { old, new } = change.project;
+            let is_visible =
+                access.visible_project(old).is_some() || access.visible_project(new).is_some();
+
+            is_visible.then_some("project").into_iter().collect()
+        }
         EventData::TaskStatusChanged(_) => vec!["status"],
         EventData::TaskLaneChanged(change) => {
             // Without a status here, `task.status_changed` gives it.

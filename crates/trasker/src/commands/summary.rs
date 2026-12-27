@@ -34,14 +34,7 @@ pub(super) fn run(
     output: Output,
 ) -> Result<(), ClientError> {
     let selection = Selection::find(common)?;
-    let session = if arguments.mine {
-        let session = selection.session.clone();
-
-        Some(session.ok_or(ClientError::SessionRequired)?)
-    } else {
-        None
-    };
-
+    let session = selection.session_for_mine(arguments.mine)?;
     let request = ShowSummary {
         session,
         mentions: selection.mentions(arguments.mentions)?.map(u32::from),
@@ -162,10 +155,11 @@ fn start_of(text: &str) -> String {
 
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    match line.char_indices().nth(MAX_CHARACTERS) {
-        Some((end, _)) => format!("{}...", &line[..end]),
-        None => line,
+    if line.chars().count() <= MAX_CHARACTERS {
+        return line;
     }
+
+    line.chars().take(MAX_CHARACTERS - 1).chain(['…']).collect()
 }
 
 /// Names the task if the change has one, and otherwise the object.

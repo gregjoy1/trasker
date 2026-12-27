@@ -16,6 +16,7 @@ mod task_change;
 pub use assignment::{AssignTask, ReleaseTask, TakeTask, assign_task, release_task, take_task};
 pub use changed_task::ChangedTask;
 pub use filter::RequestedFilter;
+pub(crate) use holder::needs_admin;
 pub use holder::{ExpectedHolder, TaskHolder};
 pub use label::{
     ArchiveLabel, CreateLabel, ListLabels, RestoreLabel, UpdateLabel, archive_label, create_label,

@@ -25,8 +25,8 @@ A caller can list tasks with these filters, and can combine them:
 - **Metadata.** Two values for one key select the tasks with one of them. Two keys select the tasks that match both.
 - **`next`.** It accepts the filters for the status, the type, the label, the parent and the metadata, with the same meaning. A closed task is never free, so `next` finds nothing with a closed status.
 - **Example.** An agent asks for ready sub-tasks of one parent that have the label `ready-for-agent`. The `next` command does this and takes the best task in one step.
-- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and the open questions to or from an actor. A filter selects only the questions where it is the [turn](collaboration.md#comment-first) of that actor.
-- **Open questions.** The list has only questions to or from the caller, on open tasks that it can read. Filters select one task, one session of the asker, or the turn of the caller.
+- **Other lists.** A caller can list all direct links of a task: its parent, sub-tasks, relations and mentions. A caller can also list its comments, its artifacts, and its own open questions, as the next rule describes.
+- **Open questions.** The list has only questions to or from the caller, on open tasks that it can read. Filters select one task, one session of the asker, or the [turn](collaboration.md#comment-first) of the caller.
 - **Summary.** One query returns the [attention list](#attention-list-first) of the caller, the held tasks with their age, and the recent changes. Each part, and each group of the attention list, has a maximum of 20 rows. If there are more, it names the command that lists them. Mentions have a different limit. A workspace admin also sees a warning about a [failed snapshot](storage.md#snapshots-and-restore-first) or an [incomplete redaction](events.md#an-incomplete-redaction-first).
 
 ## Attention list [first]
@@ -56,13 +56,15 @@ Other changes, such as a new priority or a different status of the same type, do
 
 **Mentions**
 
-1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. An event of a relation or of a sub-task does not remove it. Otherwise a text on a different task, such as `#ENG-12`, would remove the row.
+1. Any event that the actor causes after the mention removes the row. The event can be on the task, its comments or its artifacts. Examples are a reply, a new status and a new label. A relation of the task that the actor adds or removes counts too, whichever of the two tasks the command names. A `mentions` relation does not count. Otherwise a text on a different task, such as `#ENG-12`, would remove the row. An event of a sub-task is on a different task, so it does not count.
 2. Reading does not remove the row, because the tracker does not record reads.
 3. A task has only one row, for its newest mention. Thus one event removes all earlier mentions on that task.
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
 5. An actor that mentions itself gets no row. [External text](collaboration.md#comment-first) mentions no one.
 6. The row stays if the task closes, or if its author removes the mention from the text. It shows the text of the comment now. Its place is the time of the mention, because an edit can add one to an old comment.
-7. The row disappears while the caller cannot read the task.
+7. The row disappears while the caller cannot write a comment on the task: it needs `comment`, and the lane must not be [archived](flow.md#lane-first). Otherwise the command of the row would fail, and nothing could remove the row. The row comes back after a new grant or a restore.
+
+**Questions that the caller cannot answer.** A question also needs `comment` on its task, for the asker and for the asked actor. Without it, the row disappears in the same way, and comes back with a new grant. The question stays open, and it stays in the list of open questions while the caller can read the task.
 
 **Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions of the caller asked. Of the held tasks, only those of this session stay. The questions to the actor, and the tasks that are assigned to it, stay too, because they wait for each of its sessions. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 

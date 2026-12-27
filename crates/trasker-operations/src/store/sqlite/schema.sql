@@ -270,6 +270,16 @@ CREATE INDEX events_by_subject ON events (subject_id, number);
 CREATE INDEX events_by_mentioned_actor ON events (changes ->> '$.actor.new', number)
     WHERE type = 'comment.mentioned';
 
+-- The relation events of each of the two tasks. `SQLite` uses these indexes only
+-- for exactly these expressions.
+CREATE INDEX relation_events_by_source
+    ON events (coalesce(changes ->> '$.source.new', changes ->> '$.source.old'), number)
+    WHERE type IN ('relation.added', 'relation.removed');
+
+CREATE INDEX relation_events_by_target
+    ON events (coalesce(changes ->> '$.target.new', changes ->> '$.target.old'), number)
+    WHERE type IN ('relation.added', 'relation.removed');
+
 -- The commands that a caller can repeat: trasker-domain, events/request.rs. The
 -- hash is of the content, and no text of the command is here.
 CREATE TABLE requests (

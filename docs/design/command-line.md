@@ -55,7 +55,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Wrong arguments**
 
-- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules.
+- The client checks only what it needs to make the request: the names of flags, permitted values, numbers and times. The server checks sizes, characters and all rules. The client also checks the size of a file, so that it does not send a file that is [too large](errors.md#codes-from-the-command-line-first).
 - The permitted values come from the types that the client and the server share. Thus the help and the server agree.
 - The client stops at the first wrong argument. The server reports [all format mistakes](errors.md#order-of-the-checks-first) together.
 - A wrong argument gives the code `invalid_value` and the exit code `2`. With `--json`, this error is also JSON. The client looks for `--json` in the arguments before `--`, because it could not read them in the usual way.
@@ -230,7 +230,7 @@ If the connection stops after the client sent a write, the command could have su
 
 1. It makes a `request_id` for each write, unless the caller gives one with `--request-id`.
 2. If it gets no reply, it sends the same command again, one time, with the same `request_id`. The server never does the work two times ([R8](events.md#rules-for-all-changes)).
-3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags.
+3. If it still gets no reply, it stops with the code `outcome_unknown` and prints the `request_id`. The caller can repeat the command later with `--request-id`. If the command line read the [version](#expected-version-first) of a task itself, the message also gives that `--version`, because a repeat must send the same one. For the [expected holder](#expected-holder-first), it gives those flags. If the command gives a new name to a project, a label or a status, the repeat must select that object with the new name or its identifier. The command line finds the object first, and the old name finds nothing after the first command succeeded. The message says this.
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 

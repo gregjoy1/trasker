@@ -4,7 +4,7 @@ use trasker_domain::{
     access::{Access, Guarded, Level, Origin},
     collaboration::{
         AnswerError, AskError, Comment, LastReply, NewArtifactParent, NewQuestion, OldAnswer,
-        QuestionState,
+        QuestionState, WithdrawError,
     },
     work::TaskKey,
 };
@@ -13,7 +13,7 @@ use trasker_protocol::{self as protocol, LinkedActor, ObjectId, Page, QuestionRo
 use super::{
     ambiguous::AmbiguousQuestions,
     artifact::{RequestedArtifact, add_artifacts},
-    comment::{Message, add, commented_task, reply as comment_reply, with_mentions},
+    comment::{RequestedComment, add, commented_task, reply as comment_reply, with_mentions},
 };
 use crate::{
     ActorReference, Answer, Context, OperationError, PageRequest, QuestionReference, Sender,
@@ -24,7 +24,7 @@ use crate::{
     page::ListIdentity,
     reply::Reply,
     store::{Change, ListedComment, QuestionSelection, Reader, StoreError},
-    work::time_text,
+    work::{needs_admin, time_text},
 };
 
 /// The checked form of [`protocol::AskQuestion`].
@@ -180,13 +180,13 @@ pub fn reply_to_question(
             QuestionReference::Name(task) => only_question(reader, caller, task)?,
         };
         let (question, task, permit) = caller.question(reader, question)?;
-        let message = Message {
+        let comment = RequestedComment {
             reply_to: Some(&question),
             body,
             origin,
             accept,
         };
-        let (changes, _) = add(context, reader, caller, &permit, &task.task, message)?;
+        let (changes, _) = add(context, reader, caller, &permit, &task.task, comment)?;
 
         Ok((changes, question.id()))
     })
@@ -300,12 +300,13 @@ pub fn withdraw_question(
     context.command(sender, request, |reader, caller, request| {
         let (question, task, permit) = caller.question(reader, request.question)?;
 
-        // An admin can end a question whose asker is gone.
-        if question.author() != caller.actor() {
-            let _permit = caller.check_level(reader, Level::Admin, task.scope())?;
-        }
-
-        let withdrawn = question.withdraw(task.task.lane())?;
+        let lane = task.task.lane();
+        let withdrawn = question
+            .withdraw(caller.actor(), &caller.access, lane)
+            .map_err(|error| match error {
+                WithdrawError::NeedsAdmin => needs_admin(reader, lane),
+                WithdrawError::Closed(closed) => closed.into(),
+            })?;
         let mut changes = permit.changes();
 
         changes.add(context.ids, Change::Comment(withdrawn));

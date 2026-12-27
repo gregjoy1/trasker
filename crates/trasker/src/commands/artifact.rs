@@ -1,3 +1,5 @@
+#![warn(clippy::wildcard_enum_match_arm)]
+
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -168,14 +170,22 @@ pub(super) struct AttachArguments {
     usage: Option<ArtifactUsage>,
 }
 
-/// The title of an artifact, with its path or its link.
-type Attached = (String, String);
+/// One artifact of a new object.
+#[derive(Clone, Debug)]
+struct Attached {
+    title: String,
+    /// The path of a file, or a link.
+    target: String,
+}
 
 /// A link often contains `=`, so only the first one is a separator.
 fn attached(argument: &str) -> Result<Attached, String> {
     argument
         .split_once('=')
-        .map(|(title, content)| (title.to_owned(), content.to_owned()))
+        .map(|(title, target)| Attached {
+            title: title.to_owned(),
+            target: target.to_owned(),
+        })
         .ok_or_else(|| "write a title, then `=`, then the path or the link".to_owned())
 }
 
@@ -265,17 +275,19 @@ fn add(
         replaces,
     } = arguments;
     let title = TextArguments::default().one_line(title)?;
-    let artifact = NewArtifact {
+    let described = Described {
+        title,
+        usage,
         kind,
         origin,
-        ..match file {
-            Some(path) => {
-                let name = file_name.map_or_else(|| name_of(&path), Ok)?;
+    };
+    let artifact = match file {
+        Some(path) => {
+            let name = file_name.map_or_else(|| name_of(&path), Ok)?;
 
-                new_file(selection, output, title, usage, &path, name, media_type)?
-            }
-            None => new_link(title, usage, uri),
+            new_file(selection, output, described, &path, name, media_type)?
         }
+        None => new_link(described, uri),
     };
 
     Ok(AddArtifact {
@@ -303,21 +315,42 @@ pub(super) fn attach(
     let Some(usage) = usage else {
         return Ok(Vec::new());
     };
-    let files = files.into_iter().map(|(title, path)| {
-        let path = Path::new(&path);
+    let described = |title| Described {
+        title,
+        usage,
+        kind: None,
+        origin: None,
+    };
+    let files = files.into_iter().map(|Attached { title, target }| {
+        let path = Path::new(&target);
         // Only a path such as `..` has no name.
         let name = name_of(path).map_err(|_| ClientError::NotAFile(path.to_owned()))?;
 
-        new_file(selection, output, title, usage, path, name, None)
+        new_file(selection, output, described(title), path, name, None)
     });
     let links = links
         .into_iter()
-        .map(|(title, uri)| Ok(new_link(title, usage, Some(uri))));
+        .map(|Attached { title, target }| Ok(new_link(described(title), Some(target))));
 
     files.chain(links).collect()
 }
 
-fn new_link(title: String, usage: ArtifactUsage, uri: Option<String>) -> NewArtifact {
+/// The values that a file and a link both have.
+struct Described {
+    title: String,
+    usage: ArtifactUsage,
+    kind: Option<String>,
+    origin: Option<ExternalOrigin>,
+}
+
+fn new_link(described: Described, uri: Option<String>) -> NewArtifact {
+    let Described {
+        title,
+        usage,
+        kind,
+        origin,
+    } = described;
+
     NewArtifact {
         title,
         uri,
@@ -326,8 +359,8 @@ fn new_link(title: String, usage: ArtifactUsage, uri: Option<String>) -> NewArti
         file_name: None,
         media_type: None,
         usage,
-        kind: None,
-        origin: None,
+        kind,
+        origin,
     }
 }
 
@@ -335,22 +368,31 @@ fn new_link(title: String, usage: ArtifactUsage, uri: Option<String>) -> NewArti
 fn new_file(
     selection: &Selection,
     output: Output,
-    title: String,
-    usage: ArtifactUsage,
+    described: Described,
     path: &Path,
     name: String,
     media_type: Option<String>,
 ) -> Result<NewArtifact, ClientError> {
+    let Described {
+        title,
+        usage,
+        kind,
+        origin,
+    } = described;
     let media_type = media_type.unwrap_or_else(|| media_type_of(&name).to_owned());
     let reply = accept(output, transfer::upload(selection, path)?)?;
     let upload: Upload = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
 
     Ok(NewArtifact {
+        title,
+        uri: None,
         upload: Some(upload.id.to_string()),
         content_hash: Some(upload.content_hash),
         file_name: Some(name),
         media_type: Some(media_type),
-        ..new_link(title, usage, None)
+        usage,
+        kind,
+        origin,
     })
 }
 

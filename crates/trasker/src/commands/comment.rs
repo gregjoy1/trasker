@@ -1,10 +1,9 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AddComment, Choice, Comment, EditComment, ExternalOrigin, ListComments, Origin, Page,
-    ReplyToComment,
+    AddComment, Choice, Comment, EditComment, ListComments, Origin, Page, ReplyToComment,
 };
 
-use super::{PageArguments, call, choices, indented, key, list};
+use super::{OriginArguments, PageArguments, call, indented, key, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments, time::local_time,
@@ -32,9 +31,8 @@ pub(crate) struct AddArguments {
     /// The message, in Markdown. `-` reads standard input
     body: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 }
 
 #[derive(Debug, Args)]
@@ -45,9 +43,8 @@ pub(crate) struct ReplyArguments {
     /// The message, in Markdown. `-` reads standard input
     body: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 }
 
 #[derive(Debug, Args)]
@@ -76,7 +73,11 @@ pub(super) fn run(
     let mut texts = TextArguments::default();
 
     match command {
-        CommentCommand::Add(AddArguments { task, body, origin }) => {
+        CommentCommand::Add(AddArguments {
+            task,
+            body,
+            origin: OriginArguments { origin },
+        }) => {
             let request = AddComment {
                 task: key(&task),
                 body: texts.exact(body)?,
@@ -105,7 +106,7 @@ pub(super) fn run(
         CommentCommand::Reply(ReplyArguments {
             comment,
             body,
-            origin,
+            origin: OriginArguments { origin },
         }) => {
             let request = ReplyToComment {
                 comment,

@@ -12,7 +12,7 @@ use trasker_operations::{
         list_questions, reply_to_question, withdraw_question,
     },
     events::list_events,
-    flow::create_status,
+    flow::{archive_lane, create_status, restore_lane},
     planning::create_project,
     summary::{ShowSummary, show_summary},
     work::{
@@ -960,9 +960,41 @@ fn an_event_of_the_mentioned_actor_on_the_task_removes_the_mention() {
     }
 }
 
+#[test]
+fn a_relation_that_the_mentioned_actor_changes_removes_the_mention() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+    let add = |sender: &Sender, relation: &Value| {
+        run(&workspace, sender, add_relation, relation).unwrap();
+    };
+    let remove = |sender: &Sender, relation: &Value| {
+        run(&workspace, sender, remove_relation, relation).unwrap();
+    };
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    for (task, other) in [("ENG-1", "ENG-2"), ("ENG-2", "ENG-1")] {
+        let relation = json!({"task": task, "type": "relates_to", "other": other});
+        let mention = comment(&workspace, &greg, "ENG-1", "@agent, link this");
+
+        add(&greg, &relation);
+        remove(&greg, &relation);
+        assert_eq!(mentions(&workspace, &agent), [mention], "{task}");
+        add(&agent, &relation);
+        assert_eq!(mentions(&workspace, &agent), NONE, "{task}");
+
+        let mention = comment(&workspace, &greg, "ENG-1", "@agent, not this one");
+
+        assert_eq!(mentions(&workspace, &agent), [mention], "{task}");
+        remove(&agent, &relation);
+        assert_eq!(mentions(&workspace, &agent), NONE, "{task}");
+    }
+}
+
 /// Else a text on a different task, such as `#ENG-1`, would remove the row.
 #[test]
-fn a_relation_removes_no_mention() {
+fn a_relation_from_a_text_on_a_different_task_removes_no_mention() {
     let workspace = with_lane();
     let agent = workspace.agent();
 
@@ -970,15 +1002,13 @@ fn a_relation_removes_no_mention() {
     add_task(&workspace, &json!({}));
 
     let mention = comment(&workspace, &workspace.human(), "ENG-1", "@agent");
+    let text = comment(&workspace, &agent, "ENG-2", "See #ENG-1");
 
-    comment(&workspace, &agent, "ENG-2", "See #ENG-1");
-    run(
-        &workspace,
-        &agent,
-        add_relation,
-        &json!({"task": "ENG-1", "type": "relates_to", "other": "ENG-2"}),
-    )
-    .unwrap();
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+
+    let edit = json!({"comment": text, "body": "Nothing"});
+
+    run(&workspace, &agent, edit_comment, &edit).unwrap();
     assert_eq!(mentions(&workspace, &agent), [mention]);
 }
 
@@ -1061,6 +1091,57 @@ fn a_mention_on_a_task_that_the_actor_cannot_read_stays_hidden() {
     assert_eq!(mentions(&workspace, &agent), [moved, shown]);
     workspace.revoke_all_of_agent();
     assert_eq!(mentions(&workspace, &agent), NONE);
+}
+
+/// The lane is read-only, so the command of the row would fail.
+#[test]
+fn a_mention_in_an_archived_lane_stays_hidden_until_a_restore() {
+    let workspace = with_lane();
+    let agent = workspace.agent();
+
+    add_task(&workspace, &json!({}));
+
+    let mention = comment(&workspace, &workspace.human(), "ENG-1", "@agent");
+
+    set_status(&workspace, "ENG-1", "done");
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+    human(&workspace, archive_lane, &json!({"lane": "ENG"}));
+    assert_eq!(mentions(&workspace, &agent), NONE);
+    human(&workspace, restore_lane, &json!({"lane": "ENG"}));
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+}
+
+/// The question stays open, because the asker can still withdraw it.
+#[test]
+fn an_actor_that_can_only_read_sees_no_mention_and_no_question_until_a_new_grant() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+
+    let to_agent = ask(&workspace, &greg, "ENG-1", "agent").row.id;
+    let of_agent = ask(&workspace, &agent, "ENG-1", "greg");
+    let mention = comment(&workspace, &greg, "ENG-1", "@agent");
+
+    reply(&workspace, &greg, &of_agent);
+
+    let both = [to_agent, of_agent.row.id];
+
+    assert_eq!(questions(&workspace, &agent), both);
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+    assert_eq!(questions(&workspace, &agent), NONE);
+    assert_eq!(mentions(&workspace, &agent), NONE);
+
+    let open = run(&workspace, &agent, list_questions, &json!({})).unwrap();
+
+    assert_eq!(Vec::from_iter(open.items.iter().map(|row| row.id)), both);
+
+    workspace.give_agent(Level::Comment, workspace.lane_scope("ENG"));
+    assert_eq!(questions(&workspace, &agent), both);
+    assert_eq!(mentions(&workspace, &agent), [mention]);
 }
 
 /// A withdrawn question accepts no reply, so the command writes a new comment.

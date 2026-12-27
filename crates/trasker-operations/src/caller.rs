@@ -235,7 +235,9 @@ impl Context<'_> {
     }
 
     /// Finds the actor that sends a file. The sender has a valid token, and this
-    /// checks no level.
+    /// checks no level, because the level depends on the parent of the artifact.
+    /// An upload is not an operation of its own, so it has the name of the first
+    /// one that uses files. The name has no effect here.
     pub(crate) fn actor(&self, sender: &Sender) -> Result<ActorId, OperationError> {
         let reader = self.store.reader()?;
         let now = self.clock.now();
@@ -772,6 +774,22 @@ impl Caller {
 
         Ok(lanes
             .iter()
+            .map(Lane::id)
+            .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
+            .collect())
+    }
+
+    /// The lanes in which the caller can do what needs this level now.
+    pub(crate) fn usable_lanes(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+    ) -> Result<Vec<LaneId>, StoreError> {
+        let lanes = reader.lanes()?;
+
+        Ok(lanes
+            .iter()
+            .filter(|lane| lane.check_use(level).is_ok())
             .map(Lane::id)
             .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
             .collect())

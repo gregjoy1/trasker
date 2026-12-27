@@ -306,8 +306,8 @@ pub struct QuestionSelection<'a> {
 pub struct QuestionWaitSelection<'a> {
     /// The actor whose turn it is.
     pub actor: ActorId,
-    /// The lanes whose tasks the actor can read.
-    pub readable_lanes: &'a [LaneId],
+    /// The lanes in which the actor can write a comment.
+    pub lanes: &'a [LaneId],
     /// Hides the questions that a different session of the actor asked. The
     /// questions to the actor stay.
     pub session: Option<&'a Name>,
@@ -329,8 +329,8 @@ pub struct WaitingQuestion {
 pub struct MentionSelection<'a> {
     /// The mentioned actor.
     pub actor: ActorId,
-    /// The lanes whose tasks the actor can read.
-    pub readable_lanes: &'a [LaneId],
+    /// The lanes in which the actor can write a comment.
+    pub lanes: &'a [LaneId],
     /// The maximum number of mentions.
     pub limit: u32,
 }

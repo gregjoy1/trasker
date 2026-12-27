@@ -3,8 +3,7 @@
 
 use trasker_domain::{
     LaneId, Name,
-    access::Handle,
-    collaboration::{Comment, QuestionState},
+    access::{Handle, Level},
     flow::StatusType,
     work::{TaskFilter, TaskWait},
 };
@@ -67,18 +66,20 @@ pub fn show_summary(
     context.query(sender, request, |reader, caller, request| {
         let session = request.session.as_ref();
         let lanes = caller.readable_lanes(reader)?;
+        // Each other lane refuses the command that resolves a question or a mention.
+        let comment_lanes = caller.usable_lanes(reader, Level::Comment)?;
         let caller_actor = reader
             .actor(caller.actor())?
             .ok_or_else(|| StoreError::Damaged("the caller is missing".to_owned()))?;
         let handle = caller_actor.handle();
         let attention = Attention {
-            questions: questions(reader, caller, &lanes, session)?,
+            questions: questions(reader, caller, &comment_lanes, session)?,
             reserved_tasks: attention_tasks(reader, caller, &lanes, handle, &RESERVED)?,
             reviews: attention_tasks(reader, caller, &lanes, handle, &REVIEW)?,
             mentions: mentions(
                 reader,
                 caller,
-                &lanes,
+                &comment_lanes,
                 request.mentions.unwrap_or(USUAL_MENTIONS),
             )?,
         };
@@ -121,7 +122,7 @@ fn questions(
 ) -> Result<SummaryPart<AttentionRow<QuestionRow>>, OperationError> {
     let found = reader.waiting_questions(&QuestionWaitSelection {
         actor: caller.actor(),
-        readable_lanes: lanes,
+        lanes,
         session,
         limit: ROWS_TO_LOAD,
     })?;
@@ -214,7 +215,7 @@ fn mentions(
 ) -> Result<MentionPart, StoreError> {
     let found = reader.waiting_mentions(&MentionSelection {
         actor: caller.actor(),
-        readable_lanes: lanes,
+        lanes,
         limit,
     })?;
     let items: Result<_, StoreError> = found
@@ -235,23 +236,18 @@ fn mentions(
 /// The command that writes back to the author of a comment. A withdrawn question
 /// accepts no reply, also not below one of its replies.
 fn answer_to(reader: &dyn Reader, listed: &ListedComment) -> Result<String, StoreError> {
-    let is_withdrawn = |comment: &Comment| {
-        comment
-            .question()
-            .is_some_and(|question| question.state == QuestionState::Withdrawn)
-    };
     let ListedComment { comment, task, .. } = listed;
-    let accepts_no_reply = match comment.parent() {
+    let accepts_replies = match comment.parent() {
         Some(parent) => reader
             .comment(parent)?
-            .is_some_and(|parent| is_withdrawn(&parent.comment)),
-        None => is_withdrawn(comment),
+            .is_none_or(|parent| parent.comment.accepts_replies()),
+        None => comment.accepts_replies(),
     };
 
-    Ok(if accepts_no_reply {
-        format!("trasker comment add {task} \"<your comment>\"")
-    } else {
+    Ok(if accepts_replies {
         format!("trasker comment reply {} \"<your reply>\"", comment.id())
+    } else {
+        format!("trasker comment add {task} \"<your comment>\"")
     })
 }
 

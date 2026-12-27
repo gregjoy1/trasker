@@ -108,6 +108,17 @@ pub enum AnswerError {
     Closed(#[from] QuestionClosed),
 }
 
+/// The reason that a question stays open or closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum WithdrawError {
+    /// A different actor asked. Then the caller needs `admin` on the lane.
+    #[error("only the asker or a lane admin can withdraw a question")]
+    NeedsAdmin,
+    /// The question has an answer, or it is withdrawn already.
+    #[error(transparent)]
+    Closed(#[from] QuestionClosed),
+}
+
 impl Comment {
     /// Asks one actor a question on a task.
     ///
@@ -176,14 +187,14 @@ impl Comment {
         reply: &Self,
         lane: LaneId,
     ) -> Result<Option<Changed<Self>>, QuestionClosed> {
+        if !self.accepts_replies() {
+            return Err(self.closed());
+        }
+
         let mut replied = self.clone();
         let Some(question) = replied.0.question.as_mut() else {
             return Ok(None);
         };
-
-        if question.state == QuestionState::Withdrawn {
-            return Err(self.closed());
-        }
 
         let new = LastReply {
             id: reply.id(),
@@ -259,20 +270,31 @@ impl Comment {
     }
 
     /// Ends this open question without an answer. A comment that asks nothing
-    /// stays the same. `lane` is the lane of the task now.
+    /// stays the same. `access` is that of the actor, and `lane` is the lane of
+    /// the task now.
     ///
     /// # Errors
     ///
-    /// Refuses an answered question, because work perhaps used its answer, and a
-    /// withdrawn one.
-    pub fn withdraw(&self, lane: LaneId) -> Result<Changed<Self>, QuestionClosed> {
+    /// Refuses each actor except the asker and an admin of the lane, who can end a
+    /// question whose asker is gone. Refuses an answered question, because work
+    /// perhaps used its answer, and a withdrawn one.
+    pub fn withdraw(
+        &self,
+        actor: ActorId,
+        access: &Access,
+        lane: LaneId,
+    ) -> Result<Changed<Self>, WithdrawError> {
         let mut withdrawn = self.clone();
         let Some(question) = withdrawn.0.question.as_mut() else {
             return Ok(Changed::existing(withdrawn, []));
         };
 
+        if actor != self.author() && !access.permits(Level::Admin, Scope::Lane(lane)) {
+            return Err(WithdrawError::NeedsAdmin);
+        }
+
         if question.state != QuestionState::Open {
-            return Err(self.closed());
+            return Err(self.closed().into());
         }
 
         question.state = QuestionState::Withdrawn;
@@ -291,6 +313,18 @@ impl Comment {
             question: self.id(),
             answer: self.answer(),
         }
+    }
+
+    /// Says if a caller can write a reply below this top-level comment. Only a
+    /// withdrawn question refuses it.
+    #[must_use]
+    pub fn accepts_replies(&self) -> bool {
+        !self.is_withdrawn()
+    }
+
+    pub(super) fn is_withdrawn(&self) -> bool {
+        self.question()
+            .is_some_and(|question| question.state == QuestionState::Withdrawn)
     }
 
     /// The accepted reply, if this is an answered question.
@@ -320,7 +354,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::TaskId;
+    use crate::{GrantId, TaskId, access::Grant};
 
     const ASKER: ActorId = ActorId::new(Uuid::from_u128(1));
     const ASKED: ActorId = ActorId::new(Uuid::from_u128(2));
@@ -407,6 +441,49 @@ mod tests {
         assert_eq!(
             usual.record_reply(&comment(11, ASKED, None), LANE),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn only_the_asker_and_a_lane_admin_withdraw_a_question() {
+        let withdraw = |actor, level| {
+            let id = GrantId::new(Uuid::from_u128(6));
+            let grant = Grant::give(id, actor, level, Scope::Lane(LANE));
+            let access = Access::new(vec![grant.object().clone()]);
+
+            question().withdraw(actor, &access, LANE)
+        };
+
+        for (actor, level) in [(ASKER, Level::Comment), (THIRD, Level::Admin)] {
+            let withdrawn = withdraw(actor, level).unwrap();
+            let state = withdrawn.object().question().unwrap().state;
+
+            assert_eq!(state, QuestionState::Withdrawn, "{actor}");
+        }
+
+        for actor in [ASKED, THIRD] {
+            assert_eq!(withdraw(actor, Level::Work), Err(WithdrawError::NeedsAdmin));
+        }
+    }
+
+    #[test]
+    fn only_a_withdrawn_question_accepts_no_reply() {
+        let reply = comment(11, ASKED, None);
+        let withdrawn = question()
+            .withdraw(ASKER, &Access::new(Vec::new()), LANE)
+            .unwrap()
+            .object()
+            .clone();
+
+        assert!(comment(10, ASKER, None).accepts_replies());
+        assert!(question().accepts_replies());
+        assert!(!withdrawn.accepts_replies());
+        assert_eq!(
+            withdrawn.record_reply(&reply, LANE),
+            Err(QuestionClosed {
+                question: withdrawn.id(),
+                answer: None,
+            })
         );
     }
 }
