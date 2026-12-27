@@ -54,6 +54,27 @@ impl Readable {
 }
 
 impl Access {
+    /// Says if an event about an object of this type shows which lane it
+    /// concerns. A moved object brings its old events to its new readers, and
+    /// they cannot always read its old lanes.
+    ///
+    /// `docs/design/access.md` gives the rule, in "Hidden lanes in an event".
+    #[must_use]
+    pub fn shows_lane_in_event(&self, object: ObjectType, lane: LaneId) -> bool {
+        match object {
+            // The scope says which access the actor got or lost.
+            ObjectType::Grant => true,
+            ObjectType::Workspace
+            | ObjectType::Actor
+            | ObjectType::Token
+            | ObjectType::Label
+            | ObjectType::Lane
+            | ObjectType::Status
+            | ObjectType::Task
+            | ObjectType::Relation => self.permits(Level::Read, Scope::Lane(lane)),
+        }
+    }
+
     /// The objects of a type whose events the actor `reader` can read, if it has
     /// this access. `lanes` is all lanes of the workspace.
     ///

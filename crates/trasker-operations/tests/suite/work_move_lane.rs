@@ -14,11 +14,12 @@ use trasker_operations::{
         set_task_metadata, show_task, take_task,
     },
 };
-use trasker_protocol::{Call, ErrorBody, Event, Task, TaskOrKey};
+use trasker_protocol::{Call, ErrorBody, Event, Operation, Task, TaskOrKey};
 
 use crate::{
     common::{Steps, TestWorkspace, all_events, full, refused, types, with_version},
     history::assert_events_explain,
+    send::send,
 };
 
 fn run<Q: FromFields>(
@@ -150,9 +151,10 @@ fn the_event_has_both_lanes_and_gives_a_new_version() {
     assert_eq!(types(&events), ["task.lane_changed"]);
     assert_eq!(events[0].number, after.version);
 
-    let lanes: Vec<_> = events[0].lanes.iter().map(|lane| lane.id).collect();
-
-    assert_eq!(lanes, [before.lane.id, after.lane.id]);
+    assert_eq!(
+        json!(events[0].lanes),
+        json!([{"id": before.lane.id}, {"id": after.lane.id}])
+    );
     assert_eq!(
         json!(events[0].changes),
         json!({
@@ -607,4 +609,182 @@ fn an_external_ref_finds_the_task_in_its_new_lane() {
         full(run(&workspace, &agent, create_task, &import).unwrap()).key,
         "OPS-1"
     );
+}
+
+#[test]
+fn the_history_hides_each_lane_that_the_reader_cannot_read() {
+    let workspace = with_lanes();
+
+    workspace.add_lane("HR");
+
+    let [eng, hr, ops] = ["ENG", "HR", "OPS"].map(|lane| workspace.lane_scope(lane));
+    let agent = workspace.agent();
+    let history = |sender: &Sender| {
+        let page = run(
+            &workspace,
+            sender,
+            list_events,
+            &json!({"subject": "OPS-1"}),
+        );
+
+        serde_json::to_value(page.unwrap().items).unwrap()
+    };
+
+    add(&workspace, json!({"description": "See ENG-1"}));
+
+    let first_task = show(&workspace, "ENG-1");
+    let values = json!({"task": "ENG-1", "assignee": "greg", "expected_assignee": null});
+
+    human(&workspace, assign_task, &values);
+    workspace.move_task("ENG-1", "HR");
+    workspace.move_task("ENG-1", "OPS");
+    workspace.give_agent(Level::Read, ops);
+
+    let stored = all_events(&workspace);
+    let all = history(&workspace.human());
+    let hidden = json!({"hidden": true});
+    let mut expected = all.clone();
+
+    // The creation and the assignment in `ENG`, and the two moves.
+    for path in [
+        "/0/lanes/0",
+        "/0/changes/key/new",
+        "/0/changes/lane/new",
+        "/1/lanes/0",
+        "/2/lanes/0",
+        "/2/lanes/1",
+        "/2/changes/key/old",
+        "/2/changes/key/new",
+        "/2/changes/lane/old",
+        "/2/changes/lane/new",
+        "/3/lanes/0",
+        "/3/changes/key/old",
+        "/3/changes/lane/old",
+    ] {
+        *expected.pointer_mut(path).unwrap() = hidden.clone();
+    }
+
+    assert_eq!(all.as_array().unwrap().len(), 4);
+    assert_eq!(all[0]["changes"]["key"]["new"], "ENG-1");
+    assert_eq!(all[0]["lanes"], json!([{"id": first_task.lane.id}]));
+    assert_eq!(all[3]["changes"]["key"]["old"], "HR-1");
+    assert_eq!(history(&agent), expected);
+    // A text of a person stays, also if it has an old key.
+    assert_eq!(expected[0]["changes"]["description"]["new"], "See ENG-1");
+
+    // `submit` shows no task of a lane, so it shows no old key.
+    workspace.give_agent(Level::Submit, hr);
+    assert_eq!(history(&agent), expected);
+
+    // The access at the time of the read decides.
+    workspace.give_agent(Level::Read, hr);
+
+    let with_hr = history(&agent);
+
+    assert_eq!(
+        with_hr[2]["changes"]["key"],
+        json!({"old": hidden, "new": "HR-1"})
+    );
+    assert_eq!(with_hr[3], all[3]);
+
+    workspace.give_agent(Level::Read, eng);
+    assert_eq!(history(&agent), all);
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Read, ops);
+    assert_eq!(history(&agent), expected);
+
+    // A filter for a hidden lane is refused, and the store keeps all values.
+    let of_hr = json!({"subject": "OPS-1", "lane": "HR"});
+
+    refused(run(&workspace, &agent, list_events, &of_hr), "not_found");
+    assert_eq!(all_events(&workspace)[..stored.len()], stored);
+}
+
+#[test]
+fn the_event_of_a_relation_hides_the_old_lanes_of_its_tasks() {
+    let workspace = with_lanes();
+    let agent = workspace.agent();
+
+    add(&workspace, json!({}));
+    add(&workspace, json!({"lane": "OPS"}));
+    human(
+        &workspace,
+        add_relation,
+        &json!({"task": "ENG-1", "type": "relates_to", "other": "OPS-1"}),
+    );
+    to_ops(&workspace, "ENG-1", json!({}));
+    workspace.give_agent(Level::Read, workspace.lane_scope("OPS"));
+
+    let page = run(
+        &workspace,
+        &agent,
+        list_events,
+        &json!({"type": "relation"}),
+    );
+    let events = serde_json::to_value(page.unwrap().items).unwrap();
+
+    assert_eq!(events.as_array().unwrap().len(), 1);
+    assert_eq!(
+        events[0]["lanes"],
+        json!([{"hidden": true}, {"id": show(&workspace, "OPS-1").lane.id}])
+    );
+}
+
+#[test]
+fn no_other_reply_shows_an_old_key_of_a_hidden_lane() {
+    let workspace = with_lanes();
+    let agent = workspace.agent();
+    let before = add(&workspace, json!({}));
+
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+    workspace.give_agent(Level::Work, workspace.lane_scope("OPS"));
+
+    let request = json!({
+        "task": "ENG-1", "version": before.version, "lane": "OPS", "request_id": "move",
+    });
+    let move_it = || {
+        let mut fields = Fields::new(request.as_object().unwrap().clone());
+        let sender = Sender::of_command(agent.token, Operation::TaskMoveLane, &mut fields);
+
+        move_task_lane(workspace.context(), &sender, fields.read().unwrap())
+    };
+    let reply_to = |operation, request: &Value| {
+        let reply = send(&workspace, &agent, operation, request);
+
+        serde_json::to_string(&reply.unwrap_or_else(|error| json!(error))).unwrap()
+    };
+
+    move_it().result.unwrap();
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Work, workspace.lane_scope("OPS"));
+
+    let repeat = move_it();
+
+    assert!(repeat.is_repeat());
+
+    let repeat = serde_json::to_string(&repeat.result.unwrap()).unwrap();
+
+    assert!(
+        repeat.contains("OPS-1") && !repeat.contains("ENG"),
+        "{repeat}"
+    );
+
+    let id = before.id;
+
+    for (operation, request, sign) in [
+        (Operation::TaskShow, json!({"task": id}), "OPS-1"),
+        (Operation::TaskList, json!({}), "OPS-1"),
+        (
+            Operation::TaskUpdate,
+            json!({"task": id, "version": before.version, "title": "New"}),
+            "version_conflict",
+        ),
+        (Operation::EventList, json!({}), "task.lane_changed"),
+        (Operation::RelationList, json!({"task": id}), "items"),
+    ] {
+        let reply = reply_to(operation, &request);
+
+        assert!(reply.contains(sign), "{operation:?}: {reply}");
+        assert!(!reply.contains("ENG"), "{operation:?}: {reply}");
+    }
 }

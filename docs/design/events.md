@@ -18,7 +18,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `token`, `token_kind` | The identifier of the token, and `human` or `agent`. Never the secret. The server sets both. They are empty for the `system` actor and offline commands. |
 | `type` | Such as `task.lane_changed`. |
 | `subject` | The object that changed. |
-| `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. |
+| `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. The reply [hides a lane](access.md#grant-first) that the caller cannot read. |
 | `changes` | Old and new values. They are complete, so a reader can build the current state from the events. For a status, they also give the old and new status type. |
 | `caused_by` | Optional. The event that made the caller act. The listener and the command line set it automatically. |
 | `request_id` | Optional. The caller supplies it to make a retry safe. See R8. |
@@ -48,7 +48,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 
 A `reorder` of statuses gives one `status.updated`, with the old and the new `position`, for each status whose position changed. The events of one command can show two statuses with the same position until the last one.
 
-`task.lane_changed` has the old and the new lane and key. The new status is in exactly one event:
+`task.lane_changed` has the old and the new lane and key. The stored event always has both. A reply [hides](access.md#grant-first) the lane and the key of each side that the caller cannot read. The new status is in exactly one event:
 
 - If the status type stays the same, `task.lane_changed` has the old and the new status.
 - If the type changes, `task.status_changed` comes after `task.lane_changed` and has them.

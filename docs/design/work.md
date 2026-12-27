@@ -83,7 +83,7 @@ The rules for tasks, relations and labels.
 2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. An archived status is never selected. The rules for a new status also apply here: for sub-tasks, a closed parent, blockers and holds. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
 3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks and the relations.
 4. The tracker releases the task if the assignee cannot work in the new lane. Otherwise a hold or a reservation stays.
-5. The full history moves with the task. Thus readers of the new lane can read the old events. The client warns the user before the move.
+5. The full history moves with the task. Thus readers of the new lane can read the old events. The events do not show them a [lane that they cannot read](access.md#grant-first), or the key that the task had there. The client warns the user before the move.
 6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.
 7. For private work, create a new task in the other lane, and do not move the old one.
 8. A move to the lane that the task has changes nothing, also if the caller selects a different status. Use `set_status` for that.
