@@ -113,11 +113,15 @@ struct History {
     tokens: BTreeMap<TokenId, Token>,
     /// The display name of each actor.
     actors: BTreeMap<ActorId, Name>,
+    handles: BTreeMap<String, ActorId>,
     /// The actors that cannot send commands.
     deactivated: BTreeSet<ActorId>,
     system: Option<ActorId>,
     /// The tasks that each task must have a `mentions` relation to.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
+    /// The actors that a new text of this command mentions, and that did not get
+    /// their event yet.
+    awaited_mentions: BTreeSet<(CommentId, ActorId)>,
     /// The `request_id` of the command that the last event belongs to.
     command: Option<Name>,
     /// All commands that have events.
@@ -522,6 +526,8 @@ impl History {
         assert_eq!(actor.state(), ActorState::Active);
         assert_eq!(second, None, "a second {actor:?}");
 
+        self.handles.insert(actor.handle().to_string(), actor.id());
+
         if actor.handle().as_str() == "system" {
             self.system = Some(actor.id());
         }
@@ -636,6 +642,7 @@ impl History {
 
         let (id, task) = (comment.id, comment.task);
 
+        self.await_mentions(&comment, &BTreeSet::new());
         assert_eq!(self.comments.insert(id, comment), None);
         self.read_mentions(task, Some(id));
     }
@@ -654,6 +661,7 @@ impl History {
 
         let (id, task) = (comment.id, comment.task);
 
+        self.await_mentions(&comment, &BTreeSet::new());
         assert_eq!(self.comments.insert(id, comment), None);
         self.read_mentions(task, Some(id));
     }
@@ -734,16 +742,42 @@ impl History {
         assert_eq!(comment.edited_at, change.edited_at.old);
         comment.edited_at = change.edited_at.new;
         self.assert_can_comment(task, change.lane);
+
+        let comment = self.comments[&change.comment].clone();
+        let old = self.named_actors(change.body.old.as_str());
+
+        self.await_mentions(&comment, &old);
         self.read_mentions(task, Some(change.comment));
     }
 
-    fn mention_actor(&self, event: &Event, change: CommentMentioned) {
+    /// A new text gives one event for each actor that the old one did not name.
+    fn await_mentions(&mut self, comment: &StoredComment, old: &BTreeSet<ActorId>) {
+        if comment.origin == Origin::Internal {
+            let named = self.named_actors(comment.body.as_str());
+            let new = named.difference(old).map(|actor| (comment.id, *actor));
+
+            self.awaited_mentions.extend(new);
+        }
+    }
+
+    /// As for the tasks, the texts contain a mention only as a word, perhaps with a
+    /// `,` or a `?` after it.
+    fn named_actors(&self, text: &str) -> BTreeSet<ActorId> {
+        text.split_whitespace()
+            .filter_map(|word| word.strip_prefix('@'))
+            .map(|handle| handle.trim_end_matches([',', '?']).to_ascii_lowercase())
+            .filter_map(|handle| self.handles.get(&handle).copied())
+            .collect()
+    }
+
+    fn mention_actor(&mut self, event: &Event, change: CommentMentioned) {
+        let is_awaited = self
+            .awaited_mentions
+            .remove(&(change.comment, change.actor));
         let comment = &self.comments[&change.comment];
 
+        assert!(is_awaited, "{event:?}");
         assert_eq!(comment.author, event.cause.actor);
-        assert_eq!(comment.origin, Origin::Internal);
-        assert!(comment.body.as_str().contains('@'), "{event:?}");
-        assert!(self.actors.contains_key(&change.actor), "{event:?}");
         self.assert_can_comment(comment.task, change.lane);
     }
 
@@ -982,6 +1016,14 @@ impl History {
 
     /// The rules that a command obeys at its end.
     fn end_command(&self) {
+        // The commands of a sample have no `request_id`, so their ends are not known.
+        assert!(
+            self.command.is_none() || self.awaited_mentions.is_empty(),
+            "no event for the mentions {:?} of the command {:?}",
+            self.awaited_mentions,
+            self.command
+        );
+
         for task in self.tasks.values() {
             assert!(
                 !task.status_type.is_closed() || task.assignment.is_none(),
@@ -1067,6 +1109,7 @@ impl History {
         );
 
         self.assert_same_keys(reader);
+        assert_eq!(self.awaited_mentions, BTreeSet::new());
 
         let mut relations = BTreeMap::new();
         let mut comments = BTreeMap::new();

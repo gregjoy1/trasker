@@ -4,20 +4,24 @@
 use std::collections::BTreeMap;
 
 use trasker_protocol::{
-    Choice, CreateActor, CreateStatus, CreateTask, ExternalOrigin, Level, NewActorKind, Priority,
-    RelationType, StatusType,
+    AddComment, ArtifactUsage, Choice, CreateActor, CreateProject, CreateStatus, CreateTask,
+    ExternalOrigin, Level, NewActorKind, NewArtifact, Priority, RelationType, StatusType,
 };
 
 use super::{
     SampleError,
+    collaboration::{SampleFile, artifact, comment},
     past::Span,
     workspace::{
+        HUMAN,
         SampleActor::{self, Agent, Human},
         SampleWorkspace, task,
     },
 };
 
 pub(crate) const STARTED: Span = Span::days(45);
+
+const PROJECT: &str = "Payment by bank transfer";
 
 pub(crate) fn fill(workspace: &mut SampleWorkspace) -> Result<(), SampleError> {
     let importer = make_lanes_and_actors(workspace)?;
@@ -209,10 +213,17 @@ fn two_weeks_ago(workspace: &SampleWorkspace) -> Result<(), SampleError> {
 fn a_week_ago(workspace: &SampleWorkspace) -> Result<String, SampleError> {
     workspace.go_to(Span::days(7))?;
 
+    workspace.project(&CreateProject {
+        name: PROJECT.to_owned(),
+        description: Some("A customer can pay without a card.".to_owned()),
+        target_at: workspace.after_base(Span::days(12)),
+    })?;
+
     let bank_transfer = workspace.task(
         Human,
         &CreateTask {
             priority: Some(Priority::High),
+            project: Some(PROJECT.to_owned()),
             due_at: workspace.after_base(Span::days(5)),
             labels: labels(&["customer", "payment"]),
             ..task(
@@ -226,10 +237,21 @@ fn a_week_ago(workspace: &SampleWorkspace) -> Result<String, SampleError> {
         Human,
         &CreateTask {
             parent: Some(bank_transfer.clone()),
+            project: Some(PROJECT.to_owned()),
             ..task("OPS", StatusType::Todo, "Open an account for transfers")
         },
     )?;
 
+    workspace.file(
+        Human,
+        &bank_transfer,
+        artifact(ArtifactUsage::Input, "How customers want to pay"),
+        SampleFile {
+            name: "answers.csv",
+            media_type: "text/csv",
+            contents: "way to pay,customers\ncard,61\nbank transfer,34\ncash,5\n",
+        },
+    )?;
     workspace.task(
         Human,
         &CreateTask {
@@ -312,7 +334,40 @@ fn five_days_ago(workspace: &SampleWorkspace) -> Result<(), SampleError> {
         &task("DOCS", StatusType::Todo, "Replace the old photos"),
     )?;
 
-    workspace.reserve_for_agent(&photos)
+    workspace.reserve_for_agent(&photos)?;
+    ask_for_a_review(workspace, &plural)
+}
+
+fn ask_for_a_review(workspace: &SampleWorkspace, plural: &str) -> Result<(), SampleError> {
+    let agent = Agent("shop-1");
+
+    workspace.add_artifact(
+        agent,
+        plural,
+        NewArtifact {
+            uri: Some("https://git.example/shop/pull/87".to_owned()),
+            kind: Some("pull_request".to_owned()),
+            ..artifact(ArtifactUsage::Output, "Find the plural of a word")
+        },
+    )?;
+    workspace.comment(
+        agent,
+        &comment(
+            plural,
+            &format!("@{HUMAN} The change is ready for a review."),
+        ),
+    )?;
+
+    let brands = workspace.ask(
+        agent,
+        plural,
+        HUMAN,
+        "Must the search also find the plural of a brand?",
+    )?;
+
+    workspace.go_to(Span::days(4))?;
+    // The agent found that no brand has a plural.
+    workspace.withdraw(agent, brands)
 }
 
 fn three_days_ago(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), SampleError> {
@@ -361,6 +416,16 @@ fn yesterday(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), Sam
 
     workspace.take(Agent("docs-1"), &print)?;
 
+    let photos = workspace.ask(
+        Agent("docs-1"),
+        &print,
+        HUMAN,
+        "Must a printed page contain the photos?",
+    )?;
+
+    workspace.go_to(Span::hours(28))?;
+    workspace.reply(Human, photos, "No, only the text.", true)?;
+
     workspace.go_to(Span::hours(26))?;
     workspace.move_to(Agent("docs-1"), &print, StatusType::Done)?;
 
@@ -380,6 +445,12 @@ fn yesterday(workspace: &SampleWorkspace, bank_transfer: &str) -> Result<(), Sam
         },
     )?;
 
+    workspace.ask(
+        Human,
+        &second_payment,
+        "agent",
+        "Did the payment service send its message two times?",
+    )?;
     workspace.task(
         Human,
         &task(
@@ -422,6 +493,14 @@ fn today(workspace: &SampleWorkspace, importer: SampleActor) -> Result<(), Sampl
         },
     )?;
 
+    workspace.comment(
+        Human,
+        &AddComment {
+            // A customer said this on the phone.
+            origin: Some(ExternalOrigin::External),
+            ..comment(&slow_page, "My order needs a minute to open on my phone.")
+        },
+    )?;
     workspace.task(
         Agent("shop-2"),
         &CreateTask {
@@ -467,7 +546,17 @@ fn today(workspace: &SampleWorkspace, importer: SampleActor) -> Result<(), Sampl
     )?;
 
     workspace.take(Agent("shop-2"), &empty_cart)?;
-    workspace.move_to(Agent("shop-2"), &empty_cart, StatusType::Active)
+    workspace.move_to(Agent("shop-2"), &empty_cart, StatusType::Active)?;
+    workspace.ask(
+        Agent("shop-2"),
+        &empty_cart,
+        HUMAN,
+        "Which of the two texts do you want?\n\n\
+         1. Your cart is empty.\n\
+         2. There is nothing here yet.",
+    )?;
+
+    Ok(())
 }
 
 /// The importer makes one task from each email.

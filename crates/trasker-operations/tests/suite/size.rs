@@ -16,12 +16,18 @@ use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
     artifact_store::LocalArtifactStore,
+    collaboration::{
+        add_artifact, add_comment, edit_comment, list_artifacts, list_comments, list_questions,
+    },
+    events::list_events,
     fields::{FromFields, ResponseTo},
     search,
     store::sqlite::SqliteStore,
-    work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
+    summary::show_summary,
+    work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status, show_task},
 };
 use trasker_protocol::TakenTask;
+use uuid::Uuid;
 
 use crate::{
     common::{Steps, artifacts, assert_search_is_complete, full, lock, open, path, read},
@@ -34,6 +40,9 @@ use crate::{
 mod contents;
 
 const AGENTS: usize = 50;
+
+/// The comments, and also the artifacts, of one task that has many.
+const COMMENTS: usize = 1_000;
 
 /// The number of times that each agent looks for work.
 const ROUNDS: usize = 20;
@@ -96,6 +105,7 @@ fn the_size_to_support_meets_the_time_target() {
     });
 
     workspace.report_searches();
+    workspace.report_other_calls();
 
     let slow: Vec<_> = [("task list", lists), ("task next", nexts)]
         .into_iter()
@@ -133,7 +143,20 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         "each lane has open tasks"
     );
 
-    // The rest is for the workspace, its lanes and its labels.
+    assert_eq!(
+        count("SELECT count(*) FROM tasks WHERE project_id IS NOT NULL"),
+        size * 100
+    );
+    // In each block: 20 answered questions with their answers, 20 comments on closed
+    // tasks and 2 on open ones, and 8 open questions.
+    assert_eq!(count("SELECT count(*) FROM comments"), size * 70);
+    assert_eq!(
+        count("SELECT count(*) FROM comments WHERE question_state = 'open'"),
+        size * 8
+    );
+    assert_eq!(count("SELECT count(*) FROM artifacts"), size * 20);
+
+    // The rest is for the workspace, its lanes, its projects and its labels.
     let events = count("SELECT count(*) FROM events");
 
     assert!(
@@ -146,6 +169,14 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         count(
             "SELECT count(*) FROM tasks JOIN events ON events.number = version
              WHERE subject_id <> tasks.id"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM comments
+             JOIN comments AS replies ON replies.id IN (comments.last_reply_id, comments.answer_id)
+             WHERE replies.parent_id <> comments.id OR replies.task_id <> comments.task_id"
         ),
         0
     );
@@ -232,6 +263,68 @@ impl Workspace<'_> {
 
             report(&format!("search that finds {matches}"), times);
         }
+    }
+
+    /// The calls that read projects, comments, questions, artifacts and mentions,
+    /// with one caller. They have no time target.
+    fn report_other_calls(&self) {
+        let sender = |token| Sender {
+            token,
+            session: None,
+            request: None,
+        };
+        let human = sender(self.secrets.human.hash());
+        let agent = sender(self.secrets.agent.hash());
+        let task = &self.call(list_tasks, &human, &json!({})).0.items[0].key;
+        let task_name = json!({"task": task});
+        let project = json!({"project": "Second language"});
+        let types = json!({"type": ["comment", "question", "artifact"]});
+
+        self.report_calls("task list --project", list_tasks, &human, &project);
+        self.report_calls("event list of the texts", list_events, &human, &types);
+        self.report_calls("question list", list_questions, &human, &json!({}));
+        self.report_calls("summary of the human", show_summary, &human, &json!({}));
+        self.report_calls("summary of the agent", show_summary, &agent, &json!({}));
+
+        let mut comment = Uuid::nil();
+
+        for number in 0..COMMENTS {
+            let request = json!({"task": task, "body": format!("Note {number}")});
+
+            comment = self.command(add_comment, &human, &request).0.id;
+
+            let request = json!({
+                "task": task, "title": "A page", "usage": "input", "uri": "https://page.example",
+            });
+
+            self.command(add_artifact, &human, &request);
+        }
+
+        let name = |call| format!("{call} on a task with {COMMENTS} comments and artifacts");
+
+        self.report_calls(&name("task show"), show_task, &human, &task_name);
+        self.report_calls(&name("comment list"), list_comments, &human, &task_name);
+        self.report_calls(&name("artifact list"), list_artifacts, &human, &task_name);
+
+        let times = (0..ROUNDS).map(|round| {
+            let request = json!({"comment": comment, "body": format!("Round {round}")});
+
+            self.command(edit_comment, &human, &request).1
+        });
+
+        report(&name("comment edit, with its commit,"), times.collect());
+    }
+
+    fn report_calls<Q: FromFields>(
+        &self,
+        name: &str,
+        steps: Steps<Q>,
+        sender: &Sender,
+        request: &Value,
+    ) {
+        let times = (0..ROUNDS).map(|_| self.call(steps, sender, request).1);
+
+        report(name, times.collect());
     }
 
     /// Runs a command when no other one runs.

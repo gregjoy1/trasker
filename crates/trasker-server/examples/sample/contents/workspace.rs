@@ -35,7 +35,8 @@ use super::{
     past::{Past, Span},
 };
 
-const HUMAN: &str = "robin";
+/// The handle of the workspace admin.
+pub(crate) const HUMAN: &str = "robin";
 
 /// A new store, with everything that the real operations need.
 pub(crate) struct SampleWorkspace {
@@ -374,7 +375,7 @@ impl SampleWorkspace {
         Ok(self.store.reader()?.position()?.event.get())
     }
 
-    fn context(&self) -> Context<'_> {
+    pub(super) fn context(&self) -> Context<'_> {
         Context {
             store: &self.store,
             clock: &self.past,
@@ -383,7 +384,7 @@ impl SampleWorkspace {
         }
     }
 
-    fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
+    pub(super) fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
         let (token, session) = match actor {
             SampleActor::Human => (self.secrets.human.hash(), None),
             SampleActor::Agent(session) => (self.secrets.agent.hash(), Some(Name::new(session)?)),
@@ -420,7 +421,7 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
 }
 
 /// Reads a request in the same way as the server, so it obeys the same rules.
-fn checked<T: FromFields>(request: &impl Serialize) -> Result<T, SampleError> {
+pub(super) fn checked<T: FromFields>(request: &impl Serialize) -> Result<T, SampleError> {
     let fields = serde_json::from_value(serde_json::to_value(request)?)?;
 
     Ok(Fields::new(fields).read()?)
