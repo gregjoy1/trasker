@@ -63,6 +63,8 @@ pub(crate) enum Command {
     /// The history: a permanent record of each change
     #[command(subcommand)]
     Event(EventCommand),
+    /// Print the guide for agents: how to work with trasker. It needs no server
+    Guide,
     /// Words that classify tasks
     #[command(subcommand)]
     Label(LabelCommand),

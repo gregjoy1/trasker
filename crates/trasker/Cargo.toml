@@ -25,9 +25,11 @@ toml.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
+pulldown-cmark.workspace = true
 rusqlite.workspace = true
 rustix = { workspace = true, features = ["fs", "pty"] }
 serde_json.workspace = true
+shlex.workspace = true
 tempfile.workspace = true
 
 [lints]
