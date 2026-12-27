@@ -71,7 +71,7 @@ What a caller gets when a command fails, and what it must do next.
 
 ## Codes from the command line [first]
 
-The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server.
+The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. If `trasker init` finds an archived lane, it uses `archived`.
 
 | Class | Code | Cause |
 | --- | --- | --- |
