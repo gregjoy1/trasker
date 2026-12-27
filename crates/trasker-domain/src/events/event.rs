@@ -89,6 +89,7 @@ impl Cause {
 pub enum EventData {
     WorkspaceInitialized(Workspace),
     ActorCreated(Actor),
+    ActorUpdated(ActorUpdated),
     GrantGiven(Grant),
     TokenCreated(Token),
     LabelCreated(Label),
@@ -119,6 +120,14 @@ pub enum EventData {
 pub struct Replaced<T> {
     pub old: T,
     pub new: T,
+}
+
+/// A new display name of an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct ActorUpdated {
+    pub actor: ActorId,
+    pub display_name: Replaced<Name>,
 }
 
 /// New values of a label. A value that did not change is `None`.
@@ -248,6 +257,7 @@ impl EventData {
         match self {
             Self::WorkspaceInitialized(_) => EventType::WorkspaceInitialized,
             Self::ActorCreated(_) => EventType::ActorCreated,
+            Self::ActorUpdated(_) => EventType::ActorUpdated,
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::TokenCreated(_) => EventType::TokenCreated,
             Self::LabelCreated(_) => EventType::LabelCreated,
@@ -279,6 +289,7 @@ impl EventData {
         match self {
             Self::WorkspaceInitialized(workspace) => Subject::Workspace(workspace.id()),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
+            Self::ActorUpdated(change) => Subject::Actor(change.actor),
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::LabelCreated(label) => Subject::Label(label.id()),
@@ -340,9 +351,10 @@ impl EventData {
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
                 change.scope.lane().into_iter().collect()
             }
-            Self::WorkspaceInitialized(_) | Self::ActorCreated(_) | Self::TokenCreated(_) => {
-                Vec::new()
-            }
+            Self::WorkspaceInitialized(_)
+            | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
+            | Self::TokenCreated(_) => Vec::new(),
         }
     }
 
@@ -358,6 +370,7 @@ impl EventData {
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)
             | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
             | Self::GrantGiven(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)

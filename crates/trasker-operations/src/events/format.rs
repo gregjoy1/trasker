@@ -14,7 +14,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Handle, StoredActor, StoredToken, Token, Workspace, WorkspaceName},
-    events::{EventData, EventType, Replaced, Subject},
+    events::{ActorUpdated, EventData, EventType, Replaced, Subject},
     flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
 };
 use uuid::Uuid;
@@ -135,6 +135,11 @@ struct ActorChanges {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct ActorNameChange {
+    display_name: Values<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct GrantChanges {
     actor: Values<Uuid>,
     level: Values<String>,
@@ -181,6 +186,9 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
             kind: created_name(actor.kind()),
             origin: created_name(actor.origin()),
             state: created_name(actor.state()),
+        })?,
+        EventData::ActorUpdated(change) => serde_json::to_string(&ActorNameChange {
+            display_name: replaced(&change.display_name, ToString::to_string),
         })?,
         EventData::GrantGiven(grant) => serde_json::to_string(&GrantChanges {
             actor: Values::created(grant.actor().as_uuid()),
@@ -274,6 +282,16 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
                 origin: read_name(changes.origin, "origin")?,
                 state: read_name(changes.state, "state")?,
             })))
+        }
+        EventType::ActorUpdated => {
+            let changes: ActorNameChange = parse(stored)?;
+
+            Ok(EventData::ActorUpdated(ActorUpdated {
+                actor: ActorId::new(subject),
+                display_name: changes
+                    .display_name
+                    .read_both("display_name", |name| Name::new(name).ok())?,
+            }))
         }
         EventType::GrantGiven => {
             let changes: GrantChanges = parse(stored)?;

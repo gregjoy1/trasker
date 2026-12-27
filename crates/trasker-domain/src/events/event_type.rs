@@ -62,6 +62,7 @@ event_types! {
     }
     Actor = "actor" {
         ActorCreated = "actor.created",
+        ActorUpdated = "actor.updated",
     }
     Grant = "grant" {
         GrantGiven = "grant.given",

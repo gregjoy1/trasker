@@ -81,6 +81,8 @@ struct History {
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
     grants: Vec<Grant>,
+    /// The display name of each actor.
+    actors: BTreeMap<ActorId, Name>,
     system: Option<ActorId>,
     /// The tasks that the text of each task named when it was written.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
@@ -148,11 +150,19 @@ impl History {
             | EventData::LaneCreated(_)
             | EventData::StatusCreated(_) => {}
             EventData::ActorCreated(actor) => {
+                let second = self.actors.insert(actor.id(), actor.display_name().clone());
+
                 assert_eq!(actor.state(), ActorState::Active);
+                assert_eq!(second, None, "a second {actor:?}");
 
                 if actor.handle().as_str() == "system" {
                     self.system = Some(actor.id());
                 }
+            }
+            EventData::ActorUpdated(change) => {
+                let name = self.actors.get_mut(&change.actor).unwrap();
+
+                replace(name, &change.display_name);
             }
             EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
             EventData::LabelCreated(label) => {
@@ -520,6 +530,12 @@ impl History {
             for relation in reader.relations(id).unwrap() {
                 relations.insert(relation.id(), relation);
             }
+        }
+
+        for (id, display_name) in self.actors {
+            let actor = reader.actor(id).unwrap().unwrap();
+
+            assert_eq!(*actor.display_name(), display_name);
         }
 
         let labels: BTreeMap<_, _> = reader
