@@ -98,8 +98,14 @@ pub trait Reader {
     /// All lanes, by key.
     fn lanes(&self) -> Result<Vec<Lane>, StoreError>;
 
-    /// The statuses of a lane, by position.
+    /// The statuses of a lane, also the archived ones, by position.
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError>;
+
+    /// The status with this identifier.
+    fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError>;
+
+    /// The number of open tasks in a status.
+    fn open_task_count_in(&self, status: StatusId) -> Result<u32, StoreError>;
 
     /// The number of open tasks in a lane.
     fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError>;

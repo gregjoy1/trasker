@@ -550,6 +550,9 @@ mod tests {
                 name: Name::new(format!("Status {id}")).unwrap(),
                 status_type,
                 position: u32::try_from(id).unwrap(),
+                color: None,
+                description: None,
+                is_archived: false,
             })
         })
         .into()
@@ -574,7 +577,7 @@ mod tests {
                 let moved = saved(before.clone())
                     .set_status(
                         VERSION,
-                        StatusChoice::Type(closed),
+                        &StatusChoice::Type(closed),
                         SubTaskChoice::Keep,
                         facts(),
                         NOW,
@@ -603,7 +606,7 @@ mod tests {
         let set = |status_type, expected, caller, version| {
             saved(before.clone()).set_status_and_release(
                 version,
-                StatusChoice::Type(status_type),
+                &StatusChoice::Type(status_type),
                 SubTaskChoice::Keep,
                 facts(),
                 &HolderCheck {

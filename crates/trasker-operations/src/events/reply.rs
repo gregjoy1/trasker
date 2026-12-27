@@ -8,7 +8,8 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::{Grant, Scope},
     events::{
-        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, TaskUpdated,
+        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, StatusUpdated,
+        TaskUpdated,
     },
     work::{Assignment, Hold, Relation, Task},
 };
@@ -88,8 +89,12 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("description", optional(label.description(), text)),
         ]),
         EventData::LabelUpdated(change) => label_updated(change),
-        EventData::LabelArchived(_) | EventData::LaneArchived(_) => archiving(true),
-        EventData::LabelRestored(_) | EventData::LaneRestored(_) => archiving(false),
+        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
+            archiving(true)
+        }
+        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
+            archiving(false)
+        }
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -102,7 +107,10 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("name", text(status.name())),
             ("type", name(status.status_type())),
             ("position", status.position().into()),
+            ("color", optional(status.color(), text)),
+            ("description", optional(status.description(), text)),
         ]),
+        EventData::StatusUpdated(change) => status_updated(change),
         EventData::TaskCreated(task) => task_created(task)?,
         EventData::TaskUpdated(change) => updated(change)?,
         EventData::TaskParentChanged(change) => replaced([(
@@ -266,6 +274,47 @@ fn lane_updated(change: &LaneUpdated) -> Changes {
             default_status
                 .as_ref()
                 .map(|change| both(change, |id| status(*id))),
+        ),
+    ];
+
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
+/// It has only the fields that changed.
+fn status_updated(change: &StatusUpdated) -> Changes {
+    let StatusUpdated {
+        status: _,
+        lane: _,
+        name,
+        color,
+        description,
+        position,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        (
+            "color",
+            color
+                .as_ref()
+                .map(|color| both(color, |color| optional(color.as_ref(), text))),
+        ),
+        (
+            "description",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), text)
+                })
+            }),
+        ),
+        (
+            "position",
+            position
+                .as_ref()
+                .map(|position| both(position, |position| (*position).into())),
         ),
     ];
 

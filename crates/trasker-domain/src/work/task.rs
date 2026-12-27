@@ -10,7 +10,7 @@ use crate::{
     ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
-    flow::{Lane, Status, StatusChoice, StatusType},
+    flow::{Lane, Status, StatusChoice, StatusError, StatusType},
 };
 
 /// What a task is about, in one line.
@@ -126,18 +126,12 @@ pub struct NewTask {
     pub created_at: Timestamp,
 }
 
-/// The lane has no status that the choice selects. For `None`, the default
-/// status is missing.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("the lane does not have the selected status")]
-pub struct StatusUnknown(pub Option<StatusChoice>);
-
 /// The reason that a lane does not get a new task.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[expect(missing_docs, reason = "each error describes itself")]
 pub enum CreateTaskError {
     #[error(transparent)]
-    StatusUnknown(#[from] StatusUnknown),
+    Status(#[from] StatusError),
     #[error(transparent)]
     Label(#[from] LabelError),
     #[error(transparent)]
@@ -150,23 +144,20 @@ impl Task {
     ///
     /// # Errors
     ///
-    /// Refuses a status that the lane does not have, a label that its tasks
-    /// cannot get, and an open task below a closed parent.
+    /// Refuses a status that the lane does not have or that is archived, a label
+    /// that its tasks cannot get, and an open task below a closed parent.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
         labels: &[Label],
         new: NewTask,
     ) -> Result<Changed<Self>, CreateTaskError> {
-        let default = StatusChoice::Id(lane.default_status());
-        let status = new
-            .status
-            .as_ref()
-            .unwrap_or(&default)
-            .find(statuses)
-            .filter(|status| status.lane() == lane.id());
-        let Some(status) = status else {
-            return Err(StatusUnknown(new.status).into());
+        let status = match &new.status {
+            Some(choice) => choice.select(lane.id(), statuses)?,
+            // The caller named no status, so an error must not name one.
+            None => StatusChoice::Id(lane.default_status())
+                .select(lane.id(), statuses)
+                .map_err(|_| StatusError::Unknown(None))?,
         };
         let mut task_labels = BTreeSet::new();
 
@@ -425,7 +416,7 @@ mod tests {
 
         assert_eq!(
             create(&lane, &statuses, unknown.clone()),
-            Err(StatusUnknown(unknown).into())
+            Err(StatusError::Unknown(unknown).into())
         );
     }
 
@@ -443,6 +434,9 @@ mod tests {
             name: Name::new("Planning").unwrap(),
             status_type: StatusType::Active,
             position: first.position() - 1,
+            color: None,
+            description: None,
+            is_archived: false,
         });
 
         statuses.push(earlier.clone());

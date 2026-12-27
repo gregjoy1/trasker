@@ -1,7 +1,7 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, TaskId,
+    ActorId, GrantId, LabelId, LaneId, Name, StatusId, TaskId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -93,6 +93,8 @@ impl Reader for WrongWriter<'_> {
         lane_by_key(key: &LaneKey) -> Option<Lane>;
         lanes() -> Vec<Lane>;
         lane_statuses(lane: LaneId) -> Vec<Status>;
+        status(id: StatusId) -> Option<Status>;
+        open_task_count_in(status: StatusId) -> u32;
         open_task_count(lane: LaneId) -> u32;
         next_task_number(lane: LaneId) -> TaskNumber;
         task(id: TaskId) -> Option<SavedTask>;

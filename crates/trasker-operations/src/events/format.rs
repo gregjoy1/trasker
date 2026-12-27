@@ -9,15 +9,15 @@ mod actor;
 mod label;
 mod lane;
 pub(crate) mod relation;
+mod status;
 mod task;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
+    ActorId, GrantId, LaneId, Name, ShortText, Timestamp, TokenId, WorkspaceId,
     access::{Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, WorkspaceUpdated},
-    flow::{Status, StoredStatus},
 };
 use uuid::Uuid;
 
@@ -185,15 +185,6 @@ struct ArchivingChanges {
     archived: Values<bool>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct StatusChanges {
-    lane: Values<Uuid>,
-    name: Values<String>,
-    #[serde(rename = "type")]
-    status_type: Values<String>,
-    position: Values<u32>,
-}
-
 /// Changes an event to its stored form.
 pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
     let changes = match data {
@@ -219,16 +210,16 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::LabelCreated(label) => label::encode_created(label)?,
         EventData::LabelUpdated(change) => label::encode_updated(change)?,
-        EventData::LabelArchived(_) | EventData::LaneArchived(_) => encode_archiving(true)?,
-        EventData::LabelRestored(_) | EventData::LaneRestored(_) => encode_archiving(false)?,
+        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
+            encode_archiving(true)?
+        }
+        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
+            encode_archiving(false)?
+        }
         EventData::LaneCreated(lane) => lane::encode_created(lane)?,
         EventData::LaneUpdated(change) => lane::encode_updated(change)?,
-        EventData::StatusCreated(status) => serde_json::to_string(&StatusChanges {
-            lane: Values::created(status.lane().as_uuid()),
-            name: Values::created(status.name().to_string()),
-            status_type: created_name(status.status_type()),
-            position: Values::created(status.position()),
-        })?,
+        EventData::StatusCreated(status) => status::encode_created(status)?,
+        EventData::StatusUpdated(change) => status::encode_updated(change)?,
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
@@ -310,18 +301,13 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::LaneUpdated => lane::decode_updated(stored),
         EventType::LaneArchived => Ok(EventData::LaneArchived(LaneId::new(subject))),
         EventType::LaneRestored => Ok(EventData::LaneRestored(LaneId::new(subject))),
-        EventType::StatusCreated => {
-            let changes: StatusChanges = parse(stored)?;
-
-            Ok(EventData::StatusCreated(Status::from_stored(
-                StoredStatus {
-                    id: StatusId::new(subject),
-                    lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
-                    name: changes.name.read("name", |name| Name::new(name).ok())?,
-                    status_type: read_name(changes.status_type, "type")?,
-                    position: changes.position.read("position", Some)?,
-                },
-            )))
+        EventType::StatusCreated => status::decode_created(stored),
+        EventType::StatusUpdated => status::decode_updated(stored),
+        EventType::StatusArchived => {
+            status::decode_archiving(stored).map(EventData::StatusArchived)
+        }
+        EventType::StatusRestored => {
+            status::decode_archiving(stored).map(EventData::StatusRestored)
         }
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),

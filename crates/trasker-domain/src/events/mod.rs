@@ -6,9 +6,9 @@ mod request;
 
 pub use event::{
     ActorUpdated, AssignmentChange, Cause, Event, EventData, EventNumber, LabelArchiving,
-    LabelUpdated, LaneUpdated, RelationChanged, Replaced, Subject, TaskLabelsChanged,
-    TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
-    WorkspaceUpdated,
+    LabelUpdated, LaneUpdated, RelationChanged, Replaced, StatusArchiving, StatusUpdated, Subject,
+    TaskLabelsChanged, TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged,
+    TaskUpdated, WorkspaceUpdated,
 };
 pub use event_type::{EventType, ObjectType};
 pub use request::{ContentHash, RequestIdReused, SavedRequest, SentRequest};

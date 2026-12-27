@@ -2,7 +2,7 @@ use super::{Grant, Level, Scope};
 use crate::{
     ActorId, LaneId,
     events::ObjectType,
-    flow::Lane,
+    flow::{Lane, Status},
     work::{Label, SavedTask},
 };
 
@@ -37,6 +37,17 @@ impl Guarded for Lane {
 
     fn is_visible(&self, access: &Access) -> bool {
         access.sight_of(self.id()).is_some()
+    }
+}
+
+impl Guarded for Status {
+    fn scope(&self) -> Scope {
+        Scope::Lane(self.lane())
+    }
+
+    /// `submit` also shows the statuses of the lane.
+    fn is_visible(&self, access: &Access) -> bool {
+        access.sight_of(self.lane()).is_some()
     }
 }
 

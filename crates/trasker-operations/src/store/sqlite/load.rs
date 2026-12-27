@@ -266,19 +266,36 @@ impl<T: HasConnection> Reader for T {
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, lane_id, name, type, position FROM statuses
+            "SELECT id, lane_id, name, type, position, color, description, is_archived FROM statuses
              WHERE lane_id = ?1 ORDER BY position, id",
             params![lane.to_string()],
-            |row| {
-                Ok(Status::from_stored(StoredStatus {
-                    id: StatusId::new(uuid(row, "id")?),
-                    lane: LaneId::new(uuid(row, "lane_id")?),
-                    name: checked(row, "name", |name| Name::new(name).ok())?,
-                    status_type: named(row, "type")?,
-                    position: row.get("position")?,
-                }))
-            },
+            status,
         )
+    }
+
+    fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, lane_id, name, type, position, color, description, is_archived FROM statuses
+             WHERE id = ?1",
+            params![id.to_string()],
+            status,
+        )
+    }
+
+    fn open_task_count_in(&self, status: StatusId) -> Result<u32, StoreError> {
+        let closed = tasks::closed_types();
+        let count = one(
+            self.connection(),
+            &format!(
+                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
+                 WHERE statuses.id = ?1 AND type NOT IN {closed}"
+            ),
+            params![status.to_string()],
+            |row| Ok(row.get("count")?),
+        )?;
+
+        Ok(count.unwrap_or_default())
     }
 
     fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError> {
@@ -610,16 +627,33 @@ fn listed_grant(row: &Row<'_>) -> Result<ListedGrant, StoreError> {
 }
 
 fn label(row: &Row<'_>) -> Result<Label, StoreError> {
-    let color: Option<String> = row.get("color")?;
-
     Ok(Label::from_stored(StoredLabel {
         id: LabelId::new(uuid(row, "id")?),
         scope: optional_uuid(row, "lane_id")?
             .map_or(Scope::Workspace, |lane| Scope::Lane(LaneId::new(lane))),
         name: checked(row, "name", |name| Name::new(name).ok())?,
-        color: color
-            .map(|text| Color::new(text).map_err(|_| damaged("color")))
-            .transpose()?,
+        color: color(row)?,
+        description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
+    }))
+}
+
+fn color(row: &Row<'_>) -> Result<Option<Color>, StoreError> {
+    let color: Option<String> = row.get("color")?;
+
+    color
+        .map(|text| Color::new(text).map_err(|_| damaged("color")))
+        .transpose()
+}
+
+fn status(row: &Row<'_>) -> Result<Status, StoreError> {
+    Ok(Status::from_stored(StoredStatus {
+        id: StatusId::new(uuid(row, "id")?),
+        lane: LaneId::new(uuid(row, "lane_id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        status_type: named(row, "type")?,
+        position: row.get("position")?,
+        color: color(row)?,
         description: optional_text(row, "description")?,
         is_archived: row.get("is_archived")?,
     }))

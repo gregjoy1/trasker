@@ -86,6 +86,9 @@ event_types! {
     }
     Status = "status" {
         StatusCreated = "status.created",
+        StatusUpdated = "status.updated",
+        StatusArchived = "status.archived",
+        StatusRestored = "status.restored",
     }
     Task = "task" {
         TaskCreated = "task.created",

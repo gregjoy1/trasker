@@ -103,6 +103,9 @@ pub enum EventData {
     LaneArchived(LaneId),
     LaneRestored(LaneId),
     StatusCreated(Status),
+    StatusUpdated(StatusUpdated),
+    StatusArchived(StatusArchiving),
+    StatusRestored(StatusArchiving),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
@@ -173,6 +176,26 @@ pub struct LaneUpdated {
     pub name: Option<Replaced<Name>>,
     pub description: Option<Replaced<Option<Summary>>>,
     pub default_status: Option<Replaced<StatusId>>,
+}
+
+/// New values of a status. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Status` describe the values")]
+pub struct StatusUpdated {
+    pub status: StatusId,
+    pub lane: LaneId,
+    pub name: Option<Replaced<Name>>,
+    pub color: Option<Replaced<Option<Color>>>,
+    pub description: Option<Replaced<Option<Summary>>>,
+    pub position: Option<Replaced<u32>>,
+}
+
+/// An archive or a restore of a status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Status` describe the values")]
+pub struct StatusArchiving {
+    pub status: StatusId,
+    pub lane: LaneId,
 }
 
 /// New content of a task. A value that did not change is `None`.
@@ -297,6 +320,9 @@ impl EventData {
             Self::LaneArchived(_) => EventType::LaneArchived,
             Self::LaneRestored(_) => EventType::LaneRestored,
             Self::StatusCreated(_) => EventType::StatusCreated,
+            Self::StatusUpdated(_) => EventType::StatusUpdated,
+            Self::StatusArchived(_) => EventType::StatusArchived,
+            Self::StatusRestored(_) => EventType::StatusRestored,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
@@ -333,6 +359,10 @@ impl EventData {
             Self::LaneUpdated(change) => Subject::Lane(change.lane),
             Self::LaneArchived(lane) | Self::LaneRestored(lane) => Subject::Lane(*lane),
             Self::StatusCreated(status) => Subject::Status(status.id()),
+            Self::StatusUpdated(change) => Subject::Status(change.status),
+            Self::StatusArchived(change) | Self::StatusRestored(change) => {
+                Subject::Status(change.status)
+            }
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
@@ -360,6 +390,8 @@ impl EventData {
             Self::LaneUpdated(change) => vec![change.lane],
             Self::LaneArchived(lane) | Self::LaneRestored(lane) => vec![*lane],
             Self::StatusCreated(status) => vec![status.lane()],
+            Self::StatusUpdated(change) => vec![change.lane],
+            Self::StatusArchived(change) | Self::StatusRestored(change) => vec![change.lane],
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
@@ -423,6 +455,9 @@ impl EventData {
             | Self::LaneArchived(_)
             | Self::LaneRestored(_)
             | Self::StatusCreated(_)
+            | Self::StatusUpdated(_)
+            | Self::StatusArchived(_)
+            | Self::StatusRestored(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)
             | Self::TaskSubTasksClosed(_)

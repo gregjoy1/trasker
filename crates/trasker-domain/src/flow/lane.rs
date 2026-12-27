@@ -3,14 +3,14 @@ use std::fmt;
 use thiserror::Error;
 
 use super::{
-    Status, StatusChoice,
+    Status, StatusChoice, StatusError,
     status::{DEFAULT_STATUS_COUNT, FIRST_DEFAULT},
 };
 use crate::{
     Changed, LaneId, Name, StatusId, Summary,
     access::Level,
     events::{EventData, LaneUpdated},
-    work::{Edit, StatusUnknown, replace},
+    work::{Edit, replace},
 };
 
 const MIN_CHARACTERS: usize = 2;
@@ -117,9 +117,9 @@ pub enum UpdateLaneError {
     /// The lane is read-only.
     #[error(transparent)]
     Archived(#[from] LaneArchived),
-    /// The lane has no status that matches the choice.
+    /// The lane has no status that matches the choice, or it is archived.
     #[error(transparent)]
-    StatusUnknown(#[from] StatusUnknown),
+    Status(#[from] StatusError),
     /// A new task would be closed.
     #[error("the status {0} is closed, so it cannot be the default status")]
     DefaultStatusClosed(Name),
@@ -199,7 +199,8 @@ impl Lane {
     ///
     /// # Errors
     ///
-    /// Refuses an archived lane, and a default status that is unknown or closed.
+    /// Refuses an archived lane, and a default status that is unknown, archived
+    /// or closed.
     pub fn update(
         &self,
         update: LaneUpdate,
@@ -213,7 +214,7 @@ impl Lane {
             default_status,
         } = update;
         let default_status = default_status
-            .map(|choice| open_status(choice, statuses))
+            .map(|choice| open_status(self.id(), &choice, statuses))
             .transpose()?;
         let mut lane = self.clone();
         let values = &mut lane.0;
@@ -328,10 +329,12 @@ impl Lane {
     }
 }
 
-fn open_status(choice: StatusChoice, statuses: &[Status]) -> Result<StatusId, UpdateLaneError> {
-    let Some(status) = choice.find(statuses) else {
-        return Err(StatusUnknown(Some(choice)).into());
-    };
+fn open_status(
+    lane: LaneId,
+    choice: &StatusChoice,
+    statuses: &[Status],
+) -> Result<StatusId, UpdateLaneError> {
+    let status = choice.select(lane, statuses)?;
 
     if status.status_type().is_closed() {
         return Err(UpdateLaneError::DefaultStatusClosed(status.name().clone()));
@@ -510,7 +513,7 @@ mod tests {
         assert_eq!(update(lane, &statuses, "Todo").unwrap().events(), []);
         assert!(matches!(
             update(lane, &statuses, "Unknown"),
-            Err(UpdateLaneError::StatusUnknown(_))
+            Err(UpdateLaneError::Status(StatusError::Unknown(_)))
         ));
     }
 
