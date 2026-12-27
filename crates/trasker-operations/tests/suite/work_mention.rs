@@ -456,37 +456,27 @@ fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
     assert_eq!(relation_events(&workspace, &agent, &json!({})).len(), 2);
 }
 
-/// No command moves a task yet, so the test does it in the store.
 #[test]
 fn an_old_key_finds_the_task_and_the_relation_survives_the_move() {
     let workspace = with_lanes();
     let target = show(&workspace, "OPS-1").id;
 
     create(&workspace, "ENG", "#OPS-1");
-    change_store(
-        &workspace,
-        "INSERT INTO old_task_keys (lane_id, number, task_id)
-             SELECT lane_id, number, id FROM tasks WHERE number = 1
-             AND lane_id = (SELECT id FROM lanes WHERE key = 'OPS');
-         UPDATE tasks SET number = 7, lane_id = todo.lane_id, status_id = todo.id
-             FROM (SELECT statuses.id, lane_id FROM statuses JOIN lanes ON lanes.id = lane_id
-                   WHERE key = 'ENG' AND type = 'todo') AS todo
-             WHERE tasks.id IN (SELECT task_id FROM old_task_keys);",
-    );
+    workspace.move_task("OPS-1", "ENG");
 
-    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-2"]);
     assert_eq!(show(&workspace, "OPS-1").id, target);
-    assert_eq!(show(&workspace, "OPS-1").key, "ENG-7");
+    assert_eq!(show(&workspace, "OPS-1").key, "ENG-2");
 
     // The old key and the new one name the same task.
     let events = all_events(&workspace).len();
 
-    describe(&workspace, "ENG-1", "#ENG-7 was #OPS-1");
-    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    describe(&workspace, "ENG-1", "#ENG-2 was #OPS-1");
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-2"]);
     assert_eq!(all_events(&workspace).len(), events + 1);
 
     create(&workspace, "OPS", "A text with an old key: #OPS-1");
-    assert_eq!(links(&workspace, "OPS-2"), ["mentions ENG-7"]);
+    assert_eq!(links(&workspace, "OPS-2"), ["mentions ENG-2"]);
 }
 
 #[test]
