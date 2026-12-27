@@ -123,6 +123,8 @@ A second test removes the snapshot directory before the redaction. The command m
 
 The processes make lanes, grants and tasks, and move the tasks to a different lane.
 
+A second test does the same while the processes send files. After the start, each artifact must have its file with the correct hash, and the clean-up must remove all other files.
+
 **A power failure.** No test proves this. A kill does not lose data that the operating system already has. A test checks only that the write connection has the [necessary settings](storage.md#sqlite-rules).
 
 ## Parallel work [first]

@@ -1,10 +1,12 @@
 //! A small workspace for the tests, with a fixed clock and fixed identifiers.
 
 use std::{
-    cell::Cell,
     fmt::Debug,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use rusqlite::Connection;
@@ -47,21 +49,22 @@ impl Clock for FixedClock {
 }
 
 /// Counts up, so the order of the identifiers is the order of creation.
-pub(crate) struct FixedIdentifiers(Cell<u128>);
+pub(crate) struct FixedIdentifiers(Mutex<u128>);
 
 impl FixedIdentifiers {
     pub(crate) fn starting_at(first: u128) -> Self {
-        Self(Cell::new(first))
+        Self(Mutex::new(first))
     }
 }
 
 impl Identifiers for FixedIdentifiers {
     fn next(&self) -> Uuid {
-        let next = self.0.get();
+        let mut next = self.0.lock().unwrap();
+        let id = Uuid::from_u128(*next);
 
-        self.0.set(next + 1);
+        *next += 1;
 
-        Uuid::from_u128(next)
+        id
     }
 }
 

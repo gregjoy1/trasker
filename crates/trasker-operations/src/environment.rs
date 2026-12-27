@@ -22,13 +22,15 @@ pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> Timestamp {
-        // A clock before 1970 is wrong in any case, so 1970 is as good.
-        let since_1970 = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-
-        Timestamp::from_unix_millis(i64::try_from(since_1970.as_millis()).unwrap_or(i64::MAX))
+        timestamp(SystemTime::now())
     }
+}
+
+pub(crate) fn timestamp(time: SystemTime) -> Timestamp {
+    // A clock before 1970 is wrong in any case, so 1970 is as good.
+    let since_1970 = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+
+    Timestamp::from_unix_millis(i64::try_from(since_1970.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Identifiers from the clock and the random source of the computer.

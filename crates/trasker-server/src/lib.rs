@@ -7,6 +7,7 @@ mod http;
 mod init;
 mod list;
 mod log;
+mod maintenance;
 mod open_store;
 mod process;
 

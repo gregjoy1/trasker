@@ -67,7 +67,7 @@ pub(crate) fn upload(workspace: &TestWorkspace, contents: &str) -> Upload {
     send_file(workspace, &workspace.agent(), 1_000, None, &[contents]).unwrap()
 }
 
-fn new(upload: &Upload) -> Value {
+pub(crate) fn new(upload: &Upload) -> Value {
     json!({
         "task": "ENG-1",
         "title": "Report",
@@ -79,7 +79,7 @@ fn new(upload: &Upload) -> Value {
     })
 }
 
-fn add(workspace: &TestWorkspace, contents: &str) -> Artifact {
+pub(crate) fn add(workspace: &TestWorkspace, contents: &str) -> Artifact {
     let request = new(&upload(workspace, contents));
 
     run(workspace, &workspace.agent(), add_artifact, &request).unwrap()
