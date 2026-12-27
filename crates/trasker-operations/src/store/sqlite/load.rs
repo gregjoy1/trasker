@@ -11,7 +11,9 @@ use trasker_domain::{
         Artifact, ArtifactParent, Comment, LastReply, Question, QuestionState, StoredArtifact,
         StoredComment,
     },
-    events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
+    events::{
+        Cause, ContentHash, Event, EventNumber, EventType, SavedRequest, SentRequest, TaskOfLane,
+    },
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
     work::{
@@ -25,13 +27,14 @@ use uuid::Uuid;
 use super::{HasConnection, events, tasks};
 use crate::{
     access::SecretHash,
-    events::format::{self, StoredData},
+    events::format::{self, MENTIONED_ACTOR, StoredData},
     metadata,
     store::{
         ArtifactSelection, ArtifactWork, CommentSelection, EventSelection, LinkKind, LinkPlace,
         LinkSelection, ListedArtifact, ListedComment, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, QuestionSelection, QuestionWaitSelection, Reader, StoreError,
-        TaskSelection, TokenSelection, WaitSelection, WaitingQuestion, WaitingTask,
+        MentionSelection, OtherTask, Position, QuestionSelection, QuestionWaitSelection, Reader,
+        StoreError, TaskSelection, TokenSelection, WaitSelection, WaitingMention, WaitingQuestion,
+        WaitingTask,
     },
     stored_name::{StoredContent, StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
@@ -817,6 +820,68 @@ impl<T: HasConnection> Reader for T {
                     .ok_or_else(|| StoreError::Damaged(format!("the question {id} is missing")))?;
 
                 Ok(WaitingQuestion { question, since })
+            })
+            .collect()
+    }
+
+    fn waiting_mentions(
+        &self,
+        selection: &MentionSelection<'_>,
+    ) -> Result<Vec<WaitingMention>, StoreError> {
+        let MentionSelection {
+            actor,
+            readable_lanes,
+            limit,
+        } = *selection;
+        let mentioned = EventType::CommentMentioned.name();
+        let found = many(
+            self.connection(),
+            // With `max`, `SQLite` takes the other columns from the same row. An
+            // artifact of a comment also has the task.
+            &format!(
+                "WITH mentions AS (
+                    SELECT max(events.number) AS number, events.subject_id, events.occurred_at,
+                        comments.task_id
+                    FROM events
+                    JOIN comments ON comments.id = events.subject_id
+                    JOIN tasks ON tasks.id = comments.task_id
+                    WHERE events.type = '{mentioned}'
+                        AND events.changes ->> '{MENTIONED_ACTOR}' = ?1
+                        AND events.actor_id <> ?1
+                        AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+                    GROUP BY comments.task_id
+                 )
+                 SELECT subject_id, occurred_at FROM mentions
+                 WHERE NOT EXISTS (
+                        SELECT 1 FROM (
+                            SELECT mentions.task_id AS id
+                            UNION ALL
+                            SELECT id FROM comments WHERE task_id = mentions.task_id
+                            UNION ALL
+                            SELECT id FROM artifacts WHERE task_id = mentions.task_id
+                        ) AS objects
+                        JOIN events ON events.subject_id = objects.id
+                        WHERE events.number > mentions.number AND events.actor_id = ?1
+                    )
+                 ORDER BY number DESC LIMIT ?3"
+            ),
+            params![actor.to_string(), json_list(readable_lanes), limit],
+            |row| {
+                Ok((
+                    CommentId::new(uuid(row, "subject_id")?),
+                    Timestamp::from_unix_millis(row.get("occurred_at")?),
+                ))
+            },
+        )?;
+
+        found
+            .into_iter()
+            .map(|(id, since)| {
+                let comment = self
+                    .comment(id)?
+                    .ok_or_else(|| StoreError::Damaged(format!("the comment {id} is missing")))?;
+
+                Ok(WaitingMention { comment, since })
             })
             .collect()
     }

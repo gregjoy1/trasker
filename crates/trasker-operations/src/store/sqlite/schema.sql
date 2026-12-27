@@ -263,6 +263,11 @@ CREATE TABLE events (
 -- The history of one object.
 CREATE INDEX events_by_subject ON events (subject_id, number);
 
+-- The mentions of one actor. `SQLite` uses the index only for exactly these
+-- expressions.
+CREATE INDEX events_by_mentioned_actor ON events (changes ->> '$.actor.new', number)
+    WHERE type = 'comment.mentioned';
+
 -- The commands that a caller can repeat: trasker-domain, events/request.rs. The
 -- hash is of the content, and no text of the command is here.
 CREATE TABLE requests (

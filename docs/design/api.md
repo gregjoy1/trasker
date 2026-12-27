@@ -103,16 +103,17 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 An error names the place of a wrong value, such as `artifacts.0.title`. The first artifact has the number 0. Two artifacts cannot have the same `upload`.
 
-**Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks` and `reviews`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them.
+**Summary.** `GET /v1/summary` returns one state of the store. The object `attention` has the groups `questions`, `reserved_tasks`, `reviews` and `mentions`. Next to it are `held_tasks` and `recent_changes`. Each group and each of these two parts is `{"items": [...], "more": null}`. If there are more than 20 rows, `more` has the command that lists all of them. Only `mentions` has no `more`, because older mentions [leave the list](queries.md#attention-list-first). The value `mentions` of the request is from 0 to 200, and 20 without it.
 
 | Rows of | Fields |
 | --- | --- |
 | `questions` | Those of the list of questions, and the fields of the attention list |
 | `reserved_tasks`, `reviews` | Those of the list of tasks, and the fields of the attention list |
+| `mentions` | Those of the list of comments, and the fields of the attention list. `waiting_since` is the time of the mention. |
 | `held_tasks` | Those of the list of tasks. `taken_at` gives the age of the hold. |
 | `recent_changes` | Those of an event, `actor_handle`, and `task` with the `id` and the `key`. `task` is `null` if the object does not belong to exactly one task. |
 
-The fields of the attention list are `reason` (`your_turn`, `reserved_for_you` or `review_assigned_to_you`), `waiting_since` and `command`. With `session`, the summary is [only for this session](queries.md#attention-list-first).
+The fields of the attention list are `reason` (`your_turn`, `reserved_for_you`, `review_assigned_to_you` or `mentioned_you`), `waiting_since` and `command`. With `session`, the summary is [only for this session](queries.md#attention-list-first).
 
 **Origin.** `create`, `ask`, `add` for a comment or an artifact, and `reply` for a comment or a question, accept only the value `external` for `origin`. Without it, the object has the origin of its actor. The artifacts of a new external object are external too.
 

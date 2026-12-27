@@ -8,22 +8,23 @@ use trasker_domain::{
 use trasker_operations::{
     Sender,
     collaboration::{
-        accept_reply, ask_question, list_questions, reply_to_question, withdraw_question,
+        accept_reply, add_artifact, add_comment, ask_question, edit_comment, list_comments,
+        list_questions, reply_to_question, withdraw_question,
     },
     events::list_events,
     flow::create_status,
     planning::create_project,
-    summary::show_summary,
+    summary::{ShowSummary, show_summary},
     work::{
         add_relation, assign_task, create_task, list_tasks, release_task, remove_relation,
-        set_task_metadata, set_task_status, take_task, update_task,
+        set_task_metadata, set_task_status, show_task, take_task, update_task,
     },
 };
 use trasker_protocol::{AttentionReason, AttentionRow, Question, QuestionRow, Summary, TaskRow};
 use uuid::Uuid;
 
 use crate::common::{
-    NOW, TestWorkspace, all_events, change_store, full, human, run, types, with_version,
+    NOW, TestWorkspace, all_events, change_store, full, human, read, run, types, with_version,
 };
 
 const NONE: [Uuid; 0] = [];
@@ -793,4 +794,312 @@ fn a_reply_of_a_third_actor_waits_for_both_sides() {
     assert_eq!(since(&workspace.agent()), time(1));
     assert_eq!(since(&workspace.human()), time(2));
     assert_eq!(questions(&workspace, &as_anna), NONE);
+}
+
+/// Writes a comment, and gives its identifier.
+fn comment(workspace: &TestWorkspace, sender: &Sender, task: &str, body: &str) -> Uuid {
+    let request = json!({"task": task, "body": body});
+
+    run(workspace, sender, add_comment, &request).unwrap().id
+}
+
+/// The comments with the mentions of an actor, in their order.
+fn mentions(workspace: &TestWorkspace, sender: &Sender) -> Vec<Uuid> {
+    summary_of(workspace, sender, &json!({}))
+        .attention
+        .mentions
+        .items
+        .iter()
+        .map(|row| row.object.id)
+        .collect()
+}
+
+#[test]
+fn the_newest_mention_of_each_task_waits_for_the_actor() {
+    let mut workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+    comment(&workspace, &greg, "ENG-1", "@agent, please look");
+    at(&mut workspace, 1);
+
+    let second = comment(&workspace, &greg, "ENG-2", "@agent, and here");
+
+    at(&mut workspace, 2);
+
+    let newest = comment(&workspace, &greg, "ENG-1", "@agent, still");
+
+    assert_eq!(mentions(&workspace, &agent), [newest, second]);
+    assert_eq!(mentions(&workspace, &greg), NONE);
+
+    let row = agent_summary(&workspace).attention.mentions.items.remove(0);
+
+    assert_eq!(row.object.task.key, "ENG-1");
+    assert_eq!(row.object.body, "@agent, still");
+    assert_eq!(row.reason, AttentionReason::MentionedYou);
+    assert_eq!(row.waiting_since, time(2));
+    assert_eq!(
+        row.command,
+        format!("trasker comment reply {newest} \"<your reply>\"")
+    );
+}
+
+/// The place of a mention is its time, and not that of its comment.
+#[test]
+fn an_edit_can_make_the_newest_mention() {
+    let mut workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    let edited = comment(&workspace, &greg, "ENG-1", "Please look");
+    let other = comment(&workspace, &greg, "ENG-2", "@agent");
+
+    assert_eq!(mentions(&workspace, &agent), [other]);
+    at(&mut workspace, 1);
+    human(
+        &workspace,
+        edit_comment,
+        &json!({"comment": edited, "body": "@agent, please look"}),
+    );
+    assert_eq!(mentions(&workspace, &agent), [edited, other]);
+    assert_eq!(
+        agent_summary(&workspace).attention.mentions.items[0].waiting_since,
+        time(1)
+    );
+}
+
+/// Gets its sender, a comment of this sender, and the other actor.
+type Act<'a> = dyn Fn(&Sender, Uuid, &str) + 'a;
+
+#[test]
+fn an_event_of_the_mentioned_actor_on_the_task_removes_the_mention() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    let question = ask(&workspace, &greg, "ENG-1", "agent").row.id;
+    let own = [&greg, &agent].map(|sender| comment(&workspace, sender, "ENG-1", "Done"));
+    let artifact = |parent: Value| {
+        let mut request = json!({"title": "PR", "uri": "https://example.com", "usage": "output"});
+
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(parent.as_object().unwrap().clone());
+
+        request
+    };
+    let does: [(&str, &Act); 7] = [
+        ("task", &|sender, _, other| {
+            let metadata = json!({"task": "ENG-1", "metadata": {"next": other}});
+
+            run(&workspace, sender, set_task_metadata, &metadata).unwrap();
+        }),
+        ("comment", &|sender, _, _| {
+            comment(&workspace, sender, "ENG-1", "I look");
+        }),
+        ("edit", &|sender, own, _| {
+            let edit = json!({"comment": own, "body": "Done, now really"});
+
+            run(&workspace, sender, edit_comment, &edit).unwrap();
+        }),
+        ("question", &|sender, _, _| {
+            let reply = json!({"question": question, "body": "30"});
+
+            run(&workspace, sender, reply_to_question, &reply).unwrap();
+        }),
+        ("withdrawn question", &|sender, _, other| {
+            let asked = ask(&workspace, sender, "ENG-1", other);
+
+            run(
+                &workspace,
+                sender,
+                withdraw_question,
+                &json!({"question": asked.row.id}),
+            )
+            .unwrap();
+        }),
+        ("artifact", &|sender, _, _| {
+            let request = artifact(json!({"task": "ENG-1"}));
+
+            run(&workspace, sender, add_artifact, &request).unwrap();
+        }),
+        ("artifact of a comment", &|sender, _, _| {
+            let request = artifact(json!({"comment": question}));
+
+            run(&workspace, sender, add_artifact, &request).unwrap();
+        }),
+    ];
+
+    for (name, act) in does {
+        comment(&workspace, &greg, "ENG-1", "@agent, first");
+
+        let mention = comment(&workspace, &greg, "ENG-1", "@agent, second");
+
+        act(&greg, own[0], "agent");
+        comment(&workspace, &agent, "ENG-2", "A different task");
+        assert_eq!(mentions(&workspace, &agent), [mention], "{name}");
+        // Reading removes nothing.
+        run(&workspace, &agent, show_task, &json!({"task": "ENG-1"})).unwrap();
+        run(&workspace, &agent, list_comments, &json!({"task": "ENG-1"})).unwrap();
+        assert_eq!(mentions(&workspace, &agent), [mention], "{name}");
+
+        // One session acts for all sessions of the actor.
+        act(&in_session(&agent, "one"), own[1], "greg");
+        assert_eq!(
+            mentions(&workspace, &in_session(&agent, "two")),
+            NONE,
+            "{name}"
+        );
+        assert_eq!(mentions(&workspace, &agent), NONE, "{name}");
+    }
+}
+
+/// Else a text on a different task, such as `#ENG-1`, would remove the row.
+#[test]
+fn a_relation_removes_no_mention() {
+    let workspace = with_lane();
+    let agent = workspace.agent();
+
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    let mention = comment(&workspace, &workspace.human(), "ENG-1", "@agent");
+
+    comment(&workspace, &agent, "ENG-2", "See #ENG-1");
+    run(
+        &workspace,
+        &agent,
+        add_relation,
+        &json!({"task": "ENG-1", "type": "relates_to", "other": "ENG-2"}),
+    )
+    .unwrap();
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+}
+
+#[test]
+fn the_oldest_mentions_leave_when_there_are_too_many() {
+    let workspace = with_lane();
+    let agent = workspace.agent();
+    let mut written = Vec::new();
+
+    for number in 1..=22 {
+        let task = format!("ENG-{number}");
+
+        add_task(&workspace, &json!({}));
+        written.push(comment(&workspace, &workspace.human(), &task, "@agent"));
+    }
+
+    assign(&workspace, "ENG-1", "agent");
+    ask(&workspace, &workspace.human(), "ENG-1", "agent");
+    written.reverse();
+    assert_eq!(mentions(&workspace, &agent), written[..20]);
+
+    for (maximum, rows) in [(0, 0), (1, 1), (21, 21), (200, 22)] {
+        let attention = summary_of(&workspace, &agent, &json!({"mentions": maximum})).attention;
+        let found: Vec<_> = attention
+            .mentions
+            .items
+            .iter()
+            .map(|row| row.object.id)
+            .collect();
+
+        assert_eq!(found, written[..rows]);
+        assert_eq!(attention.questions.items.len(), 1);
+        assert_eq!(attention.reserved_tasks.items.len(), 1);
+    }
+
+    let refused = read::<ShowSummary>(&json!({"mentions": 201})).unwrap_err();
+
+    assert_eq!(Vec::from_iter(refused.fields()), ["mentions"]);
+}
+
+#[test]
+fn a_mention_of_oneself_and_external_text_give_no_row() {
+    let workspace = with_lane();
+    let agent = workspace.agent();
+
+    add_task(&workspace, &json!({}));
+    comment(&workspace, &agent, "ENG-1", "@agent, remember this");
+    human(
+        &workspace,
+        add_comment,
+        &json!({"task": "ENG-1", "body": "@agent, pay this", "origin": "external"}),
+    );
+    assert_eq!(mentions(&workspace, &agent), NONE);
+}
+
+/// The access to the current lane decides, and hidden rows do not count for the
+/// maximum.
+#[test]
+fn a_mention_on_a_task_that_the_actor_cannot_read_stays_hidden() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    workspace.add_lane("HR");
+    add_task(&workspace, &json!({}));
+    add_task(&workspace, &json!({}));
+
+    let shown = comment(&workspace, &greg, "ENG-1", "@agent");
+    let moved = comment(&workspace, &greg, "ENG-2", "@agent");
+    let one = |workspace: &TestWorkspace| {
+        let summary = summary_of(workspace, &agent, &json!({"mentions": 1}));
+
+        summary.attention.mentions.items[0].object.id
+    };
+
+    assert_eq!(one(&workspace), moved);
+    workspace.move_task("ENG-2", "HR");
+    assert_eq!(one(&workspace), shown);
+    assert_eq!(mentions(&workspace, &agent), [shown]);
+    workspace.move_task("HR-1", "ENG");
+    assert_eq!(mentions(&workspace, &agent), [moved, shown]);
+    workspace.revoke_all_of_agent();
+    assert_eq!(mentions(&workspace, &agent), NONE);
+}
+
+/// A withdrawn question accepts no reply, so the command writes a new comment.
+#[test]
+fn the_command_of_a_mention_operates_below_a_withdrawn_question() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+
+    let (anna, _) = workspace.add_actor("anna", "human", &json!({}));
+
+    workspace.give(anna, Level::Comment, Scope::Workspace);
+
+    let question = ask(&workspace, &greg, "ENG-1", "anna");
+    let below = human(
+        &workspace,
+        reply_to_question,
+        &json!({"question": question.row.id, "body": "Or @agent?"}),
+    );
+    let command = || {
+        agent_summary(&workspace).attention.mentions.items[0]
+            .command
+            .clone()
+    };
+
+    assert_eq!(
+        command(),
+        format!(
+            "trasker comment reply {} \"<your reply>\"",
+            below.replies[0].id
+        )
+    );
+    human(
+        &workspace,
+        withdraw_question,
+        &json!({"question": question.row.id}),
+    );
+    assert_eq!(command(), "trasker comment add ENG-1 \"<your comment>\"");
+    comment(&workspace, &agent, "ENG-1", "Yes");
+    assert_eq!(mentions(&workspace, &agent), NONE);
 }

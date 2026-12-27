@@ -1,12 +1,14 @@
 use clap::Args;
 use trasker_protocol::{
-    AttentionReason, AttentionRow, Origin, QuestionRow, RecentChange, ShowSummary, Summary,
-    SummaryPart, TaskRow,
+    AttentionReason, AttentionRow, Comment, CommentedTask, MentionPart, Origin, QuestionRow,
+    RecentChange, ShowSummary, Summary, SummaryPart, TaskRow,
 };
+use uuid::Uuid;
 
 use super::{call_with, task};
 use crate::{
     arguments::CommonArguments,
+    configuration::MentionLimit,
     error::ClientError,
     output::Output,
     selection::Selection,
@@ -19,6 +21,11 @@ pub(crate) struct SummaryArguments {
     /// session does not hold
     #[arg(long)]
     mine: bool,
+
+    /// Show a maximum of this number of tasks that mention you, from 0 to 200.
+    /// Without it, 20 [variable: `TRASKER_MENTIONS`]
+    #[arg(long, value_name = "ROWS")]
+    mentions: Option<MentionLimit>,
 }
 
 pub(super) fn run(
@@ -35,7 +42,12 @@ pub(super) fn run(
         None
     };
 
-    call_with(&selection, output, &ShowSummary { session }, text)
+    let request = ShowSummary {
+        session,
+        mentions: selection.mentions(arguments.mentions)?.map(u32::from),
+    };
+
+    call_with(&selection, output, &request, text)
 }
 
 fn text(summary: &Summary) -> String {
@@ -58,11 +70,27 @@ fn text(summary: &Summary) -> String {
             &attention.reviews,
             waiting_task,
         ),
+        mentions(&attention.mentions),
         part("Held tasks", held_tasks, task::row),
         part("Recent changes", recent_changes, change),
     ];
 
     parts.join("\n\n")
+}
+
+fn mentions(MentionPart { items }: &MentionPart) -> String {
+    let rows = SummaryPart {
+        items: items.clone(),
+        more: None,
+    };
+
+    part("Comments that mention you", &rows, |row| {
+        waiting(
+            row,
+            &comment(&row.object),
+            &format!("{} mentions you", row.object.author.handle),
+        )
+    })
 }
 
 fn part<T>(title: &str, part: &SummaryPart<T>, row: impl Fn(&T) -> String) -> String {
@@ -97,25 +125,29 @@ fn waiting_task(row: &AttentionRow<TaskRow>) -> String {
         AttentionReason::YourTurn => "it is your turn",
         AttentionReason::ReservedForYou => "it is ready, and reserved for you",
         AttentionReason::ReviewAssignedToYou => "it is in review, and assigned to you",
+        AttentionReason::MentionedYou => "a comment mentions you",
     };
 
     waiting(row, &task::row(&row.object), reason)
 }
 
-/// Shows only the start of the text, because a question can have 64 KB.
 fn question(question: &QuestionRow) -> String {
-    let external = if question.origin == Origin::External {
+    start(question.id, &question.task, &question.body, question.origin)
+}
+
+fn comment(comment: &Comment) -> String {
+    start(comment.id, &comment.task, &comment.body, comment.origin)
+}
+
+/// Shows only the start of the text, because it can have 64 KB.
+fn start(id: Uuid, task: &CommentedTask, body: &str, origin: Origin) -> String {
+    let external = if origin == Origin::External {
         "  (external)"
     } else {
         ""
     };
 
-    format!(
-        "{}  {}  {}{external}",
-        question.id,
-        question.task.key,
-        start_of(&question.body)
-    )
+    format!("{id}  {}  {}{external}", task.key, start_of(body))
 }
 
 fn who_wrote(question: &QuestionRow) -> String {
