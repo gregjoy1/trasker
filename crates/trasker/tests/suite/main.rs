@@ -32,6 +32,7 @@ mod next;
 mod relation;
 mod sample;
 mod shared_repository;
+mod status;
 mod story;
 mod sub_tasks;
 mod task;

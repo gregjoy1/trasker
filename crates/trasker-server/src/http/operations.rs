@@ -19,7 +19,10 @@ use trasker_operations::{
     },
     events::list_events,
     fields::{FromFields, ResponseTo},
-    flow::{archive_lane, create_lane, list_lanes, restore_lane, show_lane, update_lane},
+    flow::{
+        archive_lane, archive_status, create_lane, create_status, list_lanes, reorder_statuses,
+        restore_lane, restore_status, show_lane, update_lane, update_status,
+    },
     store::Store,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
@@ -84,6 +87,11 @@ fn handler(operation: Operation) -> Handler {
         Operation::RelationAdd => command(add_relation),
         Operation::RelationList => query(list_relations),
         Operation::RelationRemove => command(remove_relation),
+        Operation::StatusArchive => command(archive_status),
+        Operation::StatusCreate => command(create_status),
+        Operation::StatusReorder => command(reorder_statuses),
+        Operation::StatusRestore => command(restore_status),
+        Operation::StatusUpdate => command(update_status),
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),

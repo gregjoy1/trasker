@@ -46,6 +46,8 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
+A `reorder` of statuses gives one `status.updated`, with the old and the new `position`, for each status whose position changed. The events of one command can show two statuses with the same position until the last one.
+
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.

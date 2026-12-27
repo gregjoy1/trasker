@@ -62,7 +62,11 @@ A lane can have a different default status. A program that imports external work
 
 **Constraints**
 - The name is unique in the lane. See [Unique names](text.md#unique-names-first). The type cannot change after creation.
+- A new status is the last one of its lane. `reorder` moves it.
+- `reorder` changes all positions in one command. The caller gives the complete order: each status of the lane that is not archived, exactly one time. Otherwise the tracker refuses, so that no one moves a status that they did not see. The archived ones come after the others, in their old order.
 - A status with open tasks cannot be archived. Move the tasks first.
+- The default status, and the last status with the type `done` or `canceled`, cannot be archived. The default status is open, so each lane also keeps an open one.
+- An archived status stays on its closed tasks, and a [filter](queries.md#queries-first) still finds it. No task can move to it or start in it, and it cannot become the default status. A type never selects it. It keeps its name, and `update` can still change it.
 
 **Review.** The tracker does not enforce a review. Each team decides who reviews a task and what proof it needs.
 - An actor with `work` can move its own task to `done`.
