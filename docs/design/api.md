@@ -73,7 +73,9 @@ The number in the path is the version of the API.
 
 The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
 
-**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}` or `{"type": "lane", "id": "...", "key": "ENG"}`.
+**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane`, `project` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}`, `{"type": "lane", "id": "...", "key": "ENG"}` or `{"type": "project", "id": "...", "name": "Launch"}`.
+
+**Projects.** `POST /v1/projects/create` has `name`, and can have `description` and `target_at`. `POST /v1/projects/<id>/set-status` has the new `status`: `planned`, `active`, `done` or `canceled`.
 
 **Move to a different lane.** `POST /v1/tasks/<task>/move-lane` has `version` and `lane`, and optionally `status` or `status_type`, and `cancel_sub_tasks`.
 
@@ -148,6 +150,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - `GET /v1/grants` returns the grants of the caller and those in the scopes that it administers, by the handle of the actor. It has no revoked grants.
 - `GET /v1/lanes` returns the lanes that the caller can see, by key. `archived=true` adds the archived lanes.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
+- `GET /v1/projects` returns the projects that the caller can read. `name` selects one name, in any case. `archived=true` adds the archived projects. A row has `has_description`, and not the description.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
 - A row of a task list has `has_description`, and not the description.

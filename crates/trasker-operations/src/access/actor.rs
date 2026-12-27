@@ -3,6 +3,7 @@ use trasker_domain::{
     ActorId, GrantId, Name,
     access::{
         Actor, ActorKind, ActorState, DeactivateError, Grant, Handle, NewActor, Origin, Scope,
+        Scopes,
     },
     events::ObjectType,
 };
@@ -315,7 +316,7 @@ impl Reply for protocol::Actor {
 fn reply(caller: &Caller, actor: &Actor) -> protocol::Actor {
     let is_readable = caller
         .access
-        .readable(ObjectType::Actor, caller.actor(), &[])
+        .readable(ObjectType::Actor, caller.actor(), &Scopes::default())
         .has_actor(actor.id());
 
     protocol::Actor {

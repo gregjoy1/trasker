@@ -10,9 +10,10 @@ use trasker_domain::{
     collaboration::Comment,
     events::{
         AssignmentChange, CommentEdited, Event, EventData, LabelUpdated, LaneUpdated, ObjectType,
-        Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
+        ProjectUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskUpdated,
     },
     flow::{Status, StatusType},
+    planning::Project,
     work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{
@@ -67,6 +68,10 @@ pub(super) fn reply(event: &Event, access: &Access) -> Result<protocol::Event, S
 
 /// Gives each field the name and the form that it has in the reply for its
 /// object. A linked object has only its identifier here.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it has one part for each type of event"
+)]
 fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
     let changes = match data {
         EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
@@ -108,12 +113,14 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
             ("description", optional(label.description(), text)),
         ]),
         EventData::LabelUpdated(change) => label_updated(change),
-        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
-            archiving(true)
-        }
-        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
-            archiving(false)
-        }
+        EventData::LabelArchived(_)
+        | EventData::LaneArchived(_)
+        | EventData::StatusArchived(_)
+        | EventData::ProjectArchived(_) => archiving(true),
+        EventData::LabelRestored(_)
+        | EventData::LaneRestored(_)
+        | EventData::StatusRestored(_)
+        | EventData::ProjectRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
@@ -123,6 +130,11 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
         EventData::LaneUpdated(change) => lane_updated(change),
         EventData::StatusCreated(status) => status_created(status),
         EventData::StatusUpdated(change) => status_updated(change),
+        EventData::ProjectCreated(project) => project_created(project)?,
+        EventData::ProjectUpdated(change) => project_updated(change)?,
+        EventData::ProjectStatusChanged(change) => {
+            replaced([("status", both(&change.status, |status| name(*status)))])
+        }
         EventData::TaskCreated(task) => task_created(task, access)?,
         EventData::TaskUpdated(change) => updated(change)?,
         EventData::TaskParentChanged(change) => replaced([(
@@ -181,6 +193,32 @@ fn status_created(status: &Status) -> Changes {
         ("color", optional(status.color(), text)),
         ("description", optional(status.description(), text)),
     ])
+}
+
+fn project_created(project: &Project) -> Result<Changes, StoreError> {
+    Ok(created([
+        ("name", text(project.name())),
+        ("description", optional(project.description(), text)),
+        ("status", name(project.status())),
+        ("target_at", optional_time(project.target_at())?),
+    ]))
+}
+
+/// It has only the fields that changed.
+fn project_updated(change: &ProjectUpdated) -> Result<Changes, StoreError> {
+    let ProjectUpdated {
+        project: _,
+        name,
+        description,
+        target_at,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        ("description", description.as_ref().map(both_optional)),
+        ("target_at", target_at.map(both_times).transpose()?),
+    ];
+
+    Ok(changed(fields))
 }
 
 fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
@@ -396,14 +434,6 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
         priority,
         due_at,
     } = change;
-    let due_at = due_at
-        .map(|due_at| {
-            Ok::<_, StoreError>(Change {
-                old: optional_time(due_at.old)?,
-                new: optional_time(due_at.new)?,
-            })
-        })
-        .transpose()?;
     let fields = [
         ("title", title.as_ref().map(|title| both(title, text))),
         (
@@ -428,7 +458,7 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
                 .as_ref()
                 .map(|priority| both(priority, |value| name(*value))),
         ),
-        ("due_at", due_at),
+        ("due_at", due_at.map(both_times).transpose()?),
     ];
 
     Ok(changed(fields))
@@ -496,6 +526,14 @@ fn both_optional(values: &Replaced<Option<impl ToString>>) -> Change {
     both(values, |value| optional(value.as_ref(), text))
 }
 
+/// The same for times that the object can be without.
+fn both_times(values: Replaced<Option<Timestamp>>) -> Result<Change, StoreError> {
+    Ok(Change {
+        old: optional_time(values.old)?,
+        new: optional_time(values.new)?,
+    })
+}
+
 /// The fields of a new object, which have no old values.
 fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
     fields
@@ -548,6 +586,7 @@ fn scope(scope: Scope) -> Value {
     match scope {
         Scope::Workspace => json!({"type": "workspace"}),
         Scope::Lane(id) => json!({"type": "lane", "id": id.to_string()}),
+        Scope::Project(id) => json!({"type": "project", "id": id.to_string()}),
     }
 }
 

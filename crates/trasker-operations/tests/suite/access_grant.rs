@@ -9,6 +9,7 @@ use trasker_operations::{
     Sender,
     access::{GiveGrant, RevokeGrant, give_grant, list_grants, revoke_grant},
     events::list_events,
+    planning::{archive_project, create_project},
     store::Store,
     work::{create_task, release_task, show_task, take_task},
 };
@@ -107,6 +108,16 @@ fn a_grant_needs_exactly_one_scope() {
         (json!({}), "lane"),
         (json!({"whole_workspace": false}), "lane"),
         (json!({"lane": "ENG", "whole_workspace": true}), "lane"),
+        (json!({"lane": "ENG", "project": "Launch"}), "lane"),
+        (
+            json!({"lane": "ENG", "project": "Launch", "whole_workspace": true}),
+            "lane",
+        ),
+        (
+            json!({"project": "Launch", "whole_workspace": true}),
+            "project",
+        ),
+        (json!({"project": ""}), "project"),
         (json!({"whole_workspace": "yes"}), "whole_workspace"),
     ] {
         let mut request = scope;
@@ -332,6 +343,7 @@ fn a_revoke_keeps_both_events_for_the_actor_and_the_admins_of_the_scope() {
             "level": {"old": "read", "new": null},
             "scope": {"old": "lane", "new": null},
             "lane": {"old": lane.id, "new": null},
+            "project": {"old": null, "new": null},
         })
     );
 
@@ -345,6 +357,115 @@ fn a_revoke_keeps_both_events_for_the_actor_and_the_admins_of_the_scope() {
     let hidden = revoke(&workspace, &builder, &grant.id).unwrap_err();
 
     assert_eq!(hidden.code, "not_found");
+}
+
+/// The identifier in the event says which access ended. The grant itself would
+/// show the name of the project, so its actor no longer finds it.
+#[test]
+fn a_grant_on_a_project_ends_and_keeps_its_events() {
+    let workspace = TestWorkspace::new();
+    let human = workspace.human();
+    let project = run(
+        &workspace,
+        &human,
+        create_project,
+        &json!({"name": "Launch"}),
+    )
+    .unwrap();
+    let request = json!({"actor": "agent", "level": "read", "project": "LAUNCH"});
+    let give = || run(&workspace, &human, give_grant, &request).unwrap();
+    let grant = give();
+    let events = all_events(&workspace);
+
+    assert_eq!(
+        json!(grant.scope),
+        json!({"type": "project", "id": project.id, "name": "Launch"})
+    );
+    assert_eq!(give(), grant);
+    assert_eq!(all_events(&workspace), events);
+
+    let agent = workspace.agent();
+    let page = run(&workspace, &agent, list_grants, &json!({})).unwrap();
+
+    assert_eq!(page.items, std::slice::from_ref(&grant));
+    assert!(revoke(&workspace, &human, &grant.id).unwrap().revoked);
+    assert_eq!(
+        events_of(&workspace, &agent, &grant),
+        ["grant.given", "grant.revoked"]
+    );
+
+    let shown = run(
+        &workspace,
+        &agent,
+        list_events,
+        &json!({"type": "grant.revoked"}),
+    )
+    .unwrap();
+
+    assert_eq!(
+        json!(shown.items[0].changes["scope"]),
+        json!({"old": {"type": "project", "id": project.id}, "new": null})
+    );
+    assert_eq!(shown.items[0].lanes, []);
+    assert_eq!(
+        revoke(&workspace, &agent, &grant.id).unwrap_err().code,
+        "not_found"
+    );
+}
+
+/// An archive changes nothing about who can read the project.
+#[test]
+fn an_archived_project_permits_a_change_of_its_grants() {
+    let workspace = TestWorkspace::new();
+    let human = workspace.human();
+    let create = json!({"name": "Launch"});
+    let project = run(&workspace, &human, create_project, &create).unwrap();
+    let request = json!({"actor": "agent", "level": "read", "project": project.id});
+
+    run(
+        &workspace,
+        &human,
+        archive_project,
+        &json!({"project": project.id}),
+    )
+    .unwrap();
+
+    let grant = run(&workspace, &human, give_grant, &request).unwrap();
+
+    revoke(&workspace, &human, &grant.id).unwrap();
+}
+
+#[test]
+fn a_grant_list_has_the_workspace_then_the_lanes_and_then_the_projects() {
+    let workspace = TestWorkspace::new();
+    let human = workspace.human();
+
+    workspace.add_lane("ZOO");
+    run(
+        &workspace,
+        &human,
+        create_project,
+        &json!({"name": "Alpha"}),
+    )
+    .unwrap();
+
+    let project = json!({"actor": "agent", "level": "read", "project": "Alpha"});
+
+    run(&workspace, &human, give_grant, &project).unwrap();
+    give(&workspace, "agent", "read", Some("ZOO"));
+    give(&workspace, "agent", "read", None);
+
+    let mut request = json!({"limit": 1});
+    let mut scopes = Vec::new();
+
+    while scopes.len() < 3 {
+        let page = run(&workspace, &workspace.agent(), list_grants, &request).unwrap();
+
+        scopes.push(json!(page.items[0].scope)["type"].clone());
+        request["after"] = page.next_cursor.into();
+    }
+
+    assert_eq!(scopes, ["workspace", "lane", "project"]);
 }
 
 #[test]

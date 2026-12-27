@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use serde_json::Map;
 use trasker_domain::{
     LaneId,
-    access::{Level, Scope},
+    access::{Level, Scope, Scopes},
     events::{EventNumber, EventType, ObjectType},
     flow::{Lane, StatusType},
+    planning::Project,
 };
 use trasker_protocol::{self as protocol, Page};
 use uuid::Uuid;
@@ -204,13 +205,16 @@ impl Filter {
 
 /// All types of events, with the objects that the caller can read.
 fn readable_groups(reader: &dyn Reader, caller: &Caller) -> Result<Vec<EventGroup>, StoreError> {
-    let lanes: Vec<_> = reader.lanes()?.iter().map(Lane::id).collect();
+    let scopes = Scopes {
+        lanes: reader.lanes()?.iter().map(Lane::id).collect(),
+        projects: reader.projects()?.iter().map(Project::id).collect(),
+    };
 
     Ok(ObjectType::ALL
         .iter()
         .map(|object| EventGroup {
             object: *object,
-            readable: caller.access.readable(*object, caller.actor(), &lanes),
+            readable: caller.access.readable(*object, caller.actor(), &scopes),
             types: EventType::ALL
                 .iter()
                 .copied()

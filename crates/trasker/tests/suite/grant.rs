@@ -21,10 +21,12 @@ fn an_admin_gives_lists_and_revokes_each_level() {
     let _server = client.serve();
 
     add_lane(&client, "ENG");
+    as_human(&client, &["project", "create", "Launch"]).success();
 
     for level in ["submit", "read", "comment", "work", "admin"] {
         for (flags, scope) in [
             (&["--lane", "eng"][..], "ENG"),
+            (&["--project", "LAUNCH"], "project Launch"),
             (&["--whole-workspace"], "workspace"),
         ] {
             let give = [&["give", "agent", level], flags].concat();
@@ -67,7 +69,14 @@ fn a_grant_needs_exactly_one_scope_and_ignores_the_selected_lane() {
     };
 
     with_lane(&[]).assert_error(2, "invalid_value");
-    with_lane(&["--lane", "ENG", "--whole-workspace"]).assert_error(2, "invalid_value");
+    for flags in [
+        &["--lane", "ENG", "--whole-workspace"][..],
+        &["--project", "Launch", "--whole-workspace"],
+        &["--lane", "ENG", "--project", "Launch"],
+    ] {
+        with_lane(flags).assert_error(2, "invalid_value");
+    }
+
     assert_eq!(client.run(&["grant", "list"]).success(), "No grants.\n");
 
     let given = with_lane(&["--whole-workspace", "--json"]).json();

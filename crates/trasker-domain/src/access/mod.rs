@@ -16,7 +16,7 @@ pub use admins::{AdminEnd, LastAdmin, WorkspaceAdmins};
 pub use grant::{Grant, GrantToSystem, Level, Scope, StoredGrant};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
-pub use readable::Readable;
+pub use readable::{Readable, Scopes};
 pub use token::{NewToken, StoredToken, SystemHasNoToken, Token, TokenInvalid, TokenKind};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 

@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_i
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, Color, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name,
-    RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
+    ProjectId, RelationId, ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
         Workspace, WorkspaceName,
@@ -10,6 +10,7 @@ use trasker_domain::{
     collaboration::{Comment, StoredComment},
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
+    planning::{Project, StoredProject},
     work::{
         Assignment, Description, ExternalRef, Hold, Label, Obstacles, Priority, Relation,
         RelationType, SavedTask, StoredLabel, StoredRelation, StoredTask, Task, TaskKey,
@@ -41,6 +42,9 @@ const TOKENS: &str = "SELECT id, name, actor_id, kind, created_at, expires_at, r
 /// Selects the values of labels. A `WHERE` can follow it.
 const LABELS: &str = "SELECT id, lane_id, name, color, description, is_archived FROM labels";
 
+/// Selects the values of projects. A `WHERE` can follow it.
+const PROJECTS: &str = "SELECT id, name, description, status, target_at, is_archived FROM projects";
+
 /// Selects the values of lanes. A `WHERE` can follow it.
 const LANES: &str = "SELECT id, key, name, description, default_status_id, is_archived
      FROM lanes";
@@ -50,11 +54,12 @@ const STATUSES: &str = "SELECT id, lane_id, name, type, position, color, descrip
      FROM statuses";
 
 /// Selects the values of grants. A `WHERE` can follow it.
-const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked,
-        actors.handle, lanes.key AS lane_key
+const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, project_id,
+        is_revoked, actors.handle, lanes.key AS lane_key, projects.name AS project_name
      FROM grants
      JOIN actors ON actors.id = actor_id
-     LEFT JOIN lanes ON lanes.id = lane_id";
+     LEFT JOIN lanes ON lanes.id = lane_id
+     LEFT JOIN projects ON projects.id = project_id";
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
@@ -176,7 +181,7 @@ impl<T: HasConnection> Reader for T {
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, actor_id, level, scope, lane_id, is_revoked FROM grants
+            "SELECT id, actor_id, level, scope, lane_id, project_id, is_revoked FROM grants
              WHERE actor_id = ?1 AND NOT is_revoked ORDER BY id",
             params![actor.to_string()],
             grant,
@@ -274,6 +279,24 @@ impl<T: HasConnection> Reader for T {
             &format!("{LABELS} ORDER BY id"),
             [],
             label,
+        )
+    }
+
+    fn project(&self, id: ProjectId) -> Result<Option<Project>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{PROJECTS} WHERE id = ?1"),
+            params![id.to_string()],
+            project,
+        )
+    }
+
+    fn projects(&self) -> Result<Vec<Project>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{PROJECTS} ORDER BY id"),
+            [],
+            project,
         )
     }
 
@@ -680,12 +703,13 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
 
 fn grant(row: &Row<'_>) -> Result<Grant, StoreError> {
     let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+    let project = optional_uuid(row, "project_id")?.map(ProjectId::new);
 
     Ok(Grant::from_stored(StoredGrant {
         id: GrantId::new(uuid(row, "id")?),
         actor: ActorId::new(uuid(row, "actor_id")?),
         level: named(row, "level")?,
-        scope: checked(row, "scope", |name| stored_scope(&name, lane))?,
+        scope: checked(row, "scope", |name| stored_scope(&name, lane, project))?,
         is_revoked: row.get("is_revoked")?,
     }))
 }
@@ -699,6 +723,7 @@ fn listed_grant(row: &Row<'_>) -> Result<ListedGrant, StoreError> {
         lane: lane_key
             .map(|key| LaneKey::new(key).map_err(|_| damaged("lane_key")))
             .transpose()?,
+        project: optional_text(row, "project_name")?,
     })
 }
 
@@ -710,6 +735,22 @@ fn label(row: &Row<'_>) -> Result<Label, StoreError> {
         name: checked(row, "name", |name| Name::new(name).ok())?,
         color: color(row)?,
         description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
+    }))
+}
+
+fn project(row: &Row<'_>) -> Result<Project, StoreError> {
+    let description: Option<String> = row.get("description")?;
+    let target_at: Option<i64> = row.get("target_at")?;
+
+    Ok(Project::from_stored(StoredProject {
+        id: ProjectId::new(uuid(row, "id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        description: description
+            .map(|text| LongText::new(text).map_err(|_| damaged("description")))
+            .transpose()?,
+        status: named(row, "status")?,
+        target_at: target_at.map(Timestamp::from_unix_millis),
         is_archived: row.get("is_archived")?,
     }))
 }

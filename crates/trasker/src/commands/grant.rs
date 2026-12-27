@@ -8,13 +8,13 @@ use crate::{arguments::CommonArguments, error::ClientError, output::Output, sele
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum GrantCommand {
-    /// Give an actor a level on one lane or on the whole workspace. It needs
-    /// `admin` there. An actor has the sum of its grants
+    /// Give an actor a level on one lane, on one project or on the whole
+    /// workspace. It needs `admin` there. An actor has the sum of its grants
     Give(GiveArguments),
     /// List your grants, and all grants where you have `admin`
     List(PageArguments),
     /// End a grant. Access stops with the next command. It needs `admin` on the
-    /// lane or the workspace of the grant
+    /// lane, the project or the workspace of the grant
     Revoke(RevokeArguments),
 }
 
@@ -41,7 +41,12 @@ struct ScopeArguments {
     #[arg(long, value_name = "KEY")]
     lane: Option<String>,
 
-    /// Cover everything in the workspace, also each later lane
+    /// The name of the project that the grant covers, in any case, or its
+    /// identifier. It gives no access to the tasks of the project
+    #[arg(long, value_name = "NAME")]
+    project: Option<String>,
+
+    /// Cover everything in the workspace, also each later lane and project
     #[arg(long)]
     whole_workspace: bool,
 }
@@ -74,16 +79,19 @@ fn give(arguments: GiveArguments) -> GiveGrant {
     let GiveArguments {
         actor,
         level,
-        scope: ScopeArguments {
-            lane,
-            whole_workspace,
-        },
+        scope:
+            ScopeArguments {
+                lane,
+                project,
+                whole_workspace,
+            },
     } = arguments;
 
     GiveGrant {
         actor,
         level,
         lane: lane.map(|lane| key(&lane)),
+        project,
         whole_workspace,
     }
 }
@@ -100,6 +108,7 @@ fn row(grant: &Grant) -> String {
     let scope = match &grant.scope {
         GrantScope::Workspace => "workspace",
         GrantScope::Lane(lane) => &lane.key,
+        GrantScope::Project(project) => &format!("project {}", project.name),
     };
     let revoked = if grant.revoked { "  (revoked)" } else { "" };
 

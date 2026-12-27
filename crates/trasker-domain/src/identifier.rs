@@ -59,6 +59,8 @@ identifiers! {
     TaskId;
     /// Identifies a relation between two tasks.
     RelationId;
+    /// Identifies a project.
+    ProjectId;
     /// Identifies a comment.
     CommentId;
     /// Identifies an event. Consumers use it to find repeats.

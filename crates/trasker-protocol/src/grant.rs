@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, LinkedActor, LinkedLane, Operation, Page, PageRequest, choice::choices};
+use crate::{
+    Call, LinkedActor, LinkedLane, LinkedProject, Operation, Page, PageRequest, choice::choices,
+};
 
-/// Gives an actor a level in one scope. The request must have a lane or the
-/// whole workspace, and not both.
+/// Gives an actor a level in one scope. The request must have exactly one of
+/// a lane, a project and the whole workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct GiveGrant {
     /// The handle or the identifier of the actor.
@@ -13,6 +15,8 @@ pub struct GiveGrant {
     pub level: Level,
     /// The key or the identifier of the lane that the grant covers.
     pub lane: Option<String>,
+    /// The name or the identifier of the project that the grant covers.
+    pub project: Option<String>,
     /// Says that the grant covers everything in the workspace.
     pub whole_workspace: bool,
 }
@@ -74,6 +78,8 @@ pub enum GrantScope {
     Workspace,
     /// One lane and its tasks.
     Lane(LinkedLane),
+    /// One project, but not its tasks.
+    Project(LinkedProject),
 }
 
 choices! {

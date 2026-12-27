@@ -70,6 +70,7 @@ impl MadeSample {
             .map(|grant| match grant.scope {
                 GrantScope::Workspace => (grant.level, None),
                 GrantScope::Lane(lane) => (grant.level, Some(lane.key)),
+                GrantScope::Project(project) => (grant.level, Some(project.name)),
             })
             .collect()
     }
