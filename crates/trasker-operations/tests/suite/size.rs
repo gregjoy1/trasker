@@ -15,7 +15,6 @@ use tempfile::TempDir;
 use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    access::Initialized,
     fields::{FromFields, ResponseTo},
     store::sqlite::SqliteStore,
     work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
@@ -41,7 +40,7 @@ const TARGET: Duration = Duration::from_millis(100);
 
 const BASE: Timestamp = Timestamp::from_unix_millis(1_700_000_000_000);
 
-fn make(blocks: u32) -> (TempDir, Initialized) {
+fn make(blocks: u32) -> (TempDir, contents::Secrets) {
     let directory = tempfile::tempdir().unwrap();
     let secrets = contents::make_large(lock(&path(&directory)), BASE, blocks).unwrap();
 
@@ -155,7 +154,7 @@ fn assert_store_is_correct(store: &Path, size: i64) {
 
 struct Workspace<'a> {
     store: &'a SqliteStore,
-    secrets: &'a Initialized,
+    secrets: &'a contents::Secrets,
     /// The server has one thread for all commands. Here an agent waits for its
     /// turn, so that this wait is not a part of the time.
     turn: Mutex<()>,

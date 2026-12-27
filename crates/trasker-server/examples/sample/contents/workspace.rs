@@ -8,25 +8,29 @@ use trasker_domain::{
 };
 use trasker_operations::{
     Context, Identifiers, Sender,
-    access::{Initialized, initialize},
+    access::{SecretHash, create_actor, create_token, give_grant, initialize},
     fields::{Fields, FromFields},
-    flow::create_lane,
+    flow::{
+        archive_status, create_lane, create_status, reorder_statuses, show_lane, update_status,
+    },
     store::{
         Store,
         sqlite::{SqliteStore, StoreLock},
     },
     work::{
-        assign_task, create_label, create_task, set_task_metadata, set_task_status, show_task,
-        take_task,
+        assign_task, create_label, create_task, move_task_lane, set_task_metadata, set_task_status,
+        show_task, take_task,
     },
 };
 use trasker_protocol::{
-    AssignTask, CreateLabel, CreateLane, CreateTask, ExpectedHolder, SetTaskMetadata,
-    SetTaskStatus, ShowTask, StatusType, TakeTask, TaskOrKey, time_to_text,
+    ArchiveStatus, AssignTask, CreateActor, CreateLabel, CreateLane, CreateStatus, CreateTask,
+    CreateToken, Edit, ExpectedHolder, GiveGrant, Lane, Level, MoveTaskLane, ReorderStatuses,
+    SetTaskMetadata, SetTaskStatus, ShowLane, ShowTask, StatusType, TakeTask, Task, TaskOrKey,
+    UpdateStatus, time_to_text,
 };
 
 use super::{
-    SampleError,
+    SampleError, Secrets,
     past::{Past, Span},
 };
 
@@ -36,7 +40,7 @@ const HUMAN: &str = "robin";
 pub(crate) struct SampleWorkspace {
     store: SqliteStore,
     past: Past,
-    secrets: Initialized,
+    secrets: Secrets,
 }
 
 /// Who sends a command.
@@ -46,6 +50,8 @@ pub(crate) enum SampleActor {
     Human,
     /// The first agent, with the name of its session.
     Agent(&'static str),
+    /// An actor that the sample added, with the hash of its secret.
+    Added(SecretHash),
 }
 
 impl SampleWorkspace {
@@ -69,11 +75,15 @@ impl SampleWorkspace {
         Ok(Self {
             store,
             past,
-            secrets,
+            secrets: Secrets {
+                human: secrets.human,
+                agent: secrets.agent,
+                added: Vec::new(),
+            },
         })
     }
 
-    pub(crate) fn into_secrets(self) -> Initialized {
+    pub(crate) fn into_secrets(self) -> Secrets {
         self.secrets
     }
 
@@ -101,6 +111,39 @@ impl SampleWorkspace {
         Ok(())
     }
 
+    /// Makes an actor with a token and one grant.
+    pub(crate) fn actor(
+        &mut self,
+        handle: &'static str,
+        actor: &CreateActor,
+        level: Level,
+        lane: &str,
+    ) -> Result<SampleActor, SampleError> {
+        let human = self.sender(SampleActor::Human)?;
+        let token = checked(&CreateToken {
+            actor: handle.to_owned(),
+            name: None,
+            kind: None,
+            expires_at: None,
+        })?;
+        let grant = checked(&GiveGrant {
+            actor: handle.to_owned(),
+            level,
+            lane: Some(lane.to_owned()),
+            whole_workspace: false,
+        })?;
+
+        create_actor(self.context(), &human, checked(actor)?).result?;
+        give_grant(self.context(), &human, grant).result?;
+
+        let created = create_token(self.context(), &human, token).result?;
+        let hash = SecretHash::of(created.secret.expose());
+
+        self.secrets.added.push((handle, created.secret));
+
+        Ok(SampleActor::Added(hash))
+    }
+
     /// Makes a label for a lane, or for the workspace.
     pub(crate) fn label(
         &self,
@@ -118,6 +161,70 @@ impl SampleWorkspace {
         create_label(self.context(), &self.sender(SampleActor::Human)?, request).result?;
 
         Ok(())
+    }
+
+    /// Makes a status, which is the last one of its lane.
+    pub(crate) fn status(&self, status: &CreateStatus) -> Result<(), SampleError> {
+        let human = self.sender(SampleActor::Human)?;
+
+        create_status(self.context(), &human, checked(status)?).result?;
+
+        Ok(())
+    }
+
+    pub(crate) fn rename_status(
+        &self,
+        lane: &str,
+        name: &str,
+        new_name: &str,
+    ) -> Result<(), SampleError> {
+        let request = checked(&UpdateStatus {
+            status: self.status_id(lane, name)?,
+            name: Some(new_name.to_owned()),
+            color: Edit::Keep,
+            description: Edit::Keep,
+        })?;
+
+        update_status(self.context(), &self.sender(SampleActor::Human)?, request).result?;
+
+        Ok(())
+    }
+
+    pub(crate) fn archive_status(&self, lane: &str, name: &str) -> Result<(), SampleError> {
+        let request = checked(&ArchiveStatus {
+            status: self.status_id(lane, name)?,
+        })?;
+
+        archive_status(self.context(), &self.sender(SampleActor::Human)?, request).result?;
+
+        Ok(())
+    }
+
+    /// `names` has each status of the lane that is not archived.
+    pub(crate) fn order_statuses(&self, lane: &str, names: &[&str]) -> Result<(), SampleError> {
+        let request = checked(&ReorderStatuses {
+            lane: lane.to_owned(),
+            statuses: names.iter().map(|name| (*name).to_owned()).collect(),
+        })?;
+
+        reorder_statuses(self.context(), &self.sender(SampleActor::Human)?, request).result?;
+
+        Ok(())
+    }
+
+    /// The change of a status needs its identifier.
+    fn status_id(&self, lane: &str, name: &str) -> Result<String, SampleError> {
+        let request = checked(&ShowLane {
+            lane: lane.to_owned(),
+        })?;
+        let Lane { statuses, .. } =
+            show_lane(self.context(), &self.sender(SampleActor::Human)?, request).result?;
+
+        statuses
+            .iter()
+            .find(|status| status.name == name)
+            .map(|status| status.id.to_string())
+            .ok_or_else(|| SampleError::NoStatus(name.to_owned()))
     }
 
     /// Gives the key of the new task.
@@ -170,6 +277,28 @@ impl SampleWorkspace {
         self.set_status(actor, task, status_type, false)
     }
 
+    /// Moves a task to a different lane. It gets a new key.
+    pub(crate) fn move_lane(
+        &self,
+        actor: SampleActor,
+        task: &str,
+        lane: &str,
+    ) -> Result<(), SampleError> {
+        let sender = self.sender(actor)?;
+        let request = checked(&MoveTaskLane {
+            task: task.to_owned(),
+            version: self.show(&sender, task)?.version,
+            lane: lane.to_owned(),
+            status: None,
+            status_type: None,
+            cancel_sub_tasks: false,
+        })?;
+
+        move_task_lane(self.context(), &sender, request).result?;
+
+        Ok(())
+    }
+
     /// Moves a task and ends the hold of the actor.
     pub(crate) fn hand_over(
         &self,
@@ -188,10 +317,7 @@ impl SampleWorkspace {
         release: bool,
     ) -> Result<(), SampleError> {
         let sender = self.sender(actor)?;
-        let request = checked(&ShowTask {
-            task: task.to_owned(),
-        })?;
-        let read = show_task(self.context(), &sender, request).result?;
+        let read = self.show(&sender, task)?;
         let request = checked(&SetTaskStatus {
             task: task.to_owned(),
             version: read.version,
@@ -209,6 +335,14 @@ impl SampleWorkspace {
         set_task_status(self.context(), &sender, request).result?;
 
         Ok(())
+    }
+
+    fn show(&self, sender: &Sender, task: &str) -> Result<Task, SampleError> {
+        let request = checked(&ShowTask {
+            task: task.to_owned(),
+        })?;
+
+        Ok(show_task(self.context(), sender, request).result?)
     }
 
     pub(crate) fn set_metadata(
@@ -244,13 +378,14 @@ impl SampleWorkspace {
     }
 
     fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
-        let (secret, session) = match actor {
-            SampleActor::Human => (&self.secrets.human, None),
-            SampleActor::Agent(session) => (&self.secrets.agent, Some(Name::new(session)?)),
+        let (token, session) = match actor {
+            SampleActor::Human => (self.secrets.human.hash(), None),
+            SampleActor::Agent(session) => (self.secrets.agent.hash(), Some(Name::new(session)?)),
+            SampleActor::Added(token) => (token, None),
         };
 
         Ok(Sender {
-            token: secret.hash(),
+            token,
             session,
             request: None,
         })

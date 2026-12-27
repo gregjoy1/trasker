@@ -24,34 +24,37 @@ use trasker_domain::{
     Name,
     events::{EventType, ObjectType},
     flow::StatusType,
-    work::{Label, TaskKey},
+    work::{SavedTask, TaskKey},
 };
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    access::{deactivate_actor, give_grant, reactivate_actor, revoke_grant},
     fields::{Fields, FromFields, ResponseTo},
-    store::Store,
+    flow::{archive_lane, archive_status, restore_lane, restore_status},
+    store::{Reader, Store},
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, move_task_lane,
         next_task, release_task, remove_relation, restore_label, set_task_metadata,
-        set_task_status, show_task, take_task, update_label, update_task,
+        set_task_status, take_task, update_label, update_task,
     },
 };
-use trasker_protocol::{Call, Operation, Task, TaskOrKey};
+use trasker_protocol::{Call, Operation, TaskOrKey, time_to_text};
 
 use crate::{
-    common::read,
-    history::assert_events_explain,
+    history::{Next, assert_events_explain},
     random::{Contents, LANES, check, contents},
     work_next::{all_tasks, ready_in_domain, ready_in_store},
 };
 
 /// The errors that a correct tracker can give to these commands. For example, an
 /// internal error is not one of them.
-const REFUSALS: [&str; 16] = [
+const REFUSALS: [&str; 19] = [
     "access_denied",
     "actor_lacks_access",
     "archived",
     "holder_changed",
+    "in_use",
+    "last_one",
     "loop",
     "metadata_changed",
     "name_taken",
@@ -63,8 +66,14 @@ const REFUSALS: [&str; 16] = [
     "task_closed",
     "task_held",
     "task_reserved",
+    "token_invalid",
     "version_conflict",
 ];
+
+/// A lane that has few tasks, so that a command can archive it.
+const QUIET_LANE: &str = "DOCS";
+
+const ACTORS: [&str; 2] = ["greg", "agent"];
 
 /// The type in the filter of some commands `next`.
 const REVIEW: &str = "review";
@@ -76,12 +85,14 @@ const TIME_LIMIT: Duration = Duration::from_secs(120);
 #[derive(Clone, Debug)]
 struct Command {
     operation: Operation,
-    /// Its texts can contain `TASK`, `OTHER` and `LABEL`. The worker replaces
-    /// them with the names of objects that exist when it sends the command.
+    /// Its texts can contain `TASK`, `OTHER`, `LABEL`, `LANE`, `STATUS` and
+    /// `GRANT`. The worker replaces them with the names of objects that exist when
+    /// it sends the command.
     request: Value,
     task: Index,
     other: Index,
-    label: Index,
+    /// Selects the label, the lane, the status or the grant.
+    object: Index,
 }
 
 fn command() -> impl Strategy<Value = Command> {
@@ -97,23 +108,25 @@ fn command() -> impl Strategy<Value = Command> {
         2 => prop::option::of(Just("Later")).prop_map(|reason| {
             (Operation::TaskRelease, json!({"task": "TASK", "reason": reason}))
         }),
-        2 => prop::sample::select(vec!["greg", "agent"]).prop_map(|assignee| {
+        2 => prop::sample::select(ACTORS.to_vec()).prop_map(|assignee| {
             (Operation::TaskAssign, json!({"task": "TASK", "assignee": assignee}))
         }),
         5 => relation(Operation::RelationAdd),
         2 => relation(Operation::RelationRemove),
         2 => metadata(),
         4 => label(),
+        4 => archive(),
+        5 => access(),
     ];
     let index = any::<Index>;
 
-    (request, index(), index(), index()).prop_map(|((operation, request), task, other, label)| {
+    (request, index(), index(), index()).prop_map(|((operation, request), task, other, object)| {
         Command {
             operation,
             request,
             task,
             other,
-            label,
+            object,
         }
     })
 }
@@ -146,11 +159,19 @@ fn status_type() -> impl Strategy<Value = Value> {
     ]
 }
 
+/// A lane for a task. Few tasks go to the quiet lane.
+fn lane() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        8 => one_of(&LANES),
+        1 => one_of(&[QUIET_LANE]),
+    ]
+}
+
 fn create() -> impl Strategy<Value = Request> {
     let external = prop::option::weighted(0.3, (one_of(&["mail 1", "mail 2"]), any::<bool>()));
 
     (
-        one_of(&LANES),
+        lane(),
         status_type(),
         priority(),
         maybe(one_of(&["OTHER"])),
@@ -234,7 +255,7 @@ fn new_status() -> impl Strategy<Value = Request> {
 }
 
 fn new_lane() -> impl Strategy<Value = Request> {
-    (one_of(&LANES), maybe(status_type()), any::<bool>()).prop_map(
+    (lane(), maybe(status_type()), any::<bool>()).prop_map(
         |(lane, status_type, cancel_sub_tasks)| {
             let request = json!({
                 "task": "TASK",
@@ -307,11 +328,41 @@ fn label() -> impl Strategy<Value = Request> {
     ]
 }
 
+/// Archives and restores a status or a lane.
+fn archive() -> impl Strategy<Value = Request> {
+    prop_oneof![
+        2 => Just((Operation::StatusArchive, json!({"status": "STATUS"}))),
+        1 => Just((Operation::StatusRestore, json!({"status": "STATUS"}))),
+        1 => Just((Operation::LaneArchive, json!({"lane": QUIET_LANE}))),
+        1 => Just((Operation::LaneArchive, json!({"lane": "LANE"}))),
+        1 => Just((Operation::LaneRestore, json!({"lane": "LANE"}))),
+    ]
+}
+
+/// Changes what an actor can do. Each of the two actors can lose its access, also
+/// the first admin.
+fn access() -> impl Strategy<Value = Request> {
+    let actor = || one_of(&ACTORS);
+    let level = one_of(&["submit", "read", "comment", "work", "admin"]);
+
+    prop_oneof![
+        3 => (actor(), level, lane()).prop_map(|(actor, level, lane)| {
+            (Operation::GrantGive, json!({"actor": actor, "level": level, "lane": lane}))
+        }),
+        3 => (actor(), one_of(&["work", "admin"])).prop_map(|(actor, level)| {
+            let request = json!({"actor": actor, "level": level, "whole_workspace": true});
+
+            (Operation::GrantGive, request)
+        }),
+        4 => Just((Operation::GrantRevoke, json!({"grant": "GRANT"}))),
+        2 => actor().prop_map(|actor| (Operation::ActorDeactivate, json!({"actor": actor}))),
+        3 => actor().prop_map(|actor| (Operation::ActorReactivate, json!({"actor": actor}))),
+    ]
+}
+
 /// What the workers of one workspace share.
 struct Work<'a> {
     store: &'a dyn Store,
-    /// Reads the facts that a command needs, because it can read everything.
-    human: Sender,
     /// The tasks that exist. A worker can use the tasks of the others.
     tasks: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
@@ -344,6 +395,61 @@ impl fmt::Display for Sent {
     }
 }
 
+/// The word for the object of a command, and the name that takes its place. A
+/// command that restores something finds an archived object, if there is one.
+fn select_object(reader: &dyn Reader, command: &Command) -> (&'static str, String) {
+    let lanes = || reader.lanes().unwrap().into_iter();
+    // Each name comes with the answer to "is it archived?".
+    let (word, objects): (_, Vec<(String, bool)>) = match command.operation {
+        Operation::LaneArchive | Operation::LaneRestore => {
+            let lanes = lanes().map(|lane| (lane.key().to_string(), lane.is_archived()));
+
+            ("LANE", lanes.collect())
+        }
+        Operation::StatusArchive | Operation::StatusRestore => {
+            let statuses = lanes()
+                .flat_map(|lane| reader.lane_statuses(lane.id()).unwrap())
+                .map(|status| (status.id().to_string(), status.is_archived()));
+
+            ("STATUS", statuses.collect())
+        }
+        Operation::GrantRevoke => {
+            let grants = reader.all_grants().unwrap().into_iter();
+
+            (
+                "GRANT",
+                grants
+                    .map(|listed| (listed.grant.id().to_string(), false))
+                    .collect(),
+            )
+        }
+        _ => {
+            let labels = reader.labels().unwrap().into_iter();
+
+            (
+                "LABEL",
+                labels
+                    .map(|label| (label.id().to_string(), label.is_archived()))
+                    .collect(),
+            )
+        }
+    };
+    let restores = [
+        Operation::LabelRestore,
+        Operation::LaneRestore,
+        Operation::StatusRestore,
+    ];
+    let only_archived = restores.contains(&command.operation)
+        && objects.iter().any(|(_, is_archived)| *is_archived);
+    let names: Vec<_> = objects
+        .into_iter()
+        .filter(|(_, is_archived)| *is_archived || !only_archived)
+        .map(|(name, _)| name)
+        .collect();
+
+    (word, command.object.get(&names).clone())
+}
+
 impl Work<'_> {
     fn context(&self) -> Context<'_> {
         Context {
@@ -353,16 +459,9 @@ impl Work<'_> {
         }
     }
 
-    fn show(&self, task: &str) -> Task {
-        let request = read(&json!({"task": task})).unwrap();
-
-        show_task(self.context(), &self.human, request)
-            .result
-            .unwrap()
-    }
-
     /// Puts the names of real objects into a request, and the facts that a
-    /// careful client reads immediately before it.
+    /// careful client reads immediately before it. They come from the store,
+    /// because each actor can lose its access.
     fn complete(&self, command: &Command, id: &Name) -> Value {
         let (task, other) = {
             let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -372,18 +471,14 @@ impl Work<'_> {
                 command.other.get(&tasks).clone(),
             )
         };
-        let mut labels = self.store.reader().unwrap().labels().unwrap();
-
-        if command.operation == Operation::LabelRestore && labels.iter().any(Label::is_archived) {
-            labels.retain(Label::is_archived);
-        }
-
+        let reader = self.store.reader().unwrap();
+        let (place, object) = select_object(&*reader, command);
         let text = command
             .request
             .to_string()
             .replace("TASK", &task)
             .replace("OTHER", &other)
-            .replace("LABEL", &command.label.get(&labels).id().to_string());
+            .replace(place, &object);
         let mut request: Value = serde_json::from_str(&text).unwrap();
         let has_version = [
             Operation::TaskUpdate,
@@ -391,17 +486,29 @@ impl Work<'_> {
             Operation::TaskMoveLane,
         ];
         let has_holder = [Operation::TaskRelease, Operation::TaskAssign];
+        let SavedTask {
+            task: saved,
+            version,
+        } = reader
+            .task_by_key(&TaskKey::parse(&task).unwrap())
+            .unwrap()
+            .unwrap();
 
         if has_version.contains(&command.operation) {
-            request["version"] = self.show(&task).version.into();
+            request["version"] = version.get().into();
         }
 
         if has_holder.contains(&command.operation) || request["release"] == true {
-            let task = self.show(&task);
+            let assignment = saved.assignment();
+            let hold = assignment.and_then(|assignment| assignment.hold.as_ref());
+            let assignee = assignment
+                .map(|assignment| reader.actor(assignment.assignee).unwrap().unwrap())
+                .map(|actor| actor.handle().to_string());
 
-            request["expected_assignee"] = json!(task.assignee.map(|assignee| assignee.handle));
-            request["expected_assignee_session"] = json!(task.assignee_session);
-            request["expected_taken_at"] = json!(task.taken_at);
+            request["expected_assignee"] = json!(assignee);
+            request["expected_assignee_session"] =
+                json!(hold.and_then(|hold| hold.session.as_ref().map(Name::as_str)));
+            request["expected_taken_at"] = json!(hold.and_then(|hold| time_to_text(hold.taken_at)));
         }
 
         request["request_id"] = id.as_str().into();
@@ -443,6 +550,14 @@ impl Work<'_> {
             Operation::LabelUpdate => self.run(sender, update_label, &request).map(drop),
             Operation::LabelArchive => self.run(sender, archive_label, &request).map(drop),
             Operation::LabelRestore => self.run(sender, restore_label, &request).map(drop),
+            Operation::StatusArchive => self.run(sender, archive_status, &request).map(drop),
+            Operation::StatusRestore => self.run(sender, restore_status, &request).map(drop),
+            Operation::LaneArchive => self.run(sender, archive_lane, &request).map(drop),
+            Operation::LaneRestore => self.run(sender, restore_lane, &request).map(drop),
+            Operation::GrantGive => self.run(sender, give_grant, &request).map(drop),
+            Operation::GrantRevoke => self.run(sender, revoke_grant, &request).map(drop),
+            Operation::ActorDeactivate => self.run(sender, deactivate_actor, &request).map(drop),
+            Operation::ActorReactivate => self.run(sender, reactivate_actor, &request).map(drop),
             other => unreachable!("no random command is {other:?}"),
         };
 
@@ -539,12 +654,14 @@ impl Trial {
     /// rules.
     fn assert_no_rule_breaks(&self, contents: &Contents, workers: &[Vec<Command>]) {
         let workspace = contents.make();
+
+        workspace.add_lane(QUIET_LANE);
+
         let senders = [workspace.human(), workspace.agent()];
         let store = &workspace.test.store;
         let tasks = all_tasks(&*store.reader().unwrap());
         let work = Work {
             store,
-            human: workspace.human(),
             tasks: Mutex::new(tasks.iter().map(|task| task.key().to_string()).collect()),
             sent: Mutex::default(),
             has_loop: AtomicBool::new(false),
@@ -660,7 +777,16 @@ fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
                 StatusType::Todo
             };
 
-            (sent.id.to_string(), status_type)
+            let lanes = sent.request["lane"].as_array().into_iter().flatten();
+            let lanes = lanes.map(|lane| lane.as_str().unwrap().to_owned());
+
+            (
+                sent.id.to_string(),
+                Next {
+                    status_type,
+                    lanes: lanes.collect(),
+                },
+            )
         })
         .collect();
     let events = assert_events_explain(store, &nexts);
@@ -684,15 +810,29 @@ fn assert_rules(store: &dyn Store, sent: &[Sent]) -> BTreeSet<EventType> {
 /// example that repeats.
 #[test]
 fn random_commands_of_one_worker_break_no_rule_and_cause_each_event() {
-    let trial = Trial::new(43);
+    let trial = Trial::new(56);
 
-    trial.run(4, 1, 100);
+    trial.run(6, 1, 100);
 
-    let objects = [ObjectType::Task, ObjectType::Relation, ObjectType::Label];
+    let objects = [
+        ObjectType::Task,
+        ObjectType::Relation,
+        ObjectType::Label,
+        ObjectType::Grant,
+    ];
+    let others = [
+        EventType::ActorDeactivated,
+        EventType::ActorReactivated,
+        EventType::LaneArchived,
+        EventType::LaneRestored,
+        EventType::StatusArchived,
+        EventType::StatusRestored,
+    ];
     let events = trial.events.borrow();
     let missing: Vec<_> = EventType::ALL
         .iter()
-        .filter(|event| objects.contains(&event.object()) && !events.contains(event))
+        .filter(|event| objects.contains(&event.object()) || others.contains(event))
+        .filter(|event| !events.contains(event))
         .collect();
 
     assert!(missing.is_empty(), "no command caused {missing:?}");

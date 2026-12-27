@@ -17,7 +17,7 @@ use clap::{
     builder::{PossibleValuesParser, TypedValueParser},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, json};
 use thiserror::Error;
 use trasker_operations::{
     Clock, SystemClock,
@@ -149,11 +149,23 @@ impl Files {
 
         let lock = StoreLock::acquire(&data.join("store.sqlite3"))?;
         let secrets = self.sample.make(lock, SystemClock.now())?;
-        let human = tokens.join("human");
-        let agent = tokens.join("agent");
+        let added = secrets.added.iter();
+        let added = added.map(|(handle, secret)| (*handle, secret.expose()));
+        let mut saved = Map::new();
 
-        write_file(&human, secrets.human.expose())?;
-        write_file(&agent, secrets.agent.expose())?;
+        // `--as` uses the name of a saved token.
+        for (name, secret) in [
+            ("human", secrets.human.expose()),
+            ("agent", secrets.agent.expose()),
+        ]
+        .into_iter()
+        .chain(added)
+        {
+            let file = tokens.join(name);
+
+            write_file(&file, secret)?;
+            saved.insert(name.to_owned(), self.text(&file)?.into());
+        }
 
         let server = json!({
             "data_dir": self.text(&data)?,
@@ -167,10 +179,7 @@ impl Files {
                 self.sample.name(): {
                     "connection": format!("unix://{}", self.text(&self.socket)?),
                     "default_as": "agent",
-                    "tokens": {
-                        "human": self.text(&human)?,
-                        "agent": self.text(&agent)?,
-                    },
+                    "tokens": saved,
                 },
             },
             "directories": [{ "path": "/", "workspace": self.sample.name() }],

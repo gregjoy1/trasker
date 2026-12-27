@@ -10,8 +10,8 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, RelationId, StatusId, TaskId, Timestamp,
-    access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Workspace},
+    ActorId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, TaskId, Timestamp, TokenId,
+    access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
     events::{
         AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
         StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
@@ -26,12 +26,19 @@ use trasker_operations::store::{Reader, Store};
 
 use crate::work_next::all_tasks;
 
+/// What a command `next` can take.
+pub(crate) struct Next {
+    pub(crate) status_type: StatusType,
+    /// The keys of the lanes. Without one, all lanes.
+    pub(crate) lanes: Vec<String>,
+}
+
 /// Replays all events of a store. It checks the rules after each event, and at
 /// the end the state of the store. `nexts` has the `request_id` of each command
-/// `next`, and the type of the tasks that it can take.
+/// `next`.
 pub(crate) fn assert_events_explain(
     store: &dyn Store,
-    nexts: &BTreeMap<String, StatusType>,
+    nexts: &BTreeMap<String, Next>,
 ) -> Vec<Event> {
     let reader = store.reader().unwrap();
     let events = reader.events_after(EventNumber::START, u32::MAX).unwrap();
@@ -85,7 +92,10 @@ struct History {
     labels: BTreeMap<LabelId, StoredLabel>,
     lanes: BTreeMap<LaneId, StoredLane>,
     statuses: BTreeMap<StatusId, StoredStatus>,
-    grants: Vec<Grant>,
+    /// The grants that no one revoked.
+    grants: BTreeMap<GrantId, Grant>,
+    /// The tokens that no one revoked.
+    tokens: BTreeMap<TokenId, Token>,
     /// The display name of each actor.
     actors: BTreeMap<ActorId, Name>,
     /// The actors that cannot send commands.
@@ -100,7 +110,7 @@ struct History {
 }
 
 impl History {
-    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, StatusType>) {
+    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, Next>) {
         let command = event.cause.request_id.as_ref();
 
         if command.is_none() || command != self.command.as_ref() {
@@ -113,6 +123,11 @@ impl History {
                 assert!(is_new, "the events of {command} are not together");
             }
         }
+
+        assert!(
+            !self.deactivated.contains(&event.cause.actor),
+            "a deactivated actor caused {event:?}"
+        );
 
         if let EventData::TaskTaken(change) = &event.data {
             self.assert_can_take(event, change, nexts);
@@ -165,7 +180,15 @@ impl History {
                 replace(&mut name, &change.name);
                 self.workspace = Some(Workspace::from_stored(change.workspace, name));
             }
-            EventData::TokenCreated(_) | EventData::TokenRevoked(_) => {}
+            EventData::TokenCreated(token) => {
+                let second = self.tokens.insert(token.id(), token.clone());
+
+                assert_eq!(second, None, "a second {token:?}");
+            }
+            EventData::TokenRevoked(change) => {
+                assert!(self.tokens.remove(&change.token).is_some());
+                self.assert_admin_remains(now);
+            }
             EventData::StatusCreated(status) => {
                 self.statuses.insert(status.id(), stored_status(status));
             }
@@ -196,17 +219,23 @@ impl History {
             }
             EventData::ActorDeactivated(actor) => {
                 assert!(self.deactivated.insert(*actor), "{actor} was not active");
+                self.assert_admin_remains(now);
             }
             EventData::ActorReactivated(actor) => {
                 assert!(self.deactivated.remove(actor), "{actor} was active");
             }
             EventData::GrantGiven(grant) => {
-                let id = grant.id();
+                let second = self.grants.insert(grant.id(), grant.clone());
 
-                assert!(self.grants.iter().all(|other| other.id() != id));
-                self.grants.push(grant.clone());
+                assert_eq!(second, None, "a second {grant:?}");
             }
-            EventData::GrantRevoked(revoked) => self.revoke(revoked),
+            EventData::GrantRevoked(revoked) => {
+                let given = self.grants.remove(&revoked.id()).unwrap();
+                let values = |grant: &Grant| (grant.actor(), grant.level(), grant.scope());
+
+                assert_eq!(values(&given), values(revoked));
+                self.assert_admin_remains(now);
+            }
             EventData::LabelCreated(label) => {
                 self.labels.insert(label.id(), stored_label(label));
                 self.assert_name_is_unique(label.id());
@@ -280,6 +309,12 @@ impl History {
     fn changed(&mut self, task: TaskId, now: Timestamp) -> &mut StoredTask {
         let task = self.tasks.get_mut(&task).unwrap();
 
+        assert!(
+            !self.lanes[&task.lane].is_archived,
+            "{} changes in an archived lane",
+            task.key
+        );
+
         task.updated_at = now;
 
         task
@@ -297,6 +332,7 @@ impl History {
         assert_eq!(task.created_by(), event.cause.actor);
         assert_eq!(task.created_at(), event.occurred_at);
         assert_eq!(task.assignment(), None);
+        assert!(!self.lanes[&task.lane()].is_archived);
         self.assert_can_get(task.lane(), task.labels().clone());
         self.assert_can_move_to(task.status(), task.status_type());
         self.tasks.insert(task.id(), stored_task(task));
@@ -391,11 +427,22 @@ impl History {
         }
     }
 
-    fn revoke(&mut self, revoked: &Grant) {
-        let before = self.grants.len();
+    /// Without one, no one could give access again.
+    fn assert_admin_remains(&self, now: Timestamp) {
+        let is_admin = |actor| {
+            self.grants.values().any(|grant| {
+                (grant.actor(), grant.level(), grant.scope())
+                    == (actor, Level::Admin, Scope::Workspace)
+            })
+        };
+        let one_remains = self
+            .tokens
+            .values()
+            .filter(|token| token.expires_at().is_none_or(|end| end > now))
+            .map(Token::actor)
+            .any(|actor| !self.deactivated.contains(&actor) && is_admin(actor));
 
-        self.grants.retain(|grant| grant.id() != revoked.id());
-        assert_eq!(self.grants.len() + 1, before, "{revoked:?}");
+        assert!(one_remains, "no workspace admin has a usable token");
     }
 
     fn update_lane(&mut self, change: &LaneUpdated) {
@@ -522,7 +569,7 @@ impl History {
         &self,
         event: &Event,
         change: &AssignmentChange,
-        nexts: &BTreeMap<String, StatusType>,
+        nexts: &BTreeMap<String, Next>,
     ) {
         let caller = event.cause.actor;
         let task = &self.tasks[&change.of.task];
@@ -546,17 +593,17 @@ impl History {
             .as_ref()
             .and_then(|id| nexts.get(id.as_str()));
 
-        if let Some(status_type) = next {
+        if let Some(next) = next {
             assert_eq!(
                 Some(change.of.task),
-                self.first_free_for(caller, *status_type),
+                self.first_free_for(caller, next),
                 "{event:?}"
             );
         }
     }
 
-    fn first_free_for(&self, actor: ActorId, status_type: StatusType) -> Option<TaskId> {
-        let grants = self.grants.iter().filter(|grant| grant.actor() == actor);
+    fn first_free_for(&self, actor: ActorId, next: &Next) -> Option<TaskId> {
+        let grants = self.grants.values().filter(|grant| grant.actor() == actor);
         let access = Access::new(grants.cloned().collect());
         let blocked = self.blocked();
         let parents = self.parents_of_open();
@@ -567,7 +614,14 @@ impl History {
             .map(Task::from_stored)
             .filter(|task| access.permits(Level::Work, Scope::Lane(task.lane())))
             .filter(|task| !blocked.contains(&task.id()) && !parents.contains(&task.id()))
-            .filter(|task| task.status_type() == status_type)
+            .filter(|task| task.status_type() == next.status_type)
+            .filter(|task| {
+                next.lanes.is_empty()
+                    || next
+                        .lanes
+                        .iter()
+                        .any(|key| key == task.key().lane().as_str())
+            })
             .filter(|task| task.is_free_for(actor, Obstacles::default()))
             .min_by_key(|task| (Reverse(task.priority()), task.created_at(), task.id()))
             .map(|task| task.id())
@@ -665,6 +719,28 @@ impl History {
         );
     }
 
+    /// Compares what each number that a lane gave finds in the store.
+    fn assert_same_keys(&self, reader: &dyn Reader) {
+        let keys: BTreeMap<_, _> = self
+            .tasks
+            .values()
+            .map(|task| (task.key.to_string(), task.id))
+            .chain(self.old_keys.clone())
+            .collect();
+        let mut found = BTreeMap::new();
+
+        for lane in reader.lanes().unwrap() {
+            for number in 1..reader.next_task_number(lane.id()).unwrap().get() {
+                let key = TaskKey::parse(&format!("{}-{number}", lane.key())).unwrap();
+                let task = reader.task_by_key(&key).unwrap();
+
+                found.extend(task.map(|saved| (key.to_string(), saved.task.id())));
+            }
+        }
+
+        assert_eq!(found, keys);
+    }
+
     fn assert_is_state_of(self, reader: &dyn Reader) {
         let tasks: BTreeMap<_, _> = all_tasks(reader)
             .into_iter()
@@ -676,11 +752,7 @@ impl History {
             self.tasks.keys().collect::<Vec<_>>()
         );
 
-        for (key, id) in &self.old_keys {
-            let key = TaskKey::parse(key).unwrap();
-
-            assert_eq!(reader.task_by_key(&key).unwrap().unwrap().task.id(), *id);
-        }
+        self.assert_same_keys(reader);
 
         let mut relations = BTreeMap::new();
 
@@ -701,7 +773,18 @@ impl History {
             let actor = reader.actor(id).unwrap().unwrap();
 
             assert_eq!(*actor.display_name(), display_name);
+            assert_eq!(
+                actor.state() == ActorState::Deactivated,
+                self.deactivated.contains(&id)
+            );
         }
+
+        let grants: BTreeMap<_, _> = reader
+            .all_grants()
+            .unwrap()
+            .into_iter()
+            .map(|listed| (listed.grant.id(), listed.grant))
+            .collect();
 
         let labels: BTreeMap<_, _> = reader
             .labels()
@@ -724,6 +807,7 @@ impl History {
             .collect();
 
         assert_eq!(reader.workspace().unwrap(), self.workspace);
+        assert_eq!(grants, self.grants);
         assert_eq!(statuses, self.statuses);
         assert_eq!(relations, self.relations);
         assert_eq!(lanes, self.lanes);

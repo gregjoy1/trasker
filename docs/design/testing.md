@@ -65,7 +65,10 @@ A sample workspace is a workspace with invented contents, for tests and to try t
 - A label of the workspace, a label of one lane, and metadata.
 - An open question on the turn of each side, an answered question and a withdrawn one.
 - A task mention, an actor mention, an artifact and external text.
-- An actor that can read only one lane, a stopped subscription and a complete redaction.
+- A task that moved to a different lane, and a lane with its own statuses. One status of that lane is archived.
+- The actor `translator`, which can read only the lane `DOCS`.
+- The external actor `mail-importer`, which has only `submit` on the lane `SHOP`.
+- A stopped subscription and a complete redaction.
 
 Each build step adds its own objects to `busy`.
 
@@ -84,6 +87,7 @@ Each build step adds its own objects to `busy`.
 The file `env` sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `PATH` for one shell, and removes each `TRASKER_*` variable. Thus both programs find only the sample, and not the real workspace.
 
 - **Each directory selects the sample.** The client configuration of the sample has one entry, for `/`, without a lane. Give `--lane` to create a task.
+- **Each actor has a saved token.** The saved tokens are `human`, `agent`, and the handle of each other actor. Thus `trasker lane list --as translator` shows only the lane `DOCS`.
 - **The socket** is `target/samples/<name>/run/socket`. In its usual place below the data, the path is too long for a socket if the repository is a worktree in a deep directory.
 
 **In tests**
@@ -117,6 +121,8 @@ A second test removes the snapshot directory before the redaction. The command m
 - Each change must have its events.
 - A command without a reply can be saved or not saved, but never half-saved.
 
+The processes make lanes, grants and tasks, and move the tasks to a different lane.
+
 **A power failure.** No test proves this. A kill does not lose data that the operating system already has. A test checks only that the write connection has the [necessary settings](storage.md#sqlite-rules).
 
 ## Parallel work [first]
@@ -127,7 +133,7 @@ One thread does all writes in the server. Thus a test through a server cannot sh
 | --- | --- |
 | 50 threads, each with its own session, start together. They call `next` on one store until no task is ready. | The transaction |
 | A smaller number of `trasker task next` processes use one real server. | The queue and the replies |
-| Many threads send random commands to one store, such as `take`, `release`, `set_status` and changes of the parent. | The rules that need facts about many tasks |
+| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
 
 After the two tests of `next`:
 - Each ready task was given one time, to one session.
@@ -138,6 +144,9 @@ After the random commands:
 - There is no loop.
 - No `done` parent has an open sub-task.
 - The state of each task agrees with its last events.
+- The events alone give the same grants, statuses, lanes and keys as the store.
+- After each event, at least one workspace admin remains that has a usable token.
+- No event changes a task in an archived lane, and no deactivated actor causes an event.
 
 ## Random tests [first]
 
