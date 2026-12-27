@@ -39,7 +39,8 @@ pub(crate) struct LabelArguments {
 
 #[derive(Debug, Args)]
 pub(crate) struct CreateArguments {
-    /// The name. No other label for the same tasks can have it, in any case
+    /// The name. No other label for the same tasks can have it, in any case. `-`
+    /// reads standard input
     name: String,
 
     /// The key of the lane that owns the label. Without it, the label is for the
@@ -76,7 +77,7 @@ pub(crate) struct UpdateArguments {
     #[command(flatten)]
     label: LabelArguments,
 
-    /// The new name
+    /// The new name. `-` reads standard input
     #[arg(long)]
     name: Option<String>,
 
@@ -160,7 +161,7 @@ fn create(arguments: CreateArguments) -> Result<CreateLabel, ClientError> {
     let mut texts = TextArguments::default();
 
     Ok(CreateLabel {
-        name,
+        name: texts.read(name)?,
         lane: lane.map(|lane| key(&lane)),
         color,
         description: description.map(|text| texts.read(text)).transpose()?,
@@ -181,6 +182,7 @@ fn update(
     } = arguments;
     let clears = |field| clear.contains(&field);
     let mut texts = TextArguments::default();
+    let name = name.map(|text| texts.read(text)).transpose()?;
     let description = description.map(|text| texts.read(text)).transpose()?;
     let color = edit("--color", color, clears(ClearField::Color))?;
     let description = edit(

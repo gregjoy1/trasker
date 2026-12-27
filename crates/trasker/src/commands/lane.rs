@@ -2,7 +2,10 @@ use clap::{Args, Subcommand};
 use trasker_protocol::{CreateLane, Lane, ListLanes, Page};
 
 use super::{PageArguments, call, key, list};
-use crate::{arguments::CommonArguments, error::ClientError, output::Output, selection::Selection};
+use crate::{
+    arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
+    text_argument::TextArguments,
+};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum LaneCommand {
@@ -14,14 +17,14 @@ pub(crate) enum LaneCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct CreateArguments {
-    /// The name for display
+    /// The name for display. `-` reads standard input
     name: String,
 
     /// The permanent key, such as `SHOP`: 2 to 10 letters and digits
     #[arg(long)]
     key: String,
 
-    /// What the lane is for
+    /// What the lane is for. `-` reads standard input
     #[arg(long, value_name = "TEXT")]
     description: Option<String>,
 }
@@ -32,7 +35,7 @@ pub(super) fn run(
     output: Output,
 ) -> Result<(), ClientError> {
     match command {
-        LaneCommand::Create(arguments) => call(common, output, &create(arguments), full),
+        LaneCommand::Create(arguments) => call(common, output, &create(arguments)?, full),
         LaneCommand::List(page) => {
             let selection = Selection::find(common)?;
 
@@ -41,14 +44,21 @@ pub(super) fn run(
     }
 }
 
-fn create(arguments: CreateArguments) -> CreateLane {
-    CreateLane {
-        key: key(&arguments.key),
-        name: arguments.name,
-        description: arguments.description,
+fn create(arguments: CreateArguments) -> Result<CreateLane, ClientError> {
+    let CreateArguments {
+        name,
+        key: lane_key,
+        description,
+    } = arguments;
+    let mut texts = TextArguments::default();
+
+    Ok(CreateLane {
+        key: key(&lane_key),
+        name: texts.read(name)?,
+        description: description.map(|text| texts.read(text)).transpose()?,
         // Only `trasker init` connects the local agent to a lane.
         local_agent_works: false,
-    }
+    })
 }
 
 fn full(lane: &Lane) -> String {

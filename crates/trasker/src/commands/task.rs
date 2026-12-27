@@ -98,7 +98,8 @@ pub(crate) struct CreateArguments {
     origin: Option<ExternalOrigin>,
 
     /// The identifier in the system that the task comes from. If a task has it
-    /// already, the command changes nothing and prints that task
+    /// already, the command changes nothing and prints that task. `-` reads
+    /// standard input
     #[arg(long, value_name = "TEXT")]
     external_ref: Option<String>,
 
@@ -697,7 +698,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         relations: relations.by_type(),
         labels: label,
         origin,
-        external_ref,
+        external_ref: external_ref.map(|text| texts.read(text)).transpose()?,
         metadata: entries([metadata, metadata_json].concat())?,
     })
 }
