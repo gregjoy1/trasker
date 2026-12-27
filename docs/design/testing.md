@@ -121,6 +121,8 @@ A second test removes the snapshot directory before the redaction. The command m
 - Each change must have its events.
 - A command without a reply can be saved or not saved, but never half-saved.
 
+The processes make lanes, grants and tasks, and move the tasks to a different lane.
+
 **A power failure.** No test proves this. A kill does not lose data that the operating system already has. A test checks only that the write connection has the [necessary settings](storage.md#sqlite-rules).
 
 ## Parallel work [first]

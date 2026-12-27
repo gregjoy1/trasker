@@ -1,6 +1,9 @@
 //! A kill of the server while many clients write.
 
-use std::{sync::mpsc, thread};
+use std::{
+    sync::mpsc::{self, Sender},
+    thread,
+};
 
 use rusqlite::Connection;
 use serde_json::Value;
@@ -30,7 +33,10 @@ fn kill_during_writes(rounds: usize) {
     let mut server = client.serve();
     let mut confirmed = Vec::new();
 
-    as_human(&client, &["lane", "create", "A lane", "--key", "ENG"]).success();
+    for lane in ["ENG", MOVED] {
+        as_human(&client, &["lane", "create", "A lane", "--key", lane]).success();
+    }
+
     write_task(&client, "FIRST", &[]).success();
 
     for round in 1..=rounds {
@@ -42,18 +48,13 @@ fn kill_during_writes(rounds: usize) {
                 let client = &client;
 
                 scope.spawn(move || {
-                    for number in 1.. {
+                    let stopped = (1..).find_map(|number| {
                         let name = format!("R{round}W{writer}N{number}");
-                        let written = write(client, &name, number % 4 == 0);
 
-                        if written.code != Some(0) {
-                            assert_stopped_by_the_kill(&written);
+                        write(client, &name, &confirm).err()
+                    });
 
-                            break;
-                        }
-
-                        confirm.send(written.json()).unwrap();
-                    }
+                    assert_stopped_by_the_kill(&stopped.unwrap());
                 });
             }
 
@@ -83,20 +84,51 @@ fn kill_during_writes(rounds: usize) {
 
         assert_nothing_is_half_saved(&store);
     }
+
+    let has = |is_in: fn(&Value) -> bool| confirmed.iter().any(is_in);
+
+    assert!(has(|object| object["lane"]["key"] == MOVED), "no move");
+    assert!(has(|object| object.get("scope").is_some()), "no grant");
 }
 
 fn as_human(client: &ClientHome, arguments: &[&str]) -> Finished {
     client.run(&[arguments, &["--as", "human", "--json"]].concat())
 }
 
-/// A lane has many rows and many events, and a task has metadata and a
-/// relation, so a half-saved one is easy to see.
-fn write(client: &ClientHome, name: &str, is_lane: bool) -> Finished {
-    if is_lane {
-        as_human(client, &["lane", "create", name, "--key", name])
-    } else {
-        write_task(client, name, &["--blocked-by", "ENG-1"])
-    }
+/// The lane of the tasks that moved.
+const MOVED: &str = "MOVED";
+
+/// Makes a lane, a grant and a task, and moves the task. Each of them has many
+/// rows or many events, so a half-saved one is easy to see. It gives the command
+/// that did not succeed.
+fn write(client: &ClientHome, name: &str, confirm: &Sender<Value>) -> Result<(), Finished> {
+    let send = |finished: Finished| {
+        if finished.code != Some(0) {
+            return Err(finished);
+        }
+
+        let object = finished.json();
+
+        confirm.send(object.clone()).unwrap();
+
+        Ok(object)
+    };
+
+    send(as_human(client, &["lane", "create", name, "--key", name]))?;
+    send(as_human(
+        client,
+        &["grant", "give", "agent", "submit", "--lane", name],
+    ))?;
+
+    let task = send(write_task(client, name, &["--blocked-by", "ENG-1"]))?;
+    let key = task["key"].as_str().unwrap();
+
+    send(as_human(
+        client,
+        &["task", "move-lane", key, MOVED, "--yes"],
+    ))?;
+
+    Ok(())
 }
 
 fn write_task(client: &ClientHome, name: &str, relation: &[&str]) -> Finished {
@@ -119,7 +151,9 @@ fn write_task(client: &ClientHome, name: &str, relation: &[&str]) -> Finished {
 }
 
 fn assert_stopped_by_the_kill(finished: &Finished) {
-    let error: Value = serde_json::from_str(&finished.stderr).unwrap();
+    // The preview of a move comes before the error.
+    let error = finished.stderr.lines().last().unwrap();
+    let error: Value = serde_json::from_str(error).unwrap();
     let code = error["error"]["code"].as_str().unwrap();
 
     assert!(
@@ -131,15 +165,22 @@ fn assert_stopped_by_the_kill(finished: &Finished) {
 /// `object` is the reply that confirmed the change.
 fn assert_exists(client: &ClientHome, store: &Connection, object: &Value) {
     let id = object["id"].as_str().unwrap();
+    let text = |query| -> String { store.query_row(query, [id], |row| row.get(0)).unwrap() };
 
     if object.get("statuses").is_some() {
-        let name: String = store
-            .query_row("SELECT name FROM lanes WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .unwrap();
+        assert_eq!(object["name"], text("SELECT name FROM lanes WHERE id = ?1"));
 
-        assert_eq!(object["name"], name);
+        return;
+    }
+
+    if object.get("scope").is_some() {
+        let lane = text("SELECT lane_id FROM grants WHERE id = ?1 AND NOT is_revoked");
+
+        assert_eq!(object["scope"]["id"], lane);
+        assert_eq!(
+            object["level"],
+            text("SELECT level FROM grants WHERE id = ?1")
+        );
 
         return;
     }
@@ -153,8 +194,19 @@ fn assert_exists(client: &ClientHome, store: &Connection, object: &Value) {
         "",
     )
     .unwrap();
+    let mut expected = object.clone();
 
-    assert_eq!(shown.body, *object);
+    // The task moved after this reply. The move has its own reply, or the kill
+    // stopped it.
+    if object["lane"]["key"] == "ENG" && shown.body["lane"]["key"] == MOVED {
+        assert!(shown.body["version"].as_i64() > object["version"].as_i64());
+
+        for field in ["key", "lane", "status", "version", "updated_at"] {
+            expected[field] = shown.body[field].clone();
+        }
+    }
+
+    assert_eq!(shown.body, expected);
 }
 
 /// Also finds the changes that no reply confirmed.
@@ -167,6 +219,7 @@ fn assert_nothing_is_half_saved(store: &Connection) {
                  UNION ALL SELECT id, 'lane.created' FROM lanes
                  UNION ALL SELECT id, 'status.created' FROM statuses
                  UNION ALL SELECT id, 'relation.added' FROM relations
+                 UNION ALL SELECT id, 'grant.given' FROM grants
                  UNION ALL SELECT target_id, 'task.blocked' FROM relations
              ) AS object
              WHERE (SELECT count(*) FROM events
@@ -175,11 +228,30 @@ fn assert_nothing_is_half_saved(store: &Connection) {
         (
             "an event without its object",
             "SELECT subject_id FROM events
-             WHERE type IN ('task.created', 'lane.created', 'status.created', 'relation.added')
+             WHERE type IN (
+                 'task.created', 'lane.created', 'status.created', 'relation.added', 'grant.given'
+             )
              AND subject_id NOT IN (
                  SELECT id FROM tasks UNION ALL SELECT id FROM lanes
                  UNION ALL SELECT id FROM statuses UNION ALL SELECT id FROM relations
+                 UNION ALL SELECT id FROM grants
              )",
+        ),
+        (
+            "a move without its new lane, its old key or its one event",
+            "SELECT id FROM (
+                 SELECT tasks.id, lanes.key = 'MOVED' AS has_lane,
+                     (SELECT count(*) FROM old_task_keys WHERE task_id = tasks.id) AS old_keys,
+                     (SELECT count(*) FROM events
+                      WHERE subject_id = tasks.id AND type = 'task.lane_changed') AS moves
+                 FROM tasks JOIN lanes ON lanes.id = lane_id
+             )
+             WHERE old_keys <> has_lane OR moves <> has_lane",
+        ),
+        (
+            "a task with the status of a different lane",
+            "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
+             WHERE statuses.lane_id <> tasks.lane_id",
         ),
         (
             "a task whose version is not its event",
@@ -210,12 +282,14 @@ fn assert_nothing_is_half_saved(store: &Connection) {
         ),
         (
             "a lane that can give a number again",
-            "SELECT lanes.id FROM lanes JOIN tasks ON tasks.lane_id = lanes.id
-             WHERE tasks.number >= lanes.next_task_number",
+            "SELECT lanes.id FROM lanes JOIN task_keys ON task_keys.lane_id = lanes.id
+             WHERE task_keys.number >= lanes.next_task_number",
         ),
         (
             "a command that was saved two times",
-            "SELECT title FROM tasks GROUP BY title HAVING count(*) > 1",
+            "SELECT title FROM tasks GROUP BY title HAVING count(*) > 1
+             UNION ALL SELECT lane_id FROM grants WHERE lane_id IS NOT NULL
+             GROUP BY lane_id HAVING count(*) > 1",
         ),
         (
             "a missing row",
