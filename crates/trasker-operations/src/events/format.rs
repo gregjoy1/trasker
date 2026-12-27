@@ -31,6 +31,7 @@ pub(crate) const FORMAT_VERSION: i64 = 1;
 
 /// The place of the new status type in the changes of `task.status_changed`. A
 /// filter reads it there.
+pub(crate) const OLD_STATUS_TYPE: &str = "$.status_type.old";
 pub(crate) const NEW_STATUS_TYPE: &str = "$.status_type.new";
 
 /// The places of the two projects in the changes of `task.project_changed`. The

@@ -14,6 +14,7 @@ mod sub_tasks;
 mod task;
 mod task_change;
 mod task_key;
+mod wait;
 
 pub use assignment::{
     AssignError, Assignment, Hold, HolderCheck, HolderCheckError, ReleaseReason, TakeError,
@@ -44,3 +45,4 @@ pub use task_change::{
     UpdateTaskError, VersionConflict,
 };
 pub use task_key::{TaskKey, TaskKeyError, TaskNumber};
+pub use wait::TaskWait;

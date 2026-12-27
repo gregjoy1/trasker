@@ -35,6 +35,7 @@ use trasker_operations::{
         show_project, update_project,
     },
     store::Store,
+    summary::show_summary,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
         list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
@@ -128,6 +129,7 @@ fn handler(operation: Operation) -> Handler {
         Operation::StatusReorder => command(reorder_statuses),
         Operation::StatusRestore => command(restore_status),
         Operation::StatusUpdate => command(update_status),
+        Operation::SummaryShow => query(show_summary),
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),

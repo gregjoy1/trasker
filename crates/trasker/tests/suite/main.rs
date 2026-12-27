@@ -41,6 +41,7 @@ mod shared_repository;
 mod status;
 mod story;
 mod sub_tasks;
+mod summary;
 mod task;
 mod task_change;
 mod task_filter;

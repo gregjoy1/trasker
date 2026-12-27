@@ -34,6 +34,7 @@ mod send;
 mod size;
 mod store_contract;
 mod store_sqlite;
+mod summary;
 mod takes;
 mod work_assignment;
 mod work_deactivated;

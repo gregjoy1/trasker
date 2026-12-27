@@ -14,6 +14,7 @@ use trasker_operations::{
         list_questions, reply_to_comment, reply_to_question, show_question, withdraw_question,
     },
     events::list_events,
+    summary::show_summary,
     work::{create_task, next_task, set_task_status, show_task, take_task},
 };
 use trasker_protocol::{
@@ -242,6 +243,14 @@ fn it_is_the_turn_of_each_side_if_a_different_actor_wrote_last() {
 
             // The query and the rule agree.
             assert_eq!(!listed.items.is_empty(), shown.row.is_my_turn);
+
+            // The summary has its own query.
+            let summary = run(&workspace, sender, show_summary, &json!({})).unwrap();
+
+            assert_eq!(
+                !summary.attention.questions.items.is_empty(),
+                shown.row.is_my_turn
+            );
 
             shown.row.is_my_turn
         })

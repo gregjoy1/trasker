@@ -49,6 +49,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 25. `comment add` takes the task and the text, and `comment reply` and `comment edit` take the identifier of a comment and the text. `comment add` prints this identifier. `--origin external` marks the text of a new comment as external. `comment list` takes the task. It shows the comments and their replies, the oldest first. Each line of a text has an indent, so a text cannot look like the start of a different comment.
 26. The commands of `project` take the name of the project, in any case, or its identifier. `project set-status` also takes the new status, such as `project set-status Launch active`. `--target-at` takes the same values as `--due-at`. `project list --archived` adds the archived projects. `--project` gives a task its project, in `task create` and in `task update`. In `task list`, it selects the tasks of a project, and a caller can repeat it.
 27. `artifact add` takes the title, and needs `--usage input` or `--usage output`. It also needs exactly one of `--file <path>` and `--uri <link>`. With a file, `--file-name` and `--media-type` are optional. Without them, the path gives the name, and the ending of the name gives the type, or it is `application/octet-stream`. `artifact add` and `artifact list` need exactly one of `--task`, `--comment` and `--project`. `--kind`, `--origin external` and `--replaces <id>` are optional. `artifact show`, `artifact archive` and `artifact restore` take the identifier of the artifact, which `artifact add` prints. `artifact list --archived` adds the archived artifacts. An example is `artifact add "Pull request 7" --task ENG-2 --uri https://example.com/7 --usage output --kind pull_request`.
+28. `summary` has no main value. It prints the groups of the attention list, the held tasks and the recent changes, always in this order, also if a part is empty. It shows only the start of a question. The commands in the output have no common flags, because the server does not know them. The caller adds those that it uses, such as `--as human` or `--session`.
 
 **Wrong arguments**
 
@@ -73,7 +74,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 | Flags | Commands |
 | --- | --- |
 | `--status`, `--type`, `--label`, `--without-label`, `--parent`, `--below`, `--metadata`, `--metadata-json` | `task list`, `task next` |
-| `--project`, `--assignee`, `--assignee-session`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
+| `--project`, `--assignee`, `--assignee-session`, `--held`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
 | `--created-after`, `--created-before`, `--updated-after`, `--updated-before`, `--due-after`, `--due-before` | `task list` |
 
 - The flags with a time also take a date. The day itself is then not a part of the result: `--due-before 2026-12-31` does not show a task that is due on that day.

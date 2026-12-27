@@ -4,12 +4,18 @@
 use rusqlite::types::Value;
 use trasker_domain::{
     ActorId, LaneId, TaskId,
+    events::EventType,
     flow::StatusType,
-    work::{RelationType, TaskFilter, TaskOrder, TaskPlace, TaskSort, TimeRange},
+    work::{RelationType, TaskFilter, TaskOrder, TaskPlace, TaskSort, TaskWait, TimeRange},
 };
 
 use super::load::json_list;
-use crate::{metadata::value_to_json, store::TaskSelection, stored_name::StoredName};
+use crate::{
+    events::format::{NEW_STATUS_TYPE, OLD_STATUS_TYPE},
+    metadata::value_to_json,
+    store::{TaskSelection, WaitSelection},
+    stored_name::StoredName,
+};
 
 /// Gives the SQL, and the values of its parameters in their order.
 ///
@@ -36,6 +42,59 @@ pub(super) fn query(selection: &TaskSelection<'_>) -> (String, Vec<Value>) {
     conditions.extend(free_for.map(|actor| is_free(&mut parameters, actor)));
     add_filter(&mut conditions, &mut parameters, filter, readable_lanes);
 
+    page(parameters, &rank, &conditions, limit)
+}
+
+/// The same for the longest waits, which are first. The column `rank` gives the
+/// start of each wait.
+pub(super) fn waiting_query(selection: &WaitSelection<'_>) -> (String, Vec<Value>) {
+    let WaitSelection {
+        wait,
+        lanes,
+        filter,
+        limit,
+    } = *selection;
+    let mut parameters = Parameters::default();
+    let statuses = statuses(&mut parameters, lanes, filter, None);
+    let mut conditions = vec![format!("status_id IN {statuses}")];
+
+    add_filter(&mut conditions, &mut parameters, filter, lanes);
+
+    page(parameters, &wait_start(wait), &conditions, limit)
+}
+
+/// The rule of `TaskWait`.
+fn wait_start(wait: TaskWait) -> String {
+    if wait == TaskWait::Held {
+        return "taken_at".to_owned();
+    }
+
+    let changed = EventType::TaskStatusChanged.name();
+    let events: Vec<_> = wait
+        .starts_with()
+        .iter()
+        .map(|event| format!("'{}'", event.name()))
+        .collect();
+    let events = events.join(", ");
+
+    format!(
+        "ifnull(
+            (SELECT occurred_at FROM events
+             WHERE subject_id = tasks.id AND type IN ({events})
+                AND (type <> '{changed}'
+                    OR changes ->> '{OLD_STATUS_TYPE}' <> changes ->> '{NEW_STATUS_TYPE}')
+             ORDER BY number DESC LIMIT 1),
+            created_at)"
+    )
+}
+
+/// The first tasks with these conditions. The lowest rank is first.
+fn page(
+    mut parameters: Parameters,
+    rank: &str,
+    conditions: &[String],
+    limit: u32,
+) -> (String, Vec<Value>) {
     let conditions = conditions.join(" AND ");
     let limit = parameters.add(limit);
     let is_blocked = is_blocked();
@@ -46,7 +105,7 @@ pub(super) fn query(selection: &TaskSelection<'_>) -> (String, Vec<Value>) {
             WHERE {conditions}
             ORDER BY {rank}, created_at, id LIMIT {limit}
          )
-         SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
+         SELECT page.rank, tasks.id, lanes.key AS lane_key, tasks.number, title,
             tasks.description IS NOT NULL AS has_description, tasks.lane_id, status_id,
             statuses.name AS status_name, statuses.type AS status_type, project_id,
             projects.name AS project_name, priority, due_at, assignee_id, assignees.handle AS assignee, assignee_session, taken_at,
