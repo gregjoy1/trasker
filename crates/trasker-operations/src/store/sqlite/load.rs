@@ -833,64 +833,9 @@ impl<T: HasConnection> Reader for T {
             lanes,
             limit,
         } = *selection;
-        let mentioned = EventType::CommentMentioned.name();
-        let relation_events = [EventType::RelationAdded, EventType::RelationRemoved]
-            .map(|event| format!("'{}'", event.name()))
-            .join(", ");
-        let relation_type = events::relation_value(relation::TYPE);
-        let of_text = RelationType::Mentions.stored_name();
-        // A text on a different task can make a relation of the type `mentions`.
-        //
-        // Without the `+`, `SQLite` converts the expression to the type of the
-        // column. Then it cannot use the index, and reads all later events for each
-        // mention.
-        let [no_event_as_source, no_event_as_target] =
-            [relation::SOURCE, relation::TARGET].map(|side| {
-                let task = events::relation_value(side);
-
-                format!(
-                    "NOT EXISTS (
-                        SELECT 1 FROM events
-                        WHERE events.type IN ({relation_events})
-                            AND {task} = +mentions.task_id
-                            AND events.number > mentions.number AND events.actor_id = ?1
-                            AND {relation_type} <> '{of_text}'
-                    )"
-                )
-            });
         let found = many(
             self.connection(),
-            // With `max`, `SQLite` takes the other columns from the same row. An
-            // artifact of a comment also has the task.
-            &format!(
-                "WITH mentions AS (
-                    SELECT max(events.number) AS number, events.subject_id, events.occurred_at,
-                        comments.task_id
-                    FROM events
-                    JOIN comments ON comments.id = events.subject_id
-                    JOIN tasks ON tasks.id = comments.task_id
-                    WHERE events.type = '{mentioned}'
-                        AND events.changes ->> '{MENTIONED_ACTOR}' = ?1
-                        AND events.actor_id <> ?1
-                        AND tasks.lane_id IN (SELECT value FROM json_each(?2))
-                    GROUP BY comments.task_id
-                 )
-                 SELECT subject_id, occurred_at FROM mentions
-                 WHERE NOT EXISTS (
-                        SELECT 1 FROM (
-                            SELECT mentions.task_id AS id
-                            UNION ALL
-                            SELECT id FROM comments WHERE task_id = mentions.task_id
-                            UNION ALL
-                            SELECT id FROM artifacts WHERE task_id = mentions.task_id
-                        ) AS objects
-                        JOIN events ON events.subject_id = objects.id
-                        WHERE events.number > mentions.number AND events.actor_id = ?1
-                    )
-                    AND {no_event_as_source}
-                    AND {no_event_as_target}
-                 ORDER BY number DESC LIMIT ?3"
-            ),
+            &waiting_mentions_sql(),
             params![actor.to_string(), json_list(lanes), limit],
             |row| {
                 Ok((
@@ -1518,6 +1463,68 @@ fn one<T>(
         .query_row(values, |row| Ok(read(row)))
         .optional()?
         .transpose()
+}
+
+/// Selects the newest mention of the actor `?1` on each task in the lanes `?2`, if
+/// the actor did nothing on the task since. `?3` is the maximum number.
+fn waiting_mentions_sql() -> String {
+    let mentioned = EventType::CommentMentioned.name();
+    let relation_events = [EventType::RelationAdded, EventType::RelationRemoved]
+        .map(|event| format!("'{}'", event.name()))
+        .join(", ");
+    let relation_type = events::relation_value(relation::TYPE);
+    let of_text = RelationType::Mentions.stored_name();
+    // A text on a different task can make a relation of the type `mentions`.
+    //
+    // Without the `+`, `SQLite` converts the expression to the type of the
+    // column. Then it cannot use the index, and reads all later events for each
+    // mention.
+    let [no_event_as_source, no_event_as_target] =
+        [relation::SOURCE, relation::TARGET].map(|side| {
+            let task = events::relation_value(side);
+
+            format!(
+                "NOT EXISTS (
+                    SELECT 1 FROM events
+                    WHERE events.type IN ({relation_events})
+                        AND {task} = +mentions.task_id
+                        AND events.number > mentions.number AND events.actor_id = ?1
+                        AND {relation_type} <> '{of_text}'
+                )"
+            )
+        });
+
+    // With `max`, `SQLite` takes the other columns from the same row. An
+    // artifact of a comment also has the task.
+    format!(
+        "WITH mentions AS (
+            SELECT max(events.number) AS number, events.subject_id, events.occurred_at,
+                comments.task_id
+            FROM events
+            JOIN comments ON comments.id = events.subject_id
+            JOIN tasks ON tasks.id = comments.task_id
+            WHERE events.type = '{mentioned}'
+                AND events.changes ->> '{MENTIONED_ACTOR}' = ?1
+                AND events.actor_id <> ?1
+                AND tasks.lane_id IN (SELECT value FROM json_each(?2))
+            GROUP BY comments.task_id
+         )
+         SELECT subject_id, occurred_at FROM mentions
+         WHERE NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT mentions.task_id AS id
+                    UNION ALL
+                    SELECT id FROM comments WHERE task_id = mentions.task_id
+                    UNION ALL
+                    SELECT id FROM artifacts WHERE task_id = mentions.task_id
+                ) AS objects
+                JOIN events ON events.subject_id = objects.id
+                WHERE events.number > mentions.number AND events.actor_id = ?1
+            )
+            AND {no_event_as_source}
+            AND {no_event_as_target}
+         ORDER BY number DESC LIMIT ?3"
+    )
 }
 
 fn many<T>(
