@@ -1,6 +1,6 @@
 use serde_json::json;
 use trasker_domain::{
-    CommentId, LongText, TaskId, Timestamp,
+    Changed, CommentId, LongText, TaskId, Timestamp,
     access::{Guarded, Origin},
     collaboration::{Comment, NewComment},
     work::{Task, TaskKey},
@@ -142,6 +142,7 @@ fn add(
         origin: caller.origin.of_new_object(origin),
         created_at: caller.now,
     });
+    let comment = mention_actors(reader, comment, None, task)?;
     let keys = comment.object().mentioned_keys();
     let mut changes = permit.changes();
 
@@ -184,6 +185,7 @@ pub fn edit_comment(
         let edited = comment
             .edit(caller.actor(), request.body, task.task.lane(), caller.now)
             .map_err(|_| OperationError::NotAuthor(comment.id()))?;
+        let edited = mention_actors(reader, edited, Some(&comment), &task.task)?;
         let body_changes = edited.object().body() != comment.body();
         let keys = edited.object().mentioned_keys();
         let mut changes = permit.changes();
@@ -211,6 +213,19 @@ pub fn edit_comment(
 
         Ok((changes, comment.id()))
     })
+}
+
+/// Adds the events for the actors that the text newly mentions. An unknown handle
+/// is only text. `before` is the comment before an edit.
+fn mention_actors(
+    reader: &dyn Reader,
+    comment: Changed<Comment>,
+    before: Option<&Comment>,
+    task: &Task,
+) -> Result<Changed<Comment>, StoreError> {
+    let actors = reader.actors_by_handles(&comment.object().new_handles(before))?;
+
+    Ok(comment.mention(&actors, task.lane()))
 }
 
 /// The keys of the tasks that the saved comments of a task mention. `except` is a

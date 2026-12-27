@@ -1,10 +1,12 @@
+use std::collections::HashSet;
+
 use thiserror::Error;
 
 use crate::{
     ActorId, Changed, CommentId, LaneId, LongText, Mentions, TaskId, Timestamp,
-    access::Origin,
+    access::{Handle, Origin},
     edit::replace,
-    events::{CommentAdded, CommentEdited, EventData, Replaced},
+    events::{CommentAdded, CommentEdited, CommentMentioned, EventData, Replaced},
     work::{Task, TaskKey},
 };
 
@@ -118,6 +120,21 @@ impl Comment {
         self.mentions().tasks().to_vec()
     }
 
+    /// The handles that the text mentions, but not those that the text already
+    /// had. `before` is the comment before an edit.
+    #[must_use]
+    pub fn new_handles(&self, before: Option<&Self>) -> Vec<Handle> {
+        let old: HashSet<_> = before
+            .into_iter()
+            .flat_map(|before| before.mentions().actors().to_vec())
+            .collect();
+        let mut handles = self.mentions().actors().to_vec();
+
+        handles.retain(|handle| !old.contains(handle));
+
+        handles
+    }
+
     /// External text mentions nothing, so that an email cannot connect itself to
     /// internal tasks.
     fn mentions(&self) -> Mentions {
@@ -179,6 +196,25 @@ impl Comment {
     #[must_use]
     pub fn edited_at(&self) -> Option<Timestamp> {
         self.0.edited_at
+    }
+}
+
+impl Changed<Comment> {
+    /// Adds an event for each actor that the text newly mentions. `lane` is the
+    /// lane of the task now.
+    #[must_use]
+    pub fn mention(self, actors: &[ActorId], lane: LaneId) -> Self {
+        self.and_then(|comment| {
+            let events = actors.iter().map(|actor| {
+                EventData::CommentMentioned(CommentMentioned {
+                    comment: comment.id(),
+                    lane,
+                    actor: *actor,
+                })
+            });
+
+            Self::existing(comment.clone(), events)
+        })
     }
 }
 

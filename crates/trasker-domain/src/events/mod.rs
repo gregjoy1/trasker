@@ -5,8 +5,8 @@ mod event_type;
 mod request;
 
 pub use event::{
-    ActorUpdated, AssignmentChange, Cause, CommentAdded, CommentEdited, Event, EventData,
-    EventNumber, LabelArchiving, LabelUpdated, LaneUpdated, RelationChanged, Replaced,
+    ActorUpdated, AssignmentChange, Cause, CommentAdded, CommentEdited, CommentMentioned, Event,
+    EventData, EventNumber, LabelArchiving, LabelUpdated, LaneUpdated, RelationChanged, Replaced,
     SameTypeStatus, StatusArchiving, StatusUpdated, Subject, TaskLabelsChanged, TaskLaneChanged,
     TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
     TokenRevoked, WorkspaceUpdated,

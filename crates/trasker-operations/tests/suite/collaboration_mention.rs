@@ -4,12 +4,14 @@ use serde_json::{Value, json};
 use trasker_domain::access::Level;
 use trasker_operations::{
     Sender,
+    access::list_actors,
     collaboration::{add_comment, edit_comment, reply_to_comment},
     events::list_events,
     fields::{FromFields, ResponseTo},
     work::{create_task, list_relations, show_task, update_task},
 };
 use trasker_protocol::{Comment, Event, TaskLink};
+use uuid::Uuid;
 
 use crate::{
     common::{Steps, TestWorkspace, all_events, change_store, refused, run_with_request_id as run},
@@ -297,4 +299,141 @@ fn no_reply_tells_the_author_if_a_mentioned_task_exists() {
 
     assert_eq!((found, not_found), (true, false));
     assert_eq!(with_task, without_task);
+}
+
+/// The comment and the handle of each `comment.mentioned`, in order.
+fn actor_mentions(workspace: &TestWorkspace) -> Vec<(Uuid, String)> {
+    let actors = human(workspace, list_actors, &json!({})).items;
+
+    events(workspace, "comment.mentioned")
+        .into_iter()
+        .map(|event| {
+            let changes = &event.changes["actor"];
+            let actor = actors
+                .iter()
+                .find(|actor| json!({"id": actor.id}) == changes.new)
+                .unwrap();
+
+            assert_eq!(changes.old, Value::Null);
+
+            (event.subject.id, actor.handle.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn each_mentioned_actor_gets_one_event() {
+    let workspace = with_tasks();
+    let top = add(&workspace, "@Agent and @greg, and @agent again");
+    let request = json!({"comment": top.id, "body": "Yes @greg"});
+    let reply = run(&workspace, &workspace.agent(), reply_to_comment, &request).unwrap();
+
+    assert_eq!(
+        actor_mentions(&workspace),
+        [
+            (top.id, "agent".to_owned()),
+            (top.id, "greg".to_owned()),
+            (reply.id, "greg".to_owned()),
+        ]
+    );
+    assert_eq!(
+        event_types(&workspace, "comment"),
+        [
+            "comment.added",
+            "comment.mentioned",
+            "comment.mentioned",
+            "comment.added",
+            "comment.mentioned",
+        ]
+    );
+    explain(&workspace);
+}
+
+#[test]
+fn an_edit_mentions_only_the_actors_that_the_old_text_did_not() {
+    let workspace = with_tasks();
+    let comment = add(&workspace, "Ask @greg");
+    let steps = [
+        ("Ask @greg today", &[][..]),
+        ("Ask @greg and @agent", &["agent"]),
+        ("Ask @agent", &[]),
+        ("Ask @agent", &[]),
+        ("Ask @greg", &["greg"]),
+    ];
+
+    for (body, expected) in steps {
+        let before = actor_mentions(&workspace).len();
+
+        edit(&workspace, &comment, body);
+
+        let after = actor_mentions(&workspace);
+        let new: Vec<_> = after[before..].iter().map(|(_, handle)| handle).collect();
+
+        assert_eq!(new, expected, "{body}");
+    }
+
+    explain(&workspace);
+}
+
+#[test]
+fn a_text_mentions_an_actor_by_the_rules_of_the_design() {
+    for (text, expected) in [
+        ("Ask @greg.", true),
+        ("(@Greg)", true),
+        ("bob@greg.com", false),
+        ("@greg.com", false),
+        ("`@greg`", false),
+        ("@nobody", false),
+    ] {
+        let workspace = with_tasks();
+
+        add(&workspace, text);
+        assert_eq!(!actor_mentions(&workspace).is_empty(), expected, "{text}");
+    }
+}
+
+#[test]
+fn an_external_comment_mentions_no_actor_also_after_an_edit() {
+    let workspace = with_tasks();
+    let request = json!({"task": "ENG-1", "body": "Ask @greg", "origin": "external"});
+    let comment = human(&workspace, add_comment, &request);
+
+    edit(&workspace, &comment, "Ask @greg and @agent");
+
+    assert_eq!(actor_mentions(&workspace), []);
+}
+
+#[test]
+fn a_mentioned_actor_gets_no_access() {
+    let workspace = with_tasks();
+    let (_, reader) = workspace.add_actor("reader", "agent", &json!({}));
+
+    add(&workspace, "Ask @reader");
+
+    assert_eq!(actor_mentions(&workspace).len(), 1);
+    refused(
+        run(&workspace, &reader, show_task, &json!({"task": "ENG-1"})),
+        "not_found",
+    );
+
+    let seen = run(
+        &workspace,
+        &reader,
+        list_events,
+        &json!({"type": "comment"}),
+    );
+
+    assert_eq!(seen.unwrap().items, []);
+}
+
+#[test]
+fn a_mention_of_a_deactivated_actor_or_of_the_author_also_has_an_event() {
+    let workspace = with_tasks();
+
+    workspace.deactivate("agent");
+
+    let comment = add(&workspace, "@agent and @greg");
+    let expected = ["agent", "greg"].map(|handle| (comment.id, handle.to_owned()));
+
+    assert_eq!(actor_mentions(&workspace), expected);
 }

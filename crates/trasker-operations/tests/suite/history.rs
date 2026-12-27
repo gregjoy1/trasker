@@ -15,8 +15,9 @@ use trasker_domain::{
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
     collaboration::{Comment, StoredComment},
     events::{
-        AssignmentChange, CommentAdded, CommentEdited, Event, EventData, EventNumber, LabelUpdated,
-        LaneUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        AssignmentChange, CommentAdded, CommentEdited, CommentMentioned, Event, EventData,
+        EventNumber, LabelUpdated, LaneUpdated, Replaced, StatusUpdated, TaskLaneChanged,
+        TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     work::{
@@ -324,6 +325,7 @@ impl History {
             EventData::RelationAdded(change) => self.relate(change.relation),
             EventData::CommentAdded(change) => self.comment(event, change),
             EventData::CommentEdited(change) => self.edit_comment(event, change),
+            EventData::CommentMentioned(change) => self.mention_actor(event, *change),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -577,6 +579,16 @@ impl History {
         comment.edited_at = change.edited_at.new;
         self.assert_can_comment(task, change.lane);
         self.read_mentions(task, Some(change.comment));
+    }
+
+    fn mention_actor(&self, event: &Event, change: CommentMentioned) {
+        let comment = &self.comments[&change.comment];
+
+        assert_eq!(comment.author, event.cause.actor);
+        assert_eq!(comment.origin, Origin::Internal);
+        assert!(comment.body.as_str().contains('@'), "{event:?}");
+        assert!(self.actors.contains_key(&change.actor), "{event:?}");
+        self.assert_can_comment(comment.task, change.lane);
     }
 
     fn assert_can_comment(&self, task: TaskId, lane: LaneId) {
