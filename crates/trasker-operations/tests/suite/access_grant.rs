@@ -407,6 +407,19 @@ fn a_grant_on_a_project_ends_and_keeps_its_events() {
         json!({"old": {"type": "project", "id": project.id}, "new": null})
     );
     assert_eq!(shown.items[0].lanes, []);
+
+    // The events of the project itself are hidden, also for a caller that knows
+    // its identifier, and no other event shows its name.
+    let visible = run(&workspace, &agent, list_events, &json!({"limit": 200})).unwrap();
+    let hidden = run(
+        &workspace,
+        &agent,
+        list_events,
+        &json!({"subject": project.id}),
+    );
+
+    assert!(!json!(visible).to_string().contains("Launch"));
+    assert_eq!(hidden.unwrap_err().code, "not_found");
     assert_eq!(
         revoke(&workspace, &agent, &grant.id).unwrap_err().code,
         "not_found"
