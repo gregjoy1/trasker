@@ -118,6 +118,15 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         ),
         size * 20
     );
+    assert_eq!(
+        count(
+            "SELECT count(DISTINCT tasks.lane_id) FROM tasks
+             JOIN statuses ON statuses.id = status_id
+             WHERE type NOT IN ('done', 'canceled')"
+        ),
+        5,
+        "each lane has open tasks"
+    );
 
     // The rest is for the workspace, its lanes and its labels.
     let events = count("SELECT count(*) FROM events");

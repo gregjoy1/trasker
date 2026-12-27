@@ -143,7 +143,7 @@ fn planned(number: usize) -> CreateTask {
         labels: labels(&names),
         description: (!number.is_multiple_of(3)).then(|| DESCRIPTION.to_owned()),
         ..task(
-            LANES[number % LANES.len()],
+            LANES[(number + number / ACTIONS.len()) % LANES.len()],
             StatusType::Todo,
             &format!(
                 "{} {}",
