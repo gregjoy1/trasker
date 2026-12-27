@@ -204,6 +204,21 @@ where
     Ok(page.items)
 }
 
+/// The end of the row of an object that can be archived.
+fn archived_mark(is_archived: bool) -> &'static str {
+    if is_archived { "  (archived)" } else { "" }
+}
+
+/// Adds the lines for the values that a label and a status can have.
+fn with_details(row: String, description: Option<&str>, color: Option<&str>) -> String {
+    let mut lines = vec![row];
+
+    lines.extend(description.map(|text| format!("  {text}")));
+    lines.extend(color.map(|color| format!("  Color: {color}")));
+
+    lines.join("\n")
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()

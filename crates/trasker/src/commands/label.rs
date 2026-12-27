@@ -5,7 +5,9 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
-use super::{PageArguments, call, call_with, edit, exchange, key, keys, list};
+use super::{
+    PageArguments, archived_mark, call, call_with, edit, exchange, key, keys, list, with_details,
+};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments,
@@ -235,17 +237,11 @@ fn identifier(
 }
 
 fn full(label: &Label) -> String {
-    let mut lines = vec![row(label)];
-
-    lines.extend(label.description.as_ref().map(|text| format!("  {text}")));
-    lines.extend(
-        label
-            .color
-            .as_ref()
-            .map(|color| format!("  Color: {color}")),
-    );
-
-    lines.join("\n")
+    with_details(
+        row(label),
+        label.description.as_deref(),
+        label.color.as_deref(),
+    )
 }
 
 fn rows(page: &Page<Label>) -> String {
@@ -261,7 +257,7 @@ fn row(label: &Label) -> String {
         .lane
         .as_ref()
         .map_or("workspace", |lane| lane.key.as_str());
-    let archived = if label.archived { "  (archived)" } else { "" };
+    let archived = archived_mark(label.archived);
 
     format!("{scope:<10}  {}{archived}", label.name)
 }
