@@ -300,7 +300,9 @@ pub(crate) fn read<T: FromFields>(request: &Value) -> Result<T, Mistakes> {
     Fields::new(request.as_object().unwrap().clone()).read()
 }
 
-/// Runs a change that no operation can make yet.
+/// Runs a change that no operation can make, such as a failure or an exact time,
+/// or one that would need hundreds of commands. For each other change, use its
+/// operation.
 pub(crate) fn change_store(workspace: &TestWorkspace, sql: &str) {
     Connection::open(path(&workspace.test.directory))
         .unwrap()

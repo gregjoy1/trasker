@@ -14,7 +14,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
 
-use crate::common::{FixedClock, NOW, TestWorkspace, all_events, change_store, path};
+use crate::common::{FixedClock, NOW, TestWorkspace, all_events, path};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
@@ -70,10 +70,9 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
     assert!(!first.is_repeat());
 
     let first = full(first);
-    let events = all_events(&workspace);
 
     assert_eq!(
-        events
+        all_events(&workspace)
             .last()
             .unwrap()
             .cause
@@ -84,18 +83,16 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
         "first"
     );
 
-    change_store(&workspace, "UPDATE tasks SET title = 'Fix logout'");
+    let update = json!({"task": "ENG-1", "version": first.version, "title": "Fix logout"});
+    let changed = full(send(workspace.context(), &human, update_task, &update));
 
+    assert_eq!(changed.title, "Fix logout");
+
+    let events = all_events(&workspace);
     let repeat = create(&workspace, &human, &task_request("first"));
 
     assert!(repeat.is_repeat());
-    assert_eq!(
-        full(repeat),
-        Task {
-            title: "Fix logout".to_owned(),
-            ..first
-        }
-    );
+    assert_eq!(full(repeat), changed);
     assert_eq!(all_events(&workspace), events);
 
     let second = create(&workspace, &human, &task_request("second"));
