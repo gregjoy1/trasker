@@ -6,14 +6,15 @@ use clap::{
 };
 use serde_json::Value;
 use trasker_protocol::{
-    AssignTask, Call, Choice, CreateTask, Edit, ExpectedHolder, ExternalOrigin, LinkedLabel,
-    ListTasks, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
-    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
-    TaskSort, UpdateTask,
+    AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
+    NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
+    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort,
+    UpdateTask,
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, exchange, list, relation::RelationArguments,
+    Completion, PageArguments, call, call_with, edit, exchange, key, keys, list,
+    relation::RelationArguments,
 };
 use crate::{
     arguments::CommonArguments,
@@ -712,10 +713,6 @@ fn selected_lanes(named: Vec<String>, all: bool, selection: &Selection) -> Vec<S
     keys(&lanes)
 }
 
-fn keys(texts: &[String]) -> Vec<String> {
-    texts.iter().map(|text| key(text)).collect()
-}
-
 fn show(arguments: &ShowArguments) -> ShowTask {
     ShowTask {
         task: key(&arguments.task),
@@ -875,22 +872,6 @@ fn update(
     Ok((request, read))
 }
 
-/// Joins a flag that gives a value with `--clear`, which removes it.
-pub(super) fn edit(
-    flag: &str,
-    value: Option<String>,
-    clear: bool,
-) -> Result<Edit<String>, ClientError> {
-    match (value, clear) {
-        (Some(_), true) => Err(ClientError::Argument(format!(
-            "{flag} gives a value, and --clear removes it. Use only one of them."
-        ))),
-        (Some(value), false) => Ok(Edit::Set(value)),
-        (None, true) => Ok(Edit::Clear),
-        (None, false) => Ok(Edit::Keep),
-    }
-}
-
 /// Gives the version that the caller read. Without one, it reads the current
 /// version, which does not protect the caller from a change that it did not see.
 /// A command that replaces a text must refuse before this.
@@ -1000,11 +981,6 @@ fn send_change<C: Call>(
         },
         other => other,
     })
-}
-
-/// The command line accepts a key in each case, and the API only one.
-pub(super) fn key(text: &str) -> String {
-    text.to_ascii_uppercase()
 }
 
 /// Permits the names of a fixed list, and shows them in the help.

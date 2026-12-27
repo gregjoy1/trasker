@@ -5,7 +5,7 @@ use trasker_protocol::{
     AddRelation, Choice, LinkedTask, ListRelations, Page, RelationType, RemoveRelation, TaskLink,
 };
 
-use super::{PageArguments, call, list, task::key};
+use super::{PageArguments, call, key, list};
 use crate::{arguments::CommonArguments, error::ClientError, output::Output, selection::Selection};
 
 #[derive(Debug, Subcommand)]

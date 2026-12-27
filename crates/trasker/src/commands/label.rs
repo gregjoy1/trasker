@@ -5,7 +5,7 @@ use trasker_protocol::{
 };
 use uuid::Uuid;
 
-use super::{PageArguments, call, call_with, exchange, list, task};
+use super::{PageArguments, call, call_with, edit, exchange, key, keys, list};
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
     text_argument::TextArguments,
@@ -120,7 +120,7 @@ pub(super) fn run(
                 archived,
                 page,
             } = arguments;
-            let lane: Vec<_> = lane.iter().map(|lane| task::key(lane)).collect();
+            let lane = keys(&lane);
 
             list(
                 &selection,
@@ -161,7 +161,7 @@ fn create(arguments: CreateArguments) -> Result<CreateLabel, ClientError> {
 
     Ok(CreateLabel {
         name,
-        lane: lane.map(|lane| task::key(&lane)),
+        lane: lane.map(|lane| key(&lane)),
         color,
         description: description.map(|text| texts.read(text)).transpose()?,
     })
@@ -182,8 +182,8 @@ fn update(
     let clears = |field| clear.contains(&field);
     let mut texts = TextArguments::default();
     let description = description.map(|text| texts.read(text)).transpose()?;
-    let color = task::edit("--color", color, clears(ClearField::Color))?;
-    let description = task::edit(
+    let color = edit("--color", color, clears(ClearField::Color))?;
+    let description = edit(
         "--description",
         description,
         clears(ClearField::Description),
@@ -210,7 +210,7 @@ fn identifier(
         return Ok(label);
     }
 
-    let lane = lane.map(|lane| task::key(&lane));
+    let lane = lane.map(|lane| key(&lane));
     let request = ListLabels {
         lane: lane.iter().cloned().collect(),
         name: Some(label.clone()),

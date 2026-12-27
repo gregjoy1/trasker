@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{CreateLane, Lane, ListLanes, Page};
 
-use super::{PageArguments, call, list};
+use super::{PageArguments, call, key, list};
 use crate::{arguments::CommonArguments, error::ClientError, output::Output, selection::Selection};
 
 #[derive(Debug, Subcommand)]
@@ -43,8 +43,7 @@ pub(super) fn run(
 
 fn create(arguments: CreateArguments) -> CreateLane {
     CreateLane {
-        // The command line accepts a key in each case, and the API only one.
-        key: arguments.key.to_ascii_uppercase(),
+        key: key(&arguments.key),
         name: arguments.name,
         description: arguments.description,
         // Only `trasker init` connects the local agent to a lane.

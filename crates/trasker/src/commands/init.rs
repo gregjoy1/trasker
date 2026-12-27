@@ -292,7 +292,7 @@ fn existing(lane: &Lane) -> SelectedLane {
 
 fn new_lane(key: &str, name: String) -> SelectedLane {
     SelectedLane {
-        key: key.to_ascii_uppercase(),
+        key: super::key(key),
         name,
         is_new: true,
     }
