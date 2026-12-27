@@ -9,7 +9,7 @@ use trasker_domain::{
     },
     collaboration::{
         Artifact, ArtifactParent, Comment, LastReply, Question, QuestionState, StoredArtifact,
-        StoredComment, Uri,
+        StoredComment,
     },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
@@ -33,7 +33,7 @@ use crate::{
         OtherTask, Position, QuestionSelection, QuestionWaitSelection, Reader, StoreError,
         TaskSelection, TokenSelection, WaitSelection, WaitingQuestion, WaitingTask,
     },
-    stored_name::{StoredName, scope_name, stored_artifact_parent, stored_scope},
+    stored_name::{StoredContent, StoredName, scope_name, stored_artifact_parent, stored_scope},
 };
 
 /// Selects the values of actors. A `WHERE` can follow it.
@@ -95,7 +95,8 @@ const COMMENTS: &str = "SELECT comments.id, comments.task_id, comments.parent_id
 
 /// Selects the values of artifacts. A `WHERE` can follow it.
 const ARTIFACTS: &str = "SELECT artifacts.id, artifacts.task_id, artifacts.comment_id,
-        artifacts.project_id, artifacts.title, artifacts.uri, artifacts.usage, artifacts.kind,
+        artifacts.project_id, artifacts.title, artifacts.uri, artifacts.file_name,
+        artifacts.media_type, artifacts.size, artifacts.content_hash, artifacts.usage, artifacts.kind,
         artifacts.origin, artifacts.replaces_id, artifacts.created_by, artifacts.created_at,
         artifacts.is_archived, actors.handle, tasks.lane_id, lanes.key AS lane_key, tasks.number,
         projects.name AS project_name
@@ -1213,13 +1214,20 @@ fn listed_artifact(row: &Row<'_>) -> Result<ListedArtifact, StoreError> {
             name: checked(row, "project_name", |name| Name::new(name).ok())?,
         },
     };
+    let content = StoredContent {
+        uri: row.get("uri")?,
+        file_name: row.get("file_name")?,
+        media_type: row.get("media_type")?,
+        size: row.get("size")?,
+        content_hash: row.get("content_hash")?,
+    };
 
     Ok(ListedArtifact {
         artifact: Artifact::from_stored(StoredArtifact {
             id: ArtifactId::new(uuid(row, "id")?),
             parent,
             title: checked(row, "title", |title| Title::new(title).ok())?,
-            uri: checked(row, "uri", |uri| Uri::new(uri).ok())?,
+            content: content.read().ok_or_else(|| damaged("content_hash"))?,
             usage: named(row, "usage")?,
             kind: optional_text(row, "kind")?,
             origin: named(row, "origin")?,

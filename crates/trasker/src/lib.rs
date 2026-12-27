@@ -13,6 +13,7 @@ mod secret_file;
 mod selection;
 mod text_argument;
 mod time;
+mod transfer;
 
 use std::{env, ffi::OsString, process::ExitCode};
 

@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use super::Comment;
+use super::{ArtifactFile, Comment};
 use crate::{
     ActorId, ArtifactId, Changed, CommentId, LaneId, Name, ProjectId, ShortText, TaskId, Timestamp,
     access::Origin,
@@ -13,7 +13,7 @@ use crate::{
 /// does not check its form.
 pub type Uri = ShortText<4_000>;
 
-/// A link that work uses or produces. Its content never changes.
+/// A stored file or a link that work uses or produces. Its content never changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artifact(StoredArtifact);
 
@@ -24,7 +24,7 @@ pub struct StoredArtifact {
     pub id: ArtifactId,
     pub parent: ArtifactParent,
     pub title: Title,
-    pub uri: Uri,
+    pub content: ArtifactContent,
     pub usage: ArtifactUsage,
     pub kind: Option<Name>,
     pub origin: Origin,
@@ -41,7 +41,7 @@ pub struct NewArtifact<'a> {
     pub id: ArtifactId,
     pub parent: NewArtifactParent<'a>,
     pub title: Title,
-    pub uri: Uri,
+    pub content: ArtifactContent,
     pub usage: ArtifactUsage,
     pub kind: Option<Name>,
     pub origin: Origin,
@@ -76,6 +76,15 @@ pub enum ArtifactParent {
     },
     /// A project.
     Project(ProjectId),
+}
+
+/// What an artifact consists of: exactly one of the two.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactContent {
+    /// Something in a different system.
+    Link(Uri),
+    /// A file in the artifact store.
+    File(ArtifactFile),
 }
 
 /// What the work does with an artifact.
@@ -164,7 +173,7 @@ impl Artifact {
             id,
             parent,
             title,
-            uri,
+            content,
             usage,
             kind,
             origin,
@@ -189,7 +198,7 @@ impl Artifact {
             id,
             parent,
             title,
-            uri,
+            content,
             usage,
             kind,
             origin,
@@ -265,10 +274,28 @@ impl Artifact {
         &self.0.title
     }
 
-    /// The link.
+    /// The link or the file.
     #[must_use]
-    pub fn uri(&self) -> &Uri {
-        &self.0.uri
+    pub fn content(&self) -> &ArtifactContent {
+        &self.0.content
+    }
+
+    /// The link, if the artifact is not a file.
+    #[must_use]
+    pub fn uri(&self) -> Option<&Uri> {
+        match &self.0.content {
+            ArtifactContent::Link(uri) => Some(uri),
+            ArtifactContent::File(_) => None,
+        }
+    }
+
+    /// The file, if the artifact is not a link.
+    #[must_use]
+    pub fn file(&self) -> Option<&ArtifactFile> {
+        match &self.0.content {
+            ArtifactContent::Link(_) => None,
+            ArtifactContent::File(file) => Some(file),
+        }
     }
 
     /// What the work does with it.
@@ -343,7 +370,7 @@ mod tests {
             id: ArtifactId::new(Uuid::from_u128(id)),
             parent: NewArtifactParent::Project(parent),
             title: Title::new("Report").unwrap(),
-            uri: Uri::new("https://example.com/1").unwrap(),
+            content: ArtifactContent::Link(Uri::new("https://example.com/1").unwrap()),
             usage: ArtifactUsage::Output,
             kind: None,
             origin: Origin::Internal,

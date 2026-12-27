@@ -10,6 +10,7 @@ use trasker_domain::Timestamp;
 use trasker_operations::{
     Context, RandomIdentifiers, Sender, SystemClock,
     access::{ListGrants, SecretHash, list_grants},
+    artifact_store::LocalArtifactStore,
     fields::Fields,
     flow::{ListLanes, list_lanes},
     store::sqlite::{SqliteStore, StoreLock},
@@ -54,10 +55,13 @@ impl MadeSample {
     /// workspace has no lane.
     fn grants_of(&self, handle: &str) -> Vec<(Level, Option<String>)> {
         let store = SqliteStore::open(lock(self.directory.path())).unwrap();
+        let artifacts =
+            LocalArtifactStore::open(&self.directory.path().join("store.sqlite3")).unwrap();
         let context = Context {
             store: &store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: &artifacts,
         };
         let human = Sender::of_query(self.secrets.human.hash());
         let page = list_grants(context, &human, ListGrants::default());
@@ -82,10 +86,13 @@ impl MadeSample {
 
     fn read_as(&self, token: SecretHash) -> (Vec<Lane>, Vec<(Task, Vec<TaskLink>)>) {
         let store = SqliteStore::open(lock(self.directory.path())).unwrap();
+        let artifacts =
+            LocalArtifactStore::open(&self.directory.path().join("store.sqlite3")).unwrap();
         let context = Context {
             store: &store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: &artifacts,
         };
         let reader = Sender::of_query(token);
         let all_tasks = ListTasks {

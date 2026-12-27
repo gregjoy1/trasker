@@ -192,6 +192,7 @@ fn end_in_parallel(first: End, second: End, own: bool) {
         second.request(&workspace, targets[1]),
     ];
     let store: &dyn Store = &workspace.test.store;
+    let artifacts = &workspace.test.artifacts;
     let start = Barrier::new(2);
     let results = Mutex::new(Vec::new());
 
@@ -204,6 +205,7 @@ fn end_in_parallel(first: End, second: End, own: bool) {
                     store,
                     clock: &SystemClock,
                     ids: &RandomIdentifiers,
+                    artifacts,
                 };
 
                 start.wait();

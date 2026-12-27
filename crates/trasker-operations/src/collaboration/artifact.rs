@@ -1,10 +1,10 @@
 use serde_json::json;
 use trasker_domain::{
-    ArtifactId, CommentId, LaneId, Name, Timestamp,
+    ArtifactId, CommentId, LaneId, Name, Timestamp, UploadId,
     access::{Guarded, Origin},
     collaboration::{
-        Artifact, ArtifactParent, ArtifactUsage, NewArtifact, NewArtifactParent,
-        ReplaceArtifactError, Uri,
+        Artifact, ArtifactContent, ArtifactFile, ArtifactParent, ArtifactUsage, FileHash, FileName,
+        MediaType, NewArtifact, NewArtifactParent, ReplaceArtifactError, Uri,
     },
     work::Title,
 };
@@ -16,11 +16,13 @@ use uuid::Uuid;
 use crate::{
     Answer, Context, OperationError, PageRequest, ProjectReference, Sender, TaskReference,
     access::{reply_origin, requested_origin},
+    artifact_store::Upload,
     caller::Caller,
-    fields::{Fields, FromFields, Mistakes, Problem},
+    fields::{Fields, FromFields, Mistakes, Problem, UPLOAD},
     page::ListIdentity,
     reply::Reply,
     store::{ArtifactSelection, ArtifactWork, Change, ListedArtifact, Reader, StoreError},
+    stored_name::StoredContent,
     work::time_text,
 };
 
@@ -33,13 +35,31 @@ pub enum ArtifactParentReference {
     Project(ProjectReference),
 }
 
+/// What a new artifact consists of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestedContent {
+    /// Something in a different system.
+    Link(Uri),
+    /// A file that the same actor sent before.
+    Upload {
+        /// The identifier that the server gave to the upload.
+        id: UploadId,
+        /// The hash that the server gave with it.
+        hash: FileHash,
+        /// The name of the file.
+        name: FileName,
+        /// The type of the contents.
+        media_type: MediaType,
+    },
+}
+
 /// The checked form of [`protocol::AddArtifact`].
 #[derive(Clone, Debug)]
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct AddArtifact {
     pub parent: ArtifactParentReference,
     pub title: Title,
-    pub uri: Uri,
+    pub content: RequestedContent,
     pub usage: ArtifactUsage,
     pub kind: Option<Name>,
     pub origin: Option<Origin>,
@@ -52,7 +72,7 @@ impl FromFields for AddArtifact {
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let parent = requested_parent(fields);
         let title = fields.required("title", Title::new);
-        let uri = fields.required("uri", Uri::new);
+        let content = requested_content(fields);
         let usage = fields.required_one_of("usage");
         let kind = fields.optional("kind", Name::new);
         let origin = fields.one_of("origin");
@@ -65,13 +85,69 @@ impl FromFields for AddArtifact {
         Some(Self {
             parent: parent?,
             title: title?,
-            uri: uri?,
+            content: content?,
             usage: requested_usage(usage?),
             kind: kind?,
             origin: origin?.map(requested_origin),
             replaces: replaces?,
         })
     }
+}
+
+/// Reads the link or the file of a new artifact. The request must have exactly one.
+fn requested_content(fields: &mut Fields) -> Option<RequestedContent> {
+    const HASH: &str = "content_hash";
+    const NAME: &str = "file_name";
+    const MEDIA_TYPE: &str = "media_type";
+
+    let uri = fields.optional("uri", Uri::new);
+    let upload = fields.optional(UPLOAD, |text| {
+        Uuid::try_parse(&text)
+            .map(UploadId::new)
+            .map_err(|_| Problem::new("must be the identifier of an upload"))
+    });
+    let hash = fields.optional(HASH, |text| {
+        FileHash::parse(&text)
+            .ok_or_else(|| Problem::new("must be the hash in the reply to the upload"))
+    });
+    let name = fields.optional(NAME, FileName::new);
+    let media_type = fields.optional(MEDIA_TYPE, MediaType::new);
+    let (uri, upload, hash, name, media_type) = (uri?, upload?, hash?, name?, media_type?);
+    let values_of_file = [
+        (HASH, hash.is_some()),
+        (NAME, name.is_some()),
+        (MEDIA_TYPE, media_type.is_some()),
+    ];
+
+    match (uri, upload, hash, name, media_type) {
+        (Some(uri), None, None, None, None) => return Some(RequestedContent::Link(uri)),
+        (None, Some(id), Some(hash), Some(name), Some(media_type)) => {
+            return Some(RequestedContent::Upload {
+                id,
+                hash,
+                name,
+                media_type,
+            });
+        }
+        (Some(_), Some(_), ..) => {
+            fields.refuse("uri", Problem::new("cannot be together with upload"));
+        }
+        (None, None, ..) => {
+            fields.refuse("uri", Problem::new("is missing. Give a link or an upload"));
+        }
+        (Some(_), None, ..) => {
+            for (field, _) in values_of_file.iter().filter(|(_, is_present)| *is_present) {
+                fields.refuse(field, Problem::new("cannot be together with uri"));
+            }
+        }
+        (None, Some(_), ..) => {
+            for (field, _) in values_of_file.iter().filter(|(_, is_present)| !is_present) {
+                fields.refuse(field, Problem::new("is missing. An upload needs it"));
+            }
+        }
+    }
+
+    None
 }
 
 /// Reads the object that has the artifacts. The request must have exactly one.
@@ -99,7 +175,7 @@ fn requested_parent(fields: &mut Fields) -> Option<ArtifactParentReference> {
     None
 }
 
-/// Adds a link to a task, a comment or a project.
+/// Adds a link or a file to a task, a comment or a project.
 pub fn add_artifact(
     context: Context<'_>,
     sender: &Sender,
@@ -109,7 +185,7 @@ pub fn add_artifact(
         let AddArtifact {
             parent,
             title,
-            uri,
+            content,
             usage,
             kind,
             origin,
@@ -120,11 +196,12 @@ pub fn add_artifact(
             let older = replaces
                 .map(|older| caller.readable_artifact(reader, older))
                 .transpose()?;
+            let (found, upload) = find_content(context, caller, content)?;
             let new = NewArtifact {
                 id,
                 parent,
                 title,
-                uri,
+                content: found,
                 usage,
                 kind,
                 origin: caller.origin.of_new_object(origin),
@@ -132,8 +209,15 @@ pub fn add_artifact(
                 created_by: caller.actor(),
                 created_at: caller.now,
             };
+            let artifact = Artifact::add(new).map_err(not_replaced)?;
 
-            Artifact::add(new).map_err(not_replaced)
+            // After all checks, so that a refused command does not use the upload.
+            // This is before the save, so an artifact always has its file.
+            if let Some(upload) = upload {
+                context.artifacts.keep(&upload)?;
+            }
+
+            Ok::<_, OperationError>(artifact)
         };
         // The access to the parent comes first.
         let (artifact, permit) = match parent {
@@ -162,6 +246,44 @@ pub fn add_artifact(
 
         Ok((changes, id))
     })
+}
+
+/// Gives the content of a new artifact. For a file, it also gives the upload that
+/// the artifact uses.
+fn find_content(
+    context: Context<'_>,
+    caller: &Caller,
+    requested: RequestedContent,
+) -> Result<(ArtifactContent, Option<Upload>), OperationError> {
+    let (id, hash, name, media_type) = match requested {
+        RequestedContent::Link(uri) => return Ok((ArtifactContent::Link(uri), None)),
+        RequestedContent::Upload {
+            id,
+            hash,
+            name,
+            media_type,
+        } => (id, hash, name, media_type),
+    };
+    let upload = Upload {
+        id,
+        owner: caller.actor(),
+        hash,
+    };
+    let size = context
+        .artifacts
+        .upload_size(&upload)?
+        .ok_or_else(|| OperationError::NotFound {
+            object: protocol::Upload::OBJECT,
+            name: id.to_string(),
+        })?;
+    let file = ArtifactFile {
+        name,
+        media_type,
+        size,
+        hash,
+    };
+
+    Ok((ArtifactContent::File(file), Some(upload)))
 }
 
 fn not_replaced(error: ReplaceArtifactError) -> OperationError {
@@ -401,18 +523,29 @@ impl Reply for protocol::Artifact {
     }
 }
 
-fn reply(listed: &ListedArtifact) -> Result<protocol::Artifact, StoreError> {
+pub(super) fn reply(listed: &ListedArtifact) -> Result<protocol::Artifact, StoreError> {
     let ListedArtifact {
         artifact,
         creator,
         work,
     } = listed;
+    let StoredContent {
+        uri,
+        file_name,
+        media_type,
+        size,
+        content_hash,
+    } = StoredContent::new(artifact.content());
 
     Ok(protocol::Artifact {
         id: artifact.id().as_uuid(),
         parent: reply_parent(artifact.parent().comment(), work),
         title: artifact.title().to_string(),
-        uri: artifact.uri().to_string(),
+        uri,
+        file_name,
+        media_type,
+        size,
+        content_hash,
         usage: reply_usage(artifact.usage()),
         kind: artifact.kind().map(ToString::to_string),
         origin: reply_origin(artifact.origin()),

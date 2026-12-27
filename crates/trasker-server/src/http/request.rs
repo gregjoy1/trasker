@@ -10,9 +10,7 @@ use super::{error::ApiError, operations::PathValues};
 
 /// The values in the JSON object of a command.
 pub(super) async fn from_body(headers: &HeaderMap, body: Body) -> Result<Fields, ApiError> {
-    let size: Option<usize> = headers
-        .get(CONTENT_LENGTH)
-        .and_then(|size| size.to_str().ok()?.parse().ok());
+    let size = declared_size(headers);
     let body = to_bytes(body, MAX_BODY_BYTES)
         .await
         // The other cause is a lost connection, and then no one reads the error.
@@ -21,6 +19,11 @@ pub(super) async fn from_body(headers: &HeaderMap, body: Body) -> Result<Fields,
     serde_json::from_slice(&body)
         .map(Fields::new)
         .map_err(|_| ApiError::body_not_an_object())
+}
+
+/// The size of the body, if the client gives it before the body.
+pub(super) fn declared_size(headers: &HeaderMap) -> Option<u64> {
+    headers.get(CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
 
 /// The values in the query of a path. A repeated parameter is a list.

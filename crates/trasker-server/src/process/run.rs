@@ -17,9 +17,13 @@ use tokio::{
     task::{JoinError, spawn_blocking},
     time::{sleep, timeout},
 };
-use trasker_operations::store::{
-    StoreError,
-    sqlite::{SqliteStore, StoreLock},
+use trasker_domain::collaboration::FileLimit;
+use trasker_operations::{
+    artifact_store::LocalArtifactStore,
+    store::{
+        StoreError,
+        sqlite::{SqliteStore, StoreLock},
+    },
 };
 
 use super::{
@@ -84,6 +88,7 @@ async fn serve(
 
     let shared = Arc::new(Shared {
         store: OnceLock::new(),
+        file_limit: FileLimit::USUAL,
     });
     let (stop, stopped) = oneshot::channel::<()>();
     let serving =
@@ -116,12 +121,12 @@ async fn operate(
     lock: StoreLock,
     stop_signals: &mut StopSignals,
 ) -> Result<(), RunError> {
-    let store = tokio::select! {
-        opened = spawn_blocking(move || SqliteStore::open(lock)) => opened??,
+    let (store, artifacts) = tokio::select! {
+        opened = spawn_blocking(move || open_stores(lock)) => opened??,
         () = stop_signals.next() => return Ok(()),
     };
 
-    let store = OpenStore::new(store).map_err(RunError::Runtime)?;
+    let store = OpenStore::new(store, artifacts).map_err(RunError::Runtime)?;
 
     shared.store.get_or_init(|| store);
     log(&format!(
@@ -133,6 +138,13 @@ async fn operate(
     log("trasker-server stops");
 
     Ok(())
+}
+
+fn open_stores(lock: StoreLock) -> Result<(SqliteStore, LocalArtifactStore), StoreError> {
+    let database = lock.store().to_owned();
+    let store = SqliteStore::open(lock)?;
+
+    Ok((store, LocalArtifactStore::open(&database)?))
 }
 
 /// Replaces the socket file of a server that stopped without its last steps.

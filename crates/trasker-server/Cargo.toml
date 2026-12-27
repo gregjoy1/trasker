@@ -15,7 +15,7 @@ trasker-protocol.workspace = true
 axum.workspace = true
 clap.workspace = true
 form_urlencoded.workspace = true
-http-body-util.workspace = true
+http-body-util = { workspace = true, features = ["channel"] }
 hyper.workspace = true
 hyper-util.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }

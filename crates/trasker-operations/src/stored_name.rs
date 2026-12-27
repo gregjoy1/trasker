@@ -1,7 +1,10 @@
 use trasker_domain::{
     CommentId, LaneId, ProjectId, TaskId,
     access::{ActorKind, ActorState, Level, Origin, Scope, TokenKind},
-    collaboration::{ArtifactParent, ArtifactUsage, QuestionState},
+    collaboration::{
+        ArtifactContent, ArtifactFile, ArtifactParent, ArtifactUsage, FileHash, FileName,
+        MediaType, QuestionState, Uri,
+    },
     flow::StatusType,
     planning::ProjectStatus,
     work::{Priority, RelationType},
@@ -127,6 +130,58 @@ pub(crate) fn stored_scope(
         (LANE_SCOPE, Some(lane), None) => Some(Scope::Lane(lane)),
         (PROJECT_SCOPE, None, Some(project)) => Some(Scope::Project(project)),
         _ => None,
+    }
+}
+
+/// The stored parts of a link or a file. Only one of the two has its parts.
+#[derive(Debug)]
+pub(crate) struct StoredContent {
+    pub(crate) uri: Option<String>,
+    pub(crate) file_name: Option<String>,
+    pub(crate) media_type: Option<String>,
+    pub(crate) size: Option<u64>,
+    pub(crate) content_hash: Option<String>,
+}
+
+impl StoredContent {
+    pub(crate) fn new(content: &ArtifactContent) -> Self {
+        let (uri, file) = match content {
+            ArtifactContent::Link(uri) => (Some(uri), None),
+            ArtifactContent::File(file) => (None, Some(file)),
+        };
+
+        Self {
+            uri: uri.map(ToString::to_string),
+            file_name: file.map(|file| file.name.to_string()),
+            media_type: file.map(|file| file.media_type.to_string()),
+            size: file.map(|file| file.size),
+            content_hash: file.map(|file| file.hash.to_string()),
+        }
+    }
+
+    pub(crate) fn read(self) -> Option<ArtifactContent> {
+        match self {
+            Self {
+                uri: Some(uri),
+                file_name: None,
+                media_type: None,
+                size: None,
+                content_hash: None,
+            } => Uri::new(uri).ok().map(ArtifactContent::Link),
+            Self {
+                uri: None,
+                file_name: Some(name),
+                media_type: Some(media_type),
+                size: Some(size),
+                content_hash: Some(hash),
+            } => Some(ArtifactContent::File(ArtifactFile {
+                name: FileName::new(name).ok()?,
+                media_type: MediaType::new(media_type).ok()?,
+                size,
+                hash: FileHash::parse(&hash)?,
+            })),
+            _ => None,
+        }
     }
 }
 
