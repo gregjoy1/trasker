@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, LaneId, Name, TaskId,
+    ActorId, CommentId, LaneId, Name, TaskId,
     access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
@@ -170,6 +170,12 @@ pub enum OperationError {
         lane = .0.lane()
     )]
     AlreadyInLane(TaskKey),
+    /// The comment has a different author.
+    #[error(
+        "Only its author can edit the comment {0}, so nothing changed. Add a reply instead: \
+         trasker comment reply {0} <text>"
+    )]
+    NotAuthor(CommentId),
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -425,6 +431,8 @@ impl OperationError {
                     .with("key", key.to_string())
                     .with("lane", key.lane().as_str())
             }
+            Self::NotAuthor(comment) => ErrorBody::new(ErrorClass::Refused, "not_author", message)
+                .with("comment", comment.to_string()),
             Self::MetadataChanged(ChangedMetadata {
                 task,
                 key,

@@ -77,7 +77,9 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Move to a different lane.** `POST /v1/tasks/<task>/move-lane` has `version` and `lane`, and optionally `status` or `status_type`, and `cancel_sub_tasks`.
 
-**Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
+**Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
+
+**Origin.** `create`, and `add` or `reply` for a comment, accept only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 
@@ -90,13 +92,14 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are seven exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are eight exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
 | The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
 | `create`, `update`, `archive` or `restore` of a status | The status, with the fields that it has in its lane, and `lane`. A status has no `GET` of its own. |
+| `add`, `reply` or `edit` of a comment | The comment, in the form of its list. A comment has no `GET` of its own. |
 | `reorder` of the statuses | The lane |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
 | `POST /v1/tokens/create` | The token, and also its `secret`. No other reply has this field. |

@@ -1,7 +1,7 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, TokenId,
+    ActorId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -10,8 +10,9 @@ use trasker_domain::{
 use trasker_operations::{
     access::SecretHash,
     store::{
-        Changes, EventSelection, LinkSelection, ListedGrant, ListedLink, ListedTask, Position,
-        Prepared, Reader, Store, StoreError, TaskSelection, TokenSelection, Writer,
+        Changes, CommentSelection, EventSelection, LinkSelection, ListedComment, ListedGrant,
+        ListedLink, ListedTask, Position, Prepared, Reader, Store, StoreError, TaskSelection,
+        TokenSelection, Writer,
     },
 };
 
@@ -112,6 +113,9 @@ impl Reader for WrongWriter<'_> {
         blocks_after(task: TaskId) -> Vec<(TaskId, TaskId)>;
         blockers(task: TaskId) -> Vec<(TaskId, StatusType)>;
         links(selection: &LinkSelection<'_>) -> Vec<ListedLink>;
+        comment(id: CommentId) -> Option<ListedComment>;
+        comments(selection: &CommentSelection) -> Vec<ListedComment>;
+        comment_count(task: TaskId) -> u32;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;
         task_events_after(task: TaskId, after: EventNumber) -> Vec<Event>;

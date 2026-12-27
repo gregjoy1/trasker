@@ -1311,6 +1311,10 @@ fn summary(task: &Task) -> String {
         lines.push(format!("  External reference: {external_ref}"));
     }
 
+    if task.comment_count > 0 {
+        lines.push(format!("  Comments: {}", task.comment_count));
+    }
+
     lines.extend([
         format!(
             "  Created: {} by {}",

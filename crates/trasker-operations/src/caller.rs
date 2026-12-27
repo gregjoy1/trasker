@@ -4,10 +4,11 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
+    ActorId, CommentId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
     access::{
         Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, TokenInvalid,
     },
+    collaboration::Comment,
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
     work::{Label, SavedTask},
@@ -510,6 +511,30 @@ impl Caller {
         let loaded = find_task(reader, task)?;
 
         self.permit_object(reader, "task", task, loaded)
+    }
+
+    /// The same for the comment that a request names. Its task decides the
+    /// access, and comes with it.
+    pub(crate) fn comment(
+        &self,
+        reader: &dyn Reader,
+        id: CommentId,
+    ) -> Result<(Comment, SavedTask, Permit<'_>), OperationError> {
+        let loaded = match reader.comment(id)? {
+            Some(listed) => {
+                let task = reader
+                    .task(listed.comment.task())?
+                    .ok_or_else(|| StoreError::Damaged(format!("the comment {id} has no task")))?;
+
+                Some((listed.comment, task))
+            }
+            None => None,
+        };
+        let visible = loaded.filter(|(_, task)| task.is_visible(&self.access));
+        let (comment, task) = found(protocol::Comment::OBJECT, &id, visible)?;
+        let permit = self.check(reader, task.scope())?;
+
+        Ok((comment, task, permit))
     }
 
     /// Loads a task that a request names, for a caller that can read it. The

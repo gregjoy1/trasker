@@ -5,6 +5,7 @@
 
 pub mod access;
 mod changed;
+pub mod collaboration;
 mod color;
 mod edit;
 pub mod events;
@@ -19,8 +20,8 @@ pub use changed::Changed;
 pub use color::{Color, ColorError};
 pub use edit::Edit;
 pub use identifier::{
-    ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, RelationId, StatusId, TaskId, TokenId,
-    WorkspaceId,
+    ActorId, CommentId, EventId, GrantId, HistoryId, LabelId, LaneId, RelationId, StatusId, TaskId,
+    TokenId, WorkspaceId,
 };
 pub use mentions::Mentions;
 pub use text::{LongText, Name, ShortText, Summary, TextError};

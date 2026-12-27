@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, Summary, TaskId,
-    Timestamp, TokenId, WorkspaceId,
+    ActorId, Color, CommentId, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId,
+    StatusId, Summary, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
+    collaboration::Comment,
     flow::{Lane, Status, StatusType},
     work::{
         Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
@@ -119,6 +120,8 @@ pub enum EventData {
     TaskSubTasksClosed(TaskOfLane),
     RelationAdded(RelationChanged),
     RelationRemoved(RelationChanged),
+    CommentAdded(CommentAdded),
+    CommentEdited(CommentEdited),
     TaskLabelsChanged(TaskLabelsChanged),
     TaskTaken(AssignmentChange),
     TaskReleased(AssignmentChange, Option<ReleaseReason>),
@@ -290,6 +293,26 @@ pub struct RelationChanged {
     pub lanes: [LaneId; 2],
 }
 
+/// A new comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentAdded {
+    /// The comment, with all its values.
+    pub comment: Comment,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+}
+
+/// A new text of a comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Comment` describe the values")]
+pub struct CommentEdited {
+    pub comment: CommentId,
+    /// The lane of its task at the time of the event.
+    pub lane: LaneId,
+    pub body: Replaced<LongText>,
+    pub edited_at: Replaced<Option<Timestamp>>,
+}
+
 /// New labels of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
@@ -329,6 +352,7 @@ pub enum Subject {
     Status(StatusId),
     Task(TaskId),
     Relation(RelationId),
+    Comment(CommentId),
 }
 
 impl EventData {
@@ -368,6 +392,8 @@ impl EventData {
             Self::TaskSubTasksClosed(_) => EventType::TaskSubTasksClosed,
             Self::RelationAdded(_) => EventType::RelationAdded,
             Self::RelationRemoved(_) => EventType::RelationRemoved,
+            Self::CommentAdded(_) => EventType::CommentAdded,
+            Self::CommentEdited(_) => EventType::CommentEdited,
             Self::TaskLabelsChanged(_) => EventType::TaskLabelsChanged,
             Self::TaskTaken(_) => EventType::TaskTaken,
             Self::TaskReleased(..) => EventType::TaskReleased,
@@ -417,6 +443,8 @@ impl EventData {
             Self::RelationAdded(change) | Self::RelationRemoved(change) => {
                 Subject::Relation(change.relation.id())
             }
+            Self::CommentAdded(change) => Subject::Comment(change.comment.id()),
+            Self::CommentEdited(change) => Subject::Comment(change.comment),
         }
     }
 
@@ -453,6 +481,8 @@ impl EventData {
                     vec![source, target]
                 }
             }
+            Self::CommentAdded(change) => vec![change.lane],
+            Self::CommentEdited(change) => vec![change.lane],
             Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
                 grant.scope().lane().into_iter().collect()
             }
@@ -473,7 +503,7 @@ impl EventData {
     }
 
     /// The task that gets a new version from this event (R3). A change to the
-    /// holder, the metadata or the relations of a task gives none.
+    /// holder, the metadata, the relations or the comments of a task gives none.
     #[must_use]
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
@@ -510,6 +540,8 @@ impl EventData {
             | Self::TaskSubTasksClosed(_)
             | Self::RelationAdded(_)
             | Self::RelationRemoved(_)
+            | Self::CommentAdded(_)
+            | Self::CommentEdited(_)
             | Self::TaskTaken(_)
             | Self::TaskReleased(..)
             | Self::TaskAssigned(_)

@@ -3,6 +3,7 @@
 
 pub mod access;
 mod caller;
+pub mod collaboration;
 mod environment;
 mod error;
 pub mod events;

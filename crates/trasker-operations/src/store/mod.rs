@@ -12,8 +12,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
+    ActorId, CommentId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
+    TokenId,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
+    collaboration::Comment,
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
@@ -172,6 +174,15 @@ pub trait Reader {
     /// the caller cannot read are last.
     fn links(&self, selection: &LinkSelection<'_>) -> Result<Vec<ListedLink>, StoreError>;
 
+    /// The comment with this identifier.
+    fn comment(&self, id: CommentId) -> Result<Option<ListedComment>, StoreError>;
+
+    /// The comments and the replies of a task, from the oldest to the newest.
+    fn comments(&self, selection: &CommentSelection) -> Result<Vec<ListedComment>, StoreError>;
+
+    /// The number of the comments and the replies of a task.
+    fn comment_count(&self, task: TaskId) -> Result<u32, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
@@ -197,6 +208,27 @@ pub struct TokenSelection {
     pub after: Option<(Timestamp, TokenId)>,
     /// The maximum number of tokens.
     pub limit: u32,
+}
+
+/// Selects one page of the comments of a task.
+#[derive(Clone, Copy, Debug)]
+pub struct CommentSelection {
+    /// The task.
+    pub task: TaskId,
+    /// Selects only the comments after this one, which is a time of creation and
+    /// an identifier.
+    pub after: Option<(Timestamp, CommentId)>,
+    /// The maximum number of comments.
+    pub limit: u32,
+}
+
+/// A comment with the name of its author.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedComment {
+    /// The comment.
+    pub comment: Comment,
+    /// The handle of the actor that wrote it.
+    pub author: Handle,
 }
 
 /// A grant with the names of its linked objects.

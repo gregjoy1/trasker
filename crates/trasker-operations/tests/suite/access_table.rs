@@ -469,6 +469,27 @@ fn a_relation_needs_read_on_one_task_and_its_events_on_both() {
     }
 }
 
+/// A comment and its events belong to the lane of the task.
+#[test]
+fn a_comment_needs_read_and_a_new_one_needs_comment() {
+    let readers = Readers::with_access_to(&["ENG"]);
+    let new = json!({"task": "ENG-1", "body": "Text"});
+    let id = readers.id(Operation::CommentAdd, &new);
+    let of_task = json!({"task": "ENG-1", "limit": 200});
+
+    readers.assert_each(Operation::CommentList, ". .oooo .oooo", |_| of_task.clone());
+    readers.assert_lists(Operation::CommentList, &of_task, ". .oooo .oooo", |_| {
+        id.clone()
+    });
+    readers.assert_events("comment", ". .oooo .oooo", |_| id.clone());
+    readers.assert_each(Operation::CommentAdd, ". .xooo .xooo", |_| new.clone());
+    readers.assert_each(
+        Operation::CommentReply,
+        ". .xooo .xooo",
+        |_| json!({"comment": id, "body": "Text"}),
+    );
+}
+
 #[test]
 fn a_task_and_its_events_need_read_and_a_change_needs_its_level() {
     // The actors need `submit` in the lane to which they move a task.
