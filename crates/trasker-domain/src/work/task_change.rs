@@ -153,8 +153,9 @@ pub enum SetStatusError {
 
 impl SavedTask {
     /// Changes the content of the task. `expected` is the version that the
-    /// caller read, `author` is the origin of the caller, and `labels` has all labels that the caller can use. `open`
-    /// has the direct open sub-tasks of the parent that the task has now.
+    /// caller read, `author` is the origin of the caller, and `labels` has all
+    /// labels that the caller can use. `open` has the direct open sub-tasks of the
+    /// parent that the task has now.
     ///
     /// # Errors
     ///
