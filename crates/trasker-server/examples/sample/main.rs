@@ -16,6 +16,7 @@ use clap::{
     Parser,
     builder::{PossibleValuesParser, TypedValueParser},
 };
+use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 use trasker_operations::{
@@ -62,9 +63,10 @@ fn main() -> ExitCode {
 fn make(directory: &Path, sample: Sample) -> Result<(), Error> {
     let files = Files::new(directory, sample)?;
 
-    if files.server_configuration.exists() {
-        files.run_server_command("stop")?;
-    }
+    files.stop_old_server().map_err(|error| Error::OldSample {
+        root: files.root.clone(),
+        source: Box::new(error),
+    })?;
 
     match fs::remove_dir_all(&files.root) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -83,6 +85,12 @@ fn make(directory: &Path, sample: Sample) -> Result<(), Error> {
         quoted(files.text(&files.environment)?),
     )
     .map_err(Error::Terminal)
+}
+
+/// The only value of an old server configuration that says whose server it is.
+#[derive(Deserialize)]
+struct OldConfiguration {
+    socket: PathBuf,
 }
 
 /// The files of one sample. All of them are in its directory.
@@ -196,6 +204,29 @@ impl Files {
         ))
     }
 
+    /// Stops the server of the old sample, if there is one. In a copied clone,
+    /// the old configuration names the server of the original, which must stay.
+    fn stop_old_server(&self) -> Result<(), Error> {
+        let path = &self.server_configuration;
+
+        if !path.exists() {
+            return Ok(());
+        }
+
+        let contents = fs::read_to_string(path).map_err(file_error(path))?;
+        let OldConfiguration { socket } =
+            toml::from_str(&contents).map_err(|source| Error::OldConfiguration {
+                path: path.clone(),
+                source,
+            })?;
+
+        if is_same_place(&socket, &self.socket) {
+            self.run_server_command("stop")
+        } else {
+            Ok(())
+        }
+    }
+
     /// Runs `start` or `stop` with the environment of the sample.
     fn run_server_command(&self, command: &'static str) -> Result<(), Error> {
         let mut process = Command::new(self.programs.join("trasker-server"));
@@ -225,6 +256,14 @@ impl Files {
     fn text<'a>(&self, path: &'a Path) -> Result<&'a str, Error> {
         path.to_str().ok_or_else(|| Error::Text(self.root.clone()))
     }
+}
+
+/// Two paths can lead to one directory through a symbolic link. The socket itself
+/// can be missing.
+fn is_same_place(socket: &Path, other: &Path) -> bool {
+    let directory = |socket: &Path| socket.parent()?.canonicalize().ok();
+
+    socket == other || directory(socket).is_some_and(|found| directory(other) == Some(found))
 }
 
 /// Only the user of the computer can read the samples, as with a real workspace.
@@ -271,6 +310,17 @@ enum Error {
         command: &'static str,
         status: ExitStatus,
     },
+    #[error("the configuration {} is wrong: {source}", path.display())]
+    OldConfiguration {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
+    #[error(
+        "cannot stop the server of the old sample: {source}. If it still runs, stop its process \
+         yourself, then delete {}",
+        root.display()
+    )]
+    OldSample { root: PathBuf, source: Box<Error> },
     #[error("cannot write a configuration: {0}")]
     Configuration(#[from] toml::ser::Error),
     #[error(transparent)]

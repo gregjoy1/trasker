@@ -162,6 +162,60 @@ fn a_second_run_gives_a_fresh_sample_with_a_new_server() {
     assert!(other.exists(), "it deletes only the sample that it makes");
 }
 
+/// A developer can copy a clone together with its `target`. The configuration in
+/// the copy then names the server of the original.
+#[test]
+fn a_sample_in_a_copied_clone_does_not_stop_the_original() {
+    let original = Samples::new();
+    let source = original.make("new");
+    let copy = Samples::new();
+    let configuration = "new/config/trasker/server/new.toml";
+    let copied = copy.directory.join(configuration);
+
+    fs::create_dir_all(copied.parent().unwrap()).unwrap();
+    fs::copy(original.directory.join(configuration), copied).unwrap();
+
+    let source_of_copy = copy.make("new");
+
+    copy.shell(&source_of_copy, "trasker task create --lane SHOP 'A copy'")
+        .success();
+    assert_eq!(copy.open_tasks(&source_of_copy), 1);
+    assert_eq!(original.open_tasks(&source), 0);
+}
+
+#[test]
+fn an_old_sample_with_a_wrong_configuration_says_what_to_delete() {
+    let samples = Samples::new();
+    let root = samples.directory.join("new");
+    let configuration = root.join("config/trasker/server/new.toml");
+
+    fs::create_dir_all(configuration.parent().unwrap()).unwrap();
+
+    // The second one names no server that `stop` can find.
+    let socket = root.join("run/socket");
+    let incomplete = format!("socket = {:?}", socket.to_str().unwrap());
+
+    fs::create_dir_all(socket.parent().unwrap()).unwrap();
+
+    for wrong in ["not TOML", "data_dir = \"/data\"", &incomplete] {
+        fs::write(&configuration, wrong).unwrap();
+
+        let refused = samples.run_program("new");
+
+        assert_eq!(refused.code, Some(1), "{refused:?}");
+        assert!(
+            refused
+                .stderr
+                .contains(&format!("then delete {}", root.display())),
+            "{refused:?}"
+        );
+        assert!(configuration.exists());
+    }
+
+    fs::remove_dir_all(&root).unwrap();
+    samples.make("new");
+}
+
 #[test]
 fn an_unknown_sample_changes_nothing() {
     let samples = Samples::new();
