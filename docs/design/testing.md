@@ -131,7 +131,7 @@ One thread does all writes in the server. Thus a test through a server cannot sh
 | --- | --- |
 | 50 threads, each with its own session, start together. They call `next` on one store until no task is ready. | The transaction |
 | A smaller number of `trasker task next` processes use one real server. | The queue and the replies |
-| Many threads send random commands to one store, such as `take`, `release`, `set_status` and changes of the parent. | The rules that need facts about many tasks |
+| Many threads send random commands to one store, such as `take`, `set_status` and `move_lane`. Other commands give and revoke grants, deactivate and reactivate actors, and archive and restore statuses and lanes. | The rules that need facts about many objects |
 
 After the two tests of `next`:
 - Each ready task was given one time, to one session.
@@ -142,6 +142,9 @@ After the random commands:
 - There is no loop.
 - No `done` parent has an open sub-task.
 - The state of each task agrees with its last events.
+- The events alone give the same grants, statuses, lanes and keys as the store.
+- After each event, at least one workspace admin remains that has a usable token.
+- No event changes a task in an archived lane, and no deactivated actor causes an event.
 
 ## Random tests [first]
 
