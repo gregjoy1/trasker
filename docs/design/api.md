@@ -37,6 +37,7 @@ These routes have a different form:
 
 - Free names are not permitted in a path, because they can contain `/` and spaces. The command line finds the `id` when a user gives a name.
 - The server always reads a value in the form of a UUID as an `id`.
+- A handle can also be the name of an operation. Thus `GET /v1/actors/create` reads the actor `create`.
 - An old task key operates. The reply contains the current key.
 
 ## Versions [first]
@@ -128,6 +129,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 
 - In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
 - `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
+- `GET /v1/actors` returns all actors. In each reply, the `origin` and the `state` of an actor are `null` if the caller [cannot read them](access.md#grant-first).
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.

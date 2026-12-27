@@ -5,11 +5,12 @@ use trasker_domain::{
 use trasker_protocol::{self as protocol, TaskOrKey};
 
 use super::{
-    holder::{ExpectedHolder, TaskHolder, actor_reference, find_actor, holder_refused},
+    holder::{ExpectedHolder, TaskHolder, holder_refused},
     task::task_reference,
 };
 use crate::{
     ActorReference, Answer, Context, OperationError, Sender, TaskReference,
+    access::find_actor,
     fields::{Fields, FromFields},
     store::Change,
 };
@@ -113,7 +114,7 @@ impl FromFields for AssignTask {
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
         let task = task_reference(fields);
-        let assignee = fields.required("assignee", actor_reference);
+        let assignee = fields.required("assignee", ActorReference::of_actor);
         let expected = ExpectedHolder::from_fields(fields);
 
         Some(Self {

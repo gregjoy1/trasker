@@ -8,6 +8,10 @@ use trasker_domain::access::Level;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the entry gives the name of each operation")]
 pub enum Operation {
+    ActorCreate,
+    ActorList,
+    ActorShow,
+    ActorUpdate,
     EventList,
     LabelArchive,
     LabelCreate,
@@ -73,7 +77,11 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 27] = [
+        Self::ActorCreate,
+        Self::ActorList,
+        Self::ActorShow,
+        Self::ActorUpdate,
         Self::EventList,
         Self::LabelArchive,
         Self::LabelCreate,
@@ -107,6 +115,35 @@ impl Operation {
     )]
     pub const fn entry(self) -> Entry {
         match self {
+            Self::ActorCreate => Entry {
+                object: "actor",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/actors/create",
+                level: Some(Level::Admin),
+            },
+            // Each actor knows the names of the others.
+            Self::ActorList => Entry {
+                object: "actor",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/actors",
+                level: None,
+            },
+            Self::ActorShow => Entry {
+                object: "actor",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/actors/{actor}",
+                level: None,
+            },
+            Self::ActorUpdate => Entry {
+                object: "actor",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/update",
+                level: Some(Level::Admin),
+            },
             Self::EventList => Entry {
                 object: "event",
                 name: "list",

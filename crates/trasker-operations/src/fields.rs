@@ -209,6 +209,11 @@ impl Fields {
         self.optional(field, |text| choice_from(&text))
     }
 
+    /// The same for a value that the request must have.
+    pub fn required_one_of<T: Choice>(&mut self, field: &str) -> Option<T> {
+        self.required(field, |text| choice_from(&text))
+    }
+
     /// The same for a field that can repeat.
     pub fn some_of<T: Choice>(&mut self, field: &str) -> Option<Vec<T>> {
         self.list(field, |text| choice_from(&text))

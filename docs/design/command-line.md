@@ -42,6 +42,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 18. `relation add` and `relation remove` take one task, and one flag with the other task, such as `relation add ENG-3 --blocked-by ENG-2`. The flags are the names in the [list of links](work.md#relation-first): `--blocks`, `--blocked-by`, `--duplicates`, `--duplicated-by`, `--relates-to`, `--spawned-from` and `--spawned`. `task create` accepts them too, and a caller can repeat them there.
 19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
 20. `workspace show` and `workspace update --name <name>` name no workspace, because a server has only one. `--workspace` selects the server, by its [local name](running.md#client-configuration). After `workspace update`, a notice says that this local name and all files stay as they are.
+21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`.
 
 **Wrong arguments**
 

@@ -16,6 +16,7 @@ mod home;
 #[path = "../../../trasker-operations/tests/suite/takes.rs"]
 mod takes;
 
+mod actor;
 mod assignment;
 mod client;
 mod client_home;

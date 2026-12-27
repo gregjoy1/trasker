@@ -1,9 +1,6 @@
 use std::collections::BTreeMap;
 
-use clap::{
-    Args, Subcommand, ValueEnum,
-    builder::{PossibleValuesParser, TypedValueParser},
-};
+use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use trasker_protocol::{
     AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
@@ -13,7 +10,7 @@ use trasker_protocol::{
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, edit, exchange, key, keys, list,
+    Completion, PageArguments, call, call_with, choices, edit, exchange, key, keys, list,
     relation::RelationArguments,
 };
 use crate::{
@@ -1007,12 +1004,6 @@ fn send_change<C: Call>(
         },
         other => other,
     })
-}
-
-/// Permits the names of a fixed list, and shows them in the help.
-fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
-    PossibleValuesParser::new(T::ALL.iter().map(|choice| choice.name()))
-        .try_map(|name| T::from_name(&name).ok_or("it is not in the list"))
 }
 
 /// Does not repeat the description, because the caller just wrote it.

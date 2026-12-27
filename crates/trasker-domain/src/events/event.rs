@@ -90,6 +90,7 @@ pub enum EventData {
     WorkspaceInitialized(Workspace),
     WorkspaceUpdated(WorkspaceUpdated),
     ActorCreated(Actor),
+    ActorUpdated(ActorUpdated),
     GrantGiven(Grant),
     TokenCreated(Token),
     LabelCreated(Label),
@@ -131,6 +132,14 @@ pub struct Replaced<T> {
 pub struct WorkspaceUpdated {
     pub workspace: WorkspaceId,
     pub name: Replaced<WorkspaceName>,
+}
+
+/// A new display name of an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct ActorUpdated {
+    pub actor: ActorId,
+    pub display_name: Replaced<Name>,
 }
 
 /// New values of a label. A value that did not change is `None`.
@@ -261,6 +270,7 @@ impl EventData {
             Self::WorkspaceInitialized(_) => EventType::WorkspaceInitialized,
             Self::WorkspaceUpdated(_) => EventType::WorkspaceUpdated,
             Self::ActorCreated(_) => EventType::ActorCreated,
+            Self::ActorUpdated(_) => EventType::ActorUpdated,
             Self::GrantGiven(_) => EventType::GrantGiven,
             Self::TokenCreated(_) => EventType::TokenCreated,
             Self::LabelCreated(_) => EventType::LabelCreated,
@@ -293,6 +303,7 @@ impl EventData {
             Self::WorkspaceInitialized(workspace) => Subject::Workspace(workspace.id()),
             Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
+            Self::ActorUpdated(change) => Subject::Actor(change.actor),
             Self::GrantGiven(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
             Self::LabelCreated(label) => Subject::Label(label.id()),
@@ -357,6 +368,7 @@ impl EventData {
             Self::WorkspaceInitialized(_)
             | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
             | Self::TokenCreated(_) => Vec::new(),
         }
     }
@@ -374,6 +386,7 @@ impl EventData {
             Self::WorkspaceInitialized(_)
             | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
             | Self::GrantGiven(_)
             | Self::TokenCreated(_)
             | Self::LabelCreated(_)

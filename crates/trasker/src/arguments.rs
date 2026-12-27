@@ -3,8 +3,8 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    event::EventCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
-    relation::RelationCommand, task::TaskCommand, workspace::WorkspaceCommand,
+    actor::ActorCommand, event::EventCommand, init::InitArguments, label::LabelCommand,
+    lane::LaneCommand, relation::RelationCommand, task::TaskCommand, workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -63,6 +63,9 @@ pub(crate) enum Command {
     /// `TRASKER_WORKSPACE` and `TRASKER_LANE`, because the connection stays after a
     /// variable is gone
     Init(InitArguments),
+    /// The users of the tracker: humans, agents and importers
+    #[command(subcommand)]
+    Actor(ActorCommand),
     /// The history: a permanent record of each change
     #[command(subcommand)]
     Event(EventCommand),

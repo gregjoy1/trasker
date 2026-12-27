@@ -63,6 +63,9 @@ pub trait Reader {
     /// The actor with this handle.
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError>;
 
+    /// The actors after a handle, by handle.
+    fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError>;
+
     /// The grants of an actor.
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError>;
 

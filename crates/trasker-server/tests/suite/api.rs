@@ -567,7 +567,9 @@ fn each_query_gives_its_position() {
         // read the store for that too.
         let path = match entry.path {
             "/v1/relations" => "/v1/relations?task=ENG-999".to_owned(),
-            path => path.replace("{task}", "ENG-999"),
+            path => path
+                .replace("{task}", "ENG-999")
+                .replace("{actor}", "nobody"),
         };
         let reply = get(&server, &path, &human);
 
