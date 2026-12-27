@@ -99,12 +99,12 @@ impl ConfigurationFile {
     /// file. The other text and the comments of the user stay as they are.
     ///
     /// With `replaces`, the name can exist, and then only the file changes.
-    pub(crate) fn add_token(
+    pub(crate) fn add_token<T>(
         &self,
         token: &SavedToken<'_>,
         replaces: bool,
-        first: impl FnOnce() -> Result<(), ClientError>,
-    ) -> Result<(), ClientError> {
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
         self.update(
             |existing| self.contents_with_token(existing, token, replaces),
             first,
@@ -113,12 +113,12 @@ impl ConfigurationFile {
 
     /// Changes the contents of the file. Each command that writes the file must
     /// use this: it holds the lock from the read to the write, so no command
-    /// loses the change of another one.
-    fn update(
+    /// loses the change of another one. It gives the result of `first`.
+    fn update<T>(
         &self,
         change: impl FnOnce(&str) -> Result<String, ClientError>,
-        first: impl FnOnce() -> Result<(), ClientError>,
-    ) -> Result<(), ClientError> {
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
         let target = resolve(&self.path)?;
         let directory = target.parent().unwrap_or(&target);
 
@@ -140,13 +140,15 @@ impl ConfigurationFile {
         let result = write_new(&temporary, &target, &contents)
             .map_err(|source| self.write_error(source).into())
             .and_then(|()| first())
-            .and_then(|()| {
+            .and_then(|made| {
                 // A text editor does not use the lock.
                 if read_contents(&target)? != existing {
                     return Err(self.changed().into());
                 }
 
-                fs::rename(&temporary, &target).map_err(|source| self.write_error(source).into())
+                fs::rename(&temporary, &target).map_err(|source| self.write_error(source))?;
+
+                Ok(made)
             });
 
         if result.is_err() {
@@ -556,7 +558,7 @@ mod tests {
 
         fs::write(&file.path, TOKENS).unwrap();
 
-        let refused = file.add_token(&agent, false, || panic!("the token comes too soon"));
+        let refused = file.add_token::<()>(&agent, false, || panic!("the token comes too soon"));
 
         assert!(matches!(refused, Err(ClientError::SavedTokenExists { .. })));
 

@@ -184,39 +184,14 @@ fn create_and_save(
         file: &path,
     };
     let request = create(arguments)?;
-    let mut made = None;
-    let mut wrote_file = false;
-
-    let result = configuration.add_token(&saved, replaces, || {
-        let file = SecretFile::prepare(&path, replaces)
-            .map_err(|source| file_error(save, &path, source))?;
-        let (_, created) = make(&selection, output, &request)?;
-        let created = made.insert(created);
-
-        file.save(created.secret.expose())
-            .map_err(|source| file_error(save, &path, source))?;
-        wrote_file = true;
-
-        Ok(())
-    });
-    let CreatedToken { token, .. } = match (result, made) {
-        (Ok(()), Some(created)) => created,
-        // `add_token` always calls the function before it succeeds.
-        (Ok(()), None) => return Err(ClientError::TokenOutcomeUnknown),
-        (Err(error), None) => return Err(error),
-        (Err(error), Some(created)) => {
-            // No name leads to a new file, and it would block the next try.
-            if wrote_file && !replaces {
-                fs::remove_file(&path).ok();
-            }
-
-            return Err(ClientError::SecretNotSaved {
-                token: created.token.id,
-                cause: Box::new(error),
-            });
-        }
-    };
-
+    let token = make_and_save(
+        &configuration,
+        &selection,
+        output,
+        &request,
+        &saved,
+        replaces,
+    )?;
     let others = if permits_replace {
         other_tokens(&selection, output, &token)
     } else {
@@ -224,6 +199,49 @@ fn create_and_save(
     };
 
     print_saved(output, &saved, &token, others)
+}
+
+/// Makes the token when its file is ready, and adds its name last. After an error,
+/// no name and no new file stay.
+fn make_and_save(
+    configuration: &ConfigurationFile,
+    selection: &Selection,
+    output: Output,
+    request: &CreateToken,
+    saved: &SavedToken<'_>,
+    replaces: bool,
+) -> Result<Token, ClientError> {
+    let SavedToken { name, file, .. } = *saved;
+    let file_error = |source| file_error(name, file, source);
+    let mut made = None;
+    let mut wrote_file = false;
+
+    let result = configuration.add_token(saved, replaces, || {
+        let secret_file = SecretFile::prepare(file, replaces).map_err(file_error)?;
+        let (_, CreatedToken { token, secret }) = make(selection, output, request)?;
+
+        made = Some(token.id);
+        secret_file.save(secret.expose()).map_err(file_error)?;
+        wrote_file = true;
+
+        Ok(token)
+    });
+
+    result.map_err(|error| {
+        let Some(token) = made else {
+            return error;
+        };
+
+        // No name leads to a new file, and it would block the next try.
+        if wrote_file && !replaces {
+            fs::remove_file(file).ok();
+        }
+
+        ClientError::SecretNotSaved {
+            token,
+            cause: Box::new(error),
+        }
+    })
 }
 
 fn print_saved(
