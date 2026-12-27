@@ -53,11 +53,13 @@ fn create(workspace: &TestWorkspace, lane: &str, description: &str) -> Task {
 }
 
 fn show(workspace: &TestWorkspace, key: &str) -> Task {
+    show_as(workspace, &workspace.human(), key)
+}
+
+fn show_as(workspace: &TestWorkspace, by: &Sender, key: &str) -> Task {
     let request = read(&json!({"task": key})).unwrap();
 
-    show_task(workspace.context(), &workspace.human(), request)
-        .result
-        .unwrap()
+    show_task(workspace.context(), by, request).result.unwrap()
 }
 
 fn update_as(
@@ -454,6 +456,64 @@ fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
         ["mentioned_by ENG-1"]
     );
     assert_eq!(relation_events(&workspace, &agent, &json!({})).len(), 2);
+}
+
+#[test]
+fn a_move_of_one_task_to_a_hidden_lane_leaves_no_sign_of_the_relation() {
+    const MISSING: &str = "01900000-0000-7000-8000-000000000000";
+
+    for (moved, left, link) in [
+        ("OPS-1", "ENG-1", "mentions OPS-1"),
+        ("ENG-1", "OPS-1", "mentioned_by ENG-1"),
+    ] {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+
+        create(&workspace, "ENG", "#OPS-1");
+        workspace.add_lane("HIDDEN");
+
+        for lane in ["ENG", "OPS"] {
+            workspace.give_agent(Level::Admin, workspace.lane_scope(lane));
+        }
+
+        let events = |request: &Value| {
+            list_events(workspace.context(), &agent, read(request).unwrap())
+                .result
+                .map_err(|error| error.body())
+        };
+        let relation = events(&json!({"type": "relation"})).unwrap().items[0]
+            .subject
+            .id
+            .to_string();
+        let shown = show_as(&workspace, &agent, left);
+
+        assert_eq!(links_as(&workspace, &agent, left), [link]);
+        assert_eq!(
+            events(&json!({"subject": relation})).unwrap().items.len(),
+            1
+        );
+
+        workspace.move_task(moved, "HIDDEN");
+
+        assert_eq!(links_as(&workspace, &agent, left), [""; 0]);
+        assert_eq!(show_as(&workspace, &agent, left), shown);
+
+        for filter in [json!({}), json!({"lane": ["ENG", "OPS"]})] {
+            assert_eq!(relation_events(&workspace, &agent, &filter), [""; 0]);
+        }
+
+        // The agent can remember the identifier.
+        let [hidden, missing] = [relation.as_str(), MISSING].map(|id| {
+            let error = events(&json!({"subject": id})).unwrap_err();
+
+            serde_json::to_string(&error).unwrap().replace(id, "<id>")
+        });
+
+        assert_eq!(hidden, missing);
+
+        // The human still sees it, so the relation is there.
+        assert_eq!(links(&workspace, left).len(), 1);
+    }
 }
 
 #[test]
