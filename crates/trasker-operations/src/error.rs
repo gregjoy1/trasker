@@ -163,6 +163,13 @@ pub enum OperationError {
     /// An open task would be below a closed one. It gives the closed parent.
     #[error("{0} is closed, so it cannot have an open sub-task. Reopen {0} first.")]
     ParentClosed(TaskKey),
+    /// A move to the lane that the task has selects a different status.
+    #[error(
+        "{0} is already in the lane {lane}, so this command does not change its status. Nothing \
+         changed. To change the status, use: trasker task set-status {0} <status>",
+        lane = .0.lane()
+    )]
+    AlreadyInLane(TaskKey),
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -412,6 +419,11 @@ impl OperationError {
             Self::ParentClosed(parent) => {
                 ErrorBody::new(ErrorClass::Refused, "parent_closed", message)
                     .with("parent", parent.to_string())
+            }
+            Self::AlreadyInLane(key) => {
+                ErrorBody::new(ErrorClass::Refused, "already_in_lane", message)
+                    .with("key", key.to_string())
+                    .with("lane", key.lane().as_str())
             }
             Self::MetadataChanged(ChangedMetadata {
                 task,

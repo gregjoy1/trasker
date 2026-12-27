@@ -51,6 +51,7 @@ What a caller gets when a command fails, and what it must do next.
 | `refused` | `task_closed` | `take` or `assign` on a closed task | Use `task next` |
 | | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first. A command that cancels the parent can also cancel them |
 | | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
+| | `already_in_lane` | `move_lane` to the lane that the task has, with a different status | Use `set_status` |
 | | `loop` | A loop of parents or of `blocks` relations | Remove a link |
 | | `relation_to_self` | Both sides of a relation are the same task | Select a different task |
 | | `relation_reversed` | The two tasks have a relation of this type in the other direction. For `blocks`, this is a `loop`. | Remove it first, if it is wrong |
