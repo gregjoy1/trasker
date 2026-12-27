@@ -301,7 +301,7 @@ fn row(caller: &Caller, link: &ListedLink) -> TaskLink {
 
 /// Rule 3 of `docs/design/access.md`: a hidden task shows only its key and
 /// whether it is open.
-fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
+pub(super) fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
     LinkedTask {
         id: is_readable.then(|| task.id.as_uuid()),
         key: task.key.to_string(),
@@ -418,11 +418,13 @@ pub(super) fn loop_error(
     }
 }
 
-/// The blockers of each task that this one blocks. A new status of this task
+/// Adds the blockers of each task that this one blocks. A new status of this task
 /// can change if they are blocked.
-pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blockers, StoreError> {
-    let mut blockers = Blockers::default();
-
+pub(super) fn know_blockers_after(
+    reader: &dyn Reader,
+    blockers: &mut Blockers,
+    task: TaskId,
+) -> Result<(), StoreError> {
     for relation in reader.relations(task)? {
         if relation.relation_type() != RelationType::Blocks || relation.source() != task {
             continue;
@@ -432,10 +434,10 @@ pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blocke
             .task(relation.target())?
             .ok_or_else(|| StoreError::Damaged("a relation has no task".to_owned()))?;
 
-        know_blockers(reader, &mut blockers, &blocked.task)?;
+        know_blockers(reader, blockers, &blocked.task)?;
     }
 
-    Ok(blockers)
+    Ok(())
 }
 
 fn know_blockers(

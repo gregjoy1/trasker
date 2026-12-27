@@ -29,8 +29,8 @@ use crate::{
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
-        due_at, assignee_id, assignee_session, taken_at,
+        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
         (SELECT json_group_object(key, json(value)) FROM task_metadata
@@ -85,6 +85,18 @@ const LINKS: &str = "WITH links AS (
      JOIN statuses ON statuses.id = tasks.status_id
      WHERE (links.created_at, links.id) > (?2, ?3)
      ORDER BY links.created_at, links.id LIMIT ?4";
+
+/// Finds the open sub-tasks of a task. The second parameter has the types of
+/// closed statuses. `TASKS` can follow it.
+const OPEN_BELOW: &str = "WITH RECURSIVE below (id, depth) AS (
+        SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
+        WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
+        UNION ALL
+        SELECT tasks.id, depth + 1 FROM below
+        JOIN tasks ON parent_id = below.id
+        JOIN statuses ON statuses.id = status_id
+        WHERE type NOT IN (SELECT value FROM json_each(?2))
+     )";
 
 /// Selects the values of events. A `WHERE` can follow it.
 pub(super) const EVENTS: &str =
@@ -322,6 +334,48 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
+        many(
+            self.connection(),
+            &format!(
+                "{OPEN_BELOW} {TASKS} JOIN below ON below.id = tasks.id
+                 ORDER BY depth, created_at, tasks.id"
+            ),
+            params![task.to_string(), closed_types()],
+            self::task,
+        )
+    }
+
+    fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
+             WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY tasks.id",
+            params![task.to_string(), closed_types()],
+            |row| Ok(TaskId::new(uuid(row, "id")?)),
+        )
+    }
+
+    fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError> {
+        many(
+            self.connection(),
+            "WITH RECURSIVE above (id, parent_id) AS (
+                SELECT id, parent_id FROM tasks WHERE id = ?1
+                UNION
+                SELECT tasks.id, tasks.parent_id FROM tasks JOIN above ON tasks.id = above.parent_id
+             )
+             SELECT id, parent_id FROM above WHERE parent_id IS NOT NULL",
+            params![task.to_string()],
+            |row| {
+                Ok((
+                    TaskId::new(uuid(row, "id")?),
+                    TaskId::new(uuid(row, "parent_id")?),
+                ))
+            },
+        )
+    }
+
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError> {
         many(
             self.connection(),
@@ -495,6 +549,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
+            parent: optional_uuid(row, "parent_id")?.map(TaskId::new),
             priority: priority(row)?,
             labels: checked(row, "labels", |ids| {
                 let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
@@ -555,6 +610,14 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn closed_types() -> String {
+    let closed = StatusType::ALL
+        .into_iter()
+        .filter(|status_type| status_type.is_closed());
+
+    json_list(closed.map(StoredName::stored_name))
 }
 
 fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {

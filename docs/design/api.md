@@ -57,6 +57,8 @@ The number in the path is the version of the API.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
 
+**Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
+
 **Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
 
 ```json

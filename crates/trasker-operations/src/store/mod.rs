@@ -105,6 +105,17 @@ pub trait Reader {
     /// The tasks of a selection, in their default order.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
 
+    /// The open sub-tasks of a task at all depths. Each one comes after its own
+    /// parent. It finds none below a closed one, because there is none (R6).
+    fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError>;
+
+    /// The direct open sub-tasks of a task.
+    fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError>;
+
+    /// Each parent link on the path from a task upward, as the sub-task and its
+    /// parent.
+    fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
+
     /// The relations of a task, in both directions.
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;
 

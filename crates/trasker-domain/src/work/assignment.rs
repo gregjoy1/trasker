@@ -241,7 +241,8 @@ mod tests {
         events::EventNumber,
         flow::{Status, StatusChoice, StatusType, StoredStatus},
         work::{
-            Blockers, Metadata, Priority, SavedTask, SetStatusError, StoredTask, TaskKey, Title,
+            Metadata, Priority, SavedTask, SetStatusError, StatusFacts, StoredTask, SubTaskChoice,
+            TaskKey, Title,
         },
     };
 
@@ -262,6 +263,7 @@ mod tests {
             lane: LANE,
             status: StatusId::new(Uuid::from_u128(10)),
             status_type,
+            parent: None,
             priority: Priority::Medium,
             labels: BTreeSet::new(),
             due_at: None,
@@ -527,6 +529,13 @@ mod tests {
         );
     }
 
+    fn facts() -> StatusFacts {
+        StatusFacts {
+            statuses: [(LANE, statuses())].into(),
+            ..StatusFacts::default()
+        }
+    }
+
     fn statuses() -> Vec<Status> {
         [
             (10, StatusType::Active),
@@ -566,11 +575,12 @@ mod tests {
                     .set_status(
                         VERSION,
                         StatusChoice::Type(closed),
-                        &statuses(),
-                        &mut Blockers::default(),
+                        SubTaskChoice::Keep,
+                        facts(),
                         NOW,
                     )
-                    .unwrap();
+                    .unwrap()
+                    .task;
 
                 assert_eq!(moved.object().assignment().is_none(), is_released);
 
@@ -594,8 +604,8 @@ mod tests {
             saved(before.clone()).set_status_and_release(
                 version,
                 StatusChoice::Type(status_type),
-                &statuses(),
-                &mut Blockers::default(),
+                SubTaskChoice::Keep,
+                facts(),
                 &HolderCheck {
                     expected,
                     caller,
@@ -612,7 +622,9 @@ mod tests {
             (StatusType::Active, 1),
             (StatusType::Done, 2),
         ] {
-            let moved = set(status_type, before.clone(), AGENT, VERSION).unwrap();
+            let moved = set(status_type, before.clone(), AGENT, VERSION)
+                .unwrap()
+                .task;
 
             assert_eq!(moved.object().assignment(), None);
             assert_eq!(moved.events().len(), events);

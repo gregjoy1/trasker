@@ -48,6 +48,7 @@ CREATE TABLE tasks (
     title TEXT NOT NULL,
     description TEXT,
     status_id TEXT NOT NULL REFERENCES statuses (id),
+    parent_id TEXT REFERENCES tasks (id),
     -- From 1 (urgent) to 4 (low): stored_name.rs
     priority INTEGER NOT NULL,
     due_at INTEGER,
@@ -69,6 +70,8 @@ CREATE TABLE tasks (
 -- The default order in each status. Most tasks are closed, and a list of the
 -- open ones does not read them.
 CREATE INDEX tasks_by_status ON tasks (status_id, priority, created_at, id);
+
+CREATE INDEX tasks_by_parent ON tasks (parent_id, status_id) WHERE parent_id IS NOT NULL;
 
 CREATE TABLE relations (
     id TEXT PRIMARY KEY,
