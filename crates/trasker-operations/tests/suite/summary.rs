@@ -12,7 +12,7 @@ use trasker_operations::{
         list_questions, reply_to_question, withdraw_question,
     },
     events::list_events,
-    flow::create_status,
+    flow::{archive_lane, create_status, restore_lane},
     planning::create_project,
     summary::{ShowSummary, show_summary},
     work::{
@@ -1091,6 +1091,57 @@ fn a_mention_on_a_task_that_the_actor_cannot_read_stays_hidden() {
     assert_eq!(mentions(&workspace, &agent), [moved, shown]);
     workspace.revoke_all_of_agent();
     assert_eq!(mentions(&workspace, &agent), NONE);
+}
+
+/// The lane is read-only, so the command of the row would fail.
+#[test]
+fn a_mention_in_an_archived_lane_stays_hidden_until_a_restore() {
+    let workspace = with_lane();
+    let agent = workspace.agent();
+
+    add_task(&workspace, &json!({}));
+
+    let mention = comment(&workspace, &workspace.human(), "ENG-1", "@agent");
+
+    set_status(&workspace, "ENG-1", "done");
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+    human(&workspace, archive_lane, &json!({"lane": "ENG"}));
+    assert_eq!(mentions(&workspace, &agent), NONE);
+    human(&workspace, restore_lane, &json!({"lane": "ENG"}));
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+}
+
+/// The question stays open, because the asker can still withdraw it.
+#[test]
+fn an_actor_that_can_only_read_sees_no_mention_and_no_question_until_a_new_grant() {
+    let workspace = with_lane();
+    let (greg, agent) = (workspace.human(), workspace.agent());
+
+    add_task(&workspace, &json!({}));
+
+    let to_agent = ask(&workspace, &greg, "ENG-1", "agent").row.id;
+    let of_agent = ask(&workspace, &agent, "ENG-1", "greg");
+    let mention = comment(&workspace, &greg, "ENG-1", "@agent");
+
+    reply(&workspace, &greg, &of_agent);
+
+    let both = [to_agent, of_agent.row.id];
+
+    assert_eq!(questions(&workspace, &agent), both);
+    assert_eq!(mentions(&workspace, &agent), [mention]);
+
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+    assert_eq!(questions(&workspace, &agent), NONE);
+    assert_eq!(mentions(&workspace, &agent), NONE);
+
+    let open = run(&workspace, &agent, list_questions, &json!({})).unwrap();
+
+    assert_eq!(Vec::from_iter(open.items.iter().map(|row| row.id)), both);
+
+    workspace.give_agent(Level::Comment, workspace.lane_scope("ENG"));
+    assert_eq!(questions(&workspace, &agent), both);
+    assert_eq!(mentions(&workspace, &agent), [mention]);
 }
 
 /// A withdrawn question accepts no reply, so the command writes a new comment.

@@ -753,7 +753,7 @@ impl<T: HasConnection> Reader for T {
     ) -> Result<Vec<WaitingQuestion>, StoreError> {
         let QuestionWaitSelection {
             actor,
-            readable_lanes,
+            lanes,
             session,
             limit,
         } = *selection;
@@ -800,7 +800,7 @@ impl<T: HasConnection> Reader for T {
             ),
             params![
                 actor.to_string(),
-                json_list(readable_lanes),
+                json_list(lanes),
                 session.map(Name::as_str),
                 limit,
             ],
@@ -830,7 +830,7 @@ impl<T: HasConnection> Reader for T {
     ) -> Result<Vec<WaitingMention>, StoreError> {
         let MentionSelection {
             actor,
-            readable_lanes,
+            lanes,
             limit,
         } = *selection;
         let mentioned = EventType::CommentMentioned.name();
@@ -887,7 +887,7 @@ impl<T: HasConnection> Reader for T {
                     AND {no_event_as_target}
                  ORDER BY number DESC LIMIT ?3"
             ),
-            params![actor.to_string(), json_list(readable_lanes), limit],
+            params![actor.to_string(), json_list(lanes), limit],
             |row| {
                 Ok((
                     CommentId::new(uuid(row, "subject_id")?),

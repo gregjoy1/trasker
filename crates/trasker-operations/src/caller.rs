@@ -777,6 +777,22 @@ impl Caller {
             .collect())
     }
 
+    /// The lanes in which the caller can do what needs this level now.
+    pub(crate) fn usable_lanes(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+    ) -> Result<Vec<LaneId>, StoreError> {
+        let lanes = reader.lanes()?;
+
+        Ok(lanes
+            .iter()
+            .filter(|lane| lane.check_use(level).is_ok())
+            .map(Lane::id)
+            .filter(|lane| self.access.permits(level, Scope::Lane(*lane)))
+            .collect())
+    }
+
     /// Gives a loaded object to the caller. `object` is its type, and `name` is
     /// the text in the request. A hidden object gets the error of a missing one.
     fn permit_object<T: Guarded>(

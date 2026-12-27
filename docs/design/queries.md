@@ -62,7 +62,9 @@ Other changes, such as a new priority or a different status of the same type, do
 4. The list keeps the 20 newest rows. Older rows leave the list. The caller can [change this number](running.md#client-configuration), from 0 to 200. The mentions stay on their tasks and in the events.
 5. An actor that mentions itself gets no row. [External text](collaboration.md#comment-first) mentions no one.
 6. The row stays if the task closes, or if its author removes the mention from the text. It shows the text of the comment now. Its place is the time of the mention, because an edit can add one to an old comment.
-7. The row disappears while the caller cannot read the task.
+7. The row disappears while the caller cannot write a comment on the task: it needs `comment`, and the lane must not be [archived](flow.md#lane-first). Otherwise the command of the row would fail, and nothing could remove the row. The row comes back after a new grant or a restore.
+
+**Questions that the caller cannot answer.** A question also needs `comment` on its task, for the asker and for the asked actor. Without it, the row disappears in the same way, and comes back with a new grant. The question stays open, and it stays in the list of open questions while the caller can read the task.
 
 **Sessions.** The list belongs to the actor, so a new session finds the work of one that stopped. A caller can limit the summary to its own session. This hides the questions that other sessions of the caller asked. Of the held tasks, only those of this session stay. The questions to the actor, and the tasks that are assigned to it, stay too, because they wait for each of its sessions. If any session of an actor does something on a task, the mention goes for all of them. To reach one session, use a question.
 
