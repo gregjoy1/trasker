@@ -11,20 +11,18 @@ use trasker_operations::{
     access::{give_grant, revoke_grant},
     events::list_events,
     fields::{FromFields, ResponseTo},
-    flow::{
-        archive_lane, archive_status, create_status, list_lanes, reorder_statuses, restore_lane,
-        restore_status, show_lane, update_lane, update_status,
-    },
+    flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
-        add_relation, archive_label, assign_task, create_label, create_task, list_labels,
-        list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
-        restore_label, set_task_metadata, set_task_status, show_task, take_task, update_label,
-        update_task,
+        add_relation, create_label, create_task, list_labels, list_relations, list_tasks,
+        remove_relation, set_task_status, show_task, take_task,
     },
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::{
+    common::{TestWorkspace, all_events, read, stored_changes},
+    send::send,
+};
 
 type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
@@ -516,42 +514,6 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
                 json!({"task": "OPS-2", "version": version, "parent": "ENG-1"}),
             ]
         }
-    }
-}
-
-fn send(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    operation: Operation,
-    request: &Value,
-) -> Result<(), ErrorBody> {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "`changes_of` names each operation"
-    )]
-    match operation {
-        Operation::LabelArchive => run(workspace, sender, archive_label, request).map(drop),
-        Operation::LabelCreate => run(workspace, sender, create_label, request).map(drop),
-        Operation::LabelRestore => run(workspace, sender, restore_label, request).map(drop),
-        Operation::LabelUpdate => run(workspace, sender, update_label, request).map(drop),
-        Operation::LaneUpdate => run(workspace, sender, update_lane, request).map(drop),
-        Operation::RelationAdd => run(workspace, sender, add_relation, request).map(drop),
-        Operation::RelationRemove => run(workspace, sender, remove_relation, request).map(drop),
-        Operation::StatusArchive => run(workspace, sender, archive_status, request).map(drop),
-        Operation::StatusCreate => run(workspace, sender, create_status, request).map(drop),
-        Operation::StatusReorder => run(workspace, sender, reorder_statuses, request).map(drop),
-        Operation::StatusRestore => run(workspace, sender, restore_status, request).map(drop),
-        Operation::StatusUpdate => run(workspace, sender, update_status, request).map(drop),
-        Operation::TaskAssign => run(workspace, sender, assign_task, request).map(drop),
-        Operation::TaskCreate => run(workspace, sender, create_task, request).map(drop),
-        Operation::TaskMoveLane => run(workspace, sender, move_task_lane, request).map(drop),
-        Operation::TaskNext => run(workspace, sender, next_task, request).map(drop),
-        Operation::TaskRelease => run(workspace, sender, release_task, request).map(drop),
-        Operation::TaskSetMetadata => run(workspace, sender, set_task_metadata, request).map(drop),
-        Operation::TaskSetStatus => run(workspace, sender, set_task_status, request).map(drop),
-        Operation::TaskTake => run(workspace, sender, take_task, request).map(drop),
-        Operation::TaskUpdate => run(workspace, sender, update_task, request).map(drop),
-        other => unreachable!("{other:?} changes nothing"),
     }
 }
 

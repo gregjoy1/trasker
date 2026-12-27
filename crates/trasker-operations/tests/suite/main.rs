@@ -8,7 +8,9 @@
 
 mod access_actor;
 mod access_grant;
+mod access_hidden;
 mod access_last_admin;
+mod access_table;
 mod access_token;
 mod access_workspace;
 mod common;
@@ -21,6 +23,7 @@ mod pages;
 mod random;
 mod random_commands;
 mod repeat;
+mod send;
 mod size;
 mod store_contract;
 mod store_sqlite;

@@ -1,0 +1,97 @@
+//! Sends a request to the operation that a test names by its value.
+
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use serde_json::Value;
+use trasker_operations::{
+    Answer, Context, Sender,
+    access::{
+        create_actor, create_token, deactivate_actor, give_grant, list_actors, list_grants,
+        list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
+        update_actor, update_workspace,
+    },
+    events::list_events,
+    fields::{FromFields, ResponseTo},
+    flow::{
+        archive_lane, archive_status, create_lane, create_status, list_lanes, reorder_statuses,
+        restore_lane, restore_status, show_lane, update_lane, update_status,
+    },
+    work::{
+        add_relation, archive_label, assign_task, create_label, create_task, list_labels,
+        list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
+        restore_label, set_task_metadata, set_task_status, show_task, take_task, update_label,
+        update_task,
+    },
+};
+use trasker_protocol::{ErrorBody, Operation};
+
+use crate::common::{TestWorkspace, read};
+
+/// Gives the reply as the JSON that a caller reads. A new operation does not
+/// compile without its line.
+pub(crate) fn send(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    operation: Operation,
+    request: &Value,
+) -> Result<Value, ErrorBody> {
+    match operation {
+        Operation::ActorCreate => run(workspace, sender, create_actor, request),
+        Operation::ActorDeactivate => run(workspace, sender, deactivate_actor, request),
+        Operation::ActorList => run(workspace, sender, list_actors, request),
+        Operation::ActorReactivate => run(workspace, sender, reactivate_actor, request),
+        Operation::ActorShow => run(workspace, sender, show_actor, request),
+        Operation::ActorUpdate => run(workspace, sender, update_actor, request),
+        Operation::EventList => run(workspace, sender, list_events, request),
+        Operation::GrantGive => run(workspace, sender, give_grant, request),
+        Operation::GrantList => run(workspace, sender, list_grants, request),
+        Operation::GrantRevoke => run(workspace, sender, revoke_grant, request),
+        Operation::LabelArchive => run(workspace, sender, archive_label, request),
+        Operation::LabelCreate => run(workspace, sender, create_label, request),
+        Operation::LabelList => run(workspace, sender, list_labels, request),
+        Operation::LabelRestore => run(workspace, sender, restore_label, request),
+        Operation::LabelUpdate => run(workspace, sender, update_label, request),
+        Operation::LaneArchive => run(workspace, sender, archive_lane, request),
+        Operation::LaneCreate => run(workspace, sender, create_lane, request),
+        Operation::LaneList => run(workspace, sender, list_lanes, request),
+        Operation::LaneRestore => run(workspace, sender, restore_lane, request),
+        Operation::LaneShow => run(workspace, sender, show_lane, request),
+        Operation::LaneUpdate => run(workspace, sender, update_lane, request),
+        Operation::RelationAdd => run(workspace, sender, add_relation, request),
+        Operation::RelationList => run(workspace, sender, list_relations, request),
+        Operation::RelationRemove => run(workspace, sender, remove_relation, request),
+        Operation::StatusArchive => run(workspace, sender, archive_status, request),
+        Operation::StatusCreate => run(workspace, sender, create_status, request),
+        Operation::StatusReorder => run(workspace, sender, reorder_statuses, request),
+        Operation::StatusRestore => run(workspace, sender, restore_status, request),
+        Operation::StatusUpdate => run(workspace, sender, update_status, request),
+        Operation::TaskAssign => run(workspace, sender, assign_task, request),
+        Operation::TaskCreate => run(workspace, sender, create_task, request),
+        Operation::TaskList => run(workspace, sender, list_tasks, request),
+        Operation::TaskNext => run(workspace, sender, next_task, request),
+        Operation::TaskRelease => run(workspace, sender, release_task, request),
+        Operation::TaskSetMetadata => run(workspace, sender, set_task_metadata, request),
+        Operation::TaskMoveLane => run(workspace, sender, move_task_lane, request),
+        Operation::TaskSetStatus => run(workspace, sender, set_task_status, request),
+        Operation::TaskShow => run(workspace, sender, show_task, request),
+        Operation::TaskTake => run(workspace, sender, take_task, request),
+        Operation::TaskUpdate => run(workspace, sender, update_task, request),
+        Operation::TokenCreate => run(workspace, sender, create_token, request),
+        Operation::TokenList => run(workspace, sender, list_tokens, request),
+        Operation::TokenRevoke => run(workspace, sender, revoke_token, request),
+        Operation::WorkspaceShow => run(workspace, sender, show_workspace, request),
+        Operation::WorkspaceUpdate => run(workspace, sender, update_workspace, request),
+    }
+}
+
+fn run<Q: FromFields>(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
+    request: &Value,
+) -> Result<Value, ErrorBody> {
+    steps(workspace.context(), sender, read(request).unwrap())
+        .result
+        .map(|reply| serde_json::to_value(reply).unwrap())
+        .map_err(|error| error.body())
+}

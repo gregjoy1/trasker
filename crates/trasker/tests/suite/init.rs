@@ -439,6 +439,33 @@ fn the_agent_cannot_make_a_lane() {
     assert_eq!(lanes(&client), "No lanes.\n");
 }
 
+/// The local agent has `work` on the first lane, and that gives it no right to
+/// add a second one.
+#[test]
+fn only_the_human_adds_a_later_lane_and_the_local_agent_gets_work_on_it() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let web = directory(&client, "web");
+
+    run_in(&client, &directory(&client, "shop"), &AS_HUMAN).success();
+
+    let before = configuration(&client);
+    let init = ["init", "--workspace", "personal", "--yes", "--as", "agent"];
+
+    run_in(&client, &web, &init).assert_error(1, "access_denied");
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "SHOP        shop\n");
+
+    run_in(&client, &web, &AS_HUMAN).success();
+    assert_eq!(lanes(&client), "SHOP        shop\nWEB         web\n");
+
+    // `task take` needs `work`. The default token is the agent.
+    run_in(&client, &web, &["task", "create", "One"]).success();
+    run_in(&client, &web, &["task", "take", "WEB-1"]).success();
+    run_in(&client, &web, &["lane", "update", "WEB", "--name", "Site"])
+        .assert_error(1, "access_denied");
+}
+
 #[test]
 fn only_init_creates_a_configuration_that_the_caller_names() {
     let client = ClientHome::new();
