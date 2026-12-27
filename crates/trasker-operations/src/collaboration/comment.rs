@@ -2,14 +2,14 @@ use serde_json::json;
 use trasker_domain::{
     Changed, CommentId, LongText, TaskId, Timestamp,
     access::{Guarded, Origin},
-    collaboration::{Comment, NewComment},
+    collaboration::{Comment, EditError, NewComment, OldAnswer},
     work::{Task, TaskKey},
 };
 use trasker_protocol::{
     self as protocol, CommentQuestion, CommentedTask, LinkedActor, ObjectId, Page,
 };
 
-use super::question::reply_state;
+use super::question::{answer_error, reply_state};
 use crate::{
     Answer, Context, OperationError, PageRequest, Sender, TaskReference,
     access::{reply_origin, requested_origin},
@@ -59,6 +59,7 @@ pub fn add_comment(
             reply_to: None,
             body,
             origin,
+            accept: None,
         };
 
         add(context, reader, caller, &permit, &task.task, message)
@@ -108,6 +109,7 @@ pub fn reply_to_comment(
             reply_to: Some(&other),
             body,
             origin,
+            accept: None,
         };
 
         add(context, reader, caller, &permit, &task.task, message)
@@ -119,6 +121,8 @@ pub(super) struct Message<'a> {
     pub(super) reply_to: Option<&'a Comment>,
     pub(super) body: LongText,
     pub(super) origin: Option<Origin>,
+    /// Makes the comment the answer of the question above it.
+    pub(super) accept: Option<OldAnswer>,
 }
 
 /// Adds a comment to a task. If this answers a question, the question records it.
@@ -134,6 +138,7 @@ pub(super) fn add(
         reply_to,
         body,
         origin,
+        accept,
     } = message;
     let id = CommentId::new(context.ids.next());
     let comment = Comment::add(NewComment {
@@ -145,20 +150,36 @@ pub(super) fn add(
         origin: caller.origin.of_new_object(origin),
         created_at: caller.now,
     });
-    let question = match comment.object().parent() {
-        Some(parent) => reader
-            .comment(parent)?
-            .and_then(|parent| parent.comment.record_reply(comment.object(), task.lane())),
+    let question = match parent_of(reader, comment.object())? {
+        Some(parent) => parent.record_reply(comment.object(), task.lane())?,
         None => None,
+    };
+    let answered = match (&question, accept) {
+        (Some(question), Some(old_answer)) => Some(
+            question
+                .object()
+                .accept(comment.object(), caller.actor(), old_answer, task.lane())
+                .map_err(|error| answer_error(error, question.object(), id))?,
+        ),
+        _ => None,
     };
     let mut changes = with_mentions(context, reader, caller, permit, task, comment)?;
 
     // The question points to the reply, so the store needs the reply first.
-    if let Some(question) = question {
+    for question in [question, answered].into_iter().flatten() {
         changes.add(context.ids, Change::Comment(question));
     }
 
     Ok((changes, id))
+}
+
+/// The top-level comment that a reply belongs to.
+fn parent_of(reader: &dyn Reader, reply: &Comment) -> Result<Option<Comment>, StoreError> {
+    let Some(parent) = reply.parent() else {
+        return Ok(None);
+    };
+
+    Ok(reader.comment(parent)?.map(|listed| listed.comment))
 }
 
 /// The changes for a new comment and for what its text mentions.
@@ -211,8 +232,21 @@ pub fn edit_comment(
     context.command(sender, request, |reader, caller, request| {
         let (comment, task, permit) = caller.comment(reader, request.comment)?;
         let edited = comment
-            .edit(caller.actor(), request.body, task.task.lane(), caller.now)
-            .map_err(|_| OperationError::NotAuthor(comment.id()))?;
+            .edit(
+                caller.actor(),
+                request.body,
+                parent_of(reader, &comment)?.as_ref(),
+                task.task.lane(),
+                caller.now,
+            )
+            .map_err(|error| match error {
+                EditError::NotAuthor => OperationError::NotAuthor(comment.id()),
+                EditError::AcceptedAnswer(question) => OperationError::AnswerAccepted {
+                    question,
+                    answer: comment.id(),
+                },
+                EditError::Closed(closed) => closed.into(),
+            })?;
         let edited = mention_actors(reader, edited, Some(&comment), &task.task)?;
         let body_changes = edited.object().body() != comment.body();
         let keys = edited.object().mentioned_keys();

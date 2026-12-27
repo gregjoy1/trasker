@@ -89,6 +89,8 @@ stored_names! {
     }
     QuestionState {
         Open = "open",
+        Answered = "answered",
+        Withdrawn = "withdrawn",
     }
     ArtifactUsage {
         Input = "input",

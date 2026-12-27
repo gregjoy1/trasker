@@ -83,11 +83,13 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Comments.** `POST /v1/comments/add` has `task` and `body`, and optionally `origin`. `POST /v1/comments/<id>/reply` has `body`, and optionally `origin`. `POST /v1/comments/<id>/edit` has only `body`. The list needs `task`. It contains the comments and their replies in one order, the oldest first. In a reply, `parent` is `{"id": "..."}` for a reply to a comment, and otherwise `null`.
 
-**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin`. `POST /v1/questions/<id>/reply` has `body`, and optionally `origin`. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
+**Questions.** `POST /v1/questions/ask` has `task`, `asked_actor` and `body`, and optionally `origin`. `POST /v1/questions/<question>/reply` has `body`, and optionally `origin`. Here `<question>` is the `id` of the question, or the key of a task with exactly one open question to or from the caller. A question is a comment, and its `id` is the `id` of this comment. For a comment that is not a question, these routes give `not_found`.
 
+- `POST /v1/questions/<question>/reply` also takes `accept`, which makes the reply the answer. `POST /v1/questions/<id>/accept` has the `id` of an older reply in `reply`. For a comment that is not a reply to this question, the error is `not_found`. Both take `replace`, which replaces an answer. Without `accept`, a `reply` with `replace` gives `invalid_value`.
+- `POST /v1/questions/<id>/withdraw` has no values of its own.
 - `GET /v1/questions/<id>` gives the question with all its `replies`, the oldest first.
 - `GET /v1/questions` gives the [open questions](queries.md#queries-first) to and from the caller, without the replies. `task` selects one task. `my_turn=true` selects those where it is the turn of the caller. `session` selects those that this session of the caller asked.
-- `last_reply` has the `id`, the `author` and the time of the newest reply, or is `null`. `is_my_turn` is for the caller.
+- `last_reply` has the `id`, the `author` and the time of the newest reply, or is `null`. `answer` has the `id` of the accepted reply, or is `null`. `is_my_turn` is for the caller.
 - A comment has the field `question`. For a question, it has `asked_actor` and `state`, and otherwise it is `null`.
 - The full task has the list `open_questions`.
 

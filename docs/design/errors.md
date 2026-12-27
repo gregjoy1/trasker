@@ -38,6 +38,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `route_unknown` | An unknown path, or a wrong method | Use a route that the message names |
 | | `cursor_mismatch` | A cursor with other filters or another order | Start the list again |
 | | `request_id_reused` | The same `request_id` with different content | Use a new `request_id` |
+| | `question_ambiguous` | A `reply` names a question with a task key, but the task has no open question to or from the caller, or more than one | Give the identifier of the question. The error lists the open questions. |
 | `unauthenticated` | `token_invalid` | A missing, unknown, expired or revoked token, or a deactivated actor | Tell a human |
 | `denied` | `access_denied` | The level is too low | Ask an admin. The error gives the necessary level and scope, with the key of a lane or the name of a project. |
 | `not_found` | `not_found` | Any object or name, such as an unknown label. For a task, a label of a different lane is also unknown. | Check the name. The error gives the type of the object. |
@@ -62,6 +63,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access, or a deactivated one | Select a different actor |
 | | `not_author` | An edit of the comment of a different actor. No level permits it, so the class is not `denied`. | Add a reply |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
+| | `question_of_others` | An actor accepts a reply to a question that it did not ask, and that does not ask it. No level permits it. | Add a reply without `--accept` |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
 | | `answer_accepted` | An edit of an accepted answer | Reply again, and replace the answer |
 | | `metadata_full` | More than 100 metadata keys | Remove a key |
@@ -86,7 +88,6 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `version_required` | A change to a title or a description without `--version`, or a change to a task with `--request-id` and without `--version` |
 | | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
-| | `question_ambiguous` | The task has no open question to or from the caller, or more than one. The error lists them. |
 | `refused` | `secret_not_saved` | `token create --save` could not save the secret after the server made the token. The message gives the token to revoke. |
 | | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |

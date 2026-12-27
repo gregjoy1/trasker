@@ -45,10 +45,12 @@ pub enum Operation {
     ProjectSetStatus,
     ProjectShow,
     ProjectUpdate,
+    QuestionAccept,
     QuestionAsk,
     QuestionList,
     QuestionReply,
     QuestionShow,
+    QuestionWithdraw,
     RelationAdd,
     RelationList,
     RelationRemove,
@@ -115,7 +117,7 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 67] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
@@ -153,10 +155,12 @@ impl Operation {
         Self::ProjectSetStatus,
         Self::ProjectShow,
         Self::ProjectUpdate,
+        Self::QuestionAccept,
         Self::QuestionAsk,
         Self::QuestionList,
         Self::QuestionReply,
         Self::QuestionShow,
+        Self::QuestionWithdraw,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
@@ -456,6 +460,14 @@ impl Operation {
                 path: "/v1/projects/{project}/update",
                 level: Some(Level::Work),
             },
+            // Only the asker and the asked actor. No level replaces this.
+            Self::QuestionAccept => Entry {
+                object: "question",
+                name: "accept",
+                method: Method::Post,
+                path: "/v1/questions/{question}/accept",
+                level: Some(Level::Comment),
+            },
             Self::QuestionAsk => Entry {
                 object: "question",
                 name: "ask",
@@ -483,6 +495,14 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/questions/{question}",
                 level: Some(Level::Read),
+            },
+            // `admin` on the lane, if the caller is not the asker.
+            Self::QuestionWithdraw => Entry {
+                object: "question",
+                name: "withdraw",
+                method: Method::Post,
+                path: "/v1/questions/{question}/withdraw",
+                level: Some(Level::Comment),
             },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {
@@ -704,10 +724,12 @@ impl Operation {
             | Self::ProjectSetStatus
             | Self::ProjectShow
             | Self::ProjectUpdate
+            | Self::QuestionAccept
             | Self::QuestionAsk
             | Self::QuestionList
             | Self::QuestionReply
             | Self::QuestionShow
+            | Self::QuestionWithdraw
             | Self::RelationAdd
             | Self::RelationList
             | Self::RelationRemove
