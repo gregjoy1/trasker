@@ -3,7 +3,7 @@
 [![Continuous integration](https://github.com/gregjoy1/trasker/actions/workflows/CI.yml/badge.svg)](https://github.com/gregjoy1/trasker/actions/workflows/CI.yml)
 
 > [!WARNING]
-> `trasker` is not complete. You can make lanes and tasks, and read them. The [build plan](docs/first-version.md) lists the parts that do not exist yet.
+> `trasker` is not complete. Agents and humans can create, find, take and close tasks in lanes, and read the events. The [build plan](docs/first-version.md) lists the parts that do not exist yet.
 
 `trasker` is a small, local task tracker for humans and agents. It is two small programs, a command line and a server, with one data directory. To discard everything, delete the directory.
 

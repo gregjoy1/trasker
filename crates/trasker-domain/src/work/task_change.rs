@@ -41,7 +41,7 @@ pub struct TaskUpdate {
     pub due_at: Edit<Timestamp>,
     /// The labels that the task must have after the change.
     pub add_labels: Vec<LabelChoice>,
-    /// The labels that it must not have. They win over the others.
+    /// The labels that it must not have. One label cannot be in both lists.
     pub remove_labels: Vec<LabelChoice>,
     pub parent: Edit<NewParent>,
 }
