@@ -10,8 +10,10 @@ use trasker_protocol::{
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, choices, edit, exchange, indented, key, keys, list,
-    question, relation::RelationArguments,
+    Completion, PageArguments,
+    artifact::{AttachArguments, attach},
+    call, call_with, choices, edit, exchange, indented, key, keys, list, question,
+    relation::RelationArguments,
 };
 use crate::{
     arguments::CommonArguments,
@@ -28,7 +30,7 @@ pub(crate) enum TaskCommand {
     /// Reserve a task for one actor. Its hold starts when this actor takes it
     Assign(AssignArguments),
     /// Make a task, and print its key
-    Create(CreateArguments),
+    Create(Box<CreateArguments>),
     /// List the open tasks that you can read, by priority and then by age. A task
     /// must match all filters
     List(Box<ListArguments>),
@@ -115,6 +117,9 @@ pub(crate) struct CreateArguments {
     /// Set a metadata key to a number, or to true or false. It can repeat
     #[arg(long, value_name = "KEY=JSON", value_parser = json_entry)]
     metadata_json: Vec<Entry>,
+
+    #[command(flatten)]
+    artifacts: AttachArguments,
 }
 
 #[derive(Debug, Args)]
@@ -551,7 +556,7 @@ pub(super) fn run(
         }
         TaskCommand::Create(arguments) => {
             let selection = Selection::find(common)?;
-            let request = create(arguments, &selection)?;
+            let request = create(*arguments, &selection, output)?;
 
             call_with(&selection, output, &request, changed)
         }
@@ -728,7 +733,11 @@ fn warn_without_session(selection: &Selection, output: Output) {
     }
 }
 
-fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTask, ClientError> {
+fn create(
+    arguments: CreateArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<CreateTask, ClientError> {
     let CreateArguments {
         title,
         lane,
@@ -745,6 +754,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         external_ref,
         metadata,
         metadata_json,
+        artifacts,
     } = arguments;
     let lane = lane
         .or_else(|| selection.lane.clone())
@@ -766,7 +776,8 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         origin,
         external_ref: external_ref.map(|text| texts.one_line(text)).transpose()?,
         metadata: entries([metadata, metadata_json].concat())?,
-        artifacts: Vec::new(),
+        // The last value, because a mistake in a different one must send no file.
+        artifacts: attach(artifacts, selection, output)?,
     })
 }
 

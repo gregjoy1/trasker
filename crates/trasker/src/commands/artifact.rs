@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 use serde_json::{Value, json};
 use trasker_protocol::{
     AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, Choice, ExternalOrigin,
@@ -131,6 +131,54 @@ pub(crate) struct AddArguments {
     replaces: Option<String>,
 }
 
+/// The artifacts that come with a new object. They all have the same usage.
+#[derive(Debug, Args)]
+#[command(group = ArgGroup::new("attached").multiple(true))]
+pub(super) struct AttachArguments {
+    /// Attach a file on this computer, with a maximum of 100 MB. The text before
+    /// the first `=` is the title of the artifact. It can repeat
+    #[arg(
+        long = "artifact-file",
+        value_name = "TITLE=PATH",
+        value_parser = attached,
+        group = "attached",
+        requires = "usage"
+    )]
+    files: Vec<Attached>,
+
+    /// Attach a link. The text before the first `=` is the title of the artifact.
+    /// It can repeat
+    #[arg(
+        long = "artifact-uri",
+        value_name = "TITLE=LINK",
+        value_parser = attached,
+        group = "attached",
+        requires = "usage"
+    )]
+    links: Vec<Attached>,
+
+    /// Whether the work uses the attached files and links (`input`) or produces
+    /// them (`output`)
+    #[arg(
+        long = "artifact-usage",
+        value_name = "USAGE",
+        value_parser = choices::<ArtifactUsage>(),
+        requires = "attached"
+    )]
+    usage: Option<ArtifactUsage>,
+}
+
+/// The title of an artifact, with its path or its link.
+type Attached = (String, String);
+
+/// A link often contains `=`, so only the first one is a separator.
+fn attached(argument: &str) -> Result<Attached, String> {
+    argument
+        .split_once('=')
+        .map(|(title, content)| (title.to_owned(), content.to_owned()))
+        .ok_or_else(|| "write a title, then `=`, then the path or the link".to_owned())
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct ListArguments {
     #[command(flatten)]
@@ -237,6 +285,36 @@ fn add(
         artifact,
         replaces,
     })
+}
+
+/// Sends the files of a new object, and gives all its artifacts: first the files,
+/// then the links. Call this after all other checks of the arguments.
+pub(super) fn attach(
+    arguments: AttachArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<Vec<NewArtifact>, ClientError> {
+    let AttachArguments {
+        files,
+        links,
+        usage,
+    } = arguments;
+    // The parser refuses a file or a link without it.
+    let Some(usage) = usage else {
+        return Ok(Vec::new());
+    };
+    let files = files.into_iter().map(|(title, path)| {
+        let path = Path::new(&path);
+        // Only a path such as `..` has no name.
+        let name = name_of(path).map_err(|_| ClientError::NotAFile(path.to_owned()))?;
+
+        new_file(selection, output, title, usage, path, name, None)
+    });
+    let links = links
+        .into_iter()
+        .map(|(title, uri)| Ok(new_link(title, usage, Some(uri))));
+
+    files.chain(links).collect()
 }
 
 fn new_link(title: String, usage: ArtifactUsage, uri: Option<String>) -> NewArtifact {
