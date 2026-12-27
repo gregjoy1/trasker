@@ -99,6 +99,9 @@ pub enum EventData {
     LabelArchived(LabelArchiving),
     LabelRestored(LabelArchiving),
     LaneCreated(Lane),
+    LaneUpdated(LaneUpdated),
+    LaneArchived(LaneId),
+    LaneRestored(LaneId),
     StatusCreated(Status),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
@@ -160,6 +163,16 @@ pub struct LabelUpdated {
 pub struct LabelArchiving {
     pub label: LabelId,
     pub scope: Scope,
+}
+
+/// New values of a lane. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Lane` describe the values")]
+pub struct LaneUpdated {
+    pub lane: LaneId,
+    pub name: Option<Replaced<Name>>,
+    pub description: Option<Replaced<Option<Summary>>>,
+    pub default_status: Option<Replaced<StatusId>>,
 }
 
 /// New content of a task. A value that did not change is `None`.
@@ -280,6 +293,9 @@ impl EventData {
             Self::LabelArchived(_) => EventType::LabelArchived,
             Self::LabelRestored(_) => EventType::LabelRestored,
             Self::LaneCreated(_) => EventType::LaneCreated,
+            Self::LaneUpdated(_) => EventType::LaneUpdated,
+            Self::LaneArchived(_) => EventType::LaneArchived,
+            Self::LaneRestored(_) => EventType::LaneRestored,
             Self::StatusCreated(_) => EventType::StatusCreated,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
@@ -314,6 +330,8 @@ impl EventData {
                 Subject::Label(change.label)
             }
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
+            Self::LaneUpdated(change) => Subject::Lane(change.lane),
+            Self::LaneArchived(lane) | Self::LaneRestored(lane) => Subject::Lane(*lane),
             Self::StatusCreated(status) => Subject::Status(status.id()),
             Self::TaskCreated(task) => Subject::Task(task.id()),
             Self::TaskUpdated(TaskUpdated { of, .. })
@@ -339,6 +357,8 @@ impl EventData {
     pub fn lanes(&self) -> Vec<LaneId> {
         match self {
             Self::LaneCreated(lane) => vec![lane.id()],
+            Self::LaneUpdated(change) => vec![change.lane],
+            Self::LaneArchived(lane) | Self::LaneRestored(lane) => vec![*lane],
             Self::StatusCreated(status) => vec![status.lane()],
             Self::TaskCreated(task) => vec![task.lane()],
             Self::TaskUpdated(TaskUpdated { of, .. })
@@ -399,6 +419,9 @@ impl EventData {
             | Self::LabelArchived(_)
             | Self::LabelRestored(_)
             | Self::LaneCreated(_)
+            | Self::LaneUpdated(_)
+            | Self::LaneArchived(_)
+            | Self::LaneRestored(_)
             | Self::StatusCreated(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)

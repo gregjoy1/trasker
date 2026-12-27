@@ -281,8 +281,8 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
         "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
          BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
         "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
-         BEGIN INSERT INTO lanes (id, key, name, default_status_id)
-         VALUES ('bad', 'BAD', 'Bad', 'missing'); END",
+         BEGIN INSERT INTO lanes (id, key, name, default_status_id, is_archived)
+         VALUES ('bad', 'BAD', 'Bad', 'missing', 0); END",
     ] {
         change_store(&workspace, refusal);
 

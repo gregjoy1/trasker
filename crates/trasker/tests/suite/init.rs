@@ -495,6 +495,41 @@ fn two_directories_can_use_one_lane() {
     assert!(unclear.stderr.contains("--key"));
 }
 
+/// The answer is the same for a token that sees only a part of the lane.
+#[test]
+fn init_refuses_an_archived_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let human = |arguments: &[&str]| client.run(&[arguments, &["--as", "human"]].concat());
+    let shop = directory(&client, "shop");
+    let before = configuration(&client);
+
+    human(&["lane", "create", "Shop", "--key", "SHOP"]).success();
+    human(&["grant", "give", "agent", "submit", "--lane", "SHOP"]).success();
+    human(&["lane", "archive", "SHOP"]).success();
+
+    for flags in [["--lane", "Shop"], ["--lane", "shop"], ["--key", "shop"]] {
+        for token in ["human", "agent"] {
+            let identity = ["init", "--workspace", "personal", "--yes", "--as", token];
+            let refused = run_in(&client, &shop, &[&identity[..], &flags].concat());
+
+            refused.assert_error(1, "archived");
+            assert!(refused.stderr.contains("admin"), "{refused:?}");
+            assert!(refused.stderr.contains("trasker lane restore SHOP"));
+        }
+    }
+
+    assert_eq!(configuration(&client), before);
+
+    human(&["lane", "restore", "SHOP"]).success();
+    run_in(
+        &client,
+        &shop,
+        &[&AS_HUMAN[..], &["--lane", "Shop"]].concat(),
+    )
+    .success();
+}
+
 #[test]
 fn in_a_terminal_init_asks_for_the_values_and_then_confirms() {
     let client = ClientHome::new();

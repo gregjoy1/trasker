@@ -239,7 +239,7 @@ impl<T: HasConnection> Reader for T {
     fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes WHERE id = ?1",
+            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes WHERE id = ?1",
             params![id.to_string()],
             lane,
         )
@@ -248,7 +248,7 @@ impl<T: HasConnection> Reader for T {
     fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes WHERE key = ?1",
+            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes WHERE key = ?1",
             params![key.as_str()],
             lane,
         )
@@ -257,7 +257,7 @@ impl<T: HasConnection> Reader for T {
     fn lanes(&self) -> Result<Vec<Lane>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes ORDER BY key",
+            "SELECT id, key, name, description, default_status_id, is_archived FROM lanes ORDER BY key",
             [],
             lane,
         )
@@ -279,6 +279,21 @@ impl<T: HasConnection> Reader for T {
                 }))
             },
         )
+    }
+
+    fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError> {
+        let closed = tasks::closed_types();
+        let count = one(
+            self.connection(),
+            &format!(
+                "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
+                 WHERE statuses.lane_id = ?1 AND type NOT IN {closed}"
+            ),
+            params![lane.to_string()],
+            |row| Ok(row.get("count")?),
+        )?;
+
+        Ok(count.unwrap_or_default())
     }
 
     fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError> {
@@ -617,6 +632,7 @@ fn lane(row: &Row<'_>) -> Result<Lane, StoreError> {
         name: checked(row, "name", |name| Name::new(name).ok())?,
         description: optional_text(row, "description")?,
         default_status: StatusId::new(uuid(row, "default_status_id")?),
+        is_archived: row.get("is_archived")?,
     }))
 }
 

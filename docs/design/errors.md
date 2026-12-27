@@ -71,7 +71,7 @@ What a caller gets when a command fails, and what it must do next.
 
 ## Codes from the command line [first]
 
-The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server.
+The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. If `trasker init` finds an archived lane, it uses `archived`.
 
 | Class | Code | Cause |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ The command line finds these itself. They have the same form. For a [wrong argum
 
 1. **Format.** The server checks the sizes, characters and fields first, and reports all these mistakes together. These checks do not read the store, so they show nothing hidden.
 2. **Repeat.** The server looks for the `request_id` of the actor. A [repeat](events.md#rules-for-all-changes) skips the other checks, because it changes nothing. Its reply shows only what the caller can see now.
-3. **Access.** The server checks it before all rules.
+3. **Access.** The server checks it before all rules except one. An [archived lane](flow.md#lane-first) refuses a change directly after the access to it, because no newer version or holder would help. In `task create`, this check comes after the search for the `external_ref`.
 4. **Expected values.** The server checks the version, and then the holder.
 5. **Rules.** One of them needs `admin` to release or assign the task of a different actor, and gives `access_denied`. It comes after the expected holder, so that a late command learns that the holder changed. The server reports only the first failure of access, expected values and rules.
 

@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
     access::{Grant, Scope},
-    events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
+    events::{
+        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, TaskUpdated,
+    },
     work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
@@ -86,14 +88,15 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("description", optional(label.description(), text)),
         ]),
         EventData::LabelUpdated(change) => label_updated(change),
-        EventData::LabelArchived(_) => archiving(true),
-        EventData::LabelRestored(_) => archiving(false),
+        EventData::LabelArchived(_) | EventData::LaneArchived(_) => archiving(true),
+        EventData::LabelRestored(_) | EventData::LaneRestored(_) => archiving(false),
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
             ("description", optional(lane.description(), text)),
             ("default_status", status(lane.default_status())),
         ]),
+        EventData::LaneUpdated(change) => lane_updated(change),
         EventData::StatusCreated(status) => created([
             ("lane", lane(status.lane())),
             ("name", text(status.name())),
@@ -230,6 +233,39 @@ fn label_updated(change: &LabelUpdated) -> Changes {
                     optional(description.as_ref(), text)
                 })
             }),
+        ),
+    ];
+
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
+/// It has only the fields that changed.
+fn lane_updated(change: &LaneUpdated) -> Changes {
+    let LaneUpdated {
+        lane: _,
+        name,
+        description,
+        default_status,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        (
+            "description",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), text)
+                })
+            }),
+        ),
+        (
+            "default_status",
+            default_status
+                .as_ref()
+                .map(|change| both(change, |id| status(*id))),
         ),
     ];
 

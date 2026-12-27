@@ -101,6 +101,9 @@ pub trait Reader {
     /// The statuses of a lane, by position.
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError>;
 
+    /// The number of open tasks in a lane.
+    fn open_task_count(&self, lane: LaneId) -> Result<u32, StoreError>;
+
     /// The number for the next task of a lane. No task has or had it. When a
     /// task is saved, the store increases it.
     fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError>;

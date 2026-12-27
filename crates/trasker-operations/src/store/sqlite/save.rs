@@ -29,7 +29,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Grant(changed) => grant(connection, changed)?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
             Change::Label(changed) => label(connection, changed)?,
-            Change::Lane(changed) => lane(connection, changed.object())?,
+            Change::Lane(changed) => lane(connection, changed)?,
             Change::Status(changed) => status(connection, changed.object())?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
@@ -206,21 +206,33 @@ fn check_saved(rows: usize, object: &str, id: impl Display) -> Result<(), StoreE
     Ok(())
 }
 
-fn lane(connection: &Connection, lane: &Lane) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO lanes (id, key, name, description, default_status_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            lane.id().to_string(),
-            lane.key().as_str(),
-            lane.name().as_str(),
-            lane.description().map(ShortText::as_str),
-            lane.default_status().to_string(),
-        ])?;
+const NEW_LANE: &str = "INSERT INTO lanes
+     (id, key, name, description, default_status_id, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_LANE`.
+const EXISTING_LANE: &str = "UPDATE lanes SET
+     key = ?2, name = ?3, description = ?4, default_status_id = ?5, is_archived = ?6
+     WHERE id = ?1";
+
+fn lane(connection: &Connection, changed: &Changed<Lane>) -> Result<(), StoreError> {
+    let lane = changed.object();
+    let sql = if changed.is_new() {
+        NEW_LANE
+    } else {
+        EXISTING_LANE
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        lane.id().to_string(),
+        lane.key().as_str(),
+        lane.name().as_str(),
+        lane.description().map(ShortText::as_str),
+        lane.default_status().to_string(),
+        lane.is_archived(),
+    ])?;
+
+    check_saved(saved, "lane", lane.id())
 }
 
 fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
