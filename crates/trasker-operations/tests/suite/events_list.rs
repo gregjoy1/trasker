@@ -302,6 +302,7 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
                 "key": created(json!("ENG-1")),
                 "title": created(json!("Fix login")),
                 "description": created(Value::Null),
+                "description_origin": created(Value::Null),
                 "lane": created(linked(&lane)),
                 "status": created(json!({"id": status})),
                 "status_type": created(json!("todo")),

@@ -160,7 +160,14 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
     Ok(created([
         ("key", text(task.key())),
         ("title", text(task.title())),
-        ("description", optional(task.description(), text)),
+        (
+            "description",
+            optional(task.description(), |value| text(&value.text)),
+        ),
+        (
+            "description_origin",
+            optional(task.description(), |value| name(value.origin)),
+        ),
         ("lane", lane(task.lane())),
         ("status", status(task.status())),
         ("status_type", name(task.status_type())),
@@ -297,7 +304,15 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
             "description",
             description.as_ref().map(|description| {
                 both(description, |description| {
-                    optional(description.as_ref(), text)
+                    optional(description.as_ref(), |value| text(&value.text))
+                })
+            }),
+        ),
+        (
+            "description_origin",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), |value| name(value.origin))
                 })
             }),
         ),

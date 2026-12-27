@@ -365,9 +365,11 @@ impl History {
     /// only as a word, so this needs no Markdown.
     fn read_mentions(&mut self, id: TaskId) {
         let task = &self.tasks[&id];
-        let text = match (task.origin, &task.description) {
-            (Origin::Internal, Some(text)) => text.as_str(),
-            (Origin::Internal, None) | (Origin::External, _) => "",
+        let text = match &task.description {
+            Some(description) if description.origin == Origin::Internal => {
+                description.text.as_str()
+            }
+            Some(_) | None => "",
         };
         let keys: BTreeSet<_> = text
             .split_whitespace()

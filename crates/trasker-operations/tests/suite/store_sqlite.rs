@@ -168,6 +168,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             r#"{"key":{"old":null,"new":"SHOP-1"},"#,
             r#""title":{"old":null,"new":"Fix login"},"#,
             r#""description":{"old":null,"new":"One\nTwo\n"},"#,
+            r#""description_origin":{"old":null,"new":"external"},"#,
             r#""lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
             r#""status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"},"#,
             r#""status_type":{"old":null,"new":"todo"},"#,

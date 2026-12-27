@@ -34,8 +34,8 @@ pub use relation::{
 };
 pub use sub_tasks::{OpenSubTasks, ParentClosed};
 pub use task::{
-    CreateTaskError, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task,
-    Title,
+    CreateTaskError, Description, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown,
+    StoredTask, Task, Title,
 };
 pub(crate) use task_change::replace;
 pub use task_change::{
