@@ -78,6 +78,12 @@ impl Story {
         self.succeed(self.client.command(arguments).current_dir(directory))
     }
 
+    /// Runs `trasker` in a directory. It must find nothing yet, which has the
+    /// exit code 3.
+    pub(crate) fn trasker_finds_nothing(&self, directory: &Path, arguments: &[&str]) {
+        self.end_with(3, self.client.command(arguments).current_dir(directory));
+    }
+
     /// Runs `trasker-server`. It must succeed.
     pub(crate) fn trasker_server(&self, arguments: &[&str]) -> Finished {
         self.succeed(&mut self.client.home.command(arguments))
@@ -99,9 +105,13 @@ impl Story {
     }
 
     fn succeed(&self, command: &mut Command) -> Finished {
+        self.end_with(0, command)
+    }
+
+    fn end_with(&self, code: i32, command: &mut Command) -> Finished {
         let finished = self.run(command, LIMIT_OF_COMMAND);
 
-        assert_eq!(finished.code, Some(0), "the exit code is wrong");
+        assert_eq!(finished.code, Some(code), "the exit code is wrong");
 
         finished
     }

@@ -43,13 +43,13 @@ The other examples leave out `--session`.
 
 **If you stop early**, release the task, so that others can take it:
 
-1. If its status has the type `active`, move it back. Otherwise `trasker task next` does not find it.
-2. Read the holder. If `assignee_session` is not your session, the hold is not yours. Leave it, unless the human asks you to release it.
+1. Read the holder. If `assignee_session` is not your session, the hold is not yours. Change nothing, unless the human asks you to release the task.
+2. If the status has the type `active`, move the task back. Otherwise `trasker task next` finds it only with a filter.
 3. Release the task with the `handle` of the `assignee`, the `assignee_session` and the `taken_at` that you read. Without them, you can remove a newer hold. Give the state of the work as the reason.
 
 ```sh
-trasker task set-status ENG-12 --type todo --version 4190
 trasker task show ENG-12 --json
+trasker task set-status ENG-12 --type todo --version 4190
 trasker task release ENG-12 --expected-assignee agent \
   --expected-session login-fix-7f3a --expected-taken-at 2026-12-31T16:00:00.000Z \
   --reason "The fix is on the branch fix-login. The tests are missing."

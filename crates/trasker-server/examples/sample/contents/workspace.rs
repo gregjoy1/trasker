@@ -11,14 +11,19 @@ use trasker_operations::{
     fields::{Fields, FromFields},
     flow::create_lane,
     store::sqlite::{SqliteStore, StoreLock},
-    work::create_task,
+    work::{assign_task, create_label, create_task, set_task_status, show_task, take_task},
 };
-use trasker_protocol::{CreateLane, CreateTask, StatusType, time_to_text};
+use trasker_protocol::{
+    AssignTask, CreateLabel, CreateLane, CreateTask, ExpectedHolder, SetTaskStatus, ShowTask,
+    StatusType, TakeTask, TaskOrKey, time_to_text,
+};
 
 use super::{
     SampleError,
     past::{Past, Span},
 };
+
+const HUMAN: &str = "robin";
 
 /// A new store, with everything that the real operations need.
 pub(crate) struct SampleWorkspace {
@@ -51,7 +56,7 @@ impl SampleWorkspace {
             &past,
             &past,
             WorkspaceName::new(name)?,
-            Handle::new("robin")?,
+            Handle::new(HUMAN)?,
         )?;
 
         Ok(Self {
@@ -89,8 +94,81 @@ impl SampleWorkspace {
         Ok(())
     }
 
-    pub(crate) fn task(&self, sender: Sender, task: &CreateTask) -> Result<(), SampleError> {
-        create_task(self.context(), &self.credentials(sender)?, checked(task)?).result?;
+    /// Makes a label for a lane, or for the workspace.
+    pub(crate) fn label(
+        &self,
+        lane: Option<&str>,
+        name: &str,
+        description: &str,
+    ) -> Result<(), SampleError> {
+        let request = checked(&CreateLabel {
+            name: name.to_owned(),
+            lane: lane.map(str::to_owned),
+            color: None,
+            description: Some(description.to_owned()),
+        })?;
+
+        create_label(self.context(), &self.credentials(Sender::Human)?, request).result?;
+
+        Ok(())
+    }
+
+    /// Gives the key of the new task.
+    pub(crate) fn task(&self, sender: Sender, task: &CreateTask) -> Result<String, SampleError> {
+        let created =
+            create_task(self.context(), &self.credentials(sender)?, checked(task)?).result?;
+
+        Ok(match created {
+            TaskOrKey::Task(task) => task.key,
+            TaskOrKey::Key { key } => key,
+        })
+    }
+
+    pub(crate) fn take(&self, sender: Sender, task: &str) -> Result<(), SampleError> {
+        let request = checked(&TakeTask {
+            task: task.to_owned(),
+        })?;
+
+        take_task(self.context(), &self.credentials(sender)?, request).result?;
+
+        Ok(())
+    }
+
+    /// The human reserves a task that has no assignee for the first agent.
+    pub(crate) fn reserve_for_agent(&self, task: &str) -> Result<(), SampleError> {
+        let request = checked(&AssignTask {
+            task: task.to_owned(),
+            assignee: "agent".to_owned(),
+            expected: ExpectedHolder::default(),
+        })?;
+
+        assign_task(self.context(), &self.credentials(Sender::Human)?, request).result?;
+
+        Ok(())
+    }
+
+    pub(crate) fn move_to(
+        &self,
+        sender: Sender,
+        task: &str,
+        status_type: StatusType,
+    ) -> Result<(), SampleError> {
+        let credentials = self.credentials(sender)?;
+        let request = checked(&ShowTask {
+            task: task.to_owned(),
+        })?;
+        let read = show_task(self.context(), &credentials, request).result?;
+        let request = checked(&SetTaskStatus {
+            task: task.to_owned(),
+            version: read.version,
+            status: None,
+            status_type: Some(status_type),
+            cancel_sub_tasks: false,
+            release: false,
+            expected: None,
+        })?;
+
+        set_task_status(self.context(), &credentials, request).result?;
 
         Ok(())
     }
