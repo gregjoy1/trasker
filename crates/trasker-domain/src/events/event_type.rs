@@ -59,6 +59,7 @@ macro_rules! event_types {
 event_types! {
     Workspace = "workspace" {
         WorkspaceInitialized = "workspace.initialized",
+        WorkspaceUpdated = "workspace.updated",
     }
     Actor = "actor" {
         ActorCreated = "actor.created",

@@ -10,4 +10,7 @@ pub use actor::{
 };
 pub(crate) use actor::{find_actor, reply_origin, requested_origin};
 pub use secret::{Secret, SecretError, SecretHash};
-pub use workspace::{InitializeError, Initialized, initialize};
+pub use workspace::{
+    InitializeError, Initialized, ShowWorkspace, UpdateWorkspace, initialize, show_workspace,
+    update_workspace,
+};

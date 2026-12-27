@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
     actor::ActorCommand, event::EventCommand, init::InitArguments, label::LabelCommand,
-    lane::LaneCommand, relation::RelationCommand, task::TaskCommand,
+    lane::LaneCommand, relation::RelationCommand, task::TaskCommand, workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -83,4 +83,7 @@ pub(crate) enum Command {
     /// Units of work
     #[command(subcommand)]
     Task(Box<TaskCommand>),
+    /// The full contents of one store
+    #[command(subcommand)]
+    Workspace(WorkspaceCommand),
 }

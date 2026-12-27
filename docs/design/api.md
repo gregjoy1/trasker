@@ -21,6 +21,7 @@ These routes have a different form:
 
 | Route | Function |
 | --- | --- |
+| `GET /v1/workspace`, `POST /v1/workspace/update` | The name of the [workspace](access.md#workspace-first). A server has only one workspace, so the path names none. |
 | `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. |
 | `GET /v1/events/stream` | The [event stream](#event-stream-first) |
 | `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |

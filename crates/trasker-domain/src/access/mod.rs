@@ -18,6 +18,7 @@ pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 
 use thiserror::Error;
 
+/// The limit of a handle and of the name of a workspace.
 const MAX_CHARACTERS: usize = 32;
 
 /// The rule that a handle or the name of a workspace breaks.
@@ -38,6 +39,17 @@ pub enum FormatError {
     /// A handle ends with a hyphen.
     #[error("must not end with a hyphen")]
     End,
+}
+
+impl FormatError {
+    /// The limit and the actual number of characters, if the text is too long.
+    #[must_use]
+    pub fn excess(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Length { actual } if *actual > MAX_CHARACTERS => Some((MAX_CHARACTERS, *actual)),
+            Self::Length { .. } | Self::Start | Self::Characters | Self::End => None,
+        }
+    }
 }
 
 /// Checks the rules that a handle and the name of a workspace share.

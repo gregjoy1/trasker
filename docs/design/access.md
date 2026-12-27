@@ -8,6 +8,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `id`, `name`.
 - **Commands.** `initialize`, `update`.
 - **Initialize.** `trasker-server init` makes a new workspace. See [Make a workspace](running.md#make-a-workspace).
+- **Name.** The name is only for display, and `update` changes it. A new name changes no file. See [Workspace names](running.md#client-configuration).
 - **Constraints.** A store has exactly one workspace. To serve two workspaces, run two servers.
 
 ## `Actor` [first]

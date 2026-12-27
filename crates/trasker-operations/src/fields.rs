@@ -499,7 +499,10 @@ impl From<MetadataValueError> for Problem {
 
 impl From<FormatError> for Problem {
     fn from(error: FormatError) -> Self {
-        Self::new(error.to_string())
+        Self {
+            message: error.to_string(),
+            size: error.excess(),
+        }
     }
 }
 

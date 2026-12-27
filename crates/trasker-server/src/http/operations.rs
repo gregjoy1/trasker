@@ -13,7 +13,9 @@ use axum::{
 };
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    access::{create_actor, list_actors, show_actor, update_actor},
+    access::{
+        create_actor, list_actors, show_actor, show_workspace, update_actor, update_workspace,
+    },
     events::list_events,
     fields::{FromFields, ResponseTo},
     flow::{create_lane, list_lanes},
@@ -84,6 +86,8 @@ fn handler(operation: Operation) -> Handler {
         Operation::TaskShow => query(show_task),
         Operation::TaskTake => command(take_task),
         Operation::TaskUpdate => command(update_task),
+        Operation::WorkspaceShow => query(show_workspace),
+        Operation::WorkspaceUpdate => command(update_workspace),
     }
 }
 
