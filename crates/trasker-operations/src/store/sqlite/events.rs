@@ -202,6 +202,13 @@ impl CurrentFacts {
                 project: Some("subject_id"),
                 ..Self::NONE
             },
+            ObjectType::Comment => Self {
+                lane: Some(
+                    "(SELECT tasks.lane_id FROM comments JOIN tasks ON tasks.id = comments.task_id
+                      WHERE comments.id = subject_id)",
+                ),
+                ..Self::NONE
+            },
             ObjectType::Task => Self {
                 lane: Some("(SELECT tasks.lane_id FROM tasks WHERE tasks.id = subject_id)"),
                 ..Self::NONE

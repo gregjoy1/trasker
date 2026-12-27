@@ -514,6 +514,8 @@ pub struct Task {
     /// The keys and values of other programs. A value is a text, a number, or
     /// true or false.
     pub metadata: BTreeMap<String, Value>,
+    /// The number of its comments, with the replies. `ListComments` gives them.
+    pub comment_count: u32,
     /// What the tracker calculates for this reply.
     #[serde(flatten)]
     pub calculated: CalculatedValues,

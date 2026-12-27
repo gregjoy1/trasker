@@ -125,6 +125,20 @@ CREATE UNIQUE INDEX relations_by_source ON relations (source_id, type, target_id
 
 CREATE INDEX relations_by_target ON relations (target_id, type, source_id);
 
+CREATE TABLE comments (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    -- A top-level comment, because replies have one level.
+    parent_id TEXT REFERENCES comments (id),
+    body TEXT NOT NULL,
+    author_id TEXT NOT NULL REFERENCES actors (id),
+    origin TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER
+) STRICT;
+
+CREATE INDEX comments_by_task ON comments (task_id, created_at, id);
+
 -- A table of its own, so that a change to a task does not write all its metadata
 -- again.
 CREATE TABLE task_metadata (

@@ -6,6 +6,7 @@ use rusqlite::{Connection, params};
 use trasker_domain::{
     Changed, Color, LongText, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
+    collaboration::Comment,
     events::SavedRequest,
     flow::{Lane, Status},
     planning::Project,
@@ -36,6 +37,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Project(changed) => project(connection, changed)?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
+            Change::Comment(changed) => comment(connection, changed)?,
         }
     }
 
@@ -449,6 +451,38 @@ fn relation(connection: &Connection, changed: &Changed<Relation>) -> Result<(), 
         ])?;
 
     Ok(())
+}
+
+const NEW_COMMENT: &str = "INSERT INTO comments
+     (id, task_id, parent_id, body, author_id, origin, created_at, edited_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+
+/// It has the same values as `NEW_COMMENT`.
+const EXISTING_COMMENT: &str = "UPDATE comments SET
+     task_id = ?2, parent_id = ?3, body = ?4, author_id = ?5, origin = ?6, created_at = ?7,
+     edited_at = ?8
+     WHERE id = ?1";
+
+fn comment(connection: &Connection, changed: &Changed<Comment>) -> Result<(), StoreError> {
+    let comment = changed.object();
+    let sql = if changed.is_new() {
+        NEW_COMMENT
+    } else {
+        EXISTING_COMMENT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        comment.id().to_string(),
+        comment.task().to_string(),
+        comment.parent().map(|parent| parent.to_string()),
+        comment.body().as_str(),
+        comment.author().to_string(),
+        comment.origin().stored_name(),
+        comment.created_at().unix_millis(),
+        comment.edited_at().map(Timestamp::unix_millis),
+    ])?;
+
+    check_saved(saved, "comment", comment.id())
 }
 
 fn task_labels(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {

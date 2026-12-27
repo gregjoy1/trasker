@@ -14,6 +14,10 @@ pub enum Operation {
     ActorReactivate,
     ActorShow,
     ActorUpdate,
+    CommentAdd,
+    CommentEdit,
+    CommentList,
+    CommentReply,
     EventList,
     GrantGive,
     GrantList,
@@ -102,13 +106,17 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 56] = [
         Self::ActorCreate,
         Self::ActorDeactivate,
         Self::ActorList,
         Self::ActorReactivate,
         Self::ActorShow,
         Self::ActorUpdate,
+        Self::CommentAdd,
+        Self::CommentEdit,
+        Self::CommentList,
+        Self::CommentReply,
         Self::EventList,
         Self::GrantGive,
         Self::GrantList,
@@ -207,6 +215,35 @@ impl Operation {
                 method: Method::Post,
                 path: "/v1/actors/{actor}/update",
                 level: Some(Level::Admin),
+            },
+            Self::CommentAdd => Entry {
+                object: "comment",
+                name: "add",
+                method: Method::Post,
+                path: "/v1/comments/add",
+                level: Some(Level::Comment),
+            },
+            // Only for the author.
+            Self::CommentEdit => Entry {
+                object: "comment",
+                name: "edit",
+                method: Method::Post,
+                path: "/v1/comments/{comment}/edit",
+                level: Some(Level::Comment),
+            },
+            Self::CommentList => Entry {
+                object: "comment",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/comments",
+                level: Some(Level::Read),
+            },
+            Self::CommentReply => Entry {
+                object: "comment",
+                name: "reply",
+                method: Method::Post,
+                path: "/v1/comments/{comment}/reply",
+                level: Some(Level::Comment),
             },
             Self::EventList => Entry {
                 object: "event",
@@ -555,6 +592,10 @@ impl Operation {
             | Self::ActorReactivate
             | Self::ActorShow
             | Self::ActorUpdate
+            | Self::CommentAdd
+            | Self::CommentEdit
+            | Self::CommentList
+            | Self::CommentReply
             | Self::EventList
             | Self::GrantGive
             | Self::GrantList

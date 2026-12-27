@@ -7,6 +7,7 @@ use trasker_domain::access::{Level, Scope};
 use trasker_operations::{
     Sender,
     access::{give_grant, revoke_grant},
+    collaboration::add_comment,
     events::list_events,
     flow::{archive_lane, list_lanes, restore_lane, show_lane, update_lane},
     work::{
@@ -398,11 +399,12 @@ fn the_closed_tasks_of_an_archived_lane_stay_readable() {
 
 /// The requests of an operation that would change the archived lane `ENG` or its
 /// contents. A new operation does not compile without them.
-fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
+fn changes_of(operation: Operation, label: &str, status: &str, comment: &str) -> Vec<Value> {
     match operation {
         // Queries.
         Operation::ActorList
         | Operation::ActorShow
+        | Operation::CommentList
         | Operation::EventList
         | Operation::GrantList
         | Operation::LabelList
@@ -436,6 +438,10 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::GrantRevoke
         // It ends the archive.
         | Operation::LaneRestore => Vec::new(),
+        Operation::CommentAdd => vec![json!({"task": "ENG-1", "body": "Text"})],
+        Operation::CommentEdit | Operation::CommentReply => {
+            vec![json!({"comment": comment, "body": "Text"})]
+        }
         Operation::LabelArchive | Operation::LabelRestore => vec![json!({"label": label})],
         Operation::LabelCreate => vec![json!({"name": "new", "lane": "ENG"})],
         Operation::LabelUpdate => vec![json!({"label": label, "name": "new"})],
@@ -495,6 +501,8 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
     let label = labels.items[0].id.to_string();
     let lane = human(&workspace, show_lane, &json!({"lane": "ENG"}));
     let status = lane.statuses[0].id.to_string();
+    let comment = json!({"task": "ENG-1", "body": "Before"});
+    let comment = human(&workspace, add_comment, &comment).id.to_string();
 
     human(
         &workspace,
@@ -508,7 +516,7 @@ fn no_command_changes_an_archived_lane_or_its_contents() {
         Operation::ALL
             .into_iter()
             .flat_map(|operation| {
-                changes_of(operation, &label, &status)
+                changes_of(operation, &label, &status, &comment)
                     .into_iter()
                     .map(move |request| (operation, request))
             })

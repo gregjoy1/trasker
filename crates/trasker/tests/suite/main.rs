@@ -20,6 +20,7 @@ mod actor;
 mod assignment;
 mod client;
 mod client_home;
+mod comment;
 mod event;
 mod grant;
 mod guide;

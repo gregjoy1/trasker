@@ -10,12 +10,14 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId, Timestamp,
-    TokenId,
+    ActorId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId,
+    Timestamp, TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
+    collaboration::{Comment, StoredComment},
     events::{
-        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated,
-        Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        AssignmentChange, CommentAdded, CommentEdited, Event, EventData, EventNumber, LabelUpdated,
+        LaneUpdated, ProjectUpdated, Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged,
+        TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     planning::{Project, StoredProject},
@@ -24,7 +26,7 @@ use trasker_domain::{
         StoredLabel, StoredTask, Task, TaskKey,
     },
 };
-use trasker_operations::store::{Reader, Store};
+use trasker_operations::store::{CommentSelection, Reader, Store};
 
 use crate::work_next::all_tasks;
 
@@ -96,6 +98,7 @@ struct History {
     old_keys: BTreeMap<String, TaskId>,
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
+    comments: BTreeMap<CommentId, StoredComment>,
     labels: BTreeMap<LabelId, StoredLabel>,
     projects: BTreeMap<ProjectId, StoredProject>,
     lanes: BTreeMap<LaneId, StoredLane>,
@@ -344,6 +347,8 @@ impl History {
             }
             EventData::TaskMetadataChanged(change) => self.set_metadata(change, now),
             EventData::RelationAdded(change) => self.relate(change.relation),
+            EventData::CommentAdded(change) => self.comment(event, change),
+            EventData::CommentEdited(change) => self.edit_comment(event, change),
             EventData::RelationRemoved(change) => {
                 let removed = self.relations.remove(&change.relation.id());
 
@@ -584,6 +589,38 @@ impl History {
         assert!(!is_second, "a second {new:?}");
         assert!(self.tasks.contains_key(&source) && self.tasks.contains_key(&target));
         self.relations.insert(new.id(), new);
+    }
+
+    fn comment(&mut self, event: &Event, change: &CommentAdded) {
+        let comment = stored_comment(&change.comment);
+        let parent = comment.parent.map(|parent| &self.comments[&parent]);
+
+        assert!(
+            parent.is_none_or(|parent| parent.task == comment.task && parent.parent.is_none()),
+            "{event:?}"
+        );
+        assert_eq!(comment.author, event.cause.actor);
+        assert_eq!(comment.created_at, event.occurred_at);
+        self.assert_can_comment(comment.task, change.lane);
+        assert_eq!(self.comments.insert(comment.id, comment), None);
+    }
+
+    fn edit_comment(&mut self, event: &Event, change: &CommentEdited) {
+        let comment = self.comments.get_mut(&change.comment).unwrap();
+        let task = comment.task;
+
+        assert_eq!(comment.author, event.cause.actor);
+        assert_eq!(change.edited_at.new, Some(event.occurred_at));
+        replace(&mut comment.body, &change.body);
+        // Two edits can have the same time.
+        assert_eq!(comment.edited_at, change.edited_at.old);
+        comment.edited_at = change.edited_at.new;
+        self.assert_can_comment(task, change.lane);
+    }
+
+    fn assert_can_comment(&self, task: TaskId, lane: LaneId) {
+        assert_eq!(self.tasks[&task].lane, lane);
+        assert!(!self.lanes[&lane].is_archived);
     }
 
     /// Reads the text again when it changes. The random texts contain a mention
@@ -838,6 +875,7 @@ impl History {
         self.assert_same_keys(reader);
 
         let mut relations = BTreeMap::new();
+        let mut comments = BTreeMap::new();
 
         for (id, task) in self.tasks {
             let expected = SavedTask {
@@ -849,6 +887,16 @@ impl History {
 
             for relation in reader.relations(id).unwrap() {
                 relations.insert(relation.id(), relation);
+            }
+
+            let of_task = CommentSelection {
+                task: id,
+                after: None,
+                limit: u32::MAX,
+            };
+
+            for listed in reader.comments(&of_task).unwrap() {
+                comments.insert(listed.comment.id(), stored_comment(&listed.comment));
             }
         }
 
@@ -901,6 +949,7 @@ impl History {
         assert_eq!(statuses, self.statuses);
         assert_eq!(relations, self.relations);
         assert_eq!(projects, self.projects);
+        assert_eq!(comments, self.comments);
         assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
     }
@@ -964,6 +1013,19 @@ fn stored_task(task: &Task) -> StoredTask {
         created_by: task.created_by(),
         created_at: task.created_at(),
         updated_at: task.updated_at(),
+    }
+}
+
+fn stored_comment(comment: &Comment) -> StoredComment {
+    StoredComment {
+        id: comment.id(),
+        task: comment.task(),
+        parent: comment.parent(),
+        body: comment.body().clone(),
+        author: comment.author(),
+        origin: comment.origin(),
+        created_at: comment.created_at(),
+        edited_at: comment.edited_at(),
     }
 }
 

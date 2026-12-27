@@ -6,6 +6,7 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
 mod actor;
+mod comment;
 mod label;
 mod lane;
 mod project;
@@ -264,6 +265,8 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         EventData::TaskSubTasksClosed(_) => task::encode_sub_tasks_closed()?,
         EventData::RelationAdded(change) => relation::encode_added(change)?,
         EventData::RelationRemoved(change) => relation::encode_removed(change)?,
+        EventData::CommentAdded(change) => comment::encode_added(change)?,
+        EventData::CommentEdited(change) => comment::encode_edited(change)?,
         EventData::TaskLabelsChanged(change) => task::encode_labels_changed(change)?,
         EventData::TaskTaken(change) | EventData::TaskAssigned(change) => {
             task::encode_assignment(change)?
@@ -375,6 +378,8 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::RelationRemoved => {
             relation::decode_removed(stored).map(EventData::RelationRemoved)
         }
+        EventType::CommentAdded => comment::decode_added(stored),
+        EventType::CommentEdited => comment::decode_edited(stored),
         EventType::TaskLabelsChanged => task::decode_labels_changed(stored),
         EventType::TaskTaken => Ok(EventData::TaskTaken(task::decode_assignment(stored)?)),
         EventType::TaskReleased => task::decode_released(stored),
@@ -465,5 +470,6 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Project(id) => id.as_uuid(),
         Subject::Task(id) => id.as_uuid(),
         Subject::Relation(id) => id.as_uuid(),
+        Subject::Comment(id) => id.as_uuid(),
     }
 }
