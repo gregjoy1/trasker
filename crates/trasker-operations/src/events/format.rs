@@ -8,6 +8,7 @@
 mod actor;
 mod label;
 mod lane;
+mod project;
 pub(crate) mod relation;
 mod status;
 mod task;
@@ -15,7 +16,7 @@ mod task;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, GrantId, LaneId, Name, ShortText, Timestamp, TokenId, WorkspaceId,
+    ActorId, GrantId, LaneId, Name, ProjectId, ShortText, Timestamp, TokenId, WorkspaceId,
     access::{ActorState, Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, TokenRevoked, WorkspaceUpdated},
 };
@@ -145,6 +146,7 @@ struct GrantChanges {
     level: Values<String>,
     scope: Values<String>,
     lane: Values<Uuid>,
+    project: Values<Uuid>,
 }
 
 impl GrantChanges {
@@ -154,6 +156,7 @@ impl GrantChanges {
             level: created_name(grant.level()),
             scope: Values::created(scope_name(grant.scope()).to_owned()),
             lane: Values::created_optional(grant.scope().lane().map(LaneId::as_uuid)),
+            project: Values::created_optional(grant.scope().project().map(ProjectId::as_uuid)),
         }
     }
 
@@ -164,18 +167,22 @@ impl GrantChanges {
             level: self.level.reversed(),
             scope: self.scope.reversed(),
             lane: self.lane.reversed(),
+            project: self.project.reversed(),
         }
     }
 
     /// Reads the new values.
     fn read(self, id: Uuid, is_revoked: bool) -> Result<Grant, FormatError> {
         let lane = self.lane.new.map(LaneId::new);
+        let project = self.project.new.map(ProjectId::new);
 
         Ok(Grant::from_stored(StoredGrant {
             id: GrantId::new(id),
             actor: self.actor.read("actor", |id| Some(ActorId::new(id)))?,
             level: read_name(self.level, "level")?,
-            scope: self.scope.read("scope", |name| stored_scope(&name, lane))?,
+            scope: self
+                .scope
+                .read("scope", |name| stored_scope(&name, lane, project))?,
             is_revoked,
         }))
     }
@@ -232,16 +239,21 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::LabelCreated(label) => label::encode_created(label)?,
         EventData::LabelUpdated(change) => label::encode_updated(change)?,
-        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
-            encode_archiving(true)?
-        }
-        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
-            encode_archiving(false)?
-        }
+        EventData::LabelArchived(_)
+        | EventData::LaneArchived(_)
+        | EventData::StatusArchived(_)
+        | EventData::ProjectArchived(_) => encode_archiving(true)?,
+        EventData::LabelRestored(_)
+        | EventData::LaneRestored(_)
+        | EventData::StatusRestored(_)
+        | EventData::ProjectRestored(_) => encode_archiving(false)?,
         EventData::LaneCreated(lane) => lane::encode_created(lane)?,
         EventData::LaneUpdated(change) => lane::encode_updated(change)?,
         EventData::StatusCreated(status) => status::encode_created(status)?,
         EventData::StatusUpdated(change) => status::encode_updated(change)?,
+        EventData::ProjectCreated(project) => project::encode_created(project)?,
+        EventData::ProjectUpdated(change) => project::encode_updated(change)?,
+        EventData::ProjectStatusChanged(change) => project::encode_status_changed(change)?,
         EventData::TaskCreated(task) => task::encode_created(task)?,
         EventData::TaskUpdated(change) => task::encode_updated(change)?,
         EventData::TaskParentChanged(change) => task::encode_parent_changed(change)?,
@@ -344,6 +356,11 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::StatusRestored => {
             status::decode_archiving(stored).map(EventData::StatusRestored)
         }
+        EventType::ProjectCreated => project::decode_created(stored),
+        EventType::ProjectUpdated => project::decode_updated(stored),
+        EventType::ProjectStatusChanged => project::decode_status_changed(stored),
+        EventType::ProjectArchived => Ok(EventData::ProjectArchived(ProjectId::new(subject))),
+        EventType::ProjectRestored => Ok(EventData::ProjectRestored(ProjectId::new(subject))),
         EventType::TaskCreated => task::decode_created(stored),
         EventType::TaskUpdated => task::decode_updated(stored),
         EventType::TaskParentChanged => task::decode_parent_changed(stored),
@@ -445,6 +462,7 @@ pub(crate) fn subject_id(subject: Subject) -> Uuid {
         Subject::Label(id) => id.as_uuid(),
         Subject::Lane(id) => id.as_uuid(),
         Subject::Status(id) => id.as_uuid(),
+        Subject::Project(id) => id.as_uuid(),
         Subject::Task(id) => id.as_uuid(),
         Subject::Relation(id) => id.as_uuid(),
     }

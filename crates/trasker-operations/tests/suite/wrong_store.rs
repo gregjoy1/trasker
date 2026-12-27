@@ -1,10 +1,11 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, TokenId,
+    ActorId, GrantId, LabelId, LaneId, Name, ProjectId, StatusId, TaskId, TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
+    planning::Project,
     work::{ExternalRef, Label, Relation, SavedTask, Task, TaskFilter, TaskKey, TaskNumber},
 };
 use trasker_operations::{
@@ -91,6 +92,8 @@ impl Reader for WrongWriter<'_> {
         admin_tokens() -> Vec<Token>;
         label(id: LabelId) -> Option<Label>;
         labels() -> Vec<Label>;
+        project(id: ProjectId) -> Option<Project>;
+        projects() -> Vec<Project>;
         lane(id: LaneId) -> Option<Lane>;
         lane_by_key(key: &LaneKey) -> Option<Lane>;
         lanes() -> Vec<Lane>;

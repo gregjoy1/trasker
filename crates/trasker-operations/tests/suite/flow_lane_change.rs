@@ -408,6 +408,8 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::LabelList
         | Operation::LaneList
         | Operation::LaneShow
+        | Operation::ProjectList
+        | Operation::ProjectShow
         | Operation::RelationList
         | Operation::TaskList
         | Operation::TaskShow
@@ -420,6 +422,12 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate
+        // A project belongs to no lane.
+        | Operation::ProjectArchive
+        | Operation::ProjectCreate
+        | Operation::ProjectRestore
+        | Operation::ProjectSetStatus
+        | Operation::ProjectUpdate
         | Operation::TokenCreate
         | Operation::TokenRevoke
         | Operation::WorkspaceUpdate

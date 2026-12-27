@@ -87,7 +87,8 @@ fn the_stored_form_of_an_event_does_not_change() {
             r#"{"actor":{"old":null,"new":"00000000-0000-0000-0000-000000000066"},"#,
             r#""level":{"old":null,"new":"admin"},"#,
             r#""scope":{"old":null,"new":"workspace"},"#,
-            r#""lane":{"old":null,"new":null}}"#
+            r#""lane":{"old":null,"new":null},"#,
+            r#""project":{"old":null,"new":null}}"#
         )
     );
     assert_eq!(

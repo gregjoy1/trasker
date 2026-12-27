@@ -69,7 +69,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
         id: LabelId::new(stored.subject),
         scope: changes
             .scope
-            .read("scope", |name| stored_scope(&name, lane))?,
+            .read("scope", |name| stored_scope(&name, lane, None))?,
         name: changes.name.read("name", |name| Name::new(name).ok())?,
         color: changes
             .color

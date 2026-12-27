@@ -10,13 +10,15 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, TaskId, Timestamp, TokenId,
+    ActorId, GrantId, LabelId, LaneId, Name, ProjectId, RelationId, StatusId, TaskId, Timestamp,
+    TokenId,
     access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
     events::{
-        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
-        StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
+        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, ProjectUpdated,
+        Replaced, StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
     flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
+    planning::{Project, StoredProject},
     work::{
         Assignment, Label, Metadata, Obstacles, Relation, RelationType, ReleaseReason, SavedTask,
         StoredLabel, StoredTask, Task, TaskKey,
@@ -95,6 +97,7 @@ struct History {
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
+    projects: BTreeMap<ProjectId, StoredProject>,
     lanes: BTreeMap<LaneId, StoredLane>,
     statuses: BTreeMap<StatusId, StoredStatus>,
     /// The grants that no one revoked.
@@ -284,6 +287,28 @@ impl History {
                 assert!(label.is_archived);
                 label.is_archived = false;
             }
+            EventData::ProjectCreated(project) => {
+                self.projects.insert(project.id(), stored_project(project));
+                self.assert_project_name_is_unique(project.id());
+            }
+            EventData::ProjectUpdated(change) => self.update_project(change),
+            EventData::ProjectStatusChanged(change) => {
+                let project = self.projects.get_mut(&change.project).unwrap();
+
+                replace(&mut project.status, &change.status);
+            }
+            EventData::ProjectArchived(id) => {
+                let project = self.projects.get_mut(id).unwrap();
+
+                assert!(!project.is_archived);
+                project.is_archived = true;
+            }
+            EventData::ProjectRestored(id) => {
+                let project = self.projects.get_mut(id).unwrap();
+
+                assert!(project.is_archived);
+                project.is_archived = false;
+            }
             EventData::TaskCreated(task) => self.create(event, task),
             EventData::TaskUpdated(change) => self.update(change, now),
             EventData::TaskParentChanged(change) => {
@@ -445,6 +470,25 @@ impl History {
         replace_if(&mut label.color, change.color.as_ref());
         replace_if(&mut label.description, change.description.as_ref());
         self.assert_name_is_unique(change.label);
+    }
+
+    fn update_project(&mut self, change: &ProjectUpdated) {
+        let project = self.projects.get_mut(&change.project).unwrap();
+
+        replace_if(&mut project.name, change.name.as_ref());
+        replace_if(&mut project.description, change.description.as_ref());
+        replace_if(&mut project.target_at, change.target_at.as_ref());
+        self.assert_project_name_is_unique(change.project);
+    }
+
+    fn assert_project_name_is_unique(&self, id: ProjectId) {
+        let name = &self.projects[&id].name;
+        let mut others = self.projects.values().filter(|other| other.id != id);
+
+        assert!(
+            !others.any(|other| other.name.is_same_name(name)),
+            "a second {name}"
+        );
     }
 
     fn create_actor(&mut self, actor: &Actor) {
@@ -832,6 +876,13 @@ impl History {
             .map(|label| (label.id(), stored_label(label)))
             .collect();
 
+        let projects: BTreeMap<_, _> = reader
+            .projects()
+            .unwrap()
+            .iter()
+            .map(|project| (project.id(), stored_project(project)))
+            .collect();
+
         let lanes: BTreeMap<_, _> = reader
             .lanes()
             .unwrap()
@@ -849,6 +900,7 @@ impl History {
         assert_eq!(grants, self.grants);
         assert_eq!(statuses, self.statuses);
         assert_eq!(relations, self.relations);
+        assert_eq!(projects, self.projects);
         assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
     }
@@ -936,6 +988,17 @@ fn stored_status(status: &Status) -> StoredStatus {
         color: status.color().cloned(),
         description: status.description().cloned(),
         is_archived: status.is_archived(),
+    }
+}
+
+fn stored_project(project: &Project) -> StoredProject {
+    StoredProject {
+        id: project.id(),
+        name: project.name().clone(),
+        description: project.description().cloned(),
+        status: project.status(),
+        target_at: project.target_at(),
+        is_archived: project.is_archived(),
     }
 }
 

@@ -20,6 +20,7 @@ mod flow_lane_change;
 mod flow_status;
 mod history;
 mod pages;
+mod planning_project;
 mod random;
 mod random_commands;
 mod repeat;

@@ -10,6 +10,7 @@ mod label;
 mod lane;
 mod operation;
 mod page;
+mod project;
 mod relation;
 mod reply;
 mod server;
@@ -37,6 +38,10 @@ pub use lane::{
 };
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
+pub use project::{
+    ArchiveProject, CreateProject, LinkedProject, ListProjects, Project, ProjectRow, ProjectStatus,
+    RestoreProject, SetProjectStatus, ShowProject, UpdateProject,
+};
 pub use relation::{
     AddRelation, LinkType, LinkedTask, ListRelations, MentionLinkType, ParentLinkType,
     RelationType, RemoveRelation, TaskLink,

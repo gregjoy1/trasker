@@ -13,7 +13,7 @@ use crate::{
     send::send,
 };
 
-/// How a request names the objects of a lane.
+/// How a request names the hidden objects.
 struct Names {
     /// The key or the identifier.
     lane: String,
@@ -25,7 +25,11 @@ struct Names {
     status: String,
     label_id: String,
     status_id: String,
+    /// The name or the identifier.
+    project: String,
+    project_id: String,
     grant: String,
+    project_grant: String,
     token: String,
     /// The identifiers of all objects, which `event list` accepts.
     subjects: Vec<String>,
@@ -39,7 +43,8 @@ fn id(object: &Value) -> String {
     object["id"].as_str().unwrap().to_owned()
 }
 
-/// Makes `ENG`, which the agent administers, and `HR`, which it cannot see.
+/// Makes `ENG` and the project `Launch`, which the agent administers, and `HR`
+/// and the project `Dismissals`, which it cannot see.
 /// `ENG-1` mentions `HR-1`. The human holds `HR-1`, and changed it after its
 /// creation. Gives the names in `HR`, and then the same names as identifiers.
 fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
@@ -52,6 +57,17 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
 
     workspace.add_actor("builder", "agent", &json!({}));
     workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+    human(Operation::ProjectCreate, json!({"name": "Launch"}));
+    workspace.give_agent(Level::Admin, workspace.project_scope("Launch"));
+
+    let project = id(&human(
+        Operation::ProjectCreate,
+        json!({"name": "Dismissals"}),
+    ));
+    let project_grant = id(&human(
+        Operation::GrantGive,
+        json!({"actor": "builder", "level": "read", "project": "Dismissals"}),
+    ));
 
     let lane = id(&human(Operation::LaneShow, json!({"lane": "HR"})));
     let label = id(&human(
@@ -98,22 +114,37 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
         .collect();
     let task = id(&task);
 
-    subjects.extend([&lane, &label, &status, &task, &grant, &token].map(Clone::clone));
+    subjects.extend(
+        [
+            &lane,
+            &label,
+            &status,
+            &task,
+            &grant,
+            &token,
+            &project,
+            &project_grant,
+        ]
+        .map(Clone::clone),
+    );
 
-    let names = |[lane, task, label_name, status_name]: [&str; 4]| Names {
+    let names = |[lane, task, label_name, status_name, project_name]: [&str; 5]| Names {
         lane: lane.to_owned(),
         task: task.to_owned(),
         label: label_name.to_owned(),
         status: status_name.to_owned(),
         label_id: label.clone(),
         status_id: status.clone(),
+        project: project_name.to_owned(),
+        project_id: project.clone(),
         grant: grant.clone(),
+        project_grant: project_grant.clone(),
         token: token.clone(),
         subjects: subjects.clone(),
     };
     let both = [
-        names(["HR", "HR-1", "salary", "Interview"]),
-        names([&lane, &task, &label, &status]),
+        names(["HR", "HR-1", "salary", "Interview", "Dismissals"]),
+        names([&lane, &task, &label, &status, &project]),
     ];
 
     (workspace, both)
@@ -123,7 +154,11 @@ fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
 fn missing_names() -> [Names; 2] {
     const MISSING: &str = "01900000-0000-7000-8000-000000000000";
 
-    [["NONE", "NONE-1", "missing", "Missing"], [MISSING; 4]].map(|[lane, task, label, status]| {
+    [
+        ["NONE", "NONE-1", "missing", "Missing", "Nothing"],
+        [MISSING; 5],
+    ]
+    .map(|[lane, task, label, status, project]| {
         let missing = || MISSING.to_owned();
 
         Names {
@@ -133,9 +168,12 @@ fn missing_names() -> [Names; 2] {
             status: status.to_owned(),
             label_id: missing(),
             status_id: missing(),
+            project: project.to_owned(),
+            project_id: missing(),
             grant: missing(),
+            project_grant: missing(),
             token: missing(),
-            subjects: vec![missing(); 8],
+            subjects: vec![missing(); 10],
         }
     })
 }
@@ -154,7 +192,10 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         status,
         label_id,
         status_id,
+        project,
+        project_id,
         grant,
+        project_grant,
         token,
         subjects,
     } = names;
@@ -162,6 +203,7 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
     let of_task = |request: Value| (request, task.clone());
     let of_label = |request: Value| (request, label.clone());
     let of_status = |request: Value| (request, status.clone());
+    let of_project = |request: Value| (request, project_id.clone());
 
     match operation {
         // They name no object, or only actors, and each actor knows all handles.
@@ -173,22 +215,42 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         | Operation::ActorUpdate
         | Operation::GrantList
         | Operation::LaneList
+        // A name in a filter finds nothing, and gives no error.
+        | Operation::ProjectList
         | Operation::TokenCreate
         | Operation::TokenList
         | Operation::WorkspaceShow
         | Operation::WorkspaceUpdate
         // Only a workspace admin can learn that a key is in use.
-        | Operation::LaneCreate => Vec::new(),
+        | Operation::LaneCreate
+        // Only a caller with `work` on the workspace can learn that a name is in use.
+        | Operation::ProjectCreate => Vec::new(),
         Operation::EventList => subjects
             .iter()
             .chain([lane, task])
             .map(|subject| (json!({"subject": subject}), subject.clone()))
             .chain([of_lane(json!({"lane": ["ENG", lane]}))])
             .collect(),
-        Operation::GrantGive => vec![of_lane(
-            json!({"actor": "greg", "level": "read", "lane": lane}),
-        )],
-        Operation::GrantRevoke => vec![(json!({"grant": grant}), grant.clone())],
+        Operation::GrantGive => vec![
+            of_lane(json!({"actor": "greg", "level": "read", "lane": lane})),
+            (
+                json!({"actor": "greg", "level": "read", "project": project}),
+                project.clone(),
+            ),
+        ],
+        Operation::GrantRevoke => vec![
+            (json!({"grant": grant}), grant.clone()),
+            (json!({"grant": project_grant}), project_grant.clone()),
+        ],
+        Operation::ProjectArchive | Operation::ProjectRestore | Operation::ProjectShow => {
+            vec![of_project(json!({"project": project_id}))]
+        }
+        Operation::ProjectSetStatus => {
+            vec![of_project(json!({"project": project_id, "status": "done"}))]
+        }
+        Operation::ProjectUpdate => {
+            vec![of_project(json!({"project": project_id, "name": "New"}))]
+        }
         Operation::LabelArchive | Operation::LabelRestore => {
             vec![(json!({"label": label_id}), label_id.clone())]
         }
@@ -373,8 +435,9 @@ fn an_unknown_actor_gives_the_same_error_at_each_level() {
     }
 }
 
-/// The requests that show everything that the agent can see.
-fn views(operation: Operation) -> Vec<Value> {
+/// The requests that show everything that the agent can see. `project` is the
+/// identifier of its project.
+fn views(operation: Operation, project: &str) -> Vec<Value> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the caller gives only queries, and a new one stops the test"
@@ -391,8 +454,10 @@ fn views(operation: Operation) -> Vec<Value> {
         | Operation::GrantList
         | Operation::LabelList
         | Operation::LaneList
+        | Operation::ProjectList
         | Operation::TokenList
         | Operation::WorkspaceShow => vec![json!({})],
+        Operation::ProjectShow => vec![json!({"project": project})],
         Operation::LaneShow => vec![json!({"lane": "ENG"})],
         Operation::TaskList => vec![
             json!({}),
@@ -411,13 +476,18 @@ fn views(operation: Operation) -> Vec<Value> {
 /// that each row also has its cursor.
 fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Value)> {
     let mut replies = Vec::new();
+    let project = id(&human(
+        workspace,
+        Operation::ProjectList,
+        &json!({"name": "Launch"}),
+    )["items"][0]);
 
     for operation in Operation::ALL {
         if operation.entry().method != Method::Get {
             continue;
         }
 
-        for mut request in views(operation) {
+        for mut request in views(operation, &project) {
             let is_list = operation.entry().name == "list";
 
             if is_list {
@@ -469,6 +539,31 @@ fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
             Operation::GrantGive,
             json!({"actor": "builder", "level": "work", "whole_workspace": true}),
         ),
+        (
+            Operation::GrantRevoke,
+            json!({"grant": names.project_grant}),
+        ),
+        (
+            Operation::GrantGive,
+            json!({"actor": "builder", "level": "read", "project": "Launch"}),
+        ),
+        (
+            Operation::ProjectUpdate,
+            json!({"project": names.project_id, "name": "Farewells"}),
+        ),
+        (
+            Operation::ProjectSetStatus,
+            json!({"project": names.project_id, "status": "active"}),
+        ),
+        (
+            Operation::ProjectArchive,
+            json!({"project": names.project_id}),
+        ),
+        (
+            Operation::ProjectRestore,
+            json!({"project": names.project_id}),
+        ),
+        (Operation::ProjectCreate, json!({"name": "A new secret"})),
         (Operation::TokenRevoke, json!({"token": names.token})),
         (Operation::TokenCreate, json!({"actor": "builder"})),
         (Operation::ActorDeactivate, json!({"actor": "builder"})),
@@ -505,6 +600,7 @@ fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
 
     workspace.revoke_all_of_agent();
     workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+    workspace.give_agent(Level::Work, workspace.project_scope("Launch"));
     workspace.add_lane("LEGAL");
     // `ENG-2` has links to a hidden task, which show only its key and if it is
     // open.
