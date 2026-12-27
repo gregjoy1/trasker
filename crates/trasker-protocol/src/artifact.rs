@@ -6,8 +6,8 @@ use crate::{
     Page, PageRequest, choice::choices,
 };
 
-/// A file that the server received. The actor that sent it can use it in one
-/// `artifact add`.
+/// A file that the server received. The actor that sent it can use it for one
+/// artifact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Upload {
     /// Identifies the upload.
@@ -23,16 +23,10 @@ impl Upload {
     pub const OBJECT: &'static str = "upload";
 }
 
-/// Adds a link or a file to a task, a comment or a project. The request must have
-/// exactly one of the three, and exactly one of `uri` and `upload`.
+/// A link or a file that a command adds. It must have exactly one of `uri` and
+/// `upload`. A new task and a new question can come with some of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct AddArtifact {
-    /// The key or the identifier of the task.
-    pub task: Option<String>,
-    /// The identifier of the comment.
-    pub comment: Option<String>,
-    /// The name or the identifier of the project.
-    pub project: Option<String>,
+pub struct NewArtifact {
     /// What it is, in one line.
     pub title: String,
     /// A link to something in a different system. The tracker never opens it.
@@ -51,8 +45,23 @@ pub struct AddArtifact {
     /// The type of the content, in words of the caller, such as `pull_request`.
     pub kind: Option<String>,
     /// Marks the content as external. Without it, the artifact has the origin of
-    /// the actor that adds it.
+    /// the actor that adds it, or of the task or the question that it comes with.
     pub origin: Option<ExternalOrigin>,
+}
+
+/// Adds a link or a file to a task, a comment or a project. The request must have
+/// exactly one of the three, and exactly one of `uri` and `upload`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AddArtifact {
+    /// The key or the identifier of the task.
+    pub task: Option<String>,
+    /// The identifier of the comment.
+    pub comment: Option<String>,
+    /// The name or the identifier of the project.
+    pub project: Option<String>,
+    /// The artifact itself.
+    #[serde(flatten)]
+    pub artifact: NewArtifact,
     /// The identifier of the older artifact that this one replaces. It must
     /// belong to the same task, to one of its comments, or to the same project.
     pub replaces: Option<String>,

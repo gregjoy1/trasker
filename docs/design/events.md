@@ -152,7 +152,7 @@ A subscription, the plain event stream and the list of events accept the same fi
   - A caller must only copy a version and send it back. It must not calculate with it.
   - Each task command returns the current version.
   - Other objects have no version. The last change is used, and the events keep the old value.
-- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
+- **R4. No repeat imports.** `external_ref` is unique in the workspace. A second `create` with the same value changes nothing and returns the existing task. It also adds no artifacts. The access to the lane in the command comes first. The tracker does not use the other values of the command, so it does not check them against the store. If the caller cannot read the existing task, it gets the same as for a [repeat](api.md#replies-first): only the key if it has `submit` in the lane of that task, and otherwise `not_found` with the `id`.
 - **R5. No loops.** Parent links and `blocks` relations cannot make loops.
 - **R6. No open work below closed work.** A closed task has no open sub-tasks. To reopen a sub-task, reopen its parent first.
 - **R7. Events do not change.** `redact` is the only exception.

@@ -3,7 +3,8 @@ use trasker_domain::{
     CommentId, LongText, Name, TaskId, Timestamp,
     access::{Access, Guarded, Level, Origin},
     collaboration::{
-        AnswerError, AskError, Comment, LastReply, NewQuestion, OldAnswer, QuestionState,
+        AnswerError, AskError, Comment, LastReply, NewArtifactParent, NewQuestion, OldAnswer,
+        QuestionState,
     },
     work::TaskKey,
 };
@@ -11,6 +12,7 @@ use trasker_protocol::{self as protocol, LinkedActor, ObjectId, Page, QuestionRo
 
 use super::{
     ambiguous::AmbiguousQuestions,
+    artifact::{RequestedArtifact, add_artifacts},
     comment::{Message, add, commented_task, reply as comment_reply, with_mentions},
 };
 use crate::{
@@ -33,6 +35,7 @@ pub struct AskQuestion {
     pub asked_actor: ActorReference,
     pub body: LongText,
     pub origin: Option<Origin>,
+    pub artifacts: Vec<RequestedArtifact>,
 }
 
 impl FromFields for AskQuestion {
@@ -43,17 +46,20 @@ impl FromFields for AskQuestion {
         let asked_actor = fields.required("asked_actor", ActorReference::of_actor);
         let body = fields.required("body", LongText::new);
         let origin = fields.one_of("origin");
+        let artifacts = RequestedArtifact::all_of_new_object(fields);
 
         Some(Self {
             task: task?,
             asked_actor: asked_actor?,
             body: body?,
             origin: origin?.map(requested_origin),
+            artifacts: artifacts?,
         })
     }
 }
 
-/// Adds a question to one actor.
+/// Adds a question to one actor. A question needs only `comment`, but its artifacts
+/// need the same level as `artifact add`.
 pub fn ask_question(
     context: Context<'_>,
     sender: &Sender,
@@ -65,8 +71,14 @@ pub fn ask_question(
             asked_actor,
             body,
             origin,
+            artifacts,
         } = request;
         let (task, permit) = caller.task(reader, &task)?;
+
+        if !artifacts.is_empty() {
+            let _permit = caller.check_level(reader, Level::Work, task.scope())?;
+        }
+
         let asked = find_actor(reader, &asked_actor)?;
         let id = CommentId::new(context.ids.next());
         let question = Comment::ask(NewQuestion {
@@ -86,7 +98,17 @@ pub fn ask_question(
                 OperationError::actor_lacks_access(&asked, Level::Comment, task.task.key().lane())
             }
         })?;
-        let changes = with_mentions(context, reader, caller, &permit, &task.task, question)?;
+        let new_question = question.object().clone();
+        let mut changes = with_mentions(context, reader, caller, &permit, &task.task, question)?;
+
+        add_artifacts(
+            context,
+            caller,
+            NewArtifactParent::Comment(&new_question, &task.task),
+            new_question.origin(),
+            artifacts,
+            &mut changes,
+        )?;
 
         Ok((changes, id))
     })

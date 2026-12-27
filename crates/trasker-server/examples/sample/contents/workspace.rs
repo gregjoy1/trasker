@@ -415,6 +415,7 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
         origin: None,
         external_ref: None,
         metadata: BTreeMap::new(),
+        artifacts: Vec::new(),
     }
 }
 
