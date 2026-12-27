@@ -87,7 +87,7 @@ The rules for tasks, relations and labels.
 5. The full history moves with the task. Thus readers of the new lane can read the old events. The client warns the user before the move.
 6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.
 7. For private work, create a new task in the other lane, and do not move the old one.
-8. A move to the lane that the task has changes nothing, also if the caller selects a different status. Use `set_status` for that.
+8. A move to the lane that the task has changes nothing, so the client does not warn the user. The tracker refuses it with the code `already_in_lane` if the caller selects a different status, or a type that the status of the task does not have. Use `set_status` for that.
 
 **Metadata**
 

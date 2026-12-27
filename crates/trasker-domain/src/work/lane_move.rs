@@ -49,6 +49,17 @@ impl LaneMove {
 
         select(&StatusChoice::Type(old)).or_else(|_| self.lane.default_among(&self.statuses))
     }
+
+    /// Tells if the task already has what the caller selects. For a type, that is
+    /// each status of the type, and not only the first one. `selected` is the
+    /// result of `status_for`.
+    fn is_status_of(&self, task: &Task, selected: &Status) -> bool {
+        match self.status {
+            None => true,
+            Some(StatusChoice::Type(status_type)) => status_type == task.status_type(),
+            Some(StatusChoice::Id(_) | StatusChoice::Name(_)) => selected.id() == task.status(),
+        }
+    }
 }
 
 impl SavedTask {
@@ -58,7 +69,8 @@ impl SavedTask {
     ///
     /// # Errors
     ///
-    /// Refuses what `set_status` refuses.
+    /// Refuses what `set_status` refuses, and a different status in the lane that
+    /// the task has.
     pub fn move_lane(
         &self,
         expected: EventNumber,
@@ -72,6 +84,10 @@ impl SavedTask {
         let status = to.status_for(self.task.status_type())?;
 
         if to.lane.id() == self.task.lane() {
+            if !to.is_status_of(&self.task, status) {
+                return Err(SetStatusError::AlreadyInLane);
+            }
+
             return Ok(ChangedStatus {
                 canceled: Vec::new(),
                 task: Changed::existing(self.task.clone(), []),

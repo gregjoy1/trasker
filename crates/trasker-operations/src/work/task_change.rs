@@ -234,6 +234,7 @@ pub(super) fn status_refused(
 
             OperationError::SubTasksOpen(Box::new(open))
         }
+        SetStatusError::AlreadyInLane => OperationError::AlreadyInLane(task.task.key().clone()),
     }
 }
 

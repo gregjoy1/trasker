@@ -48,9 +48,10 @@ use crate::{
 
 /// The errors that a correct tracker can give to these commands. For example, an
 /// internal error is not one of them.
-const REFUSALS: [&str; 19] = [
+const REFUSALS: [&str; 20] = [
     "access_denied",
     "actor_lacks_access",
+    "already_in_lane",
     "archived",
     "holder_changed",
     "in_use",

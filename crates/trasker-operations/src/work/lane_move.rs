@@ -68,8 +68,8 @@ pub fn move_task_lane(
             lane,
         };
         let open_sub_tasks = reader.open_sub_tasks(task.task.id())?;
-        // The domain refuses a wrong status, and a move to the same lane changes
-        // nothing. Both cancel nothing.
+        // The domain refuses a wrong status, and a move to the same lane never
+        // changes the task. Both cancel nothing.
         let sub_tasks = match to.status_for(task.task.status_type()) {
             Ok(status) if is_new => request.sub_tasks.for_status_type(status.status_type()),
             Ok(_) | Err(_) => SubTaskChoice::Keep,

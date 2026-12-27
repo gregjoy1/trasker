@@ -45,7 +45,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`. `actor deactivate` and `actor reactivate` take the handle or the identifier. The help says that `actor deactivate` releases the tasks of the actor. `actor list` marks a deactivated actor for a workspace admin.
 22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
 23. The commands of `status` need `--lane`, and ignore the lane of the directory and `TRASKER_LANE`, because they change the work of all actors in the lane. `status update`, `status archive` and `status restore` take the name of the status, or its identifier, which needs no lane. `status create` takes the name, and needs `--type`. `status reorder` takes the complete new [order](flow.md#status-first), with one `--status` for each status, such as `status reorder --lane EMAIL --status Triage --status Planning --status Done --status Canceled`. `lane show` lists the statuses.
-24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`.
+24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`. If the task is already in this lane, the command changes nothing, so it does not warn or ask. The server then refuses a different status, and the error names `trasker task set-status`.
 
 **Wrong arguments**
 
@@ -251,7 +251,11 @@ Move ENG-2 to the lane OPS.
 Move the task? [y/N]
 ```
 
-`task move-lane` reads the [version](#expected-version-first) before it asks. Thus the server refuses the move if the task changed while the person read the warning.
+`task move-lane` always reads the task before it asks, also with `--version`:
+
+- If the task is already in the lane, there is no warning and no question.
+- Without `--version`, it sends the [version](#expected-version-first) that it read. Thus the server refuses the move if the task changed while the person read the warning.
+- With `--version`, it warns and asks also if it cannot find the task. With `--request-id`, the command can be a repeat, and the first one perhaps moved the task to a lane that the caller cannot read.
 
 ## Why the command line has this form
 
