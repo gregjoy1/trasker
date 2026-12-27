@@ -93,11 +93,13 @@ CREATE TABLE relations (
     created_at INTEGER NOT NULL
 ) STRICT;
 
--- A pair has one relation of each type, in any direction.
+-- A pair has one relation of each type, in any direction. But two tasks can
+-- mention each other.
 CREATE UNIQUE INDEX relations_by_pair
-    ON relations (type, min(source_id, target_id), max(source_id, target_id));
+    ON relations (type, min(source_id, target_id), max(source_id, target_id))
+    WHERE type <> 'mentions';
 
-CREATE INDEX relations_by_source ON relations (source_id, type, target_id);
+CREATE UNIQUE INDEX relations_by_source ON relations (source_id, type, target_id);
 
 CREATE INDEX relations_by_target ON relations (target_id, type, source_id);
 

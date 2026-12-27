@@ -164,7 +164,7 @@ stateDiagram-v2
 | `mentions` | The text of the source names the target. The tracker makes this relation. | mentioned by |
 
 - **Commands.** `add`, `remove`. They do not apply to `mentions`.
-- **Constraints.** A task cannot relate to itself. A pair has a maximum of one relation of each type, in any direction. A second one in the same direction changes nothing. The tracker refuses one in the other direction, except for `relates_to`, which has none. `blocks` relations cannot make a loop.
+- **Constraints.** A task cannot relate to itself. A pair has a maximum of one relation of each type, in any direction. A second one in the same direction changes nothing. The tracker refuses one in the other direction, except for `relates_to`, which has none, and `mentions`. Two tasks can mention each other. `blocks` relations cannot make a loop.
 - **Note.** `blocks` gives information. It does not prevent a status change. The tracker publishes `task.blocked` when a task gets its first open blocker. It publishes `task.unblocked` when no open blocker remains. The cause can be a status change or a change to the relations.
 
 **Mentions**
@@ -172,13 +172,13 @@ stateDiagram-v2
 A user writes `#EMAIL-12` in the description or a comment of a task. [Names and text](text.md#mentions-in-text-first) gives the exact form. The tracker then adds a `mentions` relation from that task to `EMAIL-12`. For example, a coordinating agent can keep one task that mentions tasks in many lanes. It needs no `work` in those lanes.
 
 1. Many mentions of the same task, in the description and in all comments, make only one relation.
-2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes.
+2. The tracker updates the relations in the same transaction as the text. When the last mention goes, the relation goes. The author of the text causes the events of the relation.
 3. **A user sees the relation only if the user can read both tasks.** This also applies to its events. For all other users, the relation does not exist. No reply or count shows it.
 4. The text itself does not change. A reader of the source task still sees the characters `#HR-5`, but not whether that task exists.
 5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.
 6. The relation uses the permanent `id`. Thus it continues to operate when a task moves and gets a new key.
 7. The tracker ignores a key that does not exist, a task that mentions itself, and text in Markdown code.
-8. External text makes no mentions. Otherwise an email could connect itself to internal tasks.
+8. External text makes no mentions. Otherwise an email could connect itself to internal tasks. The `origin` of the task or the comment decides, also after a later edit.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
 Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open.

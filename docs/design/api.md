@@ -107,7 +107,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
-- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by`, and the other task. For a hidden task, all fields except `key` and `is_open` are `null`.
+- `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by`, and the other task. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
 - A row of a task list has `has_description`, and not the description.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 

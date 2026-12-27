@@ -63,7 +63,7 @@ impl Call for ListRelations {
 pub struct TaskLink {
     /// What the task of the list is to the other one.
     #[serde(rename = "type")]
-    pub link_type: RelationType,
+    pub link_type: LinkType,
     /// The other task.
     pub task: LinkedTask,
 }
@@ -85,8 +85,8 @@ pub struct LinkedTask {
 }
 
 choices! {
-    /// What one task is to another one. Each relation has a name for each of its
-    /// two directions.
+    /// What one task is to another one, for the relations that an actor adds and
+    /// removes. Each has a name for each of its two directions.
     RelationType {
         /// The other task cannot sensibly start before this one closes.
         Blocks = "blocks",
@@ -102,5 +102,30 @@ choices! {
         SpawnedFrom = "spawned_from",
         /// The inverse of `spawned_from`.
         Spawned = "spawned",
+    }
+}
+
+choices! {
+    /// What one task is to another one in the list of links. It also has the
+    /// links that no command for relations can change.
+    LinkType {
+        /// The other task cannot sensibly start before this one closes.
+        Blocks = "blocks",
+        /// The inverse of `blocks`.
+        BlockedBy = "blocked_by",
+        /// This task is the same work as the other one.
+        Duplicates = "duplicates",
+        /// The inverse of `duplicates`.
+        DuplicatedBy = "duplicated_by",
+        /// The tasks are connected. Both directions have this name.
+        RelatesTo = "relates_to",
+        /// This task was created because of the other one.
+        SpawnedFrom = "spawned_from",
+        /// The inverse of `spawned_from`.
+        Spawned = "spawned",
+        /// The text of this task names the other one.
+        Mentions = "mentions",
+        /// The inverse of `mentions`.
+        MentionedBy = "mentioned_by",
     }
 }

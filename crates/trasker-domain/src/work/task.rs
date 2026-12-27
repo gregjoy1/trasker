@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use super::{Assignment, Label, LabelChoice, LabelError, Metadata, TaskKey, TaskNumber};
 use crate::{
-    ActorId, Changed, LabelId, LaneId, LongText, ShortText, StatusId, TaskId, Timestamp,
+    ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
     flow::{Lane, Status, StatusChoice, StatusType},
@@ -227,6 +227,16 @@ impl Task {
     #[must_use]
     pub fn description(&self) -> Option<&LongText> {
         self.0.description.as_ref()
+    }
+
+    /// The keys that the text of the task mentions. External text mentions
+    /// nothing, so that an email cannot connect itself to internal tasks.
+    #[must_use]
+    pub fn mentioned_keys(&self) -> Vec<TaskKey> {
+        match (self.origin(), self.description()) {
+            (Origin::Internal, Some(text)) => Mentions::in_text(text).tasks().to_vec(),
+            (Origin::Internal, None) | (Origin::External, _) => Vec::new(),
+        }
     }
 
     /// The lane that the task belongs to.
