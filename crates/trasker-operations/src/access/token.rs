@@ -4,7 +4,6 @@ use serde_json::json;
 use trasker_domain::{
     ActorId, Name, Timestamp, TokenId,
     access::{Actor, NewToken, Readable, Token, TokenKind, WorkspaceAdmins},
-    events::ObjectType,
 };
 use trasker_protocol::{self as protocol, LinkedActor, NewSecret, Page, time_from_text};
 use uuid::Uuid;
@@ -169,11 +168,8 @@ pub fn list_tokens(
         let after = page
             .after(&list)?
             .map(|(time, id)| (Timestamp::from_unix_millis(time), TokenId::new(id)));
-        let readable = caller
-            .access
-            .readable(ObjectType::Token, caller.actor(), &[]);
         let tokens = reader.tokens(&TokenSelection {
-            actor: (readable != Readable::All).then(|| caller.actor()),
+            actor: (caller.readable_tokens() != Readable::All).then(|| caller.actor()),
             after,
             limit: page.rows_to_load(),
         })?;
@@ -199,7 +195,10 @@ impl Reply for protocol::Token {
     const OBJECT: &'static str = "token";
 
     fn read(reader: &dyn Reader, caller: &Caller, id: TokenId) -> Result<Option<Self>, StoreError> {
-        let token = reader.token(id)?.filter(|token| caller.can_read(token));
+        let readable = caller.readable_tokens();
+        let token = reader
+            .token(id)?
+            .filter(|token| readable.has_actor(token.actor()));
 
         token
             .map(|token| reply(&token, Actors::new(reader).of(&token)?, caller.now))

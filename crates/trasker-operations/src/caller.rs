@@ -5,7 +5,9 @@ use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
     ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
-    access::{Access, Actor, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
+    access::{
+        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, TokenInvalid,
+    },
     events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
     work::{Label, SavedTask},
@@ -562,23 +564,19 @@ impl Caller {
         reader: &dyn Reader,
         id: TokenId,
     ) -> Result<(Token, Permit<'_>), OperationError> {
-        let token = reader
+        let readable = self.readable_tokens();
+        let loaded = reader
             .token(id)?
-            .filter(|token| self.can_read(token))
-            .ok_or_else(|| OperationError::NotFound {
-                object: "token",
-                name: id.to_string(),
-            })?;
+            .filter(|token| readable.has_actor(token.actor()));
+        let token = found(protocol::Token::OBJECT, &id, loaded)?;
         let permit = self.check(reader, Scope::Workspace)?;
 
         Ok((token, permit))
     }
 
-    /// Says if the caller can read a token. The same rule applies to its events.
-    pub(crate) fn can_read(&self, token: &Token) -> bool {
-        self.access
-            .readable(ObjectType::Token, self.actor(), &[])
-            .has_actor(token.actor())
+    /// The tokens that the caller can read. The same rule applies to their events.
+    pub(crate) fn readable_tokens(&self) -> Readable {
+        self.access.readable(ObjectType::Token, self.actor(), &[])
     }
 
     /// The same for the grant that a request names. An archived lane permits a
@@ -588,14 +586,11 @@ impl Caller {
         reader: &dyn Reader,
         id: GrantId,
     ) -> Result<(Grant, Permit<'_>), OperationError> {
-        let grant = reader
+        let loaded = reader
             .grant(id)?
             .map(|listed| listed.grant)
-            .filter(|grant| self.access.shows_grant(self.actor(), grant))
-            .ok_or_else(|| OperationError::NotFound {
-                object: protocol::Grant::OBJECT,
-                name: id.to_string(),
-            })?;
+            .filter(|grant| self.access.shows_grant(self.actor(), grant));
+        let grant = found(protocol::Grant::OBJECT, &id, loaded)?;
         let permit = self.check_also_archived(reader, grant.scope())?;
 
         Ok((grant, permit))
@@ -666,13 +661,23 @@ impl Caller {
         name: &impl Display,
         loaded: Option<T>,
     ) -> Result<T, OperationError> {
-        loaded
-            .filter(|found| found.is_visible(&self.access))
-            .ok_or_else(|| OperationError::NotFound {
-                object,
-                name: name.to_string(),
-            })
+        let visible = loaded.filter(|loaded| loaded.is_visible(&self.access));
+
+        found(object, name, visible)
     }
+}
+
+/// Gives the object, or the error for one that is missing or hidden. The caller
+/// of this must remove a hidden object first.
+fn found<T>(
+    object: &'static str,
+    name: &impl Display,
+    visible: Option<T>,
+) -> Result<T, OperationError> {
+    visible.ok_or_else(|| OperationError::NotFound {
+        object,
+        name: name.to_string(),
+    })
 }
 
 fn find_lane(reader: &dyn Reader, lane: &LaneReference) -> Result<Option<Lane>, StoreError> {
