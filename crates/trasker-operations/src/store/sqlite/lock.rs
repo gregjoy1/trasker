@@ -55,7 +55,7 @@ impl StoreLock {
             .open(lock_path(store))
             .map_err(failed)?;
 
-        lock(&file)?;
+        lock(&file, CHECK_LIMIT)?;
 
         // Only the owner writes, and the number is valid only during its lock.
         file.set_len(0)
@@ -106,7 +106,7 @@ impl StoreLock {
 }
 
 /// Gets the lock, although a check can have a shared lock for a moment.
-fn lock(file: &File) -> Result<(), StoreError> {
+fn lock(file: &File, limit: Duration) -> Result<(), StoreError> {
     let start = Instant::now();
 
     loop {
@@ -116,7 +116,7 @@ fn lock(file: &File) -> Result<(), StoreError> {
             Err(TryLockError::WouldBlock) => {}
         }
 
-        if has_owner(file)? || start.elapsed() > CHECK_LIMIT {
+        if has_owner(file)? || start.elapsed() > limit {
             return Err(StoreError::InUse);
         }
 
@@ -157,4 +157,45 @@ fn lock_path(store: &Path) -> PathBuf {
 
 fn failed(error: io::Error) -> StoreError {
     StoreError::Failed(error.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gives two handles for one file, as two processes have them.
+    fn two_handles() -> (File, File) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+
+        (file.reopen().unwrap(), file.reopen().unwrap())
+    }
+
+    #[test]
+    fn a_check_of_the_lock_does_not_refuse_an_owner() {
+        let (owner, check) = two_handles();
+
+        // `has_owner` has this shared lock for a moment.
+        check.lock_shared().unwrap();
+
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| lock(&owner, Duration::from_secs(60)));
+
+            check.unlock().unwrap();
+
+            waiting.join().unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn the_wait_for_a_check_has_a_limit() {
+        let (owner, check) = two_handles();
+
+        let limit = Duration::from_millis(5);
+        let start = Instant::now();
+
+        check.lock_shared().unwrap();
+
+        assert!(matches!(lock(&owner, limit), Err(StoreError::InUse)));
+        assert!(start.elapsed() >= limit);
+    }
 }

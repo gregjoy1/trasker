@@ -1,6 +1,6 @@
 //! The behaviour that only the `SQLite` driver has.
 
-use std::{collections::BTreeMap, fs::File, process, thread, time::Duration};
+use std::{collections::BTreeMap, process};
 
 use crate::common::{
     FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
@@ -431,27 +431,6 @@ fn the_lock_names_its_owner_only_while_it_is_held() {
     drop(lock);
 
     assert_eq!(StoreLock::owner(&path).unwrap(), None);
-}
-
-#[test]
-fn a_check_of_the_lock_does_not_refuse_an_owner() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = path(&directory);
-
-    drop(lock(&path));
-
-    // `is_held` has this shared lock for a moment.
-    let check = File::open(path.with_extension("lock")).unwrap();
-
-    check.lock_shared().unwrap();
-
-    let release = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
-        drop(check);
-    });
-
-    assert!(StoreLock::acquire(&path).is_ok());
-    release.join().unwrap();
 }
 
 #[test]

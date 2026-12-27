@@ -4,15 +4,12 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::store::StoreError;
 
-/// How long a connection waits for a different process, such as `sqlite3`.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub(super) fn open_for_writes(path: &Path) -> Result<Connection, StoreError> {
-    open(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+pub(super) fn open_for_writes(path: &Path, busy_limit: Duration) -> Result<Connection, StoreError> {
+    open(path, OpenFlags::SQLITE_OPEN_READ_WRITE, busy_limit)
 }
 
-pub(super) fn open_for_reads(path: &Path) -> Result<Connection, StoreError> {
-    open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+pub(super) fn open_for_reads(path: &Path, busy_limit: Duration) -> Result<Connection, StoreError> {
+    open(path, OpenFlags::SQLITE_OPEN_READ_ONLY, busy_limit)
 }
 
 /// The rules are in `docs/design/storage.md`, "SQLite rules".
@@ -34,10 +31,12 @@ pub(super) fn configure_for_writes(connection: &Connection) -> Result<(), StoreE
     Ok(())
 }
 
-fn open(path: &Path, access: OpenFlags) -> Result<Connection, StoreError> {
+/// `busy_limit` is how long the connection waits for a different process, such as
+/// `sqlite3`.
+fn open(path: &Path, access: OpenFlags, busy_limit: Duration) -> Result<Connection, StoreError> {
     let connection = Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
 
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.busy_timeout(busy_limit)?;
 
     Ok(connection)
 }
