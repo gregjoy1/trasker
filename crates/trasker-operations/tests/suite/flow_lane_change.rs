@@ -449,12 +449,15 @@ fn changes_of(operation: Operation, label: &str, status: &str) -> Vec<Value> {
         | Operation::RelationList
         | Operation::TaskList
         | Operation::TaskShow
+        | Operation::TokenList
         | Operation::WorkspaceShow
         // They do not change a lane that is archived already.
         | Operation::ActorCreate
         | Operation::ActorUpdate
         | Operation::LaneArchive
         | Operation::LaneCreate
+        | Operation::TokenCreate
+        | Operation::TokenRevoke
         | Operation::WorkspaceUpdate
         // They change who can read the lane, and not the lane.
         | Operation::GrantGive

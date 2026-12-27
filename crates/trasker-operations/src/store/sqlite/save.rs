@@ -27,7 +27,8 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
             Change::Workspace(changed) => workspace(connection, changed)?,
             Change::Actor(changed) => actor(connection, changed)?,
             Change::Grant(changed) => grant(connection, changed)?,
-            Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
+            Change::NewToken(changed, hash) => new_token(connection, changed.object(), hash)?,
+            Change::RevokedToken(changed) => revoked_token(connection, changed.object())?,
             Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed)?,
             Change::Status(changed) => status(connection, changed)?,
@@ -147,7 +148,7 @@ fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreE
     check_saved(saved, "grant", grant.id())
 }
 
-fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {
+fn new_token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {
     connection
         .prepare_cached(
             "INSERT INTO tokens
@@ -166,6 +167,17 @@ fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<()
         ])?;
 
     Ok(())
+}
+
+fn revoked_token(connection: &Connection, token: &Token) -> Result<(), StoreError> {
+    let saved = connection
+        .prepare_cached("UPDATE tokens SET revoked_at = ?2 WHERE id = ?1")?
+        .execute(params![
+            token.id().to_string(),
+            token.revoked_at().map(Timestamp::unix_millis),
+        ])?;
+
+    check_saved(saved, "token", token.id())
 }
 
 const NEW_LABEL: &str = "INSERT INTO labels

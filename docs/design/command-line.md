@@ -30,7 +30,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
 7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
-9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it. `--replace` permits a saved name that exists.
+9. `token create` takes the actor. `--name` gives the token a name, and `--kind` selects `human` or `agent`. `--expires-at` takes the same values as `--due-at`. Without `--save`, the command prints the secret one time. With `--save`, it [saves the secret](running.md#identity) and does not print it. The usual name of the token is then the saved name, and otherwise the name of its kind. `--replace` permits a saved name that exists. `token revoke` takes the identifier of a token.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
@@ -88,7 +88,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it, and `token create` [refuses it](#lost-replies-first). The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
@@ -225,7 +225,7 @@ If the connection stops after the client sent a write, the command could have su
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 
-`token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
+`token create` has no `request_id`, so the command line never repeats it, and refuses `--request-id`. The message says to list the tokens, and to revoke one that is not wanted.
 
 **Time limit.** The command line waits 30 seconds for a reply. This includes the time to connect. The repeat has its own 30 seconds, so a write stops after a maximum of 60 seconds. The caller can [change this](running.md#client-configuration).
 

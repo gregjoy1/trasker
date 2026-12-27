@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, LaneId, Name, TaskId,
-    access::{Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
+    access::{Handle, HandleTaken, LastAdmin, LastAdminToken, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
@@ -12,6 +12,7 @@ use trasker_domain::{
 use trasker_protocol::{Choice, ErrorBody, ErrorClass};
 
 use crate::{
+    access::SecretError,
     fields::Mistakes,
     flow::reply_type,
     store::{Reader, StoreError},
@@ -56,6 +57,15 @@ pub enum OperationError {
         .0.0
     )]
     HandleTaken(#[from] HandleTaken),
+    /// No workspace admin could use a token after the command.
+    #[error(
+        "This is the last token that a workspace admin can use, so nothing changed. First make a \
+         new token for a workspace admin: trasker token create <actor>"
+    )]
+    LastAdminToken(#[from] LastAdminToken),
+    /// The computer cannot make a secret.
+    #[error(transparent)]
+    Secret(#[from] SecretError),
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
@@ -288,6 +298,9 @@ impl OperationError {
                     .with("object", "actor")
                     .with("handle", handle.as_str())
             }
+            Self::LastAdminToken(LastAdminToken) => {
+                ErrorBody::new(ErrorClass::Refused, "last_one", message).with("object", "token")
+            }
             Self::LaneKeyTaken(LaneKeyTaken(key)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
@@ -420,7 +433,8 @@ impl OperationError {
                 "The server cannot use its store. The disk can be full. Tell a human, and \
                  repeat the command after the correction.",
             ),
-            Self::Store(
+            Self::Secret(_)
+            | Self::Store(
                 StoreError::InUse
                 | StoreError::NotAStore
                 | StoreError::NewerFormat { .. }

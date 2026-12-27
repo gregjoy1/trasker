@@ -2,8 +2,8 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LabelId, TokenId, WorkspaceId,
     access::{
-        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, NewActor, Origin,
-        Scope, Token, TokenKind, Workspace, WorkspaceName,
+        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, NewActor,
+        NewToken, Origin, Scope, SystemHasNoToken, Token, Workspace, WorkspaceName,
     },
     events::Cause,
     work::{Label, LabelNameTaken, NewLabel},
@@ -72,17 +72,19 @@ pub fn initialize(
         Scope::Workspace,
     );
 
-    let create_token = |actor: &Actor, kind: TokenKind| {
-        Token::create(
-            TokenId::new(ids.next()),
-            kind.first_name(),
-            actor.id(),
-            kind,
-            now,
-        )
+    let create_token = |actor: &Actor| {
+        let new = NewToken {
+            id: TokenId::new(ids.next()),
+            name: None,
+            kind: None,
+            created_at: now,
+            expires_at: None,
+        };
+
+        Token::create(new, actor)
     };
-    let human_token = create_token(human.object(), TokenKind::Human);
-    let agent_token = create_token(agent.object(), TokenKind::Agent);
+    let human_token = create_token(human.object())?;
+    let agent_token = create_token(agent.object())?;
     let secrets = Initialized {
         human: Secret::generate()?,
         agent: Secret::generate()?,
@@ -95,8 +97,8 @@ pub fn initialize(
     changes.add(ids, Change::Actor(human));
     changes.add(ids, Change::Actor(agent));
     changes.add(ids, Change::Grant(grant));
-    changes.add(ids, Change::Token(human_token, secrets.human.hash()));
-    changes.add(ids, Change::Token(agent_token, secrets.agent.hash()));
+    changes.add(ids, Change::NewToken(human_token, secrets.human.hash()));
+    changes.add(ids, Change::NewToken(agent_token, secrets.agent.hash()));
 
     for (name, description) in Label::starters() {
         let new = NewLabel {
@@ -126,6 +128,9 @@ pub enum InitializeError {
     /// The human cannot have the handle.
     #[error(transparent)]
     HandleTaken(#[from] HandleTaken),
+    /// One of the first two tokens belongs to the `system` actor.
+    #[error(transparent)]
+    SystemHasNoToken(#[from] SystemHasNoToken),
     /// Two of the first labels have the same name.
     #[error(transparent)]
     LabelNameTaken(#[from] LabelNameTaken),

@@ -5,8 +5,8 @@ use std::thread;
 
 use crate::common::{FixedIdentifiers, NOW, TestStore, initialized, open};
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
-    access::{Handle, Origin, Scope},
+    ActorId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
+    access::{AdminTokens, Handle, NewToken, Origin, Scope, Token, TokenKind},
     events::{Cause, EventData, EventNumber},
     flow::{Lane, LaneKey, StatusChoice, StatusType},
     work::{
@@ -17,7 +17,8 @@ use trasker_domain::{
 };
 use trasker_operations::{
     Identifiers,
-    store::{Change, Changes, Reader, Store, Writer},
+    access::SecretHash,
+    store::{Change, Changes, Reader, Store, TokenSelection, Writer},
 };
 
 /// Runs a test with an initialized store of each driver.
@@ -92,6 +93,76 @@ fn a_changed_actor_replaces_the_old_one() {
 
         assert_eq!(load(&*reader, Handle::first_agent()), expected);
         assert_eq!(load(&*reader, Handle::system()), system);
+    });
+}
+
+#[test]
+fn a_token_keeps_its_values_and_its_hash_after_a_revoke() {
+    for_each_driver(|store| {
+        let ids = FixedIdentifiers::starting_at(1_000);
+        let writer = store.writer().unwrap();
+        let load = |handle| writer.actor_by_handle(&handle).unwrap().unwrap();
+        let system = load(Handle::system()).id();
+        let agent = load(Handle::first_agent());
+        let greg = load(Handle::new("greg").unwrap());
+        let hash = SecretHash::of("trasker_test");
+        let new = NewToken {
+            id: TokenId::new(ids.next()),
+            name: Some(Name::new("Mail").unwrap()),
+            kind: Some(TokenKind::Human),
+            created_at: Timestamp::from_unix_millis(NOW.unix_millis() + 1),
+            expires_at: Some(Timestamp::from_unix_millis(NOW.unix_millis() + 2)),
+        };
+        let created = Token::create(new, &agent).unwrap();
+        let token = created.object().clone();
+        let admins = writer.admin_tokens().unwrap();
+
+        // The agent is not an admin.
+        assert!(admins.iter().all(|token| token.actor() == greg.id()));
+        assert_eq!(admins.len(), 1);
+
+        let admins = AdminTokens::new(vec![(greg.clone(), admins[0].clone())]);
+        let revoked = token.revoke(&admins, NOW).unwrap();
+        let expected = revoked.object().clone();
+        let mut changes = Changes::new(Cause::system(system), NOW);
+
+        changes.add(&ids, Change::NewToken(created, hash));
+        changes.add(&ids, Change::RevokedToken(revoked));
+        writer.prepare(changes).unwrap().commit().unwrap();
+
+        let reader = store.reader().unwrap();
+
+        assert_eq!(reader.token(token.id()).unwrap(), Some(expected.clone()));
+        assert_eq!(reader.token_by_hash(&hash).unwrap(), Some(expected));
+
+        let list = |actor: Option<ActorId>, after: Option<&Token>, limit| {
+            let selection = TokenSelection {
+                actor,
+                after: after.map(|token| (token.created_at(), token.id())),
+                limit,
+            };
+
+            reader.tokens(&selection).unwrap()
+        };
+        let all = list(None, None, 10);
+
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].id(), token.id());
+        assert_eq!(list(None, None, 2), all[..2]);
+
+        // The first two have the same time.
+        for number in 0..all.len() {
+            assert_eq!(list(None, Some(&all[number]), 10), all[number + 1..]);
+        }
+
+        let of_agent: Vec<_> = all
+            .iter()
+            .filter(|token| token.actor() == agent.id())
+            .cloned()
+            .collect();
+
+        assert_eq!(of_agent.len(), 2);
+        assert_eq!(list(Some(agent.id()), None, 10), of_agent);
     });
 }
 

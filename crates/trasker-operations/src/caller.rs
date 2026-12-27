@@ -4,9 +4,9 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp,
+    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
     access::{Access, Grant, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
-    events::{Cause, SavedRequest, SentRequest},
+    events::{Cause, ObjectType, SavedRequest, SentRequest},
     flow::{Lane, Status},
     work::{Label, SavedTask},
 };
@@ -17,7 +17,7 @@ use crate::{
     Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
     access::SecretHash,
     error::DeniedScope,
-    fields::{Fields, FromFields, ResponseTo},
+    fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
     store::{Changes, Position, Reader, Store, StoreError, Writer},
 };
@@ -33,6 +33,9 @@ pub struct Context<'a> {
     /// Gives the identifiers of new objects and events.
     pub ids: &'a dyn Identifiers,
 }
+
+const NO_REQUEST_ID: &str = "is not permitted here, because the tracker does not keep the secret \
+                             for a repeat. Send the command without it";
 
 /// What a request says about its sender. No one checked it yet.
 #[derive(Clone, Debug)]
@@ -53,7 +56,13 @@ impl Sender {
         // A new session can repeat the command of an old one, so the session is
         // not a part of the content.
         let session = fields.optional("session", Name::new).flatten();
-        let request_id = fields.optional("request_id", Name::new).flatten();
+        let request_id = if operation.accepts_request_id() {
+            fields.optional("request_id", Name::new).flatten()
+        } else {
+            fields
+                .optional("request_id", |_| Err(Problem::new(NO_REQUEST_ID)))
+                .flatten()
+        };
 
         Self {
             token,
@@ -147,7 +156,18 @@ impl Context<'_> {
         Q: FromFields,
         ResponseTo<Q>: Reply,
     {
-        self.command_or_nothing(sender, request, |reader, caller, request| {
+        self.command_for(sender, request, steps)
+    }
+
+    /// The same for a command whose reply has more than the object `R`. The
+    /// operation adds the other part to the answer.
+    pub(crate) fn command_for<Q: FromFields, R: Reply>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, R::Id), OperationError>,
+    ) -> Answer<R> {
+        self.run_command(sender, request, |reader, caller, request| {
             steps(reader, caller, request).map(|(changes, id)| Outcome::Object(changes, id))
         })
     }
@@ -163,6 +183,15 @@ impl Context<'_> {
         Q: FromFields,
         ResponseTo<Q>: Reply,
     {
+        self.run_command(sender, request, steps)
+    }
+
+    fn run_command<Q: FromFields, R: Reply>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<Outcome<R>, OperationError>,
+    ) -> Answer<R> {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
@@ -233,6 +262,19 @@ impl<T> Answer<T> {
             has_no_grants: false,
             position: None,
             is_repeat: false,
+        }
+    }
+
+    /// Makes the reply of a command that succeeded.
+    pub(crate) fn and_then<U>(
+        self,
+        change: impl FnOnce(T) -> Result<U, OperationError>,
+    ) -> Answer<U> {
+        Answer {
+            result: self.result.and_then(change),
+            has_no_grants: self.has_no_grants,
+            position: self.position,
+            is_repeat: self.is_repeat,
         }
     }
 
@@ -485,6 +527,32 @@ impl Caller {
         let loaded = reader.status(id)?;
 
         self.permit_object(reader, "status", &id, loaded)
+    }
+
+    /// The same for the token that a request names. Only its actor and the
+    /// workspace admins can know that it exists.
+    pub(crate) fn token(
+        &self,
+        reader: &dyn Reader,
+        id: TokenId,
+    ) -> Result<(Token, Permit<'_>), OperationError> {
+        let token = reader
+            .token(id)?
+            .filter(|token| self.can_read(token))
+            .ok_or_else(|| OperationError::NotFound {
+                object: "token",
+                name: id.to_string(),
+            })?;
+        let permit = self.check(reader, Scope::Workspace)?;
+
+        Ok((token, permit))
+    }
+
+    /// Says if the caller can read a token. The same rule applies to its events.
+    pub(crate) fn can_read(&self, token: &Token) -> bool {
+        self.access
+            .readable(ObjectType::Token, self.actor(), &[])
+            .has_actor(token.actor())
     }
 
     /// The same for the grant that a request names. An archived lane permits a

@@ -161,7 +161,7 @@ impl History {
                 replace(&mut name, &change.name);
                 self.workspace = Some(Workspace::from_stored(change.workspace, name));
             }
-            EventData::TokenCreated(_) => {}
+            EventData::TokenCreated(_) | EventData::TokenRevoked(_) => {}
             EventData::StatusCreated(status) => {
                 self.statuses.insert(status.id(), stored_status(status));
             }

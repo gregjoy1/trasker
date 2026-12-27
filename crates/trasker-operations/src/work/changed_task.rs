@@ -139,6 +139,7 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         | EventData::GrantGiven(_)
         | EventData::GrantRevoked(_)
         | EventData::TokenCreated(_)
+        | EventData::TokenRevoked(_)
         | EventData::LabelCreated(_)
         | EventData::LabelUpdated(_)
         | EventData::LabelArchived(_)

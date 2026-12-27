@@ -3,6 +3,7 @@
 mod actor;
 mod grant;
 mod secret;
+mod token;
 mod workspace;
 
 pub use actor::{
@@ -12,6 +13,7 @@ pub use actor::{
 pub(crate) use actor::{find_actor, reply_origin, requested_origin};
 pub use grant::{GiveGrant, ListGrants, RevokeGrant, give_grant, list_grants, revoke_grant};
 pub use secret::{Secret, SecretError, SecretHash};
+pub use token::{CreateToken, ListTokens, RevokeToken, create_token, list_tokens, revoke_token};
 pub use workspace::{
     InitializeError, Initialized, ShowWorkspace, UpdateWorkspace, initialize, show_workspace,
     update_workspace,

@@ -57,7 +57,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `name_taken` | A name, key or handle that is not available | Select a different one |
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
-| | `last_one` | Removal of the last workspace admin, a necessary status or the default status | Add or select another one first |
+| | `last_one` | Removal of the last workspace admin, a necessary status or the default status. Also a revoke of the last [token](access.md#token-first) that a workspace admin can use. | Add or select another one first. For a token, make a new one first. |
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
@@ -85,10 +85,11 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
-| `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
+| `refused` | `secret_not_saved` | `token create --save` could not save the secret after the server made the token. The message gives the token to revoke. |
+| | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
 | | `connection_blocked` | A sandbox or a file permission blocks the socket |
-| | `outcome_unknown` | The reply was lost, and the repeat gave no result. See [Lost replies](command-line.md#lost-replies-first). |
+| | `outcome_unknown` | The reply was lost, and the repeat gave no result. For `token create`, there is no repeat: list the tokens, and revoke one that is not wanted. See [Lost replies](command-line.md#lost-replies-first). |
 
 ## Order of the checks [first]
 

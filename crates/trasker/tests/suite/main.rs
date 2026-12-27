@@ -39,6 +39,7 @@ mod task;
 mod task_change;
 mod task_filter;
 mod task_metadata;
+mod token;
 mod workspace;
 
 /// `home` finds the server with this function. Cargo gives a test only the path

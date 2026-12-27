@@ -24,7 +24,7 @@ use crate::{
     metadata,
     store::{
         EventSelection, LinkKind, LinkPlace, LinkSelection, ListedGrant, ListedLink, ListedTask,
-        OtherTask, Position, Reader, StoreError, TaskSelection,
+        OtherTask, Position, Reader, StoreError, TaskSelection, TokenSelection,
     },
     stored_name::{StoredName, scope_name, stored_scope},
 };
@@ -198,23 +198,55 @@ impl<T: HasConnection> Reader for T {
             "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
              FROM tokens WHERE secret_hash = ?1",
             params![hash.as_bytes()],
-            |row| {
-                let time = |column| -> Result<_, StoreError> {
-                    let millis: Option<i64> = row.get(column)?;
+            token,
+        )
+    }
 
-                    Ok(millis.map(Timestamp::from_unix_millis))
-                };
+    fn token(&self, id: TokenId) -> Result<Option<Token>, StoreError> {
+        one(
+            self.connection(),
+            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
+             FROM tokens WHERE id = ?1",
+            params![id.to_string()],
+            token,
+        )
+    }
 
-                Ok(Token::from_stored(StoredToken {
-                    id: TokenId::new(uuid(row, "id")?),
-                    name: checked(row, "name", |name| Name::new(name).ok())?,
-                    actor: ActorId::new(uuid(row, "actor_id")?),
-                    kind: named(row, "kind")?,
-                    created_at: Timestamp::from_unix_millis(row.get("created_at")?),
-                    expires_at: time("expires_at")?,
-                    revoked_at: time("revoked_at")?,
-                }))
-            },
+    fn tokens(&self, selection: &TokenSelection) -> Result<Vec<Token>, StoreError> {
+        let TokenSelection {
+            actor,
+            after,
+            limit,
+        } = selection;
+        let (created_at, id) = after.unzip();
+
+        many(
+            self.connection(),
+            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
+             FROM tokens
+             WHERE (?1 IS NULL OR actor_id = ?1)
+             AND (?2 IS NULL OR (created_at, id) > (?2, ?3))
+             ORDER BY created_at, id LIMIT ?4",
+            params![
+                actor.map(|actor| actor.to_string()),
+                created_at.map(Timestamp::unix_millis),
+                id.map(|id| id.to_string()),
+                limit,
+            ],
+            token,
+        )
+    }
+
+    fn admin_tokens(&self) -> Result<Vec<Token>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
+             FROM tokens
+             WHERE actor_id IN (
+                 SELECT actor_id FROM grants WHERE scope = ?1 AND level = ?2 AND NOT is_revoked
+             )",
+            params![scope_name(Scope::Workspace), Level::Admin.stored_name()],
+            token,
         )
     }
 
@@ -753,6 +785,24 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn token(row: &Row<'_>) -> Result<Token, StoreError> {
+    let time = |column| -> Result<_, StoreError> {
+        let millis: Option<i64> = row.get(column)?;
+
+        Ok(millis.map(Timestamp::from_unix_millis))
+    };
+
+    Ok(Token::from_stored(StoredToken {
+        id: TokenId::new(uuid(row, "id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        actor: ActorId::new(uuid(row, "actor_id")?),
+        kind: named(row, "kind")?,
+        created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+        expires_at: time("expires_at")?,
+        revoked_at: time("revoked_at")?,
+    }))
 }
 
 fn relation(row: &Row<'_>) -> Result<Relation, StoreError> {

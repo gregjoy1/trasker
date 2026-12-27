@@ -53,6 +53,7 @@ The number in the path is the version of the API.
 
 - **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
+- **No repeat.** `POST /v1/tokens/create` refuses a `request_id`, because the tracker does not keep the secret for a second reply. A client must not send this command again after a lost reply.
 - **Expected holder.** A command that checks the holder has the fields `expected_assignee`, `expected_assignee_session` and `expected_taken_at`, copied from the task. `expected_assignee` is always necessary, and is `null` if the task had no assignee. Otherwise a forgotten field would look like a task without an assignee.
 - **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
 - **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
@@ -87,7 +88,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are six exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are seven exceptions:
 
 | Case | Reply |
 | --- | --- |
@@ -96,6 +97,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 | `create`, `update`, `archive` or `restore` of a status | The status, with the fields that it has in its lane, and `lane`. A status has no `GET` of its own. |
 | `reorder` of the statuses | The lane |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
+| `POST /v1/tokens/create` | The token, and also its `secret`. No other reply has this field. |
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
 A repeat shows only what the caller can see now. If the caller can no longer read the task but has `submit` in its lane, it gets only the key. If it can no longer see the lane of the task, or a different object, it gets `not_found` with the `id` of that object. Otherwise the current key could name a hidden lane, after another actor moved the task. The first command still succeeded.

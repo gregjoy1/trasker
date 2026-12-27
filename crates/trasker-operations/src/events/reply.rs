@@ -11,6 +11,7 @@ use trasker_domain::{
         AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, Replaced, StatusUpdated,
         TaskUpdated,
     },
+    flow::Status,
     work::{Assignment, Hold, Relation, Task},
 };
 use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
@@ -79,6 +80,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("expires_at", optional_time(token.expires_at())?),
             ("revoked_at", optional_time(token.revoked_at())?),
         ]),
+        EventData::TokenRevoked(change) => created([("revoked_at", time(change.revoked_at)?)]),
         EventData::LabelCreated(label) => created([
             ("name", text(label.name())),
             (
@@ -102,14 +104,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("default_status", status(lane.default_status())),
         ]),
         EventData::LaneUpdated(change) => lane_updated(change),
-        EventData::StatusCreated(status) => created([
-            ("lane", lane(status.lane())),
-            ("name", text(status.name())),
-            ("type", name(status.status_type())),
-            ("position", status.position().into()),
-            ("color", optional(status.color(), text)),
-            ("description", optional(status.description(), text)),
-        ]),
+        EventData::StatusCreated(status) => status_created(status),
         EventData::StatusUpdated(change) => status_updated(change),
         EventData::TaskCreated(task) => task_created(task)?,
         EventData::TaskUpdated(change) => updated(change)?,
@@ -159,6 +154,17 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
     };
 
     Ok(changes)
+}
+
+fn status_created(status: &Status) -> Changes {
+    created([
+        ("lane", lane(status.lane())),
+        ("name", text(status.name())),
+        ("type", name(status.status_type())),
+        ("position", status.position().into()),
+        ("color", optional(status.color(), text)),
+        ("description", optional(status.description(), text)),
+    ])
 }
 
 fn task_created(task: &Task) -> Result<Changes, StoreError> {

@@ -112,4 +112,13 @@ impl Finished {
             "{self:?}"
         );
     }
+
+    /// The same for a command with `--json`.
+    pub(crate) fn assert_error_json(&self, exit_code: i32, code: &str) {
+        let error: Value = serde_json::from_str(&self.stderr).unwrap();
+
+        assert_eq!(self.code, Some(exit_code), "{self:?}");
+        assert_eq!(self.stdout, "", "{self:?}");
+        assert_eq!(error["error"]["code"], code);
+    }
 }
