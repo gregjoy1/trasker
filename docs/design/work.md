@@ -15,9 +15,10 @@ The rules for tasks, relations and labels.
 | `title` | yes | |
 | `lane`, `status` | yes | The status must belong to the lane. |
 | `version` | yes | A value that prevents lost changes: the number of the last event that changed the task. See [R3](events.md#rules-for-all-changes) for the changes that count. |
-| `origin` | yes | `internal` or `external`. See [External content](external-content.md). |
+| `origin` | yes | `internal` or `external`. It never changes. See [External content](external-content.md). |
 | `created_by`, `created_at`, `updated_at` | yes | The server sets them. A take, a release and an assignment set `updated_at`, but do not change the `version`. |
 | `description` | no | Markdown. |
+| `description_origin` | with a description | `internal` or `external`. The server sets it with each new description. See [External content](external-content.md). |
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
 | `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
 | `parent` | no | One parent task, in any lane. |
@@ -178,7 +179,7 @@ A user writes `#EMAIL-12` in the description or a comment of a task. [Names and 
 5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.
 6. The relation uses the permanent `id`. Thus it continues to operate when a task moves and gets a new key.
 7. The tracker ignores a key that does not exist, a task that mentions itself, and text in Markdown code.
-8. External text makes no mentions. Otherwise an email could connect itself to internal tasks. The `origin` of the task or the comment decides, also after a later edit.
+8. External text makes no mentions. Otherwise an email could connect itself to internal tasks. The `description_origin` of the task or the `origin` of the comment decides. If an external actor replaces the description of an internal task, the mentions of the old description go. If an internal actor then writes a new description, that one makes mentions again.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
 Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open. The parent has the name `sub_task_of`, and a sub-task has the name `parent_of`. `update` changes the parent, and the commands of `Relation` do not accept these names.

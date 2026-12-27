@@ -167,7 +167,14 @@ fn a_changed_task_replaces_the_old_one_and_gets_the_version_of_its_last_change()
             ..TaskUpdate::default()
         };
         let updated = before
-            .update(before.version, update, &[], OpenSubTasks::default(), later)
+            .update(
+                before.version,
+                update,
+                Origin::Internal,
+                &[],
+                OpenSubTasks::default(),
+                later,
+            )
             .unwrap();
         let updated_task = SavedTask {
             task: updated.object().clone(),
