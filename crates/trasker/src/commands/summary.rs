@@ -162,10 +162,11 @@ fn start_of(text: &str) -> String {
 
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    match line.char_indices().nth(MAX_CHARACTERS) {
-        Some((end, _)) => format!("{}...", &line[..end]),
-        None => line,
+    if line.chars().count() <= MAX_CHARACTERS {
+        return line;
     }
+
+    line.chars().take(MAX_CHARACTERS - 1).chain(['…']).collect()
 }
 
 /// Names the task if the change has one, and otherwise the object.

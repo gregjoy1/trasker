@@ -11,6 +11,7 @@ use crate::{
     collaboration::reply_parent,
     fields::{Fields, FromFields},
     page::ListIdentity,
+    short_line::short_line,
     store::{ListedComment, Reader, SearchResult, SearchSelection, SearchedId, StoreError},
 };
 
@@ -72,7 +73,10 @@ fn row(reader: &dyn Reader, result: &SearchResult) -> Result<SearchRow, StoreErr
 
     Ok(SearchRow {
         object,
-        excerpt: result.excerpt.as_deref().map(one_short_line),
+        excerpt: result
+            .excerpt
+            .as_deref()
+            .map(|text| short_line(text, EXCERPT)),
         origin: reply_origin(origin),
     })
 }
@@ -128,14 +132,4 @@ fn found_object(
             (object, artifact.origin())
         }),
     })
-}
-
-fn one_short_line(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    if line.chars().count() <= EXCERPT {
-        return line;
-    }
-
-    line.chars().take(EXCERPT - 1).chain(['…']).collect()
 }
