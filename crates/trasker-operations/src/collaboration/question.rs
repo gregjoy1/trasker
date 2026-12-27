@@ -13,7 +13,7 @@ use trasker_protocol::{self as protocol, LinkedActor, ObjectId, Page, QuestionRo
 use super::{
     ambiguous::AmbiguousQuestions,
     artifact::{RequestedArtifact, add_artifacts},
-    comment::{Message, add, commented_task, reply as comment_reply, with_mentions},
+    comment::{RequestedComment, add, commented_task, reply as comment_reply, with_mentions},
 };
 use crate::{
     ActorReference, Answer, Context, OperationError, PageRequest, QuestionReference, Sender,
@@ -180,13 +180,13 @@ pub fn reply_to_question(
             QuestionReference::Name(task) => only_question(reader, caller, task)?,
         };
         let (question, task, permit) = caller.question(reader, question)?;
-        let message = Message {
+        let comment = RequestedComment {
             reply_to: Some(&question),
             body,
             origin,
             accept,
         };
-        let (changes, _) = add(context, reader, caller, &permit, &task.task, message)?;
+        let (changes, _) = add(context, reader, caller, &permit, &task.task, comment)?;
 
         Ok((changes, question.id()))
     })

@@ -55,14 +55,14 @@ pub fn add_comment(
     context.command(sender, request, |reader, caller, request| {
         let AddComment { task, body, origin } = request;
         let (task, permit) = caller.task(reader, &task)?;
-        let message = Message {
+        let comment = RequestedComment {
             reply_to: None,
             body,
             origin,
             accept: None,
         };
 
-        add(context, reader, caller, &permit, &task.task, message)
+        add(context, reader, caller, &permit, &task.task, comment)
     })
 }
 
@@ -105,19 +105,19 @@ pub fn reply_to_comment(
         } = request;
         let (other, task, permit) = caller.comment(reader, comment)?;
 
-        let message = Message {
+        let comment = RequestedComment {
             reply_to: Some(&other),
             body,
             origin,
             accept: None,
         };
 
-        add(context, reader, caller, &permit, &task.task, message)
+        add(context, reader, caller, &permit, &task.task, comment)
     })
 }
 
 /// What the caller gives for a new comment.
-pub(super) struct Message<'a> {
+pub(super) struct RequestedComment<'a> {
     pub(super) reply_to: Option<&'a Comment>,
     pub(super) body: LongText,
     pub(super) origin: Option<Origin>,
@@ -132,14 +132,14 @@ pub(super) fn add(
     caller: &Caller,
     permit: &Permit<'_>,
     task: &Task,
-    message: Message<'_>,
+    requested: RequestedComment<'_>,
 ) -> Result<(Changes, CommentId), OperationError> {
-    let Message {
+    let RequestedComment {
         reply_to,
         body,
         origin,
         accept,
-    } = message;
+    } = requested;
     let id = CommentId::new(context.ids.next());
     let comment = Comment::add(NewComment {
         id,
