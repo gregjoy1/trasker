@@ -6,8 +6,25 @@ use crate::{
     Page, PageRequest, choice::choices,
 };
 
-/// Adds a link to a task, a comment or a project. The request must have exactly
-/// one of them.
+/// A file that the server received. The actor that sent it can use it in one
+/// `artifact add`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upload {
+    /// Identifies the upload.
+    pub id: Uuid,
+    /// The number of bytes.
+    pub size: u64,
+    /// The SHA-256 hash of the contents, in hexadecimal digits.
+    pub content_hash: String,
+}
+
+impl Upload {
+    /// The type of the object in an error.
+    pub const OBJECT: &'static str = "upload";
+}
+
+/// Adds a link or a file to a task, a comment or a project. The request must have
+/// exactly one of the three, and exactly one of `uri` and `upload`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AddArtifact {
     /// The key or the identifier of the task.
@@ -19,7 +36,16 @@ pub struct AddArtifact {
     /// What it is, in one line.
     pub title: String,
     /// A link to something in a different system. The tracker never opens it.
-    pub uri: String,
+    pub uri: Option<String>,
+    /// The identifier of the [`Upload`] with the file. It is different after each
+    /// upload of the same file, so a repeat can have a different one.
+    pub upload: Option<String>,
+    /// The hash in the reply to the upload.
+    pub content_hash: Option<String>,
+    /// The name of the file.
+    pub file_name: Option<String>,
+    /// The type of the contents of the file, such as `image/png`.
+    pub media_type: Option<String>,
     /// What the work does with it.
     pub usage: ArtifactUsage,
     /// The type of the content, in words of the caller, such as `pull_request`.
@@ -101,7 +127,7 @@ impl Call for RestoreArtifact {
     type Response = Artifact;
 }
 
-/// A link that work uses or produces. No command changes its content.
+/// A file or a link that work uses or produces. No command changes its content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     /// The permanent identifier. An artifact has no short name.
@@ -110,8 +136,17 @@ pub struct Artifact {
     pub parent: ArtifactParent,
     /// What it is, in one line.
     pub title: String,
-    /// A link to something in a different system.
-    pub uri: String,
+    /// A link to something in a different system. A file has none.
+    pub uri: Option<String>,
+    /// The name of the file. It can come from outside, so never use it as a path
+    /// without a check. A link does not have this value or the next three.
+    pub file_name: Option<String>,
+    /// The type of the contents of the file, as the actor gave it.
+    pub media_type: Option<String>,
+    /// The number of bytes in the file.
+    pub size: Option<u64>,
+    /// The SHA-256 hash of the contents, in hexadecimal digits.
+    pub content_hash: Option<String>,
     /// What the work does with it.
     pub usage: ArtifactUsage,
     /// The type of the content, in words of the caller.

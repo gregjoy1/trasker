@@ -30,7 +30,7 @@ pub use actor::{
 };
 pub use artifact::{
     AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, ListArtifacts,
-    RestoreArtifact, ShowArtifact,
+    RestoreArtifact, ShowArtifact, Upload,
 };
 pub use choice::Choice;
 pub use comment::{
@@ -96,6 +96,12 @@ pub const NO_GRANTS: &str = "none";
 /// The header of the reply to a query. It gives the position in the event log
 /// at which the server read the data.
 pub const POSITION_HEADER: &str = "trasker-position";
+
+/// The route that receives a file. Its body is the file itself.
+pub const UPLOAD_PATH: &str = "/v1/uploads";
+
+/// The route that gives the file of an artifact.
+pub const ARTIFACT_CONTENT_PATH: &str = "/v1/artifacts/{artifact}/content";
 
 /// The maximum size of a JSON body, in bytes.
 pub const MAX_BODY_BYTES: usize = 4 * 1_024 * 1_024;

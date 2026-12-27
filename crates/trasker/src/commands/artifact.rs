@@ -1,22 +1,36 @@
-use clap::{Args, Subcommand};
-use trasker_protocol::{
-    AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, Choice, ExternalOrigin,
-    ListArtifacts, Origin, Page, RestoreArtifact, ShowArtifact,
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
 };
 
-use super::{PageArguments, archived_mark, call, choices, key, list};
+use clap::{Args, Subcommand};
+use serde_json::{Value, json};
+use trasker_protocol::{
+    AddArtifact, ArchiveArtifact, Artifact, ArtifactParent, ArtifactUsage, Choice, ExternalOrigin,
+    ListArtifacts, Origin, Page, RestoreArtifact, ShowArtifact, Upload,
+};
+
+use super::{PageArguments, accept, archived_mark, call, call_with, choices, key, list};
 use crate::{
-    arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
-    text_argument::TextArguments, time::local_time,
+    arguments::CommonArguments,
+    error::ClientError,
+    output::{Output, write_file},
+    selection::Selection,
+    text_argument::TextArguments,
+    time::local_time,
+    transfer::{self, Download, NewFile},
 };
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ArtifactCommand {
-    /// Add a link to a task, a comment or a project, and print its identifier. It
-    /// needs `work` there. No command changes the link later
+    /// Add a file or a link to a task, a comment or a project, and print its
+    /// identifier. It needs `work` there. No command changes the content later
     Add(AddArguments),
     /// Hide an artifact in lists. Everyone who could read it still can
     Archive(ArtifactArguments),
+    /// Get the file of an artifact. It never replaces a file, and never opens or runs
+    /// the new one
+    Download(DownloadArguments),
     /// List the artifacts of a task and its comments, of one comment, or of a
     /// project, from the oldest to the newest
     List(ListArguments),
@@ -50,6 +64,43 @@ struct ParentArguments {
     project: Option<String>,
 }
 
+/// What the artifact consists of.
+#[derive(Debug, Args)]
+struct ContentArguments {
+    /// A file on this computer, with a maximum of 100 MB. The tracker keeps a copy
+    #[arg(
+        long,
+        value_name = "PATH",
+        required_unless_present = "uri",
+        conflicts_with = "uri"
+    )]
+    file: Option<PathBuf>,
+
+    /// A link to something in a different system. The tracker never opens it
+    #[arg(long, value_name = "LINK")]
+    uri: Option<String>,
+
+    /// The name of the file for its readers. Without it, the name in `--file`
+    #[arg(long, value_name = "NAME", conflicts_with = "uri")]
+    file_name: Option<String>,
+
+    /// The type of the contents of the file, such as `image/png`. Without it, the
+    /// ending of the name gives the type, or it is `application/octet-stream`
+    #[arg(long, value_name = "TYPE", conflicts_with = "uri")]
+    media_type: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct DownloadArguments {
+    /// The identifier of the artifact
+    artifact: String,
+
+    /// The new file, or `-` for standard output. The name of the file in the
+    /// artifact can come from outside, so nothing uses it as a path
+    #[arg(long, value_name = "PATH")]
+    output: PathBuf,
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct AddArguments {
     /// What it is, in one line. `-` reads standard input
@@ -58,9 +109,8 @@ pub(crate) struct AddArguments {
     #[command(flatten)]
     parent: ParentArguments,
 
-    /// A link to something in a different system. The tracker never opens it
-    #[arg(long, value_name = "LINK")]
-    uri: String,
+    #[command(flatten)]
+    content: ContentArguments,
 
     /// Whether the work uses it (`input`) or produces it (`output`)
     #[arg(long, value_name = "USAGE", value_parser = choices::<ArtifactUsage>())]
@@ -100,10 +150,16 @@ pub(super) fn run(
     output: Output,
 ) -> Result<(), ClientError> {
     match command {
-        ArtifactCommand::Add(arguments) => call(common, output, &add(arguments)?, text),
+        ArtifactCommand::Add(arguments) => {
+            let selection = Selection::find(common)?;
+            let request = add(arguments, &selection, output)?;
+
+            call_with(&selection, output, &request, text)
+        }
         ArtifactCommand::Archive(ArtifactArguments { artifact }) => {
             call(common, output, &ArchiveArtifact { artifact }, text)
         }
+        ArtifactCommand::Download(arguments) => download(&arguments, common, output),
         ArtifactCommand::List(ListArguments {
             parent,
             archived,
@@ -134,7 +190,12 @@ pub(super) fn run(
     }
 }
 
-fn add(arguments: AddArguments) -> Result<AddArtifact, ClientError> {
+/// Sends the file, if there is one, and gives the request that uses it.
+fn add(
+    arguments: AddArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<AddArtifact, ClientError> {
     let AddArguments {
         title,
         parent:
@@ -143,24 +204,128 @@ fn add(arguments: AddArguments) -> Result<AddArtifact, ClientError> {
                 comment,
                 project,
             },
-        uri,
+        content:
+            ContentArguments {
+                file,
+                uri,
+                file_name,
+                media_type,
+            },
         usage,
         kind,
         origin,
         replaces,
     } = arguments;
+    let title = TextArguments::default().one_line(title)?;
+    let (upload, file_name, media_type) = match file {
+        Some(path) => {
+            let name = file_name.map_or_else(|| name_of(&path), Ok)?;
+            let media_type = media_type.unwrap_or_else(|| media_type_of(&name).to_owned());
+            let reply = accept(output, transfer::upload(selection, &path)?)?;
+            let upload: Upload =
+                serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+
+            (Some(upload), Some(name), Some(media_type))
+        }
+        None => (None, None, None),
+    };
 
     Ok(AddArtifact {
         task: task.as_deref().map(key),
         comment,
         project,
-        title: TextArguments::default().one_line(title)?,
+        title,
         uri,
+        upload: upload.as_ref().map(|upload| upload.id.to_string()),
+        content_hash: upload.map(|upload| upload.content_hash),
+        file_name,
+        media_type,
         usage,
         kind,
         origin,
         replaces,
     })
+}
+
+fn name_of(path: &Path) -> Result<String, ClientError> {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| {
+            ClientError::Argument(
+                "The path of the file gives no name in UTF-8. Give one with --file-name."
+                    .to_owned(),
+            )
+        })
+}
+
+/// The types of the files that agents and people often attach.
+fn media_type_of(name: &str) -> &'static str {
+    let ending = name
+        .rsplit_once('.')
+        .map(|(_, ending)| ending.to_ascii_lowercase());
+
+    match ending.as_deref() {
+        Some("csv") => "text/csv",
+        Some("gif") => "image/gif",
+        Some("htm" | "html") => "text/html",
+        Some("jpeg" | "jpg") => "image/jpeg",
+        Some("json") => "application/json",
+        Some("log" | "txt") => "text/plain",
+        Some("md") => "text/markdown",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        Some("webp") => "image/webp",
+        Some("zip") => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+fn download(
+    arguments: &DownloadArguments,
+    common: &CommonArguments,
+    output: Output,
+) -> Result<(), ClientError> {
+    let DownloadArguments {
+        artifact,
+        output: path,
+    } = arguments;
+
+    if path == Path::new("-") {
+        let selection = Selection::find(common)?;
+
+        return get(&selection, output, artifact, write_file).map(|_| ());
+    }
+
+    let mut file = NewFile::prepare(path)?;
+    let selection = Selection::find(common)?;
+    let size = get(&selection, output, artifact, |part| file.write(part))?;
+
+    file.save()?;
+
+    let path = path.display().to_string();
+    let saved = json!({"output": path, "size": size});
+
+    output.reply(saved, |_: &Value| format!("Saved {size} bytes in {path}"))
+}
+
+/// Gets the file, and gives its number of bytes.
+fn get(
+    selection: &Selection,
+    output: Output,
+    artifact: &str,
+    save: impl FnMut(&[u8]) -> Result<(), ClientError>,
+) -> Result<u64, ClientError> {
+    match transfer::download(selection, artifact, save)? {
+        Download::Complete(size) => Ok(size),
+        Download::Refused(reply) => {
+            // It is an error, so this does not succeed.
+            accept(output, reply)?;
+
+            Err(ClientError::ReplyNotKnown)
+        }
+    }
 }
 
 fn rows(page: &Page<Artifact>) -> String {
@@ -172,17 +337,34 @@ fn rows(page: &Page<Artifact>) -> String {
 }
 
 fn text(artifact: &Artifact) -> String {
-    let mut lines = vec![
-        format!(
-            "{}  {}{}",
-            artifact.id,
-            artifact.title,
-            archived_mark(artifact.archived)
-        ),
-        format!("  Link: {}", artifact.uri),
-        format!("  Usage: {}", artifact.usage.name()),
-    ];
+    let mut lines = vec![format!(
+        "{}  {}{}",
+        artifact.id,
+        artifact.title,
+        archived_mark(artifact.archived)
+    )];
 
+    lines.extend(artifact.uri.iter().map(|uri| format!("  Link: {uri}")));
+    lines.extend(
+        artifact
+            .file_name
+            .iter()
+            .map(|name| format!("  File: {name}")),
+    );
+    lines.extend(
+        artifact
+            .media_type
+            .iter()
+            .map(|media_type| format!("  Media type: {media_type}")),
+    );
+    lines.extend(artifact.size.map(|size| format!("  Size: {size} bytes")));
+    lines.extend(
+        artifact
+            .content_hash
+            .iter()
+            .map(|hash| format!("  SHA-256: {hash}")),
+    );
+    lines.push(format!("  Usage: {}", artifact.usage.name()));
     lines.extend(artifact.kind.iter().map(|kind| format!("  Kind: {kind}")));
     lines.push(match &artifact.parent {
         ArtifactParent::Task(task) => format!("  Task: {}", task.key),

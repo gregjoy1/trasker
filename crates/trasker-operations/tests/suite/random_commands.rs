@@ -29,6 +29,7 @@ use trasker_domain::{
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
     access::{deactivate_actor, give_grant, reactivate_actor, revoke_grant},
+    artifact_store::ArtifactStore,
     fields::{Fields, FromFields, ResponseTo},
     flow::{archive_lane, archive_status, restore_lane, restore_status},
     store::{Reader, Store},
@@ -365,6 +366,7 @@ fn access() -> impl Strategy<Value = Request> {
 /// What the workers of one workspace share.
 struct Work<'a> {
     store: &'a dyn Store,
+    artifacts: &'a dyn ArtifactStore,
     /// The tasks that exist. A worker can use the tasks of the others.
     tasks: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
@@ -458,6 +460,7 @@ impl Work<'_> {
             store: self.store,
             clock: &SystemClock,
             ids: &RandomIdentifiers,
+            artifacts: self.artifacts,
         }
     }
 
@@ -664,6 +667,7 @@ impl Trial {
         let tasks = all_tasks(&*store.reader().unwrap());
         let work = Work {
             store,
+            artifacts: &workspace.test.artifacts,
             tasks: Mutex::new(tasks.iter().map(|task| task.key().to_string()).collect()),
             sent: Mutex::default(),
             has_loop: AtomicBool::new(false),

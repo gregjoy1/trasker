@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use axum::{
     Json,
     http::StatusCode,
@@ -5,7 +7,8 @@ use axum::{
 };
 use trasker_operations::{Identifiers, OperationError, RandomIdentifiers, fields::Mistakes};
 use trasker_protocol::{
-    API_VERSION, ErrorBody, ErrorClass, ErrorReply, MAX_BODY_BYTES, Method, Operation,
+    API_VERSION, ARTIFACT_CONTENT_PATH, ErrorBody, ErrorClass, ErrorReply, MAX_BODY_BYTES, Method,
+    Operation, UPLOAD_PATH,
 };
 
 use super::VERSION;
@@ -13,6 +16,13 @@ use crate::{
     log::{log, with_causes},
     open_store::Failure,
 };
+
+/// The routes that are not operations.
+const OTHER_ROUTES: [(Method, &str); 3] = [
+    (Method::Get, "/v1/server"),
+    (Method::Post, UPLOAD_PATH),
+    (Method::Get, ARTIFACT_CONTENT_PATH),
+];
 
 /// An error that a caller of the HTTP API gets.
 #[derive(Debug)]
@@ -31,23 +41,24 @@ impl ApiError {
     /// Names the routes of the object in the path. For an unknown object, it
     /// names only the objects, because the list of all routes is long.
     pub(super) fn route_unknown(path: &str) -> Self {
-        let entries = || Operation::ALL.iter().map(|operation| operation.entry());
+        let all = || {
+            Operation::ALL
+                .iter()
+                .map(|operation| operation.entry())
+                .map(|entry| (entry.method, entry.path))
+                .chain(OTHER_ROUTES)
+        };
         let object = |path: &str| path.split('/').nth(2).unwrap_or_default().to_owned();
         let route = |method: Method, path: &str| format!("{} {path}", method.as_str());
         let requested = object(path);
-        let mut routes: Vec<String> = entries()
-            .filter(|entry| object(entry.path) == requested)
-            .map(|entry| route(entry.method, entry.path))
+        let routes: Vec<String> = all()
+            .filter(|(_, path)| object(path) == requested)
+            .map(|(method, path)| route(method, path))
             .collect();
-
-        if requested == "server" {
-            routes.push(route(Method::Get, "/v1/server"));
-        }
-
         let correct = if routes.is_empty() {
-            let mut objects: Vec<String> = entries().map(|entry| object(entry.path)).collect();
+            let objects: BTreeSet<String> = all().map(|(_, path)| object(path)).collect();
+            let objects = Vec::from_iter(objects);
 
-            objects.dedup();
             format!(
                 "Use GET /v1/server, or a route below /v1 for: {}.",
                 objects.join(", ")
@@ -90,7 +101,7 @@ impl ApiError {
         ))
     }
 
-    pub(super) fn body_too_large(actual: Option<usize>) -> Self {
+    pub(super) fn body_too_large(actual: Option<u64>) -> Self {
         Self(
             ErrorBody::new(
                 ErrorClass::Invalid,
@@ -103,6 +114,14 @@ impl ApiError {
             .with("limit", MAX_BODY_BYTES)
             .with("actual", actual),
         )
+    }
+
+    pub(super) fn body_not_complete() -> Self {
+        Self(ErrorBody::new(
+            ErrorClass::Invalid,
+            "invalid_value",
+            "The body of the request stopped before its end. Send the file again.",
+        ))
     }
 
     pub(super) fn body_not_an_object() -> Self {

@@ -1,11 +1,11 @@
-use std::{io, path::Path};
+use std::{error::Error, io, path::Path};
 
 use http_body_util::{BodyExt, Full};
 use hyper::{
-    HeaderMap, Request,
-    body::Bytes,
+    HeaderMap, Request, Response,
+    body::{Body, Bytes, Incoming},
     client::conn::http1,
-    header::{AUTHORIZATION, CONTENT_TYPE, HOST},
+    header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue},
 };
 use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value};
@@ -49,39 +49,45 @@ pub(crate) fn send<C: Call>(selection: &Selection, request: &C) -> Result<Reply,
     };
     let request = http_request::<C>(selection, request, request_id.as_deref())?;
 
-    runtime::Builder::new_current_thread()
+    block_on(async {
+        let first = attempt(selection, request.clone()).await;
+
+        let Err(ClientError::NoReply(_)) = &first else {
+            return first;
+        };
+        let Some(request_id) = request_id else {
+            return if is_command {
+                Err(ClientError::TokenOutcomeUnknown)
+            } else {
+                first
+            };
+        };
+
+        let repeat_error = match attempt(selection, request).await {
+            Ok(reply) => match reply.unrelated_error() {
+                Some(error) => Some(error.code.clone()),
+                None => return Ok(reply),
+            },
+            Err(_) => None,
+        };
+
+        // Nothing here says what became of the first command.
+        Err(ClientError::OutcomeUnknown {
+            request_id,
+            repeat_error,
+            read: Box::default(),
+        })
+    })?
+}
+
+/// Runs the network code of one command.
+pub(crate) fn block_on<T>(work: impl Future<Output = T>) -> Result<T, ClientError> {
+    let runtime = runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(ClientError::Runtime)?
-        .block_on(async {
-            let first = attempt(selection, request.clone()).await;
+        .map_err(ClientError::Runtime)?;
 
-            let Err(ClientError::NoReply(_)) = &first else {
-                return first;
-            };
-            let Some(request_id) = request_id else {
-                return if is_command {
-                    Err(ClientError::TokenOutcomeUnknown)
-                } else {
-                    first
-                };
-            };
-
-            let repeat_error = match attempt(selection, request).await {
-                Ok(reply) => match reply.unrelated_error() {
-                    Some(error) => Some(error.code.clone()),
-                    None => return Ok(reply),
-                },
-                Err(_) => None,
-            };
-
-            // Nothing here says what became of the first command.
-            Err(ClientError::OutcomeUnknown {
-                request_id,
-                repeat_error,
-                read: Box::default(),
-            })
-        })
+    Ok(runtime.block_on(work))
 }
 
 /// Sends a request one time. `NoReply` says that the server could have received
@@ -92,13 +98,13 @@ async fn attempt(
 ) -> Result<Reply, ClientError> {
     let socket = &selection.socket;
     let replied = timeout(selection.time_limit, async {
-        let stream = UnixStream::connect(socket)
+        let (head, body) = open(selection, request).await?.into_parts();
+        let body = body
+            .collect()
             .await
-            .map_err(|error| connect_error(socket, error))?;
+            .map_err(|_| ClientError::NoReply(socket.clone()))?;
 
-        exchange(stream, request)
-            .await
-            .map_err(|_| ClientError::NoReply(socket.clone()))
+        Ok::<_, ClientError>((head.headers, body.to_bytes()))
     });
     let (headers, body) = replied
         .await
@@ -157,16 +163,31 @@ fn http_request<C: Call>(
         }
     };
 
+    let mut request = authorized_request(selection, entry.method, address, Full::from(body))?;
+
+    request
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+    Ok(request)
+}
+
+/// Makes a request with the token of the caller.
+pub(crate) fn authorized_request<B>(
+    selection: &Selection,
+    method: Method,
+    address: String,
+    body: B,
+) -> Result<Request<B>, ClientError> {
     Request::builder()
-        .method(entry.method.as_str())
+        .method(method.as_str())
         .uri(address)
         .header(HOST, "localhost")
-        .header(CONTENT_TYPE, "application/json")
         .header(
             AUTHORIZATION,
             format!("Bearer {}", selection.secret.expose()),
         )
-        .body(Full::from(body))
+        .body(body)
         // The error could contain the value of a header, so do not print it.
         .map_err(|_| ClientError::Argument("The command cannot be sent.".to_owned()))
 }
@@ -175,7 +196,10 @@ fn http_request<C: Call>(
 ///
 /// Such a value is an identifier, a key or a handle. The server cannot find a
 /// different one, and a `/` in it could select a different route.
-fn fill_path(path: &str, values: &mut Map<String, Value>) -> Result<String, ClientError> {
+pub(crate) fn fill_path(
+    path: &str,
+    values: &mut Map<String, Value>,
+) -> Result<String, ClientError> {
     let parts: Result<Vec<_>, _> = path
         .split('/')
         .map(|part| {
@@ -251,21 +275,34 @@ fn connect_error(socket: &Path, error: io::Error) -> ClientError {
     }
 }
 
-async fn exchange(
-    stream: UnixStream,
-    request: Request<Full<Bytes>>,
-) -> Result<(HeaderMap, Bytes), hyper::Error> {
-    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+/// Sends a request, and gives the start of the reply. `NoReply` says that the
+/// server could have received it.
+pub(crate) async fn open<B>(
+    selection: &Selection,
+    request: Request<B>,
+) -> Result<Response<Incoming>, ClientError>
+where
+    B: Body<Data = Bytes, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    let socket = &selection.socket;
+    let stream = UnixStream::connect(socket)
+        .await
+        .map_err(|error| connect_error(socket, error))?;
+    let exchange = async {
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
 
-    // If the connection ends too soon, the request gets the same error.
-    tokio::spawn(connection);
+        // If the connection ends too soon, the request gets the same error.
+        tokio::spawn(connection);
 
-    let (head, body) = sender.send_request(request).await?.into_parts();
+        sender.send_request(request).await
+    };
 
-    Ok((head.headers, body.collect().await?.to_bytes()))
+    exchange
+        .await
+        .map_err(|_: hyper::Error| ClientError::NoReply(socket.clone()))
 }
 
-fn read_reply(headers: &HeaderMap, body: &[u8]) -> Result<Reply, ClientError> {
+pub(crate) fn read_reply(headers: &HeaderMap, body: &[u8]) -> Result<Reply, ClientError> {
     let body: Value = serde_json::from_slice(body).map_err(|_| ClientError::ReplyNotKnown)?;
     // No reply to a successful operation has this field.
     let result = if body.get("error").is_some() {
