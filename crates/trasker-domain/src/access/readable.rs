@@ -25,6 +25,20 @@ pub enum Readable {
     },
 }
 
+impl Readable {
+    /// Says if the selection has this actor. The objects must be actors.
+    #[must_use]
+    pub fn has_actor(&self, actor: ActorId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only {
+                actor: readable, ..
+            } => *readable == Some(actor),
+            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+        }
+    }
+}
+
 impl Access {
     /// The objects of a type whose events the actor `reader` can read, if it has
     /// this access. `lanes` is all lanes of the workspace.

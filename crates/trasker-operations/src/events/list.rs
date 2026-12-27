@@ -12,8 +12,7 @@ use uuid::Uuid;
 
 use super::{SubjectReference, TypeFilter, reply::reply};
 use crate::{
-    Answer, Context, Credentials, DeniedScope, LaneReference, OperationError, PageRequest,
-    Reference,
+    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     page::ListIdentity,
@@ -296,14 +295,13 @@ fn named_subject(
                         name: handle.to_string(),
                     })?;
 
-            // Each actor knows the handles, so the refusal shows nothing.
-            if actor.id() != caller.actor()
-                && !caller.access.permits(Level::Admin, Scope::Workspace)
-            {
-                return Err(OperationError::AccessDenied {
-                    level: Level::Admin,
-                    scope: DeniedScope::Workspace,
-                });
+            let is_readable = readable.iter().any(|group| {
+                group.object == ObjectType::Actor && group.readable.has_actor(actor.id())
+            });
+
+            if !is_readable {
+                // Each actor knows the handles, so the refusal shows nothing.
+                let _permit = caller.check_level(reader, Level::Admin, Scope::Workspace)?;
             }
 
             Ok(actor.id().as_uuid())
