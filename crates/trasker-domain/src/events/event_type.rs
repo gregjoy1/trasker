@@ -77,6 +77,9 @@ event_types! {
     }
     Lane = "lane" {
         LaneCreated = "lane.created",
+        LaneUpdated = "lane.updated",
+        LaneArchived = "lane.archived",
+        LaneRestored = "lane.restored",
     }
     Status = "status" {
         StatusCreated = "status.created",

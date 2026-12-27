@@ -10,6 +10,7 @@ mod access_workspace;
 mod common;
 mod events_list;
 mod flow_lane;
+mod flow_lane_change;
 mod history;
 mod pages;
 mod random;

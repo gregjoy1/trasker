@@ -75,7 +75,14 @@ fn an_unknown_path_or_a_wrong_method_names_the_routes() {
         assert_eq!(reply.error_code(), Some("route_unknown"));
         assert_eq!(
             reply.body["error"]["details"]["routes"],
-            json!(["POST /v1/lanes/create", "GET /v1/lanes"])
+            json!([
+                "POST /v1/lanes/{lane}/archive",
+                "POST /v1/lanes/create",
+                "GET /v1/lanes",
+                "POST /v1/lanes/{lane}/restore",
+                "GET /v1/lanes/{lane}",
+                "POST /v1/lanes/{lane}/update",
+            ])
         );
     }
 }
@@ -567,7 +574,7 @@ fn each_query_gives_its_position() {
         // read the store for that too.
         let path = match entry.path {
             "/v1/relations" => "/v1/relations?task=ENG-999".to_owned(),
-            path => path.replace("{task}", "ENG-999"),
+            path => path.replace("{task}", "ENG-999").replace("{lane}", "NONE"),
         };
         let reply = get(&server, &path, &human);
 

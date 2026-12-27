@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, Operation, Page, PageRequest, choice::choices};
+use crate::{Call, Edit, Operation, Page, PageRequest, choice::choices};
 
 /// Makes a lane with the default statuses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -26,6 +26,8 @@ impl Call for CreateLane {
 /// Lists the lanes that the caller can read, by key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ListLanes {
+    /// Adds the archived lanes to the others.
+    pub archived: bool,
     /// Selects the page.
     #[serde(flatten)]
     pub page: PageRequest,
@@ -35,6 +37,68 @@ impl Call for ListLanes {
     const OPERATION: Operation = Operation::LaneList;
 
     type Response = Page<Lane>;
+}
+
+/// Reads one lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShowLane {
+    /// The key or the identifier. It is a part of the path.
+    pub lane: String,
+}
+
+impl Call for ShowLane {
+    const OPERATION: Operation = Operation::LaneShow;
+
+    type Response = Lane;
+}
+
+/// Changes the values of a lane. The key never changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UpdateLane {
+    /// The key or the identifier. It is a part of the path.
+    pub lane: String,
+    /// The new name. A lane always has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What the lane is for.
+    #[serde(skip_serializing_if = "Edit::is_keep")]
+    pub description: Edit<String>,
+    /// The name or the identifier of an open status of the lane. A new task that
+    /// names no status gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_status: Option<String>,
+}
+
+impl Call for UpdateLane {
+    const OPERATION: Operation = Operation::LaneUpdate;
+
+    type Response = Lane;
+}
+
+/// Makes a lane and its contents read-only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ArchiveLane {
+    /// The key or the identifier. It is a part of the path.
+    pub lane: String,
+}
+
+impl Call for ArchiveLane {
+    const OPERATION: Operation = Operation::LaneArchive;
+
+    type Response = Lane;
+}
+
+/// Permits changes to an archived lane again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RestoreLane {
+    /// The key or the identifier. It is a part of the path.
+    pub lane: String,
+}
+
+impl Call for RestoreLane {
+    const OPERATION: Operation = Operation::LaneRestore;
+
+    type Response = Lane;
 }
 
 /// A lane with its workflow.
@@ -54,6 +118,9 @@ pub struct Lane {
     pub default_status: Option<LinkedStatus>,
     /// The statuses, by position.
     pub statuses: Vec<Status>,
+    /// Says that the lane and its contents are read-only. It is empty for a
+    /// caller that has only `submit`.
+    pub archived: Option<bool>,
 }
 
 /// A status in the reply for a different object.

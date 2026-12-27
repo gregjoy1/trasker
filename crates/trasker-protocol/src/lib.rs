@@ -19,7 +19,10 @@ pub use access::LinkedActor;
 pub use choice::Choice;
 pub use error::{ErrorBody, ErrorClass, ErrorReply};
 pub use event::{Change, EVENT_FORMAT_VERSION, Event, ListEvents, ObjectId};
-pub use flow::{CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, Status, StatusType};
+pub use flow::{
+    ArchiveLane, CreateLane, Lane, LinkedLane, LinkedStatus, ListLanes, RestoreLane, ShowLane,
+    Status, StatusType, UpdateLane,
+};
 pub use label::{
     ArchiveLabel, CreateLabel, Label, LinkedLabel, ListLabels, RestoreLabel, UpdateLabel,
 };

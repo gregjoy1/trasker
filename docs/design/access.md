@@ -109,6 +109,8 @@ The same rules apply to an object and to its events.
 | `Token` (never the secret) | The actor that has it, and workspace admins | Workspace admin |
 | `Subscription` | Its owner and workspace admins | Its owner |
 
+A change in an [archived lane](flow.md#lane-first) is refused also for its admin.
+
 `submit` shows a part of a lane, but no event of it, because `lane.created` also contains the description. It also does not show the labels of the lane. Thus a caller with only `submit` can create a task with the labels of the workspace, and all other labels are unknown to it. An actor always knows the handles of the others, but not their events.
 
 A relation event needs `read` on both tasks, because it contains the `id` of each one. The list of links shows no `id` of a hidden task.

@@ -212,7 +212,10 @@ fn visible_lanes(selection: &Selection, output: Output) -> Result<Vec<Lane>, Cli
         all: true,
         ..PageArguments::default()
     };
-    let reply = pages(selection, output, all, |page| ListLanes { page })?;
+    let reply = pages(selection, output, all, |page| ListLanes {
+        archived: false,
+        page,
+    })?;
     let page: Page<Lane> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
 
     Ok(page.items)

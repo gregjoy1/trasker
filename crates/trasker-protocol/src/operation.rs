@@ -14,8 +14,12 @@ pub enum Operation {
     LabelList,
     LabelRestore,
     LabelUpdate,
+    LaneArchive,
     LaneCreate,
     LaneList,
+    LaneRestore,
+    LaneShow,
+    LaneUpdate,
     RelationAdd,
     RelationList,
     RelationRemove,
@@ -45,7 +49,7 @@ pub struct Entry {
     pub path: &'static str,
     /// The level that the caller needs. The steps of the operation give the
     /// scope. `None` is for a query that each valid token can use: it returns
-    /// only what the caller can read. A list with a level checks it only for the
+    /// only what the caller can see. A list with a level checks it only for the
     /// lanes that the request names.
     pub level: Option<Level>,
 }
@@ -71,15 +75,19 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 25] = [
         Self::EventList,
         Self::LabelArchive,
         Self::LabelCreate,
         Self::LabelList,
         Self::LabelRestore,
         Self::LabelUpdate,
+        Self::LaneArchive,
         Self::LaneCreate,
         Self::LaneList,
+        Self::LaneRestore,
+        Self::LaneShow,
+        Self::LaneUpdate,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
@@ -145,6 +153,13 @@ impl Operation {
                 path: "/v1/labels/{label}/update",
                 level: Some(Level::Admin),
             },
+            Self::LaneArchive => Entry {
+                object: "lane",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/archive",
+                level: Some(Level::Admin),
+            },
             Self::LaneCreate => Entry {
                 object: "lane",
                 name: "create",
@@ -158,6 +173,29 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/lanes",
                 level: None,
+            },
+            Self::LaneRestore => Entry {
+                object: "lane",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/restore",
+                level: Some(Level::Admin),
+            },
+            // `read` and `submit` show different parts of a lane, and neither
+            // includes the other.
+            Self::LaneShow => Entry {
+                object: "lane",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/lanes/{lane}",
+                level: None,
+            },
+            Self::LaneUpdate => Entry {
+                object: "lane",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/update",
+                level: Some(Level::Admin),
             },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {

@@ -45,6 +45,101 @@ fn a_human_creates_a_lane_and_lists_it() {
 }
 
 #[test]
+fn an_admin_changes_archives_and_restores_a_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let lane =
+        |arguments: &[&str]| client.run(&[&["lane"], arguments, &["--as", "human"]].concat());
+    let text = |name: &str, default: &str| {
+        let statuses = [
+            "Triage",
+            "Backlog",
+            "Todo",
+            "In Progress",
+            "In Review",
+            "Done",
+            "Canceled",
+        ]
+        .map(|status| {
+            if status == default {
+                format!("{status} (default)")
+            } else {
+                status.to_owned()
+            }
+        });
+
+        format!("SHOP        {name}\n  Statuses: {}\n", statuses.join(", "))
+    };
+
+    lane(&["create", "Shop", "--key", "SHOP", "--description", "Old"]).success();
+
+    let changed = [
+        "update",
+        "shop",
+        "--name",
+        "Web shop",
+        "--default-status",
+        "triage",
+        "--clear",
+        "description",
+    ];
+
+    assert_eq!(lane(&changed).success(), text("Web shop", "Triage"));
+    assert_eq!(
+        lane(&["show", "shop"]).success(),
+        text("Web shop", "Triage")
+    );
+
+    let task = &[
+        "task",
+        "create",
+        "Fix login",
+        "--lane",
+        "shop",
+        "--as",
+        "human",
+    ];
+
+    client.run(task).success();
+    lane(&["archive", "SHOP"]).assert_error(1, "in_use");
+    client
+        .run(&["task", "set-status", "SHOP-1", "Done", "--as", "human"])
+        .success();
+
+    let archived = text("Web shop  (archived)", "Triage");
+
+    assert_eq!(lane(&["archive", "SHOP"]).success(), archived);
+    assert_eq!(lane(&["show", "SHOP"]).success(), archived);
+    assert_eq!(lane(&["list"]).success(), "No lanes.\n");
+    assert_eq!(
+        lane(&["list", "--archived"]).success(),
+        "SHOP        Web shop  (archived)\n"
+    );
+
+    let refused = client.run(task);
+
+    refused.assert_error(1, "archived");
+    assert!(refused.stderr.contains("The lane SHOP is archived"));
+    assert_eq!(
+        lane(&["restore", "SHOP"]).success(),
+        text("Web shop", "Triage")
+    );
+    client.run(task).success();
+
+    let both = [
+        "update",
+        "SHOP",
+        "--description",
+        "A",
+        "--clear",
+        "description",
+    ];
+
+    lane(&both).assert_error(2, "invalid_value");
+    lane(&["update", "SHOP", "--default-status", "Done"]).assert_error(2, "invalid_value");
+}
+
+#[test]
 fn json_gives_the_reply_of_the_server() {
     let client = ClientHome::new();
     let _server = client.serve();
