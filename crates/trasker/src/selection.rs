@@ -141,6 +141,19 @@ impl Selection {
         })
     }
 
+    /// The session that `--mine` limits a reply to. Without the flag, there is no
+    /// limit.
+    pub(crate) fn session_for_mine(&self, is_mine: bool) -> Result<Option<String>, ClientError> {
+        if !is_mine {
+            return Ok(None);
+        }
+
+        match &self.session {
+            Some(session) => Ok(Some(session.clone())),
+            None => Err(ClientError::SessionRequired),
+        }
+    }
+
     /// The maximum number of mentions in the summary. Without one, the server
     /// decides.
     pub(crate) fn mentions(

@@ -34,14 +34,7 @@ pub(super) fn run(
     output: Output,
 ) -> Result<(), ClientError> {
     let selection = Selection::find(common)?;
-    let session = if arguments.mine {
-        let session = selection.session.clone();
-
-        Some(session.ok_or(ClientError::SessionRequired)?)
-    } else {
-        None
-    };
-
+    let session = selection.session_for_mine(arguments.mine)?;
     let request = ShowSummary {
         session,
         mentions: selection.mentions(arguments.mentions)?.map(u32::from),

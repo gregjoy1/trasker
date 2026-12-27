@@ -164,7 +164,7 @@ pub(crate) enum ClientError {
     )]
     OtherSessionHolds { task: String },
     #[error(
-        "--mine selects the questions of your session, and nothing gives its name. Give --session \
+        "--mine selects the work of your session, and nothing gives its name. Give --session \
          or TRASKER_SESSION."
     )]
     SessionRequired,

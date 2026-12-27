@@ -166,13 +166,7 @@ pub(super) fn run(
             page,
         }) => {
             let selection = Selection::find(common)?;
-            let session = if mine {
-                let session = selection.session.clone();
-
-                Some(session.ok_or(ClientError::SessionRequired)?)
-            } else {
-                None
-            };
+            let session = selection.session_for_mine(mine)?;
             let request = |page| ListQuestions {
                 task: None,
                 my_turn,
