@@ -93,7 +93,7 @@ pub trait Reader {
     /// The task with this identifier.
     fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError>;
 
-    /// The task with this key.
+    /// The task that has or had this key.
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError>;
 
     /// The task with this identifier from another system.

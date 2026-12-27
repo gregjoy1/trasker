@@ -273,7 +273,12 @@ impl<T: HasConnection> Reader for T {
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError> {
         one(
             self.connection(),
-            &format!("{TASKS} WHERE lanes.key = ?1 AND tasks.number = ?2"),
+            &format!(
+                "{TASKS} WHERE tasks.id = (
+                    SELECT task_id FROM task_keys JOIN lanes ON lanes.id = task_keys.lane_id
+                    WHERE lanes.key = ?1 AND task_keys.number = ?2
+                 )"
+            ),
             params![key.lane().as_str(), key.number().get()],
             task,
         )

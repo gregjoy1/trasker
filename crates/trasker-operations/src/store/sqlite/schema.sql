@@ -66,6 +66,21 @@ CREATE TABLE tasks (
     UNIQUE (lane_id, number)
 ) STRICT;
 
+-- The keys that tasks had before they moved to a different lane. A lane never
+-- uses a number again, so an old key never becomes the key of a different task.
+CREATE TABLE old_task_keys (
+    lane_id TEXT NOT NULL REFERENCES lanes (id),
+    number INTEGER NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    PRIMARY KEY (lane_id, number)
+) STRICT, WITHOUT ROWID;
+
+-- All keys that find a task.
+CREATE VIEW task_keys AS
+    SELECT lane_id, number, id AS task_id FROM tasks
+    UNION ALL
+    SELECT lane_id, number, task_id FROM old_task_keys;
+
 -- The default order in each status. Most tasks are closed, and a list of the
 -- open ones does not read them.
 CREATE INDEX tasks_by_status ON tasks (status_id, priority, created_at, id);
