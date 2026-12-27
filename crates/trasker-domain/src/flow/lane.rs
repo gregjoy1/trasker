@@ -3,10 +3,15 @@ use std::fmt;
 use thiserror::Error;
 
 use super::{
-    Status,
+    Status, StatusChoice,
     status::{DEFAULT_STATUS_COUNT, FIRST_DEFAULT},
 };
-use crate::{Changed, LaneId, Name, StatusId, Summary, events::EventData};
+use crate::{
+    Changed, LaneId, Name, StatusId, Summary,
+    access::Level,
+    events::{EventData, LaneUpdated},
+    work::{Edit, StatusUnknown, replace},
+};
 
 const MIN_CHARACTERS: usize = 2;
 const MAX_CHARACTERS: usize = 10;
@@ -92,6 +97,43 @@ pub enum LaneKeyError {
 #[error("the lane key {0} belongs to a different lane, so select another one")]
 pub struct LaneKeyTaken(pub LaneKey);
 
+/// No one can change an archived lane or its contents.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("the lane {0} is archived")]
+pub struct LaneArchived(pub LaneKey);
+
+/// The lane has open tasks, so no one can archive it.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("the lane {lane} has {open_tasks} open tasks")]
+#[expect(missing_docs, reason = "the names say which value it is")]
+pub struct LaneInUse {
+    pub lane: LaneKey,
+    pub open_tasks: u32,
+}
+
+/// The reason that a lane does not get new values.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum UpdateLaneError {
+    /// The lane is read-only.
+    #[error(transparent)]
+    Archived(#[from] LaneArchived),
+    /// The lane has no status that matches the choice.
+    #[error(transparent)]
+    StatusUnknown(#[from] StatusUnknown),
+    /// A new task would be closed.
+    #[error("the status {0} is closed, so it cannot be the default status")]
+    DefaultStatusClosed(Name),
+}
+
+/// The new values of a lane. It keeps each value that is `None` or `Keep`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Lane` describe the values")]
+pub struct LaneUpdate {
+    pub name: Option<Name>,
+    pub description: Edit<Summary>,
+    pub default_status: Option<StatusChoice>,
+}
+
 /// A permanent area of work with its own workflow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lane(StoredLane);
@@ -105,6 +147,7 @@ pub struct StoredLane {
     pub name: Name,
     pub description: Option<Summary>,
     pub default_status: StatusId,
+    pub is_archived: bool,
 }
 
 /// A new lane, together with its statuses. Save all of them: a lane without
@@ -142,12 +185,104 @@ impl Lane {
             name,
             description,
             default_status: status_ids[FIRST_DEFAULT],
+            is_archived: false,
         });
 
         Ok(NewLane {
             lane: Changed::new(lane.clone(), EventData::LaneCreated(lane)),
             statuses: Status::create_defaults(id, status_ids),
         })
+    }
+
+    /// Changes the values of the lane. `statuses` has all its statuses. The key
+    /// never changes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an archived lane, and a default status that is unknown or closed.
+    pub fn update(
+        &self,
+        update: LaneUpdate,
+        statuses: &[Status],
+    ) -> Result<Changed<Self>, UpdateLaneError> {
+        self.check_use(Level::Admin)?;
+
+        let LaneUpdate {
+            name,
+            description,
+            default_status,
+        } = update;
+        let default_status = default_status
+            .map(|choice| open_status(choice, statuses))
+            .transpose()?;
+        let mut lane = self.clone();
+        let values = &mut lane.0;
+        let event = LaneUpdated {
+            lane: values.id,
+            name: name.and_then(|name| replace(&mut values.name, name)),
+            description: description.apply(&mut values.description),
+            default_status: default_status
+                .and_then(|status| replace(&mut values.default_status, status)),
+        };
+
+        if lane == *self {
+            return Ok(Changed::existing(lane, []));
+        }
+
+        Ok(Changed::existing(lane, [EventData::LaneUpdated(event)]))
+    }
+
+    /// Makes the lane and its contents read-only.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a lane with open tasks, because no one could complete them.
+    pub fn archive(&self, open_tasks: u32) -> Result<Changed<Self>, LaneInUse> {
+        if open_tasks > 0 {
+            return Err(LaneInUse {
+                lane: self.key().clone(),
+                open_tasks,
+            });
+        }
+
+        Ok(self.with_archived(true, EventData::LaneArchived))
+    }
+
+    /// Permits changes again.
+    #[must_use]
+    pub fn restore(&self) -> Changed<Self> {
+        self.with_archived(false, EventData::LaneRestored)
+    }
+
+    fn with_archived(
+        &self,
+        is_archived: bool,
+        event: impl FnOnce(LaneId) -> EventData,
+    ) -> Changed<Self> {
+        if self.0.is_archived == is_archived {
+            return Changed::existing(self.clone(), []);
+        }
+
+        let lane = Self(StoredLane {
+            is_archived,
+            ..self.0.clone()
+        });
+
+        Changed::existing(lane, [event(self.id())])
+    }
+
+    /// Checks that the lane permits what needs this level in it. Each level above
+    /// `read` is for changes, and an archived lane is read-only.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a change to an archived lane or to its contents.
+    pub fn check_use(&self, level: Level) -> Result<(), LaneArchived> {
+        if self.0.is_archived && level != Level::Read {
+            return Err(LaneArchived(self.key().clone()));
+        }
+
+        Ok(())
     }
 
     /// Builds a lane that a store already contains.
@@ -185,6 +320,24 @@ impl Lane {
     pub fn default_status(&self) -> StatusId {
         self.0.default_status
     }
+
+    /// Says if the lane and its contents are read-only.
+    #[must_use]
+    pub fn is_archived(&self) -> bool {
+        self.0.is_archived
+    }
+}
+
+fn open_status(choice: StatusChoice, statuses: &[Status]) -> Result<StatusId, UpdateLaneError> {
+    let Some(status) = choice.find(statuses) else {
+        return Err(StatusUnknown(Some(choice)).into());
+    };
+
+    if status.status_type().is_closed() {
+        return Err(UpdateLaneError::DefaultStatusClosed(status.name().clone()));
+    }
+
+    Ok(status.id())
 }
 
 #[cfg(test)]
@@ -192,7 +345,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::flow::StatusType;
+    use crate::{events::Replaced, flow::StatusType};
 
     fn create(key_exists: bool) -> Result<NewLane, LaneKeyTaken> {
         Lane::create(
@@ -288,6 +441,121 @@ mod tests {
         assert_eq!(
             create(true),
             Err(LaneKeyTaken(LaneKey::new("SHOP").unwrap()))
+        );
+    }
+
+    fn update(
+        lane: &Lane,
+        statuses: &[Status],
+        name: &str,
+    ) -> Result<Changed<Lane>, UpdateLaneError> {
+        let update = LaneUpdate {
+            default_status: Some(StatusChoice::Name(Name::new(name).unwrap())),
+            ..LaneUpdate::default()
+        };
+
+        lane.update(update, statuses)
+    }
+
+    #[test]
+    fn the_default_status_is_an_open_status_of_the_lane() {
+        let new = create(false).unwrap();
+        let lane = new.lane.object();
+        let statuses: Vec<_> = new
+            .statuses
+            .iter()
+            .map(|status| status.object().clone())
+            .collect();
+
+        for (name, is_open) in [
+            ("triage", true),
+            ("Backlog", true),
+            ("In Progress", true),
+            ("In Review", true),
+            ("Done", false),
+            ("Canceled", false),
+        ] {
+            let updated = update(lane, &statuses, name);
+
+            if is_open {
+                let changed = updated.unwrap();
+                let status = statuses
+                    .iter()
+                    .find(|status| status.id() == changed.object().default_status())
+                    .unwrap();
+
+                assert!(status.name().is_same_name(&Name::new(name).unwrap()));
+                assert_eq!(
+                    changed.events(),
+                    [EventData::LaneUpdated(LaneUpdated {
+                        lane: lane.id(),
+                        name: None,
+                        description: None,
+                        default_status: Some(Replaced {
+                            old: lane.default_status(),
+                            new: status.id(),
+                        }),
+                    })]
+                );
+            } else {
+                assert_eq!(
+                    updated,
+                    Err(UpdateLaneError::DefaultStatusClosed(
+                        Name::new(name).unwrap()
+                    ))
+                );
+            }
+        }
+
+        assert_eq!(update(lane, &statuses, "Todo").unwrap().events(), []);
+        assert!(matches!(
+            update(lane, &statuses, "Unknown"),
+            Err(UpdateLaneError::StatusUnknown(_))
+        ));
+    }
+
+    #[test]
+    fn only_a_lane_without_open_tasks_can_be_archived() {
+        let lane = create(false).unwrap().lane.object().clone();
+
+        assert_eq!(
+            lane.archive(2),
+            Err(LaneInUse {
+                lane: lane.key().clone(),
+                open_tasks: 2,
+            })
+        );
+        assert_eq!(
+            lane.archive(0).unwrap().events(),
+            [EventData::LaneArchived(lane.id())]
+        );
+    }
+
+    #[test]
+    fn an_archived_lane_is_read_only_until_a_restore() {
+        let lane = create(false).unwrap().lane.object().clone();
+        let archived = lane.archive(0).unwrap().object().clone();
+
+        for level in [Level::Submit, Level::Comment, Level::Work, Level::Admin] {
+            assert_eq!(lane.check_use(level), Ok(()));
+            assert_eq!(
+                archived.check_use(level),
+                Err(LaneArchived(lane.key().clone())),
+                "{level:?}"
+            );
+        }
+
+        assert_eq!(archived.check_use(Level::Read), Ok(()));
+        assert_eq!(
+            archived.update(LaneUpdate::default(), &[]),
+            Err(LaneArchived(lane.key().clone()).into())
+        );
+        assert_eq!(archived.archive(0).unwrap().events(), []);
+        assert_eq!(lane.restore().events(), []);
+        assert_eq!(archived.restore().object(), &lane);
+        assert_eq!(
+            archived.restore().events(),
+            [EventData::LaneRestored(lane.id())]
         );
     }
 }

@@ -80,6 +80,7 @@ If the configuration already has an entry for exactly this directory, `init` cha
 - `init` does not ask for a value that has a flag. With `--yes`, it uses the suggested values.
 - `init` ignores `TRASKER_WORKSPACE` and `TRASKER_LANE`. The entry stays after a variable is gone, so the caller must select the values for it.
 - `init` finds an existing lane by its name, or by its key in uppercase or lowercase. If more than one lane matches the name, it refuses, and the caller selects one with `--key`.
+- `init` refuses an archived lane, because it cannot get new tasks. The error says that an admin can restore it.
 - If the suggested key belongs to a lane with a different name, `init` refuses to use that lane. The caller must give `--key`.
 - Before it changes anything, `init` shows all values. It says if it creates the lane or uses it. Thus the user sees a spelling mistake.
 - Without a terminal, `init` refuses unless the caller gives `--workspace` and `--yes`.

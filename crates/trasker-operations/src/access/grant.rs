@@ -65,7 +65,7 @@ pub fn give_grant(
         let GiveGrant { actor, level, lane } = request;
         let (scope, permit) = match &lane {
             Some(lane) => {
-                let (lane, permit) = caller.lane(reader, lane)?;
+                let (lane, permit) = caller.lane_or_archived(reader, lane)?;
 
                 (Scope::Lane(lane.id()), permit)
             }

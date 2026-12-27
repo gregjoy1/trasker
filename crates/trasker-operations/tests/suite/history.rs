@@ -13,10 +13,10 @@ use trasker_domain::{
     ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
     access::{Access, ActorState, Grant, Level, Origin, Scope, Workspace},
     events::{
-        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, Replaced,
+        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
         TaskMetadataChanged, TaskUpdated,
     },
-    flow::StatusType,
+    flow::{Lane, StatusType, StoredLane},
     work::{
         Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
         StoredTask, Task,
@@ -81,6 +81,7 @@ struct History {
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
+    lanes: BTreeMap<LaneId, StoredLane>,
     grants: Vec<Grant>,
     /// The display name of each actor.
     actors: BTreeMap<ActorId, Name>,
@@ -157,8 +158,18 @@ impl History {
             }
             EventData::TokenCreated(_)
             | EventData::TokenRevoked(_)
-            | EventData::LaneCreated(_)
             | EventData::StatusCreated(_) => {}
+            EventData::LaneCreated(lane) => {
+                self.lanes.insert(lane.id(), stored_lane(lane));
+            }
+            EventData::LaneUpdated(change) => self.update_lane(change),
+            EventData::LaneArchived(lane) => self.archive_lane(*lane),
+            EventData::LaneRestored(id) => {
+                let lane = self.lanes.get_mut(id).unwrap();
+
+                assert!(lane.is_archived);
+                lane.is_archived = false;
+            }
             EventData::ActorCreated(actor) => {
                 let second = self.actors.insert(actor.id(), actor.display_name().clone());
 
@@ -180,12 +191,7 @@ impl History {
                 assert!(self.grants.iter().all(|other| other.id() != id));
                 self.grants.push(grant.clone());
             }
-            EventData::GrantRevoked(revoked) => {
-                let before = self.grants.len();
-
-                self.grants.retain(|grant| grant.id() != revoked.id());
-                assert_eq!(self.grants.len() + 1, before, "{revoked:?}");
-            }
+            EventData::GrantRevoked(revoked) => self.revoke(revoked),
             EventData::LabelCreated(label) => {
                 self.labels.insert(label.id(), stored_label(label));
                 self.assert_name_is_unique(label.id());
@@ -325,6 +331,34 @@ impl History {
         replace_if(&mut label.color, change.color.as_ref());
         replace_if(&mut label.description, change.description.as_ref());
         self.assert_name_is_unique(change.label);
+    }
+
+    fn revoke(&mut self, revoked: &Grant) {
+        let before = self.grants.len();
+
+        self.grants.retain(|grant| grant.id() != revoked.id());
+        assert_eq!(self.grants.len() + 1, before, "{revoked:?}");
+    }
+
+    fn update_lane(&mut self, change: &LaneUpdated) {
+        let lane = self.lanes.get_mut(&change.lane).unwrap();
+
+        assert!(!lane.is_archived);
+        replace_if(&mut lane.name, change.name.as_ref());
+        replace_if(&mut lane.description, change.description.as_ref());
+        replace_if(&mut lane.default_status, change.default_status.as_ref());
+    }
+
+    fn archive_lane(&mut self, id: LaneId) {
+        let has_open_tasks = self
+            .tasks
+            .values()
+            .any(|task| task.lane == id && !task.status_type.is_closed());
+        let lane = self.lanes.get_mut(&id).unwrap();
+
+        assert!(!has_open_tasks, "{lane:?}");
+        assert!(!lane.is_archived);
+        lane.is_archived = true;
     }
 
     fn relate(&mut self, new: Relation) {
@@ -568,8 +602,16 @@ impl History {
             .map(|label| (label.id(), stored_label(label)))
             .collect();
 
+        let lanes: BTreeMap<_, _> = reader
+            .lanes()
+            .unwrap()
+            .iter()
+            .map(|lane| (lane.id(), stored_lane(lane)))
+            .collect();
+
         assert_eq!(reader.workspace().unwrap(), self.workspace);
         assert_eq!(relations, self.relations);
+        assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
     }
 }
@@ -632,6 +674,17 @@ fn stored_task(task: &Task) -> StoredTask {
         created_by: task.created_by(),
         created_at: task.created_at(),
         updated_at: task.updated_at(),
+    }
+}
+
+fn stored_lane(lane: &Lane) -> StoredLane {
+    StoredLane {
+        id: lane.id(),
+        key: lane.key().clone(),
+        name: lane.name().clone(),
+        description: lane.description().cloned(),
+        default_status: lane.default_status(),
+        is_archived: lane.is_archived(),
     }
 }
 

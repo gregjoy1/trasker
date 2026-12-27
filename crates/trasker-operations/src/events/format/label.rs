@@ -34,11 +34,6 @@ struct LabelContentChanges {
     description: Option<Values<String>>,
 }
 
-#[derive(Debug, Serialize)]
-struct LabelArchivingChanges {
-    archived: Values<bool>,
-}
-
 pub(super) fn encode_created(label: &Label) -> serde_json::Result<String> {
     serde_json::to_string(&LabelChanges {
         name: Values::created(label.name().to_string()),
@@ -63,15 +58,6 @@ pub(super) fn encode_updated(change: &LabelUpdated) -> serde_json::Result<String
             .description
             .as_ref()
             .map(|description| replaced_optional(description, ToString::to_string)),
-    })
-}
-
-pub(super) fn encode_archiving(is_archived: bool) -> serde_json::Result<String> {
-    serde_json::to_string(&LabelArchivingChanges {
-        archived: Values {
-            old: Some(!is_archived),
-            new: Some(is_archived),
-        },
     })
 }
 

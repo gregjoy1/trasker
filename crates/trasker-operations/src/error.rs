@@ -6,7 +6,7 @@ use trasker_domain::{
     ActorId, LaneId, TaskId,
     access::{Handle, HandleTaken, LastAdmin, LastAdminToken, Level, Scope, TokenInvalid},
     events::RequestIdReused,
-    flow::{LaneKey, LaneKeyTaken},
+    flow::{LaneArchived, LaneInUse, LaneKey, LaneKeyTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
 use trasker_protocol::{ErrorBody, ErrorClass};
@@ -89,6 +89,16 @@ pub enum OperationError {
         /// Its name.
         name: String,
     },
+    /// An archived lane and its contents are read-only.
+    #[error("The lane {} is archived, so it is read-only. Restore it, or use a different one.", .0.0)]
+    LaneArchived(#[from] LaneArchived),
+    /// The lane has work that no one could complete after an archive.
+    #[error(
+        "The lane {} has open tasks ({}), so it cannot be archived. Close the tasks, or move them \
+         to a different lane first.",
+        .0.lane, .0.open_tasks
+    )]
+    LaneInUse(#[from] LaneInUse),
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
@@ -298,6 +308,17 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "archived", message)
                     .with("object", *object)
                     .with("name", name.as_str())
+            }
+            Self::LaneArchived(LaneArchived(key)) => {
+                ErrorBody::new(ErrorClass::Refused, "archived", message)
+                    .with("object", "lane")
+                    .with("name", key.as_str())
+            }
+            Self::LaneInUse(LaneInUse { lane, open_tasks }) => {
+                ErrorBody::new(ErrorClass::Refused, "in_use", message)
+                    .with("object", "lane")
+                    .with("name", lane.as_str())
+                    .with("open_tasks", *open_tasks)
             }
             Self::VersionConflict(changed) => {
                 let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);

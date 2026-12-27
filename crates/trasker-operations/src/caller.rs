@@ -414,7 +414,41 @@ impl Caller {
     }
 
     /// The same for a part of a command that needs a different level.
+    ///
+    /// It also refuses a change in an archived lane, so that no command can
+    /// forget this rule.
     pub(crate) fn check_level(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        let permit = self.check_access(reader, level, scope)?;
+
+        if let Scope::Lane(id) = scope {
+            let lane = reader
+                .lane(id)?
+                .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+
+            lane.check_use(level)?;
+        }
+
+        Ok(permit)
+    }
+
+    /// Checks only the level of the operation, and not that the lane is in use.
+    fn check_also_archived(
+        &self,
+        reader: &dyn Reader,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        match self.operation.entry().level {
+            Some(level) => self.check_access(reader, level, scope),
+            None => Ok(Permit(self)),
+        }
+    }
+
+    fn check_access(
         &self,
         reader: &dyn Reader,
         level: Level,
@@ -436,12 +470,20 @@ impl Caller {
         reader: &dyn Reader,
         lane: &LaneReference,
     ) -> Result<(Lane, Permit<'_>), OperationError> {
-        let loaded = match lane {
-            Reference::Id(id) => reader.lane(*id)?,
-            Reference::Name(key) => reader.lane_by_key(key)?,
-        };
+        self.permit_object(reader, "lane", lane, find_lane(reader, lane)?)
+    }
 
-        self.permit_object(reader, "lane", lane, loaded)
+    /// The same for a command that can also operate on an archived lane. The
+    /// steps must check each change that an archived lane refuses.
+    pub(crate) fn lane_or_archived(
+        &self,
+        reader: &dyn Reader,
+        lane: &LaneReference,
+    ) -> Result<(Lane, Permit<'_>), OperationError> {
+        let found = self.visible("lane", lane, find_lane(reader, lane)?)?;
+        let permit = self.check_also_archived(reader, found.scope())?;
+
+        Ok((found, permit))
     }
 
     /// The same for the task that a request names.
@@ -502,7 +544,8 @@ impl Caller {
             .has_actor(token.actor())
     }
 
-    /// The same for the grant that a request names.
+    /// The same for the grant that a request names. An archived lane permits a
+    /// change of its grants, because they control who can read the old data.
     pub(crate) fn grant(
         &self,
         reader: &dyn Reader,
@@ -516,7 +559,7 @@ impl Caller {
                 object: protocol::Grant::OBJECT,
                 name: id.to_string(),
             })?;
-        let permit = self.check(reader, grant.scope())?;
+        let permit = self.check_also_archived(reader, grant.scope())?;
 
         Ok((grant, permit))
     }
@@ -592,6 +635,13 @@ impl Caller {
                 object,
                 name: name.to_string(),
             })
+    }
+}
+
+fn find_lane(reader: &dyn Reader, lane: &LaneReference) -> Result<Option<Lane>, StoreError> {
+    match lane {
+        Reference::Id(id) => reader.lane(*id),
+        Reference::Name(key) => reader.lane_by_key(key),
     }
 }
 

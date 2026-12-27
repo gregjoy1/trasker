@@ -94,7 +94,7 @@ impl FromFields for CreateTask {
 }
 
 /// Reads the name or the identifier of a status.
-pub(super) fn named_status(text: String) -> Result<StatusChoice, TextError> {
+pub(crate) fn named_status(text: String) -> Result<StatusChoice, TextError> {
     Ok(match Reference::parse(text, StatusId::new, Name::new)? {
         Reference::Id(id) => StatusChoice::Id(id),
         Reference::Name(name) => StatusChoice::Name(name),
@@ -131,13 +131,15 @@ pub fn create_task(
     request: CreateTask,
 ) -> Answer<TaskOrKey> {
     context.command(sender, request, |reader, caller, request| {
-        let (lane, permit) = caller.lane(reader, &request.lane)?;
+        let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
 
         if let Some(external_ref) = &request.external_ref
             && let Some(first) = reader.task_by_external_ref(external_ref)?
         {
             return Ok((permit.changes(), first));
         }
+
+        lane.check_use(Level::Submit)?;
 
         let parent = match &request.parent {
             Some(parent) => Some(requested_parent(reader, caller, parent)?),
@@ -610,7 +612,7 @@ pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     })
 }
 
-pub(super) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
+pub(crate) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
     let (object, name) = match choice {
         Some(StatusChoice::Id(id)) => ("status", id.to_string()),
         Some(StatusChoice::Name(name)) => ("status", name.to_string()),

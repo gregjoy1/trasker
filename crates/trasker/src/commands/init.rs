@@ -46,6 +46,13 @@ struct SelectedLane {
     is_new: bool,
 }
 
+struct VisibleLanes {
+    /// Also the archived ones.
+    all: Vec<Lane>,
+    /// The keys of the archived ones.
+    archived: BTreeSet<String>,
+}
+
 pub(super) fn run(
     arguments: &InitArguments,
     common: &CommonArguments,
@@ -66,7 +73,12 @@ pub(super) fn run(
     let (workspace, is_new_workspace) = find_workspace(&file.configuration, &name)?;
     let selection = Selection::for_workspace(common, &name, &workspace)?;
     let lanes = visible_lanes(&selection, output)?;
-    let lane = select_lane(arguments, directory, &lanes)?;
+    let lane = select_lane(arguments, directory, &lanes.all)?;
+
+    if lanes.archived.contains(&lane.key) {
+        return Err(ClientError::LaneArchived { key: lane.key });
+    }
+
     let mut additions = Configuration::default();
 
     if is_new_workspace {
@@ -210,12 +222,29 @@ fn find_workspace(
     }
 }
 
-fn visible_lanes(selection: &Selection, output: Output) -> Result<Vec<Lane>, ClientError> {
+/// Finds the archived lanes with a second list, because the reply for a lane does
+/// not say it to a caller with only `submit`.
+fn visible_lanes(selection: &Selection, output: Output) -> Result<VisibleLanes, ClientError> {
+    let all = lanes(selection, output, true)?;
+    let usable: BTreeSet<_> = lanes(selection, output, false)?
+        .into_iter()
+        .map(|lane| lane.key)
+        .collect();
+    let archived = all
+        .iter()
+        .map(|lane| lane.key.clone())
+        .filter(|key| !usable.contains(key))
+        .collect();
+
+    Ok(VisibleLanes { all, archived })
+}
+
+fn lanes(selection: &Selection, output: Output, archived: bool) -> Result<Vec<Lane>, ClientError> {
     let all = PageArguments {
         all: true,
         ..PageArguments::default()
     };
-    let reply = pages(selection, output, all, |page| ListLanes { page })?;
+    let reply = pages(selection, output, all, |page| ListLanes { archived, page })?;
     let page: Page<Lane> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
 
     Ok(page.items)

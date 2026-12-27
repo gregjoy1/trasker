@@ -18,7 +18,17 @@ The rules for lanes and statuses.
 - The key is unique and cannot change. The tracker never uses a key or a task number again.
 - A lane must have one or more statuses for open tasks, one or more `done` statuses, and one or more `canceled` statuses.
 - The default status must be open, and it cannot be archived.
-- An archived lane is read-only, except for `redact`. A lane with open tasks cannot be archived.
+- `update` changes the name, the description and the default status.
+- A lane with open tasks cannot be archived.
+- An archived lane is read-only, except for `restore` and `redact`. This also applies to its statuses, its labels and its tasks. Its old data stays readable.
+
+**What an archive refuses.** In an archived lane, the tracker refuses each command that needs more than `read` there. Only `restore`, `redact` and the commands for [grants](access.md#grant-first) still operate.
+
+- An admin of the lane can still give and revoke its grants, because they control who can read the old data. A grant of `work` gives only `read` there until a `restore`.
+- `next` refuses an archived lane that the caller names.
+- A sub-task cannot get a parent in an archived lane, because it needs `work` on the parent.
+- A task of a different lane can still have a [relation](work.md#relation-first) to a task in an archived lane, if `work` on the first task is sufficient. A mention needs no `work` on the mentioned task, so it also operates.
+- A second `create` with the [`external_ref`](events.md#rules-for-all-changes) of a task that exists changes nothing. Thus it also succeeds in an archived lane.
 
 **Default setup.** A new lane gets Triage, Backlog, Todo, In Progress, In Review, Done and Canceled. Todo is the default status, so agents find new tasks immediately. A task can go to Done without a review.
 

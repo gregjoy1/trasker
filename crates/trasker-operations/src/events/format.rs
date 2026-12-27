@@ -7,6 +7,7 @@
 
 mod actor;
 mod label;
+mod lane;
 pub(crate) mod relation;
 mod task;
 
@@ -16,7 +17,7 @@ use trasker_domain::{
     ActorId, GrantId, LaneId, Name, ShortText, StatusId, Timestamp, TokenId, WorkspaceId,
     access::{Grant, StoredGrant, StoredToken, Token, Workspace, WorkspaceName},
     events::{EventData, EventType, Replaced, Subject, TokenRevoked, WorkspaceUpdated},
-    flow::{Lane, LaneKey, Status, StoredLane, StoredStatus},
+    flow::{Status, StoredStatus},
 };
 use uuid::Uuid;
 
@@ -183,12 +184,10 @@ struct TokenEnd {
     revoked_at: Values<i64>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct LaneChanges {
-    key: Values<String>,
-    name: Values<String>,
-    description: Values<String>,
-    default_status: Values<Uuid>,
+/// An archive or a restore.
+#[derive(Debug, Serialize)]
+struct ArchivingChanges {
+    archived: Values<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -228,14 +227,10 @@ pub(crate) fn encode(data: &EventData) -> Result<StoredData, FormatError> {
         })?,
         EventData::LabelCreated(label) => label::encode_created(label)?,
         EventData::LabelUpdated(change) => label::encode_updated(change)?,
-        EventData::LabelArchived(_) => label::encode_archiving(true)?,
-        EventData::LabelRestored(_) => label::encode_archiving(false)?,
-        EventData::LaneCreated(lane) => serde_json::to_string(&LaneChanges {
-            key: Values::created(lane.key().to_string()),
-            name: Values::created(lane.name().to_string()),
-            description: Values::created_optional(lane.description().map(ToString::to_string)),
-            default_status: Values::created(lane.default_status().as_uuid()),
-        })?,
+        EventData::LabelArchived(_) | EventData::LaneArchived(_) => encode_archiving(true)?,
+        EventData::LabelRestored(_) | EventData::LaneRestored(_) => encode_archiving(false)?,
+        EventData::LaneCreated(lane) => lane::encode_created(lane)?,
+        EventData::LaneUpdated(change) => lane::encode_updated(change)?,
         EventData::StatusCreated(status) => serde_json::to_string(&StatusChanges {
             lane: Values::created(status.lane().as_uuid()),
             name: Values::created(status.name().to_string()),
@@ -329,19 +324,10 @@ pub(crate) fn decode(version: i64, stored: &StoredData) -> Result<EventData, For
         EventType::LabelUpdated => label::decode_updated(stored),
         EventType::LabelArchived => Ok(EventData::LabelArchived(label::decode_archiving(stored)?)),
         EventType::LabelRestored => Ok(EventData::LabelRestored(label::decode_archiving(stored)?)),
-        EventType::LaneCreated => {
-            let changes: LaneChanges = parse(stored)?;
-
-            Ok(EventData::LaneCreated(Lane::from_stored(StoredLane {
-                id: LaneId::new(subject),
-                key: changes.key.read("key", |key| LaneKey::new(key).ok())?,
-                name: changes.name.read("name", |name| Name::new(name).ok())?,
-                description: read_optional_text(changes.description, "description")?,
-                default_status: changes
-                    .default_status
-                    .read("default_status", |id| Some(StatusId::new(id)))?,
-            })))
-        }
+        EventType::LaneCreated => lane::decode_created(stored),
+        EventType::LaneUpdated => lane::decode_updated(stored),
+        EventType::LaneArchived => Ok(EventData::LaneArchived(LaneId::new(subject))),
+        EventType::LaneRestored => Ok(EventData::LaneRestored(LaneId::new(subject))),
         EventType::StatusCreated => {
             let changes: StatusChanges = parse(stored)?;
 
@@ -390,6 +376,15 @@ fn decode_token(stored: &StoredData) -> Result<EventData, FormatError> {
         expires_at: changes.expires_at.new.map(Timestamp::from_unix_millis),
         revoked_at: changes.revoked_at.new.map(Timestamp::from_unix_millis),
     })))
+}
+
+fn encode_archiving(is_archived: bool) -> serde_json::Result<String> {
+    serde_json::to_string(&ArchivingChanges {
+        archived: Values {
+            old: Some(!is_archived),
+            new: Some(is_archived),
+        },
+    })
 }
 
 /// The lane of an event that concerns exactly one.

@@ -27,6 +27,7 @@ CREATE TABLE lanes (
     description TEXT,
     -- The commit writes the lane before its statuses.
     default_status_id TEXT NOT NULL REFERENCES statuses (id) DEFERRABLE INITIALLY DEFERRED,
+    is_archived INTEGER NOT NULL,
     -- It only increases, so that no number is given a second time.
     next_task_number INTEGER NOT NULL DEFAULT 1
 ) STRICT;

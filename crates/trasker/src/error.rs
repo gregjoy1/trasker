@@ -124,6 +124,12 @@ pub(crate) enum ClientError {
     )]
     LabelNotFound { name: String, lane: Option<String> },
     #[error(
+        "The lane {key} is archived, so it cannot get new tasks, and nothing changed. An admin of \
+         the lane can restore it with trasker lane restore {key}. You can also select a different \
+         lane."
+    )]
+    LaneArchived { key: String },
+    #[error(
         "A change to a title or a description needs --version, because it replaces the text that \
          you read. Read the task first: trasker task show {task}"
     )]
@@ -275,6 +281,9 @@ impl ClientError {
             Self::LabelNotFound { name, .. } => new(NotFound, "not_found")
                 .with("object", "label")
                 .with("name", name.as_str()),
+            Self::LaneArchived { key } => new(Refused, "archived")
+                .with("object", "lane")
+                .with("name", key.as_str()),
             Self::VersionRequired { .. } | Self::RepeatNeedsVersion { .. } => {
                 new(Invalid, "version_required")
             }

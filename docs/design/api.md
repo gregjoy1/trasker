@@ -59,6 +59,7 @@ The number in the path is the version of the API.
 - **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
+- **Default status of a lane.** `POST /v1/lanes/<id>/update` accepts the name or the `id` of a status in `default_status`. For a closed status, the error is `invalid_value`.
 - **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
@@ -79,6 +80,7 @@ The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` 
 
 - **Field names** use `snake_case`.
 - **Empty values.** Each field is always present. An empty one is `null`, and an empty list is `[]`.
+- **A part of a lane.** For a caller with only `submit`, the fields `description`, `default_status` and `archived` of a lane are always `null`.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
 - **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
@@ -135,6 +137,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 - `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
 - `GET /v1/actors` returns all actors. In each reply, the `origin` and the `state` of an actor are `null` if the caller [cannot read them](access.md#grant-first).
 - `GET /v1/grants` returns the grants of the caller and those in the scopes that it administers, by the handle of the actor. It has no revoked grants.
+- `GET /v1/lanes` returns the lanes that the caller can see, by key. `archived=true` adds the archived lanes.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
