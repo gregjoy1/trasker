@@ -167,7 +167,7 @@ impl Actor {
         admins: &WorkspaceAdmins,
         now: Timestamp,
     ) -> Result<Changed<Self>, DeactivateError> {
-        if self.kind() == ActorKind::System {
+        if self.is_system() {
             return Err(DeactivateError::System);
         }
 
@@ -225,6 +225,13 @@ impl Actor {
     #[must_use]
     pub fn from_stored(stored: StoredActor) -> Self {
         Self(stored)
+    }
+
+    /// Says that this is the tracker itself, which has no tokens and no grants.
+    /// The kind of an actor is only a label, so no rule reads it.
+    #[must_use]
+    pub fn is_system(&self) -> bool {
+        *self.handle() == Handle::system()
     }
 
     /// The permanent identifier.

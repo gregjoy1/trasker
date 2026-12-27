@@ -147,6 +147,11 @@ fn the_admin_can_select_the_other_kind_and_the_system_gets_no_token() {
 
         assert_eq!(refused.code, "invalid_value");
         assert_eq!(refused.details["mistakes"][0]["field"], "actor");
+        assert_eq!(
+            refused.message,
+            "The request is wrong: actor is the tracker itself, and it can have no tokens. Select \
+             a different actor. Correct it."
+        );
     }
 
     let unknown = json!({"actor": "nobody"});

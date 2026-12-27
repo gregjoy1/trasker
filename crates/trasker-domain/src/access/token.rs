@@ -16,12 +16,11 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// The usual kind of the tokens of an actor. The `system` actor has none.
-    fn usual_for(actor: ActorKind) -> Option<Self> {
+    /// The usual kind of the tokens of an actor.
+    fn usual_for(actor: ActorKind) -> Self {
         match actor {
-            ActorKind::Human => Some(Self::Human),
-            ActorKind::Agent => Some(Self::Agent),
-            ActorKind::System => None,
+            ActorKind::Human => Self::Human,
+            ActorKind::Agent | ActorKind::System => Self::Agent,
         }
     }
 
@@ -73,7 +72,10 @@ impl Token {
     ///
     /// Refuses the `system` actor, which is the tracker itself.
     pub fn create(new: NewToken, actor: &Actor) -> Result<Changed<Self>, SystemHasNoToken> {
-        let usual_kind = TokenKind::usual_for(actor.kind()).ok_or(SystemHasNoToken)?;
+        if actor.is_system() {
+            return Err(SystemHasNoToken);
+        }
+
         let NewToken {
             id,
             name,
@@ -81,7 +83,7 @@ impl Token {
             created_at,
             expires_at,
         } = new;
-        let kind = kind.unwrap_or(usual_kind);
+        let kind = kind.unwrap_or_else(|| TokenKind::usual_for(actor.kind()));
         let token = Self(StoredToken {
             id,
             name: name.unwrap_or_else(|| kind.usual_name()),
@@ -191,7 +193,7 @@ impl Token {
 
 /// The `system` actor is the tracker itself, so no one can act as it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("the system actor cannot have a token")]
+#[error("is the tracker itself, and it can have no tokens. Select a different actor")]
 pub struct SystemHasNoToken;
 
 /// The token does not prove an actor.
@@ -301,11 +303,11 @@ mod tests {
 
     #[test]
     fn the_system_actor_gets_no_token() {
-        let system = actor_of_kind(7, ActorState::Active, ActorKind::System);
+        let system = Actor::system(ActorId::new(Uuid::from_u128(7)));
 
         for kind in [None, Some(TokenKind::Human)] {
             assert_eq!(
-                Token::create(new_token(None, kind), &system),
+                Token::create(new_token(None, kind), system.object()),
                 Err(SystemHasNoToken)
             );
         }

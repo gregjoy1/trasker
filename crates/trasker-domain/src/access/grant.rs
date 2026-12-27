@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use super::{Actor, Handle, LastAdmin, WorkspaceAdmins};
+use super::{Actor, LastAdmin, WorkspaceAdmins};
 use crate::{
     ActorId, Changed, GrantId, LaneId, Timestamp,
     events::{EventData, ObjectType},
@@ -107,7 +107,7 @@ impl Grant {
         scope: Scope,
         held: &[Self],
     ) -> Result<Changed<Self>, GrantToSystem> {
-        if *actor.handle() == Handle::system() {
+        if actor.is_system() {
             return Err(GrantToSystem);
         }
 
@@ -205,7 +205,7 @@ mod tests {
     use super::*;
     use crate::{
         Name, TokenId,
-        access::{ActorKind, NewActor, NewToken, Origin, Token},
+        access::{ActorKind, Handle, NewActor, NewToken, Origin, Token},
     };
 
     const NOW: Timestamp = Timestamp::from_unix_millis(1_000);
