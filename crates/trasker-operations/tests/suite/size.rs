@@ -133,7 +133,20 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         "each lane has open tasks"
     );
 
-    // The rest is for the workspace, its lanes and its labels.
+    assert_eq!(
+        count("SELECT count(*) FROM tasks WHERE project_id IS NOT NULL"),
+        size * 100
+    );
+    // In each block: 20 answered questions with their answers, 20 comments on closed
+    // tasks and 2 on open ones, and 8 open questions.
+    assert_eq!(count("SELECT count(*) FROM comments"), size * 70);
+    assert_eq!(
+        count("SELECT count(*) FROM comments WHERE question_state = 'open'"),
+        size * 8
+    );
+    assert_eq!(count("SELECT count(*) FROM artifacts"), size * 20);
+
+    // The rest is for the workspace, its lanes, its projects and its labels.
     let events = count("SELECT count(*) FROM events");
 
     assert!(
@@ -146,6 +159,14 @@ fn assert_store_is_correct(store: &Path, size: i64) {
         count(
             "SELECT count(*) FROM tasks JOIN events ON events.number = version
              WHERE subject_id <> tasks.id"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM comments
+             JOIN comments AS replies ON replies.id IN (comments.last_reply_id, comments.answer_id)
+             WHERE replies.parent_id <> comments.id OR replies.task_id <> comments.task_id"
         ),
         0
     );

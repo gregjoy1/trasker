@@ -1016,8 +1016,9 @@ impl History {
 
     /// The rules that a command obeys at its end.
     fn end_command(&self) {
+        // The commands of a sample have no `request_id`, so their ends are not known.
         assert!(
-            self.awaited_mentions.is_empty(),
+            self.command.is_none() || self.awaited_mentions.is_empty(),
             "no event for the mentions {:?} of the command {:?}",
             self.awaited_mentions,
             self.command
@@ -1108,6 +1109,7 @@ impl History {
         );
 
         self.assert_same_keys(reader);
+        assert_eq!(self.awaited_mentions, BTreeSet::new());
 
         let mut relations = BTreeMap::new();
         let mut comments = BTreeMap::new();
