@@ -63,6 +63,8 @@ The number in the path is the version of the API.
 - **Statuses.** A `create` has `lane`, `name` and `type`, and can have `color` and `description`. `POST /v1/statuses/reorder` has `lane`, and in `statuses` the names or the `id`s of all statuses in the new [order](flow.md#status-first). For an incomplete order or a repeated status, the error is `invalid_value`.
 - **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
+**Project of a task.** `create` and `update` name the project in `project`. In a reply, `project` has the `id` and the `name`. It is `null` for a task without a project, and also if the caller [cannot read the project](access.md#grant-first).
+
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
 
 **Metadata.** `POST /v1/tasks/<id>/set-metadata` has the new values in `metadata`, and `null` removes a key. The optional `expected` has the values that the task must have before the change, and `null` means that the key must be empty:
@@ -146,6 +148,7 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 | `parent`, `below` | A task. `parent` selects its direct sub-tasks, and `below` the tasks at all levels below it. | Yes |
 | `metadata` | A key and a text, such as `ci.version=1.10` | Yes |
 | `metadata_json` | A key and a value in JSON, such as `github.pr_number=123` | Yes |
+| `project` | The name of a project, in any case, or its `id` | No |
 | `assignee` | The actor that holds the task, or for which it is reserved | No |
 | `assignee_session` | The session of the hold | No |
 | `held`, `ready`, `blocked`, `waits_for_review` | `true` or `false`. Without the parameter, the value has no effect. `ready` is for the caller. | No |
@@ -202,7 +205,7 @@ An event has the same form in a list and in a stream:
 
 `changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
 
-If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
+If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. A [hidden project](access.md#grant-first) of a task is `null`. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
 
 ```json
 {"type": "task.lane_changed", "lanes": [{"hidden": true}, {"id": "..."}],

@@ -18,7 +18,7 @@ use super::{
     task::{requested_priority, status_choice, task_reference},
 };
 use crate::{
-    Answer, Context, OperationError, Sender, TaskReference,
+    Answer, Context, OperationError, ProjectReference, Sender, TaskReference,
     caller::Caller,
     collaboration::keys_in_comments,
     fields::{Fields, FromFields, Problem},
@@ -32,9 +32,10 @@ use crate::{
 pub struct UpdateTask {
     pub task: TaskReference,
     pub version: EventNumber,
-    /// It has no parent, because the request only names one.
+    /// It has no parent and no project, because the request only names them.
     pub values: TaskUpdate,
     pub parent: Edit<TaskReference>,
+    pub project: Edit<ProjectReference>,
 }
 
 impl FromFields for UpdateTask {
@@ -51,6 +52,7 @@ impl FromFields for UpdateTask {
         let priority = fields.one_of("priority");
         let due_at = fields.edit("due_at", |text| time_from_text(&text));
         let parent = fields.edit("parent", TaskReference::of_task);
+        let project = fields.edit("project", ProjectReference::of_project);
         let add_labels = label_choices(fields, "add_labels");
         let remove_labels = label_choices(fields, "remove_labels");
 
@@ -65,8 +67,10 @@ impl FromFields for UpdateTask {
                 add_labels: add_labels?,
                 remove_labels: remove_labels?,
                 parent: Edit::Keep,
+                project: Edit::Keep,
             },
             parent: parent?,
+            project: project?,
         })
     }
 }
@@ -82,6 +86,11 @@ pub fn update_task(
         let labels = visible_labels(reader, caller)?;
         let values = TaskUpdate {
             parent: new_parent(reader, caller, &request.parent)?,
+            project: match &request.project {
+                Edit::Set(project) => Edit::Set(caller.project_for_task(reader, project)?),
+                Edit::Clear => Edit::Clear,
+                Edit::Keep => Edit::Keep,
+            },
             ..request.values
         };
         let open = open_beside(reader, &task.task)?;
@@ -101,6 +110,7 @@ pub fn update_task(
                 UpdateTaskError::Label(error) => label_error(error),
                 UpdateTaskError::Loop(found) => loop_error(reader, caller, &found),
                 UpdateTaskError::ParentClosed(error) => parent_closed(reader, error),
+                UpdateTaskError::ProjectArchived(error) => error.into(),
             })?;
 
         let mut changes = permit.changes();
@@ -254,7 +264,7 @@ pub(super) fn version_conflict(
     task: &SavedTask,
     conflict: VersionConflict,
 ) -> OperationError {
-    match ChangedTask::load(reader, task, conflict, caller.now) {
+    match ChangedTask::load(reader, caller, task, conflict) {
         Ok(changed) => OperationError::VersionConflict(Box::new(changed)),
         Err(error) => error.into(),
     }

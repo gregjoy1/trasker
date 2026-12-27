@@ -55,6 +55,8 @@ A `reorder` of statuses gives one `status.updated`, with the old and the new `po
 
 The other events of a move come after `task.lane_changed`, and name only the new lane in `lanes`: `task.labels_changed`, `task.status_changed` and `task.released`. The sub-tasks that the command cancels come before all of these.
 
+`task.project_changed` has the old and the new project, or `null`. A reader that [cannot read a project](access.md#grant-first) sees `null` in its place. If only `null` remains on both sides, the reader does not get the event.
+
 `grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
 
 The subject of `comment.mentioned` is the comment, and `changes` has the mentioned `actor`. It comes directly after the `comment.added`, `comment.edited` or `question.asked` that causes it, and has the same actor.

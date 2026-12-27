@@ -315,6 +315,7 @@ mod tests {
             status: StatusId::new(Uuid::from_u128(200)),
             status_type,
             parent: None,
+            project: None,
             priority: Priority::Medium,
             due_at: None,
             assignment: None,

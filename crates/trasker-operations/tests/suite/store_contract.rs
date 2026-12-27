@@ -207,6 +207,7 @@ fn add_tasks(ids: &FixedIdentifiers, store: &dyn Store, creator: ActorId) -> [Ta
             description: None,
             status: None,
             parent: None,
+            project: None,
             priority: Priority::Medium,
             labels: Vec::new(),
             due_at: None,

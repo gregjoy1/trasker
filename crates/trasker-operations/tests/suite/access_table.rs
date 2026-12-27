@@ -472,6 +472,10 @@ fn a_project_needs_read_a_change_needs_work_and_no_lane_gives_access() {
 fn a_grant_on_a_project_gives_no_access_to_a_lane_or_a_task() {
     let readers = Readers::with_access_to_project();
     let task = readers.id(Operation::TaskShow, &json!({"task": "ENG-1"}));
+
+    // All that follows is about a task of the project.
+    put_in_launch(&readers);
+
     let lane = readers.id(Operation::LaneShow, &json!({"lane": "ENG"}));
 
     readers.assert_each(
@@ -491,6 +495,62 @@ fn a_grant_on_a_project_gives_no_access_to_a_lane_or_a_task() {
         ". ..... oxxoo",
         |_| json!({"lane": "ENG", "title": "New"}),
     );
+}
+
+/// Puts `ENG-1` in the project `Launch`.
+fn put_in_launch(readers: &Readers) {
+    let task = readers.human(Operation::TaskShow, &json!({"task": "ENG-1"}));
+
+    readers.human(
+        Operation::TaskUpdate,
+        &with_version(&task, &json!({"project": "Launch"})),
+    );
+}
+
+/// The scopes of the lanes and the projects with these names.
+fn scopes(workspace: &TestWorkspace, lanes: &[&str], projects: &[&str]) -> Vec<Scope> {
+    let lanes = lanes.iter().map(|lane| workspace.lane_scope(lane));
+    let projects = projects.iter().map(|name| workspace.project_scope(name));
+
+    lanes.chain(projects).collect()
+}
+
+#[test]
+fn the_project_of_a_task_needs_read_on_the_project_and_on_the_lane() {
+    for (lanes, projects, expected) in [
+        (&["ENG"][..], &[][..], ". ..... .oooo"),
+        (&[], &["Launch"], ". ..... .oooo"),
+        (&["ENG"], &["Launch"], ". .oooo .oooo"),
+    ] {
+        let readers = Readers::with_scopes("own", |workspace| scopes(workspace, lanes, projects));
+        let task = json!({"task": "ENG-1"});
+        let id = readers.id(Operation::TaskShow, &task);
+        let changes = json!({"type": "task.project_changed"});
+
+        put_in_launch(&readers);
+        readers.assert_shows(Operation::TaskShow, &task, "project", expected);
+        readers.assert_lists(Operation::EventList, &changes, expected, |_| id.clone());
+    }
+}
+
+#[test]
+fn a_task_comes_into_a_project_only_with_work_on_both() {
+    for (lanes, projects, expected) in [
+        (&["ENG"][..], &[][..], ". .xx.. .xxoo"),
+        (&[], &["Launch"], ". ..... .xxoo"),
+        (&["ENG"], &["Launch"], ". .xxoo .xxoo"),
+    ] {
+        let readers = Readers::with_scopes("own", |workspace| scopes(workspace, lanes, projects));
+
+        readers.assert_each(
+            Operation::TaskCreate,
+            expected,
+            |_| json!({"lane": "ENG", "title": "New", "project": "Launch"}),
+        );
+        readers.assert_each(Operation::TaskUpdate, expected, |_| {
+            with_version(&readers.new_task(), &json!({"project": "Launch"}))
+        });
+    }
 }
 
 /// No command names a mention. Each writer of a text can cause one, also without

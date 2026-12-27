@@ -352,16 +352,28 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
                 of_task(json!({"lane": "ENG", "title": "New", "parent": task})),
                 of_label(json!({"lane": "ENG", "title": "New", "labels": [label]})),
                 of_status(json!({"lane": "ENG", "title": "New", "status": status})),
+                (
+                    json!({"lane": "ENG", "title": "New", "project": project}),
+                    project.clone(),
+                ),
             ])
             .collect(),
-        Operation::TaskList | Operation::TaskNext => vec![
+        Operation::TaskList | Operation::TaskNext => [
             of_lane(json!({"lane": ["ENG", lane]})),
             of_task(json!({"parent": task})),
             of_task(json!({"below": task})),
             of_label(json!({"label": label})),
             of_label(json!({"without_label": label})),
             of_status(json!({"status": status})),
-        ],
+        ]
+        .into_iter()
+        // `next` does not have this filter.
+        .chain((operation == Operation::TaskList).then(|| {
+            let request = json!({"project": ["Launch", project]});
+
+            (request, project.clone())
+        }))
+        .collect(),
         Operation::TaskMoveLane => vec![
             of_task(json!({"task": task, "version": 1, "lane": "ENG"})),
             of_lane(json!({"task": "ENG-1", "version": version, "lane": lane})),
@@ -380,6 +392,10 @@ fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, S
         Operation::TaskUpdate => vec![
             of_task(json!({"task": task, "version": 1, "title": "New"})),
             of_task(json!({"task": "ENG-1", "version": version, "parent": task})),
+            (
+                json!({"task": "ENG-1", "version": version, "project": project}),
+                project.clone(),
+            ),
             of_label(json!({"task": "ENG-1", "version": version, "add_labels": [label]})),
             of_label(json!({"task": "ENG-1", "version": version, "remove_labels": [label]})),
         ],

@@ -64,6 +64,7 @@ const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
         tasks.description, description_origin, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        project_id,
         priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
@@ -920,6 +921,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
             parent: optional_uuid(row, "parent_id")?.map(TaskId::new),
+            project: optional_uuid(row, "project_id")?.map(ProjectId::new),
             priority: priority(row)?,
             labels: checked(row, "labels", |ids| {
                 let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
@@ -955,6 +957,9 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         status: StatusId::new(uuid(row, "status_id")?),
         status_name: checked(row, "status_name", |name| Name::new(name).ok())?,
         status_type: named(row, "status_type")?,
+        project: optional_uuid(row, "project_id")?
+            .map(ProjectId::new)
+            .zip(optional_text(row, "project_name")?),
         priority: priority(row)?,
         labels: checked(row, "labels", |labels| {
             let labels: Vec<(Uuid, String)> = serde_json::from_str(&labels).ok()?;

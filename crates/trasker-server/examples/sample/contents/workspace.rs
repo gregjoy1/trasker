@@ -405,6 +405,7 @@ pub(crate) fn task(lane: &str, status_type: StatusType, title: &str) -> CreateTa
         status: None,
         status_type: Some(status_type),
         parent: None,
+        project: None,
         relations: BTreeMap::new(),
         origin: None,
         external_ref: None,

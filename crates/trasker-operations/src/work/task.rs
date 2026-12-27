@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use trasker_domain::{
-    LongText, Name, TaskId, Timestamp,
+    LongText, Name, ProjectId, TaskId, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
     flow::{StatusChoice, StatusType},
     work::{
@@ -11,8 +11,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, LinkedTask, Page, TaskOrKey,
-    time_from_text, time_to_text,
+    self as protocol, Choice, LinkedActor, LinkedLane, LinkedProject, LinkedStatus, LinkedTask,
+    Page, TaskOrKey, time_from_text, time_to_text,
 };
 
 use super::{
@@ -24,8 +24,8 @@ use super::{
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
-    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Sender,
-    TaskReference,
+    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, ProjectReference,
+    Sender, TaskReference,
     access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
     collaboration::open_questions,
@@ -49,6 +49,7 @@ pub struct CreateTask {
     /// Without one, the task gets the default status of its lane.
     pub status: Option<StatusChoice>,
     pub parent: Option<TaskReference>,
+    pub project: Option<ProjectReference>,
     pub relations: Vec<RequestedRelation>,
     pub labels: Vec<LabelChoice>,
     pub origin: Option<Origin>,
@@ -67,6 +68,7 @@ impl FromFields for CreateTask {
         let due_at = fields.optional("due_at", |text| time_from_text(&text));
         let status = status_choice(fields);
         let parent = fields.optional("parent", TaskReference::of_task);
+        let project = fields.optional("project", ProjectReference::of_project);
         let relations = RequestedRelation::all_of_new_task(fields);
         let labels = label_choices(fields, "labels");
         let origin = fields.one_of("origin");
@@ -81,6 +83,7 @@ impl FromFields for CreateTask {
             due_at: due_at?,
             status: status?,
             parent: parent?,
+            project: project?,
             relations: relations?,
             labels: labels?,
             origin: origin?.map(requested_origin),
@@ -138,6 +141,10 @@ pub fn create_task(
             Some(parent) => Some(requested_parent(reader, caller, parent)?),
             None => None,
         };
+        let project = match &request.project {
+            Some(project) => Some(caller.project_for_task(reader, project)?),
+            None => None,
+        };
         let others = others_of_new_task(reader, caller, request.relations)?;
         let id = TaskId::new(context.ids.next());
         let new = NewTask {
@@ -147,6 +154,7 @@ pub fn create_task(
             description: request.description,
             status: request.status,
             parent,
+            project,
             priority: request.priority.unwrap_or_default(),
             labels: request.labels,
             due_at: request.due_at,
@@ -162,6 +170,7 @@ pub fn create_task(
             CreateTaskError::Status(error) => status_error(error),
             CreateTaskError::Label(error) => label_error(error),
             CreateTaskError::ParentClosed(error) => parent_closed(reader, error),
+            CreateTaskError::ProjectArchived(error) => error.into(),
         })?;
 
         let mut changes = permit.changes();
@@ -217,6 +226,7 @@ pub struct ListTasks {
     pub lanes: Vec<LaneReference>,
     pub closed: bool,
     pub filter: RequestedFilter,
+    pub projects: Vec<ProjectReference>,
     pub assignees: Vec<ActorReference>,
     pub sessions: Vec<Name>,
     pub is_held: Option<bool>,
@@ -238,6 +248,7 @@ impl FromFields for ListTasks {
         let lanes = fields.list("lane", LaneReference::of_lane);
         let closed = fields.choice("closed");
         let filter = RequestedFilter::from_fields(fields);
+        let projects = fields.list("project", ProjectReference::of_project);
         let assignees = fields.list("assignee", ActorReference::of_actor);
         let sessions = fields.list("assignee_session", Name::new);
         let is_held = fields.optional_choice("held");
@@ -256,6 +267,7 @@ impl FromFields for ListTasks {
             lanes: lanes?,
             closed: closed?,
             filter: filter?,
+            projects: projects?,
             assignees: assignees?,
             sessions: sessions?,
             is_held: is_held?,
@@ -296,6 +308,7 @@ pub fn list_tasks(
             lanes,
             closed,
             filter,
+            projects,
             assignees,
             sessions,
             is_held,
@@ -327,6 +340,7 @@ pub fn list_tasks(
                 .collect();
         }
 
+        filter.projects = find_projects(reader, caller, &projects)?;
         filter.assignees = assignees
             .iter()
             .map(|actor| Ok(find_actor(reader, actor)?.id()))
@@ -341,6 +355,7 @@ pub fn list_tasks(
         filter.is_blocked = is_blocked;
         filter.waits_for_review = waits_for_review;
 
+        used.add("project", &filter.projects);
         used.add("assignee", &filter.assignees);
         used.add("assignee_session", &filter.sessions);
         used.add("held", is_held);
@@ -349,18 +364,14 @@ pub fn list_tasks(
             filter.priorities.iter().map(|named| named.stored_name()),
         );
 
-        for (name, TimeRange { after, before }) in [
-            ("created", created_at),
-            ("updated", updated_at),
-            ("due", due_at),
-        ] {
-            used.add(&format!("{name}_after"), after.map(Timestamp::unix_millis));
-            used.add(
-                &format!("{name}_before"),
-                before.map(Timestamp::unix_millis),
-            );
-        }
-
+        use_times(
+            &mut used,
+            [
+                ("created", created_at),
+                ("updated", updated_at),
+                ("due", due_at),
+            ],
+        );
         used.add("ready", is_ready);
         used.add("blocked", is_blocked);
         used.add("waits_for_review", waits_for_review);
@@ -405,6 +416,29 @@ pub fn list_tasks(
     })
 }
 
+/// Finds the projects that a filter names. The caller must be able to read them.
+fn find_projects(
+    reader: &dyn Reader,
+    caller: &Caller,
+    references: &[ProjectReference],
+) -> Result<Vec<ProjectId>, OperationError> {
+    references
+        .iter()
+        .map(|reference| Ok(caller.readable_project(reader, reference)?.id()))
+        .collect()
+}
+
+/// Records the used limits of the times, each with its name.
+fn use_times<const N: usize>(used: &mut UsedFilters, ranges: [(&str, TimeRange); N]) {
+    for (name, TimeRange { after, before }) in ranges {
+        used.add(&format!("{name}_after"), after.map(Timestamp::unix_millis));
+        used.add(
+            &format!("{name}_before"),
+            before.map(Timestamp::unix_millis),
+        );
+    }
+}
+
 fn reply_values(values: CalculatedValues) -> protocol::CalculatedValues {
     let CalculatedValues {
         is_ready,
@@ -444,6 +478,10 @@ fn row(caller: &Caller, task: &ListedTask) -> Result<protocol::TaskRow, StoreErr
         .map(|(handle, assignment)| (handle, assignment));
     let assignment = ReplyAssignment::new(assignment)?;
     let calculated = task.calculated_values(caller.actor());
+    let project = task
+        .project
+        .as_ref()
+        .and_then(|(id, name)| linked_project(caller, *id, name));
 
     Ok(protocol::TaskRow {
         id: task.id.as_uuid(),
@@ -459,6 +497,7 @@ fn row(caller: &Caller, task: &ListedTask) -> Result<protocol::TaskRow, StoreErr
             status_type: reply_type(task.status_type),
         },
         version: task.version.get(),
+        project,
         priority: priority(task.priority),
         labels: linked_labels(task.labels.clone()),
         due_at: task.due_at.map(time_text).transpose()?,
@@ -540,6 +579,14 @@ fn reply(
         .parent()
         .map(|parent| linked_parent(reader, caller, parent))
         .transpose()?;
+    let project = match caller.access.visible_project(task.project()) {
+        Some(id) => {
+            let project = reader.project(id)?.ok_or_else(|| missing("project"))?;
+
+            linked_project(caller, id, project.name())
+        }
+        None => None,
+    };
     let calculated = task.calculated_values(caller.actor(), obstacles(reader, task)?);
 
     Ok(protocol::Task {
@@ -553,6 +600,7 @@ fn reply(
         status: status.map(linked_status).ok_or_else(|| missing("status"))?,
         version: version.get(),
         parent,
+        project,
         priority: priority(task.priority()),
         labels: linked_labels(labels?),
         due_at: task.due_at().map(time_text).transpose()?,
@@ -580,6 +628,17 @@ fn reply(
         created_at: time_text(task.created_at())?,
         updated_at: time_text(task.updated_at())?,
     })
+}
+
+/// A project that the caller cannot read looks like no project.
+fn linked_project(caller: &Caller, id: ProjectId, name: &Name) -> Option<LinkedProject> {
+    caller
+        .access
+        .visible_project(Some(id))
+        .map(|id| LinkedProject {
+            id: id.as_uuid(),
+            name: name.to_string(),
+        })
 }
 
 fn linked_parent(

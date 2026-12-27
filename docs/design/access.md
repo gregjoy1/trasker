@@ -94,12 +94,12 @@ A lane can represent a department. Roles then show who can see it:
 **Access rules**
 1. An actor gets the sum of its grants. No grant removes access.
 2. An object that the actor cannot read looks as if it does not exist. See [Hidden objects](errors.md#hidden-objects-first).
-3. If a linked task is not readable, the tracker shows only its key and whether it is open. It does not show a `mentions` relation at all. For a project that is not readable, it shows nothing.
+3. If a linked task is not readable, the tracker shows only its key and whether it is open. It does not show a `mentions` relation at all. For a project that is not readable, it [shows nothing](#grant-first).
 4. A `mentions` relation needs only the right to write the text. Each other relation needs `work` on one of the two tasks and `read` on the other. In `create`, the right to create the new task is sufficient for its own side. A `blocks` relation always needs `work` on the blocked task. To remove a relation, `work` on one side is sufficient, also if the caller cannot read the other task.
 5. A new sub-task needs `work` on the parent and `submit` in the lane of the sub-task. To give a task a different parent, the caller needs `work` on the task and on the new parent.
 6. A new assignee must have `work` on the task.
 7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
-8. An actor needs `work` on a project to add a task to it.
+8. An actor needs `work` on a project to add a task to it. To remove a task from a project, `work` on the task is sufficient.
 9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release. Only a [deactivation](#actor-first) releases the tasks of an actor.
 10. If a token is revoked or an actor is deactivated, the server also closes its open event streams.
 
@@ -142,6 +142,14 @@ An event names other objects only by their identifiers, never by their text. For
 - An event of a relation also hides the old lanes of its two tasks.
 - An event of a grant always shows the `id` of its lane or its project. Otherwise the actor could not know which access it got or lost.
 - An old key continues to find the task. Thus a reader that already knows `HR-1` can use it.
+
+**Hidden projects of a task.** For a reader of a task that cannot read its project, the task looks like one without a project.
+
+- `project` is `null` in the task and in a list. A filter for the project gives the error of a missing one.
+- In `task.created` and `task.project_changed`, `project` is `null` in place of a hidden project. It is not `{"hidden": true}`, because that would show that there is a project. For example, a task goes from Launch to a hidden project. A reader of only Launch sees that the task went out of Launch.
+- If the reader can read neither the old nor the new project, `task.project_changed` is not in its events.
+- The `version` and `updated_at` of the task still change. Thus the reader can learn that something changed, but not what. A `version_conflict` also leaves out the change.
+- As for a hidden lane, the access at the time of the read decides.
 
 **Access by status [later]**
 1. An actor with a grant for some statuses can move a task to any status of that lane. This is how it hands the task to the next actor.

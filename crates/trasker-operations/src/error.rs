@@ -7,7 +7,7 @@ use trasker_domain::{
     access::{Actor, AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
     flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
-    planning::ProjectNameTaken,
+    planning::{ProjectArchived, ProjectNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
 use trasker_protocol::{Choice, ErrorBody, ErrorClass};
@@ -303,6 +303,15 @@ impl fmt::Display for DeniedScope {
 impl From<Mistakes> for OperationError {
     fn from(mistakes: Mistakes) -> Self {
         Self::Format(mistakes)
+    }
+}
+
+impl From<ProjectArchived> for OperationError {
+    fn from(ProjectArchived(name): ProjectArchived) -> Self {
+        Self::Archived {
+            object: "project",
+            name: name.to_string(),
+        }
     }
 }
 
