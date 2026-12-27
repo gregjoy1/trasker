@@ -1,15 +1,22 @@
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
+    collections::HashSet,
+    fs::{self, DirBuilder, DirEntry, File, OpenOptions},
     io::{self, Read, Seek, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
 
 use sha2::{Digest, Sha256};
 use trasker_domain::{ActorId, UploadId, collaboration::FileHash};
+use uuid::Uuid;
 
-use super::{ArtifactStore, Upload, UploadWriter};
-use crate::store::StoreError;
+use super::{ArtifactStore, StoredFile, Upload, UploadWriter};
+use crate::{environment::timestamp, store::StoreError};
+
+/// The end of the name of an upload that is not complete.
+const UNFINISHED: &str = "part";
 
 /// Keeps the files in a directory next to the database.
 ///
@@ -19,6 +26,7 @@ use crate::store::StoreError;
 pub struct LocalArtifactStore {
     files: PathBuf,
     uploads: PathBuf,
+    in_progress: InProgress,
 }
 
 impl LocalArtifactStore {
@@ -34,6 +42,7 @@ impl LocalArtifactStore {
         let store = Self {
             files: directory.join("files"),
             uploads: directory.join("uploads"),
+            in_progress: InProgress::default(),
         };
 
         create_directory(&directory)
@@ -53,6 +62,83 @@ impl LocalArtifactStore {
     fn file(&self, hash: FileHash) -> PathBuf {
         self.files.join(hash.to_string())
     }
+
+    fn unfinished(&self, id: UploadId, owner: ActorId) -> PathBuf {
+        self.uploads.join(format!("{owner}.{id}.{UNFINISHED}"))
+    }
+
+    /// Reads the name of a file in `uploads`. There is none for an upload in
+    /// progress, for a file that is already gone, and for a file with a different
+    /// form of name, which this program did not make.
+    fn stored_upload(&self, entry: &DirEntry) -> io::Result<Option<StoredFile>> {
+        let name = entry.file_name();
+        let Some((owner, id, end)) = name.to_str().and_then(parse_upload) else {
+            return Ok(None);
+        };
+
+        if end == UNFINISHED {
+            let is_in_progress = self.in_progress.uploads().contains(&id);
+
+            return Ok((!is_in_progress).then_some(StoredFile::Abandoned { id, owner }));
+        }
+
+        let Some(hash) = FileHash::parse(end) else {
+            return Ok(None);
+        };
+
+        match entry.metadata().and_then(|metadata| metadata.modified()) {
+            Ok(finished_at) => Ok(Some(StoredFile::Upload {
+                upload: Upload { id, owner, hash },
+                finished_at: timestamp(finished_at),
+            })),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn all_files(&self) -> io::Result<Vec<StoredFile>> {
+        let mut files = Vec::new();
+
+        for entry in fs::read_dir(&self.uploads)? {
+            files.extend(self.stored_upload(&entry?)?);
+        }
+
+        for entry in fs::read_dir(&self.files)? {
+            let name = entry?.file_name();
+
+            files.extend(
+                name.to_str()
+                    .and_then(FileHash::parse)
+                    .map(StoredFile::Kept),
+            );
+        }
+
+        Ok(files)
+    }
+}
+
+/// The uploads that this process receives now. After a kill, the next process does
+/// not have them, so it knows that no one can finish them.
+#[derive(Clone, Debug, Default)]
+struct InProgress(Arc<Mutex<HashSet<UploadId>>>);
+
+impl InProgress {
+    fn uploads(&self) -> MutexGuard<'_, HashSet<UploadId>> {
+        // Each change is one call, so a panic never leaves half of one.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Splits a name into the actor, the upload and the rest.
+fn parse_upload(name: &str) -> Option<(ActorId, UploadId, &str)> {
+    let (owner, rest) = name.split_once('.')?;
+    let (id, end) = rest.split_once('.')?;
+
+    Some((
+        ActorId::new(Uuid::try_parse(owner).ok()?),
+        UploadId::new(Uuid::try_parse(id).ok()?),
+        end,
+    ))
 }
 
 impl ArtifactStore for LocalArtifactStore {
@@ -61,7 +147,8 @@ impl ArtifactStore for LocalArtifactStore {
         id: UploadId,
         owner: ActorId,
     ) -> Result<Box<dyn UploadWriter>, StoreError> {
-        let path = self.uploads.join(format!("{owner}.{id}.part"));
+        let path = self.unfinished(id, owner);
+        let mut in_progress = self.in_progress.uploads();
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -70,10 +157,14 @@ impl ArtifactStore for LocalArtifactStore {
             .open(&path)
             .map_err(failed)?;
 
+        in_progress.insert(id);
+
         Ok(Box::new(LocalUpload {
+            id,
             file,
             path,
             hash: Sha256::new(),
+            in_progress: self.in_progress.clone(),
         }))
     }
 
@@ -102,12 +193,34 @@ impl ArtifactStore for LocalArtifactStore {
             Err(error) => Err(failed(error)),
         }
     }
+
+    fn list(&self) -> Result<Vec<StoredFile>, StoreError> {
+        self.all_files().map_err(failed)
+    }
+
+    fn remove(&self, file: &StoredFile) -> Result<(), StoreError> {
+        let path = match file {
+            StoredFile::Abandoned { id, owner } => self.unfinished(*id, *owner),
+            StoredFile::Upload { upload, .. } => self.upload(upload),
+            StoredFile::Kept(hash) => self.file(*hash),
+        };
+
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(io::Error::new(
+                error.kind(),
+                format!("cannot remove {}: {error}", path.display()),
+            ))),
+            _ => Ok(()),
+        }
+    }
 }
 
 struct LocalUpload {
+    id: UploadId,
     file: File,
     path: PathBuf,
     hash: Sha256,
+    in_progress: InProgress,
 }
 
 impl UploadWriter for LocalUpload {
@@ -119,6 +232,9 @@ impl UploadWriter for LocalUpload {
     fn finish(mut self: Box<Self>) -> Result<FileHash, StoreError> {
         let received = FileHash::new(self.hash.finalize_reset().into());
 
+        // The clean-up counts from here, also if the last bytes came long before
+        // the end of the request.
+        self.file.set_modified(SystemTime::now()).map_err(failed)?;
         self.file.sync_all().map_err(failed)?;
         self.file.rewind().map_err(failed)?;
 
@@ -141,6 +257,7 @@ impl Drop for LocalUpload {
         // After `finish`, no file has this name. If the deletion fails, the file has
         // the name of an upload that is not complete, so no one can use it.
         fs::remove_file(&self.path).ok();
+        self.in_progress.uploads().remove(&self.id);
     }
 }
 
@@ -203,6 +320,47 @@ mod tests {
 
         assert!(matches!(upload.finish(), Err(StoreError::Failed(_))));
         assert_eq!(uploads().count(), 0);
+    }
+
+    #[test]
+    fn an_upload_that_ends_long_after_its_last_bytes_is_new() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LocalArtifactStore::open(&directory.path().join("store.sqlite3")).unwrap();
+        let owner = ActorId::new(Uuid::from_u128(1));
+        let upload = store
+            .start_upload(UploadId::new(Uuid::from_u128(2)), owner)
+            .unwrap();
+        let start = timestamp(SystemTime::now());
+        let part = fs::read_dir(&store.uploads).unwrap().next().unwrap();
+
+        File::open(part.unwrap().path())
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        upload.finish().unwrap();
+
+        let files = store.list().unwrap();
+
+        assert!(
+            matches!(files[..], [StoredFile::Upload { finished_at, .. }] if finished_at >= start)
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_different_form_of_name_is_not_in_the_list() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = LocalArtifactStore::open(&directory.path().join("store.sqlite3")).unwrap();
+
+        for path in [
+            store.uploads.join(".DS_Store"),
+            store.uploads.join("a.b.part"),
+            store.files.join("notes.txt"),
+            store.files.join("AB".repeat(32)),
+        ] {
+            fs::write(path, "").unwrap();
+        }
+
+        assert_eq!(store.list().unwrap(), []);
     }
 
     #[test]

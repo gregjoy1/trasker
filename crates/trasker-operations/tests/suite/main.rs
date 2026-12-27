@@ -16,6 +16,7 @@ mod access_workspace;
 mod artifact_store_contract;
 mod collaboration_artifact;
 mod collaboration_attach;
+mod collaboration_clean_up;
 mod collaboration_comment;
 mod collaboration_file;
 mod collaboration_mention;

@@ -35,7 +35,12 @@ Markdown is an export format [later], not a driver. Plain files make it difficul
 2. The server writes an upload to a temporary file. The one write thread then moves the file to its final name. If the content exists, the move replaces it with the same content. This also repairs a damaged file. Next, it saves the `Artifact` and its event.
 3. The same thread does all deletions. Thus no file disappears between the check and the save, and an artifact never points to a missing file.
 4. The server syncs the file and its directory to the disk before it saves the `Artifact`.
-5. A failure can leave an unused file. The server removes such files later.
+5. A failure can leave an unused file. The server removes such files when it starts, and then each hour:
+   - a file that no artifact uses. An archived artifact uses its file.
+   - an upload that was complete for one day, and that no command used.
+   - an upload that is not complete, if this server does not receive it. A server that was killed leaves such files. An upload in progress stays, however long it takes.
+
+   It first makes a list, without the write thread. Each deletion is then one command in the queue, and it checks the use of the file again. Thus other commands can come between two deletions. If a deletion fails, the server writes that to its log and continues with the other files.
 6. The driver checks the hash when it writes and when it copies. To check a write, it reads the full temporary file again, before the write thread has any work.
 7. Only a redaction deletes a file that an artifact uses.
 8. Two data stores must never share one artifact directory. The cleanup of one store could delete the files of the other.
@@ -45,7 +50,7 @@ The local driver keeps its files in `artifacts/`, next to the database. Only the
 | Path | Content |
 | --- | --- |
 | `artifacts/files/<hash>` | A file that an artifact uses, or that the clean-up removes later |
-| `artifacts/uploads/<actor>.<upload>.part` | An upload in progress. It goes if the client stops. |
+| `artifacts/uploads/<actor>.<upload>.part` | An upload in progress. It goes if the client stops, or with the next clean-up if the server was killed. |
 | `artifacts/uploads/<actor>.<upload>.<hash>` | A complete upload that no command used |
 
 One store is the primary. Copies to other stores [later] can operate at the same time, for example from a local directory to S3.

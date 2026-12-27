@@ -194,6 +194,8 @@ CREATE INDEX artifacts_by_task ON artifacts (task_id, created_at, id) WHERE task
 CREATE INDEX artifacts_by_comment ON artifacts (comment_id, created_at, id)
     WHERE comment_id IS NOT NULL;
 
+CREATE INDEX artifacts_by_file ON artifacts (content_hash) WHERE content_hash IS NOT NULL;
+
 CREATE INDEX artifacts_by_project ON artifacts (project_id, created_at, id)
     WHERE project_id IS NOT NULL;
 

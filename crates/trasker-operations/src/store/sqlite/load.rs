@@ -8,8 +8,8 @@ use trasker_domain::{
         Workspace, WorkspaceName,
     },
     collaboration::{
-        Artifact, ArtifactParent, Comment, LastReply, Question, QuestionState, StoredArtifact,
-        StoredComment,
+        Artifact, ArtifactParent, Comment, FileHash, LastReply, Question, QuestionState,
+        StoredArtifact, StoredComment,
     },
     events::{
         Cause, ContentHash, Event, EventNumber, EventType, SavedRequest, SentRequest, TaskOfLane,
@@ -952,6 +952,13 @@ impl<T: HasConnection> Reader for T {
                 "SELECT count(*) FROM artifacts WHERE task_id = ?1 AND NOT is_archived",
             )?
             .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
+    fn uses_file(&self, file: FileHash) -> Result<bool, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM artifacts WHERE content_hash = ?1)")?
+            .query_row(params![file.to_string()], |row| row.get(0))?)
     }
 
     fn search(&self, selection: &SearchSelection<'_>) -> Result<Vec<SearchResult>, StoreError> {

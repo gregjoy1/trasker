@@ -4,6 +4,7 @@ use trasker_domain::{
     ActorId, ArtifactId, CommentId, GrantId, LabelId, LaneId, Name, ProjectId, StatusId, TaskId,
     TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
+    collaboration::FileHash,
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     planning::Project,
@@ -132,6 +133,7 @@ impl Reader for WrongWriter<'_> {
         artifact(id: ArtifactId) -> Option<ListedArtifact>;
         artifacts(selection: &ArtifactSelection) -> Vec<ListedArtifact>;
         artifact_count(task: TaskId) -> u32;
+        uses_file(file: FileHash) -> bool;
         search(selection: &SearchSelection<'_>) -> Vec<SearchResult>;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;
