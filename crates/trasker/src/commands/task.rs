@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use trasker_protocol::{
-    AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
-    MoveTaskLane, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
-    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
-    TaskSort, UpdateTask,
+    AssignTask, Call, Choice, CreateTask, ExpectedHolder, LinkedLabel, ListTasks, MoveTaskLane,
+    NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
+    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort,
+    UpdateTask,
 };
 
 use super::{
-    Completion, PageArguments,
+    Completion, OriginArguments, PageArguments,
     artifact::{AttachArguments, attach},
     call, call_with, choices, edit, exchange, indented, key, keys, list, question,
     relation::RelationArguments,
@@ -100,9 +100,8 @@ pub(crate) struct CreateArguments {
     #[arg(long, value_name = "NAME")]
     label: Vec<String>,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 
     /// The identifier in the system that the task comes from. If a task has it
     /// already, the command changes nothing and prints that task. `-` reads
@@ -750,7 +749,7 @@ fn create(
         project,
         relations,
         label,
-        origin,
+        origin: OriginArguments { origin },
         external_ref,
         metadata,
         metadata_json,

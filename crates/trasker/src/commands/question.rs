@@ -1,13 +1,13 @@
 use clap::{Args, Subcommand};
 use trasker_protocol::{
-    AcceptReply, AskQuestion, Choice, ExternalOrigin, ListQuestions, Origin, Page, Question,
-    QuestionRow, ReplyToQuestion, ShowQuestion, WithdrawQuestion,
+    AcceptReply, AskQuestion, Choice, ListQuestions, Origin, Page, Question, QuestionRow,
+    ReplyToQuestion, ShowQuestion, WithdrawQuestion,
 };
 
 use super::{
-    PageArguments,
+    OriginArguments, PageArguments,
     artifact::{AttachArguments, attach},
-    call, call_with, choices, comment, indented, key, list,
+    call, call_with, comment, indented, key, list,
 };
 use crate::{
     arguments::CommonArguments, error::ClientError, output::Output, selection::Selection,
@@ -60,9 +60,8 @@ pub(crate) struct AskArguments {
     #[arg(long, value_name = "ACTOR")]
     to: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 
     #[command(flatten)]
     artifacts: AttachArguments,
@@ -92,9 +91,8 @@ pub(crate) struct ReplyArguments {
     /// The message, in Markdown. `-` reads standard input
     body: String,
 
-    /// Mark the text as external, because it came from outside, such as an email
-    #[arg(long, value_name = "ORIGIN", value_parser = choices::<ExternalOrigin>())]
-    origin: Option<ExternalOrigin>,
+    #[command(flatten)]
+    origin: OriginArguments,
 
     /// Also make the reply the answer. Only the asker and the asked actor can do
     /// this
@@ -137,7 +135,7 @@ pub(super) fn run(
             task,
             body,
             to,
-            origin,
+            origin: OriginArguments { origin },
             artifacts,
         }) => {
             let selection = Selection::find(common)?;
@@ -171,7 +169,7 @@ pub(super) fn run(
         QuestionCommand::Reply(ReplyArguments {
             question,
             body,
-            origin,
+            origin: OriginArguments { origin },
             accept,
             replace,
         }) => {
