@@ -13,7 +13,7 @@ use super::{
     ChangedTask,
     holder::{ExpectedHolder, holder_refused},
     label::{label_choices, label_error, visible_labels},
-    relation::loop_error,
+    relation::{follow_mentions, loop_error},
     sub_tasks::{
         OpenWork, Refusal, check_cancel, new_parent, open_beside, parent_closed, status_facts,
     },
@@ -115,7 +115,11 @@ pub fn update_task(
 
         let mut changes = permit.changes();
 
-        changes.add(context.ids, Change::Task(new_state));
+        changes.add(context.ids, Change::Task(new_state.clone()));
+
+        if new_state.object().description() != task.task.description() {
+            follow_mentions(context, reader, caller, new_state.object(), &mut changes)?;
+        }
 
         Ok((changes, task.task.id()))
     })

@@ -37,6 +37,23 @@ fn a_new_task_names_its_blockers_and_a_command_lists_and_changes_the_links() {
 }
 
 #[test]
+fn a_key_in_a_description_links_the_two_tasks() {
+    let (client, _server) = with_lane();
+
+    create(&client, &[]);
+    create(&client, &["--description", "Look at #eng-1 first."]);
+
+    assert_eq!(
+        as_human(&client, &["relation", "list", "ENG-2"]).success(),
+        "mentions       ENG-1       Fix login  (open, Todo)\n"
+    );
+    assert_eq!(
+        as_human(&client, &["relation", "list", "ENG-1"]).success(),
+        "mentioned by   ENG-2       Fix login  (open, Todo)\n"
+    );
+}
+
+#[test]
 fn a_command_changes_exactly_one_relation() {
     let (client, _server) = with_lane();
 

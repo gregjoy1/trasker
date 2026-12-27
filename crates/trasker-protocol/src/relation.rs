@@ -69,7 +69,8 @@ pub struct TaskLink {
 }
 
 /// What one task is to another one, in a list of links. It has more names than a
-/// request can use, because `task update` changes the parent.
+/// request can use, because `task update` changes the parent, and the
+/// tracker makes the mentions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum LinkType {
@@ -77,6 +78,8 @@ pub enum LinkType {
     Relation(RelationType),
     /// One is the parent of the other.
     Parent(ParentLinkType),
+    /// The text of one names the other.
+    Mention(MentionLinkType),
 }
 
 impl LinkType {
@@ -86,6 +89,7 @@ impl LinkType {
         match self {
             Self::Relation(relation_type) => relation_type.name(),
             Self::Parent(link_type) => link_type.name(),
+            Self::Mention(link_type) => link_type.name(),
         }
     }
 }
@@ -117,8 +121,18 @@ choices! {
 }
 
 choices! {
-    /// What one task is to another one. Each relation has a name for each of its
-    /// two directions.
+    /// The two sides of the link that the tracker makes from the text of a task.
+    MentionLinkType {
+        /// The text of this task names the other one.
+        Mentions = "mentions",
+        /// The text of the other task names this one.
+        MentionedBy = "mentioned_by",
+    }
+}
+
+choices! {
+    /// What one task is to another one, for the relations that an actor adds and
+    /// removes. Each has a name for each of its two directions.
     RelationType {
         /// The other task cannot sensibly start before this one closes.
         Blocks = "blocks",

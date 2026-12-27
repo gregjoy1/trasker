@@ -1,12 +1,12 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, params, params_from_iter};
-use serde_json::Value;
+use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
     ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
         Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
     },
-    events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest},
+    events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
         Assignment, ExternalRef, Hold, Label, Priority, Relation, RelationType, SavedTask,
@@ -90,6 +90,7 @@ const LINKS: &str = "WITH links AS (
      JOIN lanes ON lanes.id = tasks.lane_id
      JOIN statuses ON statuses.id = tasks.status_id
      WHERE (links.created_at, links.id) > (?2, ?3)
+        AND (links.type <> ?5 OR tasks.lane_id IN (SELECT value FROM json_each(?6)))
      ORDER BY links.created_at, links.id LIMIT ?4";
 
 /// Finds the open sub-tasks of a task. The second parameter has the types of
@@ -291,9 +292,42 @@ impl<T: HasConnection> Reader for T {
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError> {
         one(
             self.connection(),
-            &format!("{TASKS} WHERE lanes.key = ?1 AND tasks.number = ?2"),
+            &format!(
+                "{TASKS} WHERE tasks.id = (
+                    SELECT task_id FROM task_keys JOIN lanes ON lanes.id = task_keys.lane_id
+                    WHERE lanes.key = ?1 AND task_keys.number = ?2
+                 )"
+            ),
             params![key.lane().as_str(), key.number().get()],
             task,
+        )
+    }
+
+    fn tasks_by_keys(&self, keys: &[TaskKey]) -> Result<Vec<TaskOfLane>, StoreError> {
+        let keys = keys
+            .iter()
+            .map(|key| json!([key.lane().as_str(), key.number().get()]))
+            .collect::<Value>()
+            .to_string();
+
+        many(
+            self.connection(),
+            // With a join, SQLite reads all tasks to find the rows of a view.
+            "SELECT tasks.id, tasks.lane_id
+             FROM json_each(?1) AS keys
+             JOIN lanes ON lanes.key = keys.value ->> 0
+             JOIN tasks ON tasks.id = (
+                SELECT task_id FROM task_keys
+                WHERE task_keys.lane_id = lanes.id AND task_keys.number = keys.value ->> 1
+             )
+             ORDER BY keys.key",
+            params![keys],
+            |row| {
+                Ok(TaskOfLane {
+                    task: TaskId::new(uuid(row, "id")?),
+                    lane: LaneId::new(uuid(row, "lane_id")?),
+                })
+            },
         )
     }
 
@@ -388,15 +422,18 @@ impl<T: HasConnection> Reader for T {
             "SELECT id, type, source_id, target_id, created_at FROM relations
              WHERE source_id = ?1 OR target_id = ?1 ORDER BY created_at, id",
             params![task.to_string()],
-            |row| {
-                Ok(Relation::from_stored(StoredRelation {
-                    id: RelationId::new(uuid(row, "id")?),
-                    relation_type: named(row, "type")?,
-                    source: TaskId::new(uuid(row, "source_id")?),
-                    target: TaskId::new(uuid(row, "target_id")?),
-                    created_at: Timestamp::from_unix_millis(row.get("created_at")?),
-                }))
-            },
+            relation,
+        )
+    }
+
+    fn mentions_of(&self, task: TaskId) -> Result<Vec<(Relation, LaneId)>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT relations.id, type, source_id, target_id, relations.created_at, tasks.lane_id
+             FROM relations JOIN tasks ON tasks.id = target_id
+             WHERE source_id = ?1 AND type = ?2 ORDER BY relations.created_at, relations.id",
+            params![task.to_string(), RelationType::Mentions.stored_name()],
+            |row| Ok((relation(row)?, LaneId::new(uuid(row, "lane_id")?))),
         )
     }
 
@@ -439,8 +476,13 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
-    fn links(&self, selection: &LinkSelection) -> Result<Vec<ListedLink>, StoreError> {
-        let LinkSelection { task, after, limit } = *selection;
+    fn links(&self, selection: &LinkSelection<'_>) -> Result<Vec<ListedLink>, StoreError> {
+        let LinkSelection {
+            task,
+            readable_lanes,
+            after,
+            limit,
+        } = *selection;
         let (time, id) = after.map_or((i64::MIN, String::new()), |(time, id)| {
             (time.unix_millis(), id.to_string())
         });
@@ -448,7 +490,14 @@ impl<T: HasConnection> Reader for T {
         many(
             self.connection(),
             LINKS,
-            params![task.to_string(), time, id, limit],
+            params![
+                task.to_string(),
+                time,
+                id,
+                limit,
+                RelationType::Mentions.stored_name(),
+                json_list(readable_lanes),
+            ],
             listed_link,
         )
     }
@@ -616,6 +665,16 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn relation(row: &Row<'_>) -> Result<Relation, StoreError> {
+    Ok(Relation::from_stored(StoredRelation {
+        id: RelationId::new(uuid(row, "id")?),
+        relation_type: named(row, "type")?,
+        source: TaskId::new(uuid(row, "source_id")?),
+        target: TaskId::new(uuid(row, "target_id")?),
+        created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+    }))
 }
 
 /// The names of the links to a parent are only in `LINKS`.

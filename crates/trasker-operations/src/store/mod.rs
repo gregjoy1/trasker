@@ -13,7 +13,7 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
-    events::{Event, EventNumber, EventType, ObjectType, SavedRequest},
+    events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
         Assignment, ExternalRef, Label, Priority, Relation, RelationType, SavedTask, TaskKey,
@@ -93,8 +93,12 @@ pub trait Reader {
     /// The task with this identifier.
     fn task(&self, id: TaskId) -> Result<Option<SavedTask>, StoreError>;
 
-    /// The task with this key.
+    /// The task that has or had this key.
     fn task_by_key(&self, key: &TaskKey) -> Result<Option<SavedTask>, StoreError>;
+
+    /// The tasks that have or had these keys, with their lanes now. A key
+    /// without a task gives nothing. Two keys of one task give it two times.
+    fn tasks_by_keys(&self, keys: &[TaskKey]) -> Result<Vec<TaskOfLane>, StoreError>;
 
     /// The task with this identifier from another system.
     fn task_by_external_ref(
@@ -119,6 +123,10 @@ pub trait Reader {
     /// The relations of a task, in both directions.
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;
 
+    /// The `mentions` relations that start at a task, each with the lane of its
+    /// target.
+    fn mentions_of(&self, task: TaskId) -> Result<Vec<(Relation, LaneId)>, StoreError>;
+
     /// Each `blocks` relation on a path that starts at a task, as its source and
     /// its target.
     fn blocks_after(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
@@ -128,7 +136,7 @@ pub trait Reader {
     fn blockers(&self, task: TaskId) -> Result<Vec<(TaskId, StatusType)>, StoreError>;
 
     /// The links of a task, from the oldest to the newest.
-    fn links(&self, selection: &LinkSelection) -> Result<Vec<ListedLink>, StoreError>;
+    fn links(&self, selection: &LinkSelection<'_>) -> Result<Vec<ListedLink>, StoreError>;
 
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
@@ -194,17 +202,20 @@ pub struct TaskSelection<'a> {
 
 /// Selects one page of the links of a task.
 #[derive(Clone, Copy, Debug)]
-pub struct LinkSelection {
+pub struct LinkSelection<'a> {
     /// The task.
     pub task: TaskId,
+    /// The lanes that the caller can read. A mention of or by a task in another
+    /// lane does not exist for the caller.
+    pub readable_lanes: &'a [LaneId],
     /// Selects only the links after the one with this time and identifier.
     pub after: Option<(Timestamp, Uuid)>,
     /// The maximum number of links.
     pub limit: u32,
 }
 
-/// One link of a task. The store does not know the access, so it also gives
-/// the values of a task that the caller cannot read.
+/// One link of a task. Except for a mention, it also has the values of a task that
+/// the caller cannot read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedLink {
     /// The identifier of the relation, or of the sub-task.

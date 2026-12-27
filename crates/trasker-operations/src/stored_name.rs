@@ -77,6 +77,7 @@ stored_names! {
         Duplicates = "duplicates",
         RelatesTo = "relates_to",
         SpawnedFrom = "spawned_from",
+        Mentions = "mentions",
     }
     TokenKind {
         Human = "human",

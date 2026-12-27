@@ -8,8 +8,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, Operation, Page, ParentLinkType,
-    TaskLink,
+    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, MentionLinkType, Operation, Page,
+    ParentLinkType, TaskLink,
 };
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ use crate::{
     flow::reply_type,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
+    store::{Change, Changes, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
 };
 
 /// A relation in a request: what the task is to the other one.
@@ -103,7 +103,10 @@ pub fn add_relation(
         let permit = match sides(relation_type, &task, &other) {
             (RelationType::Blocks, _, blocked) => caller.check(reader, blocked.scope())?,
             (
-                RelationType::Duplicates | RelationType::RelatesTo | RelationType::SpawnedFrom,
+                RelationType::Duplicates
+                | RelationType::RelatesTo
+                | RelationType::SpawnedFrom
+                | RelationType::Mentions,
                 ..,
             ) => work_on_one_of(reader, caller, &task, &[&other])?,
         };
@@ -274,8 +277,10 @@ fn links(
     after: Option<(i64, Uuid)>,
 ) -> Result<Page<TaskLink>, StoreError> {
     let after = after.map(|(created_at, id)| (Timestamp::from_unix_millis(created_at), id));
+    let readable_lanes = caller.readable_lanes(reader)?;
     let links = reader.links(&LinkSelection {
         task,
+        readable_lanes: &readable_lanes,
         after,
         limit: page.rows_to_load(),
     })?;
@@ -395,6 +400,30 @@ impl<'a> NewRelations<'a> {
     }
 }
 
+/// Changes the `mentions` relations of a task whose text is new. The caller needs
+/// no access to the mentioned tasks, and the reply must not say if they exist.
+pub(super) fn follow_mentions(
+    context: Context<'_>,
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: &Task,
+    changes: &mut Changes,
+) -> Result<(), StoreError> {
+    let relations = Relation::follow_mentions(
+        task,
+        &reader.tasks_by_keys(&task.mentioned_keys())?,
+        &reader.mentions_of(task.id())?,
+        || RelationId::new(context.ids.next()),
+        caller.now,
+    );
+
+    for relation in relations {
+        changes.add(context.ids, Change::Relation(relation));
+    }
+
+    Ok(())
+}
+
 /// Names only the tasks of the loop that the caller can read. A new task is not
 /// in the store yet, so its error does not name it.
 pub(super) fn loop_error(
@@ -485,21 +514,25 @@ fn link_type(kind: LinkKind) -> LinkType {
         LinkKind::Relation {
             relation_type,
             is_source,
-        } => LinkType::Relation(name(relation_type, is_source)),
+        } => name(relation_type, is_source),
         LinkKind::ParentOf => LinkType::Parent(ParentLinkType::ParentOf),
         LinkKind::SubTaskOf => LinkType::Parent(ParentLinkType::SubTaskOf),
     }
 }
 
 /// The name of a relation from the side of one of its tasks.
-fn name(relation_type: RelationType, is_source: bool) -> protocol::RelationType {
+fn name(relation_type: RelationType, is_source: bool) -> LinkType {
+    use LinkType::{Mention, Relation};
+
     match (relation_type, is_source) {
-        (RelationType::Blocks, true) => protocol::RelationType::Blocks,
-        (RelationType::Blocks, false) => protocol::RelationType::BlockedBy,
-        (RelationType::Duplicates, true) => protocol::RelationType::Duplicates,
-        (RelationType::Duplicates, false) => protocol::RelationType::DuplicatedBy,
-        (RelationType::RelatesTo, _) => protocol::RelationType::RelatesTo,
-        (RelationType::SpawnedFrom, true) => protocol::RelationType::SpawnedFrom,
-        (RelationType::SpawnedFrom, false) => protocol::RelationType::Spawned,
+        (RelationType::Blocks, true) => Relation(protocol::RelationType::Blocks),
+        (RelationType::Blocks, false) => Relation(protocol::RelationType::BlockedBy),
+        (RelationType::Duplicates, true) => Relation(protocol::RelationType::Duplicates),
+        (RelationType::Duplicates, false) => Relation(protocol::RelationType::DuplicatedBy),
+        (RelationType::RelatesTo, _) => Relation(protocol::RelationType::RelatesTo),
+        (RelationType::SpawnedFrom, true) => Relation(protocol::RelationType::SpawnedFrom),
+        (RelationType::SpawnedFrom, false) => Relation(protocol::RelationType::Spawned),
+        (RelationType::Mentions, true) => Mention(MentionLinkType::Mentions),
+        (RelationType::Mentions, false) => Mention(MentionLinkType::MentionedBy),
     }
 }

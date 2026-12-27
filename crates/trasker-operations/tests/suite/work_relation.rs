@@ -743,12 +743,20 @@ fn the_stored_form_of_the_events_of_a_relation_does_not_change() {
 
 #[test]
 fn a_request_reports_its_format_mistakes() {
-    use trasker_operations::work::{AddRelation, CreateTask};
+    use trasker_operations::work::{AddRelation, CreateTask, RemoveRelation};
 
-    let wrong = json!({"task": "ENG-1", "type": "mentions", "other": "ENG"});
-    let mistakes = read::<AddRelation>(&wrong).unwrap_err();
+    // Only the tracker changes the relations of the type `mentions`.
+    for kind in ["mentions", "mentioned_by"] {
+        let wrong = json!({"task": "ENG-1", "type": kind, "other": "ENG"});
+        let mistakes = [
+            read::<AddRelation>(&wrong).unwrap_err(),
+            read::<RemoveRelation>(&wrong).unwrap_err(),
+        ];
 
-    assert_eq!(Vec::from_iter(mistakes.fields()), ["other", "type"]);
+        for mistakes in mistakes {
+            assert_eq!(Vec::from_iter(mistakes.fields()), ["other", "type"]);
+        }
+    }
 
     let empty = read::<AddRelation>(&json!({})).unwrap_err();
 

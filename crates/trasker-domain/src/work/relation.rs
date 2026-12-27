@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use thiserror::Error;
 
 use super::{Blockers, LinkLoop, Task, link_loop};
 use crate::{
     Changed, LaneId, RelationId, TaskId, Timestamp,
-    events::{EventData, RelationChanged},
+    events::{EventData, RelationChanged, TaskOfLane},
 };
 
 /// What a relation says about its two tasks.
@@ -17,6 +19,9 @@ pub enum RelationType {
     RelatesTo,
     /// The source was created because of the target.
     SpawnedFrom,
+    /// The text of the source names the target. Only the tracker adds and
+    /// removes this type: `Relation::follow_mentions`.
+    Mentions,
 }
 
 /// A typed link between two tasks. It never changes: an actor can only add or
@@ -119,7 +124,7 @@ impl Relation {
             // The other direction is the shortest loop.
             link_loop::refuse(source_id, target_id, &facts.blocks)?;
             facts.blocks.push((source_id, target_id));
-        } else if has(target_id, source_id).is_some() {
+        } else if relation_type != RelationType::Mentions && has(target_id, source_id).is_some() {
             return Err(AddRelationError::Reversed);
         }
 
@@ -133,9 +138,10 @@ impl Relation {
         Ok(
             Changed::new(relation, event).calculate(|_| match relation_type {
                 RelationType::Blocks => facts.blockers.add(source, target),
-                RelationType::Duplicates | RelationType::RelatesTo | RelationType::SpawnedFrom => {
-                    None
-                }
+                RelationType::Duplicates
+                | RelationType::RelatesTo
+                | RelationType::SpawnedFrom
+                | RelationType::Mentions => None,
             }),
         )
     }
@@ -151,8 +157,62 @@ impl Relation {
 
         Changed::existing(self, [event]).calculate(|_| match self.0.relation_type {
             RelationType::Blocks => blockers.remove(source.id(), target.id()),
-            RelationType::Duplicates | RelationType::RelatesTo | RelationType::SpawnedFrom => None,
+            RelationType::Duplicates
+            | RelationType::RelatesTo
+            | RelationType::SpawnedFrom
+            | RelationType::Mentions => None,
         })
+    }
+
+    /// Makes the `mentions` relations of a task agree with its texts.
+    ///
+    /// `mentioned` has the tasks that all its texts together name, and `current`
+    /// has its relations of this type, each with the lane of its target. `new_id`
+    /// gives the identifier of a new relation.
+    #[must_use]
+    pub fn follow_mentions(
+        source: &Task,
+        mentioned: &[TaskOfLane],
+        current: &[(Self, LaneId)],
+        mut new_id: impl FnMut() -> RelationId,
+        now: Timestamp,
+    ) -> Vec<Changed<Self>> {
+        // Two keys can name one task, because an old key stays correct.
+        let mut to_add: BTreeMap<_, _> = mentioned
+            .iter()
+            .filter(|target| target.task != source.id())
+            .map(|target| (target.task, target.lane))
+            .collect();
+        let mut changes = Vec::new();
+
+        for (relation, lane) in current {
+            if to_add.remove(&relation.target()).is_none() {
+                let event = EventData::RelationRemoved(RelationChanged {
+                    relation: *relation,
+                    lanes: [source.lane(), *lane],
+                });
+
+                changes.push(Changed::existing(*relation, [event]));
+            }
+        }
+
+        changes.extend(to_add.into_iter().map(|(target, lane)| {
+            let relation = Self(StoredRelation {
+                id: new_id(),
+                relation_type: RelationType::Mentions,
+                source: source.id(),
+                target,
+                created_at: now,
+            });
+            let event = EventData::RelationAdded(RelationChanged {
+                relation,
+                lanes: [source.lane(), lane],
+            });
+
+            Changed::new(relation, event)
+        }));
+
+        changes
     }
 
     /// Builds a relation that a store already contains.
@@ -217,7 +277,6 @@ mod tests {
     use crate::{
         ActorId, StatusId,
         access::Origin,
-        events::TaskOfLane,
         flow::StatusType,
         work::{Metadata, Priority, StoredTask, TaskKey, Title},
     };
@@ -286,12 +345,12 @@ mod tests {
 
     #[test]
     fn a_pair_has_one_relation_of_each_type() {
-        use RelationType::{Blocks, Duplicates, RelatesTo, SpawnedFrom};
+        use RelationType::{Blocks, Duplicates, Mentions, RelatesTo, SpawnedFrom};
 
         let (one, two) = (open(1), open(2));
         let mut facts = RelationFacts::default();
 
-        for relation_type in [Blocks, Duplicates, RelatesTo, SpawnedFrom] {
+        for relation_type in [Blocks, Duplicates, RelatesTo, SpawnedFrom, Mentions] {
             let first = add(&mut facts, relation_type, &one, &two).unwrap();
             let again = add(&mut facts, relation_type, &one, &two).unwrap();
             let reversed = add(&mut facts, relation_type, &two, &one);
@@ -308,10 +367,55 @@ mod tests {
                 }
                 .into()),
                 Duplicates | SpawnedFrom => Err(AddRelationError::Reversed),
+                // Each text can name the other task.
+                Mentions => {
+                    assert!(reversed.unwrap().is_new());
+
+                    continue;
+                }
             };
 
             assert_eq!(reversed, expected);
         }
+    }
+
+    #[test]
+    fn the_mentions_follow_the_text() {
+        let [source, kept, gone, new] = [1, 2, 3, 4].map(open);
+        let mention = |target: &Task, id| {
+            Relation::from_stored(StoredRelation {
+                id: RelationId::new(Uuid::from_u128(id)),
+                relation_type: RelationType::Mentions,
+                source: source.id(),
+                target: target.id(),
+                created_at: NOW,
+            })
+        };
+        let change_of = |relation, target: &Task| RelationChanged {
+            relation,
+            lanes: [source.lane(), target.lane()],
+        };
+        let current = [
+            (mention(&kept, 300), kept.lane()),
+            (mention(&gone, 301), gone.lane()),
+        ];
+        let changes = Relation::follow_mentions(
+            &source,
+            // The text names one task with its old and its new key.
+            &[&source, &new, &kept, &new].map(of),
+            &current,
+            || RelationId::new(Uuid::from_u128(302)),
+            NOW,
+        );
+        let events: Vec<_> = changes.iter().flat_map(Changed::events).cloned().collect();
+
+        assert_eq!(
+            events,
+            [
+                EventData::RelationRemoved(change_of(mention(&gone, 301), &gone)),
+                EventData::RelationAdded(change_of(mention(&new, 302), &new)),
+            ]
+        );
     }
 
     #[test]

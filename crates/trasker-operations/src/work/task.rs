@@ -21,7 +21,7 @@ use super::{
     holder::ReplyAssignment,
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
-    relation::{NewRelations, RequestedRelation, linked_task, others_of_new_task},
+    relation::{NewRelations, RequestedRelation, follow_mentions, linked_task, others_of_new_task},
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
@@ -173,6 +173,7 @@ pub fn create_task(
         let mut relations = NewRelations::new(context, reader, caller);
 
         changes.add(context.ids, Change::Task(task.clone()));
+        follow_mentions(context, reader, caller, task.object(), &mut changes)?;
 
         for (relation_type, other) in others {
             let relation = relations.add(relation_type, task.object(), &other)?;
