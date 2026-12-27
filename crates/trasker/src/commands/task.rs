@@ -39,8 +39,8 @@ pub(crate) enum TaskCommand {
     Show(ShowArguments),
     /// Take a task, so that no other session can take it, and print it in full
     Take(TakeArguments),
-    /// Change the title, the description, the priority, the due date or the labels
-    /// of a task
+    /// Change the title, the description, the priority, the due date, the parent or
+    /// the labels of a task
     Update(UpdateArguments),
 }
 
@@ -73,6 +73,10 @@ pub(crate) struct CreateArguments {
     /// Use the first status of this type
     #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
     status_type: Option<StatusType>,
+
+    /// Make a sub-task of this task, which can be in a different lane
+    #[arg(long, value_name = "TASK")]
+    parent: Option<String>,
 
     #[command(flatten)]
     relations: RelationArguments,
@@ -241,6 +245,11 @@ pub(crate) struct SetStatusArguments {
     #[arg(long, value_name = "NUMBER")]
     version: Option<i64>,
 
+    /// If the new status has the type `canceled`, cancel all open sub-tasks too,
+    /// also those of sub-tasks and those in other lanes
+    #[arg(long)]
+    cancel_sub_tasks: bool,
+
     /// Release the task too
     #[arg(long)]
     release: bool,
@@ -285,6 +294,10 @@ pub(crate) struct UpdateArguments {
     #[arg(long, value_name = "NAME")]
     remove_label: Vec<String>,
 
+    /// The task that this one is a part of. It can be in a different lane
+    #[arg(long, value_name = "TASK")]
+    parent: Option<String>,
+
     /// Remove this value. It can repeat
     #[arg(long, value_name = "FIELD")]
     clear: Vec<ClearField>,
@@ -295,6 +308,7 @@ pub(crate) struct UpdateArguments {
 enum ClearField {
     Description,
     DueAt,
+    Parent,
 }
 
 pub(super) fn run(
@@ -412,6 +426,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        parent,
         relations,
         label,
         origin,
@@ -432,6 +447,7 @@ fn create(arguments: CreateArguments, selection: &Selection) -> Result<CreateTas
         due_at,
         status,
         status_type,
+        parent: parent.map(|parent| key(&parent)),
         relations: relations.by_type(),
         labels: label,
         origin,
@@ -522,6 +538,7 @@ fn set_status(
         status,
         status_type,
         version,
+        cancel_sub_tasks,
         release,
         expected,
     } = arguments;
@@ -550,6 +567,7 @@ fn set_status(
         task,
         status,
         status_type,
+        cancel_sub_tasks,
         release,
         expected,
     };
@@ -569,6 +587,7 @@ fn update(
         description,
         priority,
         due_at,
+        parent,
         label,
         remove_label,
         clear,
@@ -584,6 +603,8 @@ fn update(
         clears(ClearField::Description),
     )?;
     let due_at = edit("--due-at", due_at, clears(ClearField::DueAt))?;
+    let parent = parent.map(|parent| key(&parent));
+    let parent = edit("--parent", parent, clears(ClearField::Parent))?;
 
     if version.is_none() && (title.is_some() || !description.is_keep()) {
         return Err(ClientError::VersionRequired { task });
@@ -597,6 +618,7 @@ fn update(
         description,
         priority,
         due_at,
+        parent,
         add_labels: label,
         remove_labels: remove_label,
     };
@@ -852,6 +874,15 @@ fn summary(task: &Task) -> String {
 
     if !task.labels.is_empty() {
         lines.push(format!("  Labels: {}", label_names(&task.labels)));
+    }
+
+    if let Some(parent) = &task.parent {
+        let title = parent
+            .title
+            .as_deref()
+            .unwrap_or("a task that you cannot read");
+
+        lines.push(format!("  Parent: {} ({title})", parent.key));
     }
 
     if let Some(due_at) = &task.due_at {

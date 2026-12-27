@@ -74,5 +74,5 @@ pub(crate) enum Command {
     Relation(RelationCommand),
     /// Units of work
     #[command(subcommand)]
-    Task(TaskCommand),
+    Task(Box<TaskCommand>),
 }

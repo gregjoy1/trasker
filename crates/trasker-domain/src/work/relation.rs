@@ -293,6 +293,7 @@ mod tests {
             lane: LaneId::new(Uuid::from_u128(100 + id)),
             status: StatusId::new(Uuid::from_u128(200)),
             status_type,
+            parent: None,
             priority: Priority::Medium,
             due_at: None,
             assignment: None,

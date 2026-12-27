@@ -8,7 +8,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, Operation, Page, TaskLink,
+    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, MentionLinkType, Operation, Page,
+    ParentLinkType, TaskLink,
 };
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::{
     flow::reply_type,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, Changes, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
+    store::{Change, Changes, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
 };
 
 /// A relation in a request: what the task is to the other one.
@@ -299,14 +300,14 @@ fn row(caller: &Caller, link: &ListedLink) -> TaskLink {
         .permits(Level::Read, Scope::Lane(link.other.lane));
 
     TaskLink {
-        link_type: name(link.relation_type, link.is_source),
+        link_type: link_type(link.kind),
         task: linked_task(&link.other, is_readable),
     }
 }
 
 /// Rule 3 of `docs/design/access.md`: a hidden task shows only its key and
 /// whether it is open.
-fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
+pub(super) fn linked_task(task: &OtherTask, is_readable: bool) -> LinkedTask {
     LinkedTask {
         id: is_readable.then(|| task.id.as_uuid()),
         key: task.key.to_string(),
@@ -447,11 +448,13 @@ pub(super) fn loop_error(
     }
 }
 
-/// The blockers of each task that this one blocks. A new status of this task
+/// Adds the blockers of each task that this one blocks. A new status of this task
 /// can change if they are blocked.
-pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blockers, StoreError> {
-    let mut blockers = Blockers::default();
-
+pub(super) fn know_blockers_after(
+    reader: &dyn Reader,
+    blockers: &mut Blockers,
+    task: TaskId,
+) -> Result<(), StoreError> {
     for relation in reader.relations(task)? {
         if relation.relation_type() != RelationType::Blocks || relation.source() != task {
             continue;
@@ -461,10 +464,10 @@ pub(super) fn blockers_after(reader: &dyn Reader, task: TaskId) -> Result<Blocke
             .task(relation.target())?
             .ok_or_else(|| StoreError::Damaged("a relation has no task".to_owned()))?;
 
-        know_blockers(reader, &mut blockers, &blocked.task)?;
+        know_blockers(reader, blockers, &blocked.task)?;
     }
 
-    Ok(blockers)
+    Ok(())
 }
 
 fn know_blockers(
@@ -506,17 +509,30 @@ fn sides<T>(relation_type: protocol::RelationType, task: T, other: T) -> (Relati
     }
 }
 
+fn link_type(kind: LinkKind) -> LinkType {
+    match kind {
+        LinkKind::Relation {
+            relation_type,
+            is_source,
+        } => name(relation_type, is_source),
+        LinkKind::ParentOf => LinkType::Parent(ParentLinkType::ParentOf),
+        LinkKind::SubTaskOf => LinkType::Parent(ParentLinkType::SubTaskOf),
+    }
+}
+
 /// The name of a relation from the side of one of its tasks.
 fn name(relation_type: RelationType, is_source: bool) -> LinkType {
+    use LinkType::{Mention, Relation};
+
     match (relation_type, is_source) {
-        (RelationType::Blocks, true) => LinkType::Blocks,
-        (RelationType::Blocks, false) => LinkType::BlockedBy,
-        (RelationType::Duplicates, true) => LinkType::Duplicates,
-        (RelationType::Duplicates, false) => LinkType::DuplicatedBy,
-        (RelationType::RelatesTo, _) => LinkType::RelatesTo,
-        (RelationType::SpawnedFrom, true) => LinkType::SpawnedFrom,
-        (RelationType::SpawnedFrom, false) => LinkType::Spawned,
-        (RelationType::Mentions, true) => LinkType::Mentions,
-        (RelationType::Mentions, false) => LinkType::MentionedBy,
+        (RelationType::Blocks, true) => Relation(protocol::RelationType::Blocks),
+        (RelationType::Blocks, false) => Relation(protocol::RelationType::BlockedBy),
+        (RelationType::Duplicates, true) => Relation(protocol::RelationType::Duplicates),
+        (RelationType::Duplicates, false) => Relation(protocol::RelationType::DuplicatedBy),
+        (RelationType::RelatesTo, _) => Relation(protocol::RelationType::RelatesTo),
+        (RelationType::SpawnedFrom, true) => Relation(protocol::RelationType::SpawnedFrom),
+        (RelationType::SpawnedFrom, false) => Relation(protocol::RelationType::Spawned),
+        (RelationType::Mentions, true) => Mention(MentionLinkType::Mentions),
+        (RelationType::Mentions, false) => Mention(MentionLinkType::MentionedBy),
     }
 }

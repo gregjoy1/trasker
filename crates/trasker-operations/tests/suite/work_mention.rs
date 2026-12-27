@@ -7,7 +7,7 @@ use trasker_operations::{
     events::list_events,
     work::{add_relation, create_task, list_relations, show_task, update_task},
 };
-use trasker_protocol::{Choice, ErrorBody, Page, Task, TaskLink, TaskOrKey};
+use trasker_protocol::{ErrorBody, Page, Task, TaskLink, TaskOrKey};
 
 use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
 

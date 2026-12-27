@@ -6,6 +6,7 @@ mod holder;
 mod label;
 mod metadata;
 mod relation;
+mod sub_tasks;
 mod task;
 mod task_change;
 
@@ -21,6 +22,7 @@ pub use relation::{
     AddRelation, ListRelations, RemoveRelation, RequestedRelation, add_relation, list_relations,
     remove_relation,
 };
+pub use sub_tasks::OpenWork;
 pub(crate) use task::time_text;
 pub use task::{CreateTask, ListTasks, ShowTask, create_task, list_tasks, show_task};
 pub use task_change::{SetTaskStatus, UpdateTask, set_task_status, update_task};

@@ -113,7 +113,7 @@ Some rules use objects that the caller cannot read. The rule must still operate,
 | A project name in use | The name is not available. It does not say who uses it. |
 | A loop | A loop would exist. It names only the tasks that the caller can read. |
 | The `external_ref` of a new task in use | [What the caller can see](api.md#replies-first) of the existing task: the task, only its key, or `not_found` with its `id`. |
-| Open sub-tasks | The keys of the direct sub-tasks, which [access rule 3](access.md#grant-first) permits. For hidden tasks at deeper levels, only their number. |
+| Open sub-tasks | The keys of the direct sub-tasks, which [access rule 3](access.md#grant-first) permits. For hidden tasks at deeper levels, only their number. The same applies if the caller wants to cancel a hidden sub-task, which needs `work`. For a sub-task that it can read, it gets `access_denied`. |
 
 ## Text of a message [first]
 

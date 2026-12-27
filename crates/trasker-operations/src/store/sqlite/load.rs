@@ -21,16 +21,16 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkSelection, ListedLink, ListedTask, OtherTask, Position, Reader,
-        StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkSelection, ListedLink, ListedTask, OtherTask, Position,
+        Reader, StoreError, TaskSelection,
     },
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, priority,
-        due_at, assignee_id, assignee_session, taken_at,
+        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
         (SELECT json_group_object(key, json(value)) FROM task_metadata
@@ -75,6 +75,12 @@ const LINKS: &str = "WITH links AS (
         UNION ALL
         SELECT id, type, FALSE, source_id, created_at
         FROM relations WHERE target_id = ?1
+        UNION ALL
+        SELECT id, 'sub_task_of', NULL, parent_id, created_at
+        FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL
+        UNION ALL
+        SELECT id, 'parent_of', NULL, id, created_at
+        FROM tasks WHERE parent_id = ?1
      )
      SELECT links.id AS link_id, links.type AS link_type, is_source,
         links.created_at AS linked_at, tasks.id, lanes.key AS lane_key, tasks.number, title,
@@ -86,6 +92,18 @@ const LINKS: &str = "WITH links AS (
      WHERE (links.created_at, links.id) > (?2, ?3)
         AND (links.type <> ?5 OR tasks.lane_id IN (SELECT value FROM json_each(?6)))
      ORDER BY links.created_at, links.id LIMIT ?4";
+
+/// Finds the open sub-tasks of a task. The second parameter has the types of
+/// closed statuses. `TASKS` can follow it.
+const OPEN_BELOW: &str = "WITH RECURSIVE below (id, depth) AS (
+        SELECT tasks.id, 1 FROM tasks JOIN statuses ON statuses.id = status_id
+        WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
+        UNION ALL
+        SELECT tasks.id, depth + 1 FROM below
+        JOIN tasks ON parent_id = below.id
+        JOIN statuses ON statuses.id = status_id
+        WHERE type NOT IN (SELECT value FROM json_each(?2))
+     )";
 
 /// Selects the values of events. A `WHERE` can follow it.
 pub(super) const EVENTS: &str =
@@ -356,6 +374,48 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError> {
+        many(
+            self.connection(),
+            &format!(
+                "{OPEN_BELOW} {TASKS} JOIN below ON below.id = tasks.id
+                 ORDER BY depth, created_at, tasks.id"
+            ),
+            params![task.to_string(), closed_types()],
+            self::task,
+        )
+    }
+
+    fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError> {
+        many(
+            self.connection(),
+            "SELECT tasks.id FROM tasks JOIN statuses ON statuses.id = status_id
+             WHERE parent_id = ?1 AND type NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY tasks.id",
+            params![task.to_string(), closed_types()],
+            |row| Ok(TaskId::new(uuid(row, "id")?)),
+        )
+    }
+
+    fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError> {
+        many(
+            self.connection(),
+            "WITH RECURSIVE above (id, parent_id) AS (
+                SELECT id, parent_id FROM tasks WHERE id = ?1
+                UNION
+                SELECT tasks.id, tasks.parent_id FROM tasks JOIN above ON tasks.id = above.parent_id
+             )
+             SELECT id, parent_id FROM above WHERE parent_id IS NOT NULL",
+            params![task.to_string()],
+            |row| {
+                Ok((
+                    TaskId::new(uuid(row, "id")?),
+                    TaskId::new(uuid(row, "parent_id")?),
+                ))
+            },
+        )
+    }
+
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError> {
         many(
             self.connection(),
@@ -544,6 +604,7 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
             status_type: named(row, "status_type")?,
+            parent: optional_uuid(row, "parent_id")?.map(TaskId::new),
             priority: priority(row)?,
             labels: checked(row, "labels", |ids| {
                 let ids: Vec<Uuid> = serde_json::from_str(&ids).ok()?;
@@ -616,13 +677,34 @@ fn relation(row: &Row<'_>) -> Result<Relation, StoreError> {
     }))
 }
 
+/// The names of the links to a parent are only in `LINKS`.
+fn link_kind(row: &Row<'_>) -> Result<LinkKind, StoreError> {
+    let name: String = row.get("link_type")?;
+
+    Ok(match name.as_str() {
+        "sub_task_of" => LinkKind::SubTaskOf,
+        "parent_of" => LinkKind::ParentOf,
+        _ => LinkKind::Relation {
+            relation_type: named(row, "link_type")?,
+            is_source: row.get("is_source")?,
+        },
+    })
+}
+
+fn closed_types() -> String {
+    let closed = StatusType::ALL
+        .into_iter()
+        .filter(|status_type| status_type.is_closed());
+
+    json_list(closed.map(StoredName::stored_name))
+}
+
 fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
     let lane_key = checked(row, "lane_key", |key| LaneKey::new(key).ok())?;
 
     Ok(ListedLink {
         id: uuid(row, "link_id")?,
-        relation_type: named(row, "link_type")?,
-        is_source: row.get("is_source")?,
+        kind: link_kind(row)?,
         created_at: Timestamp::from_unix_millis(row.get("linked_at")?),
         other: OtherTask {
             id: TaskId::new(uuid(row, "id")?),

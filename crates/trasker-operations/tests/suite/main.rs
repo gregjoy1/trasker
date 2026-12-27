@@ -19,6 +19,7 @@ mod work_label;
 mod work_mention;
 mod work_metadata;
 mod work_relation;
+mod work_sub_tasks;
 mod work_task;
 mod work_task_change;
 mod work_task_label;

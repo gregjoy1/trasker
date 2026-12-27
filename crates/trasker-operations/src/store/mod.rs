@@ -109,6 +109,17 @@ pub trait Reader {
     /// The tasks of a selection, in their default order.
     fn tasks(&self, selection: &TaskSelection<'_>) -> Result<Vec<ListedTask>, StoreError>;
 
+    /// The open sub-tasks of a task at all depths. Each one comes after its own
+    /// parent. It finds none below a closed one, because there is none (R6).
+    fn open_sub_tasks(&self, task: TaskId) -> Result<Vec<SavedTask>, StoreError>;
+
+    /// The direct open sub-tasks of a task.
+    fn open_sub_task_ids(&self, task: TaskId) -> Result<Vec<TaskId>, StoreError>;
+
+    /// Each parent link on the path from a task upward, as the sub-task and its
+    /// parent.
+    fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
+
     /// The relations of a task, in both directions.
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;
 
@@ -207,16 +218,31 @@ pub struct LinkSelection<'a> {
 /// the caller cannot read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedLink {
-    /// The identifier of the relation.
+    /// The identifier of the relation, or of the sub-task.
     pub id: Uuid,
-    /// What the relation says.
-    pub relation_type: RelationType,
-    /// Says that the task of the list is the source.
-    pub is_source: bool,
-    /// When the link started.
+    /// What the task of the list is to the other one.
+    pub kind: LinkKind,
+    /// When someone added the relation. A link to a parent has the time when
+    /// someone made the sub-task, so that the order never changes.
     pub created_at: Timestamp,
     /// The task at the other end.
     pub other: OtherTask,
+}
+
+/// What the task of a list is to the task at the other end of a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    /// They have a relation.
+    Relation {
+        /// What the relation says.
+        relation_type: RelationType,
+        /// Says that the task of the list is the source.
+        is_source: bool,
+    },
+    /// The other one is its sub-task.
+    ParentOf,
+    /// The other one is its parent.
+    SubTaskOf,
 }
 
 /// The values of a task that a link shows.

@@ -26,6 +26,7 @@ mod relation;
 mod sample;
 mod shared_repository;
 mod story;
+mod sub_tasks;
 mod task;
 mod task_change;
 mod task_metadata;

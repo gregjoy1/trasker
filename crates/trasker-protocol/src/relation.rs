@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, LinkedStatus, Operation, Page, PageRequest, choice::choices};
+use crate::{Call, Choice, LinkedStatus, Operation, Page, PageRequest, choice::choices};
 
 /// Links two tasks. If they have this relation, nothing changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -68,6 +68,32 @@ pub struct TaskLink {
     pub task: LinkedTask,
 }
 
+/// What one task is to another one, in a list of links. It has more names than a
+/// request can use, because `task update` changes the parent, and the
+/// tracker makes the mentions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LinkType {
+    /// They have a relation.
+    Relation(RelationType),
+    /// One is the parent of the other.
+    Parent(ParentLinkType),
+    /// The text of one names the other.
+    Mention(MentionLinkType),
+}
+
+impl LinkType {
+    /// The name in the API.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relation(relation_type) => relation_type.name(),
+            Self::Parent(link_type) => link_type.name(),
+            Self::Mention(link_type) => link_type.name(),
+        }
+    }
+}
+
 /// A task that another object names. If the caller cannot read it, only the key
 /// and `is_open` have a value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +108,26 @@ pub struct LinkedTask {
     pub title: Option<String>,
     /// The step in the workflow of its lane.
     pub status: Option<LinkedStatus>,
+}
+
+choices! {
+    /// The two sides of the link between a task and its parent.
+    ParentLinkType {
+        /// The other task is a part of this one.
+        ParentOf = "parent_of",
+        /// This task is a part of the other one.
+        SubTaskOf = "sub_task_of",
+    }
+}
+
+choices! {
+    /// The two sides of the link that the tracker makes from the text of a task.
+    MentionLinkType {
+        /// The text of this task names the other one.
+        Mentions = "mentions",
+        /// The text of the other task names this one.
+        MentionedBy = "mentioned_by",
+    }
 }
 
 choices! {
@@ -102,30 +148,5 @@ choices! {
         SpawnedFrom = "spawned_from",
         /// The inverse of `spawned_from`.
         Spawned = "spawned",
-    }
-}
-
-choices! {
-    /// What one task is to another one in the list of links. It also has the
-    /// links that no command for relations can change.
-    LinkType {
-        /// The other task cannot sensibly start before this one closes.
-        Blocks = "blocks",
-        /// The inverse of `blocks`.
-        BlockedBy = "blocked_by",
-        /// This task is the same work as the other one.
-        Duplicates = "duplicates",
-        /// The inverse of `duplicates`.
-        DuplicatedBy = "duplicated_by",
-        /// The tasks are connected. Both directions have this name.
-        RelatesTo = "relates_to",
-        /// This task was created because of the other one.
-        SpawnedFrom = "spawned_from",
-        /// The inverse of `spawned_from`.
-        Spawned = "spawned",
-        /// The text of this task names the other one.
-        Mentions = "mentions",
-        /// The inverse of `mentions`.
-        MentionedBy = "mentioned_by",
     }
 }
