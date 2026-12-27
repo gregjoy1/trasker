@@ -6,6 +6,7 @@
 pub mod access;
 mod changed;
 mod color;
+mod edit;
 pub mod events;
 pub mod flow;
 mod identifier;
@@ -16,6 +17,7 @@ pub mod work;
 
 pub use changed::Changed;
 pub use color::{Color, ColorError};
+pub use edit::Edit;
 pub use identifier::{
     ActorId, EventId, GrantId, HistoryId, LabelId, LaneId, RelationId, StatusId, TaskId, TokenId,
     WorkspaceId,

@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use super::{
     ChangedStatus, Label, SavedTask, SetStatusError, StatusFacts, SubTaskChoice, Task, TaskKey,
-    TaskNumber, replace, task_change::with_status,
+    TaskNumber, task_change::with_status,
 };
 use crate::{
     Changed, Timestamp,
     access::{Access, Level, Scope},
+    edit::replace,
     events::{
         EventData, EventNumber, Replaced, SameTypeStatus, TaskLabelsChanged, TaskLaneChanged,
         TaskOfLane,

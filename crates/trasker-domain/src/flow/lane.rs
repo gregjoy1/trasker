@@ -7,10 +7,10 @@ use super::{
     status::{DEFAULT_STATUS_COUNT, FIRST_DEFAULT},
 };
 use crate::{
-    Changed, LaneId, Name, StatusId, Summary,
+    Changed, Edit, LaneId, Name, StatusId, Summary,
     access::Level,
+    edit::replace,
     events::{EventData, LaneUpdated},
-    work::{Edit, replace},
 };
 
 const MIN_CHARACTERS: usize = 2;

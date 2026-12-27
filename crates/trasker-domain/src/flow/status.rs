@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 
 use crate::{
-    Changed, Color, LaneId, Name, StatusId, Summary,
+    Changed, Color, Edit, LaneId, Name, StatusId, Summary,
+    edit::replace,
     events::{EventData, StatusArchiving, StatusUpdated},
-    work::{Edit, replace},
 };
 
 /// The number of statuses that a new lane has.

@@ -96,13 +96,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        ActorId, Changed, Name, StatusId, Timestamp,
+        ActorId, Changed, Edit, Name, StatusId, Timestamp,
         access::Origin,
         events::{EventNumber, Replaced},
         flow::{Status, StatusChoice, StatusType, StoredStatus},
         work::{
-            ChangedStatus, Edit, Metadata, NewParent, Priority, SavedTask, SetStatusError,
-            StatusFacts, StoredTask, SubTaskChoice, TaskKey, TaskUpdate, Title, UpdateTaskError,
+            ChangedStatus, Metadata, NewParent, Priority, SavedTask, SetStatusError, StatusFacts,
+            StoredTask, SubTaskChoice, TaskKey, TaskUpdate, Title, UpdateTaskError,
         },
     };
 

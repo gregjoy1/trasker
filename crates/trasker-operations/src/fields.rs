@@ -9,11 +9,11 @@ use std::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
-    ColorError, TextError,
+    ColorError, Edit, TextError,
     access::FormatError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
-    work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
+    work::{MetadataKeyError, MetadataValueError, TaskKeyError},
 };
 use trasker_protocol::{Call, Choice, Operation, TimeError};
 use uuid::Uuid;

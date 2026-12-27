@@ -1,9 +1,9 @@
 use trasker_domain::{
-    LongText,
+    Edit, LongText,
     events::EventNumber,
     flow::StatusChoice,
     work::{
-        ChangedStatus, Edit, SavedTask, SetStatusError, SubTaskChoice, TaskUpdate, Title,
+        ChangedStatus, SavedTask, SetStatusError, SubTaskChoice, TaskUpdate, Title,
         UpdateTaskError, VersionConflict,
     },
 };
