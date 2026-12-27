@@ -21,10 +21,10 @@ use crate::{
     common::{TestWorkspace, artifacts, change_store, human, refused, run},
 };
 
-const DAY: i64 = 86_400_000;
+pub(crate) const DAY: i64 = 86_400_000;
 
 /// The time of the computer gives an upload its age, so the tests count from it.
-fn after(millis: i64) -> Timestamp {
+pub(crate) fn after(millis: i64) -> Timestamp {
     Timestamp::from_unix_millis(SystemClock.now().unix_millis() + millis)
 }
 
@@ -38,7 +38,7 @@ fn remove(workspace: &TestWorkspace, files: &[StoredFile]) {
     }
 }
 
-fn clean_up(workspace: &TestWorkspace, now: Timestamp) {
+pub(crate) fn clean_up(workspace: &TestWorkspace, now: Timestamp) {
     remove(workspace, &find(workspace, now));
 }
 

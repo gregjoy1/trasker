@@ -11,6 +11,7 @@ use trasker_operations::{
 use trasker_protocol::{Artifact, Choice, TaskOrKey};
 
 use crate::{
+    collaboration_clean_up::{DAY, after, clean_up},
     collaboration_file::{HTML, count, download, upload, with_tasks},
     common::{
         Steps, TestWorkspace, all_events, change_store, full, human, read, refused, run,
@@ -153,6 +154,34 @@ fn if_one_artifact_is_refused_nothing_is_saved_and_no_upload_is_used() {
     let request = new_question(&[good]);
 
     run(&workspace, &workspace.agent(), ask_question, &request).unwrap();
+}
+
+fn assert_clean_up_after_refusal<Q: FromFields>(steps: Steps<Q>, request: fn(&[Value]) -> Value) {
+    let workspace = with_tasks();
+    let mut missing = file(&workspace, "Missing", HTML);
+
+    missing["upload"] = "01900000-0000-7000-8000-000000000000".into();
+
+    let request = request(&[file(&workspace, "Report", "report"), missing]);
+
+    refused(
+        run(&workspace, &workspace.agent(), steps, &request).map(|_| ()),
+        "not_found",
+    );
+
+    // The caller has one day to correct the command.
+    clean_up(&workspace, after(DAY - 60_000));
+    assert_eq!(count(&workspace, "uploads"), 2);
+
+    clean_up(&workspace, after(DAY));
+    assert_eq!(count(&workspace, "uploads"), 0);
+    assert_eq!(count(&workspace, "files"), 0);
+}
+
+#[test]
+fn the_clean_up_removes_the_uploads_of_a_refused_command() {
+    assert_clean_up_after_refusal(create_task, new_task);
+    assert_clean_up_after_refusal(ask_question, new_question);
 }
 
 #[test]
