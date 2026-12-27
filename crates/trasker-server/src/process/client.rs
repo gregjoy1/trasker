@@ -1,4 +1,8 @@
-use std::{io, path::Path, time::Duration};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1, header::HOST};
@@ -46,12 +50,54 @@ pub(super) fn ask(socket: &Path, store: &Path) -> Result<Answer, ClientError> {
     })
 }
 
-/// The process of the server that uses this store and listens on this socket.
-pub(super) fn server_process(socket: &Path, store: &Path) -> Result<Option<Pid>, ClientError> {
-    block_on(async {
-        let server = connect_to_server(socket, store).await?;
+/// A server that listens.
+#[derive(Debug)]
+pub(crate) struct FoundServer {
+    pub(super) process: Pid,
+    pub(super) socket: PathBuf,
+}
 
-        Ok(server.map(|(_, process)| process))
+/// Finds the server of this store. Its configuration can have a new socket since
+/// it started, so the socket that the server wrote in its lock comes first.
+pub(super) fn find_server(
+    configured: &Path,
+    store: &Path,
+) -> Result<Option<FoundServer>, ClientError> {
+    let written = StoreLock::owner(store)?.and_then(|owner| owner.socket);
+
+    block_on(async {
+        for socket in written.as_deref().into_iter().chain([configured]) {
+            if let Some((_, process)) = connect_to_server(socket, store).await? {
+                return Ok(Some(FoundServer {
+                    process,
+                    socket: socket.to_owned(),
+                }));
+            }
+        }
+
+        Ok(None)
+    })
+}
+
+/// Refuses a socket on which a process listens that does not use the store.
+pub(super) fn refuse_other_process(socket: &Path, store: &Path) -> Result<(), ClientError> {
+    block_on(refuse_listener(socket, store))
+}
+
+/// The same inside the server, which uses the store and does not listen yet.
+pub(super) async fn refuse_listener(socket: &Path, store: &Path) -> Result<(), ClientError> {
+    let Some(stream) = connect(socket).await? else {
+        return Ok(());
+    };
+    let process = process_of(&stream)?.ok_or(ClientError::ProcessUnknown)?;
+
+    if owns(process, store)? {
+        return Ok(());
+    }
+
+    Err(ClientError::OtherProcess {
+        process,
+        socket: socket.to_owned(),
     })
 }
 
@@ -68,24 +114,33 @@ async fn connect_to_server(
     let Some(stream) = connect(socket).await? else {
         return Ok(None);
     };
-    let process = match stream.peer_cred() {
-        Ok(credentials) => credentials
-            .pid()
-            .and_then(Pid::from_raw)
-            .ok_or(ClientError::ProcessUnknown)?,
-        // On macOS, the server closed the connection before this call.
-        Err(error) if error.kind() == io::ErrorKind::NotConnected => return Ok(None),
-        Err(error) => return Err(ClientError::Socket(error)),
+    let Some(process) = process_of(&stream)? else {
+        return Ok(None);
     };
 
     Ok(owns(process, store)?.then_some((stream, process)))
+}
+
+/// The process at the other end, or `None` if it closed the connection.
+fn process_of(stream: &UnixStream) -> Result<Option<Pid>, ClientError> {
+    match stream.peer_cred() {
+        Ok(credentials) => credentials
+            .pid()
+            .and_then(Pid::from_raw)
+            .map(Some)
+            .ok_or(ClientError::ProcessUnknown),
+        // On macOS, the server closed the connection before this call.
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(None),
+        Err(error) => Err(ClientError::Socket(error)),
+    }
 }
 
 /// Says if a process uses the store.
 pub(super) fn owns(process: Pid, store: &Path) -> Result<bool, StoreError> {
     let owner = StoreLock::owner(store)?;
 
-    Ok(owner.is_some_and(|owner| i32::try_from(owner) == Ok(process.as_raw_nonzero().get())))
+    Ok(owner
+        .is_some_and(|owner| i32::try_from(owner.process) == Ok(process.as_raw_nonzero().get())))
 }
 
 fn block_on<T>(work: impl Future<Output = Result<T, ClientError>>) -> Result<T, ClientError> {
@@ -97,7 +152,7 @@ fn block_on<T>(work: impl Future<Output = Result<T, ClientError>>) -> Result<T, 
 }
 
 /// Connects to any process that listens on the socket.
-pub(super) async fn connect(socket: &Path) -> Result<Option<UnixStream>, ClientError> {
+async fn connect(socket: &Path) -> Result<Option<UnixStream>, ClientError> {
     match UnixStream::connect(socket).await {
         Ok(stream) => Ok(Some(stream)),
         Err(error)
@@ -145,6 +200,14 @@ pub(crate) enum ClientError {
          Stop it, then start it again"
     )]
     DifferentServer,
+    #[error(
+        "the process {process} listens on the socket {}, and it does not use the store in \
+         data_dir. If data_dir changed after the server started, this can be the old server. Then \
+         write the old data_dir again, and stop the server before you change it. If it is a \
+         different server, select a different socket in the server configuration",
+        socket.display()
+    )]
+    OtherProcess { process: Pid, socket: PathBuf },
     #[error("the operating system does not say which process has the socket")]
     ProcessUnknown,
 }

@@ -8,7 +8,7 @@ mod save;
 mod schema;
 mod tasks;
 
-pub use lock::StoreLock;
+pub use lock::{StoreLock, StoreOwner};
 
 use std::{
     fs::OpenOptions,

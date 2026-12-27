@@ -14,7 +14,7 @@ use trasker_operations::store::{StoreError, sqlite::StoreLock};
 
 use super::{
     CHECK_INTERVAL,
-    client::{ClientError, owns, server_process},
+    client::{ClientError, find_server, owns, refuse_other_process},
 };
 use crate::{
     arguments::ServerArguments,
@@ -28,16 +28,19 @@ const LIMIT: Duration = Duration::from_secs(30);
 pub(crate) fn stop(arguments: ServerArguments) -> Result<(), StopError> {
     let workspace = ConfiguredWorkspace::find(arguments)?;
     let store = workspace.configuration.store();
+    let socket = &workspace.configuration.socket;
     let start = Instant::now();
 
     let message = loop {
-        if let Some(process) = server_process(&workspace.configuration.socket, &store)? {
-            stop_process(process, &store, start)?;
+        if let Some(server) = find_server(socket, &store)? {
+            stop_process(server.process, &store, start)?;
 
             break "Stopped the server of";
         }
 
         if !StoreLock::is_held(&store)? {
+            refuse_other_process(socket, &store)?;
+
             break "No server runs for";
         }
 

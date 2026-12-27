@@ -1,6 +1,6 @@
 //! The behaviour that only the `SQLite` driver has.
 
-use std::{collections::BTreeMap, process};
+use std::{collections::BTreeMap, path::Path, process};
 
 use crate::common::{
     FixedClock, FixedIdentifiers, NOW, TestWorkspace, all_events, change_store, empty, initialized,
@@ -21,7 +21,7 @@ use trasker_operations::{
     flow::{CreateLane, create_lane},
     store::{
         Change, Changes, Store, StoreError,
-        sqlite::{SqliteStore, StoreLock},
+        sqlite::{SqliteStore, StoreLock, StoreOwner},
     },
     work::{CreateTask, SetTaskMetadata, create_task, set_task_metadata},
 };
@@ -426,7 +426,17 @@ fn the_lock_names_its_owner_only_while_it_is_held() {
 
     let lock = lock(&path);
 
-    assert_eq!(StoreLock::owner(&path).unwrap(), Some(process::id()));
+    let mut owner = StoreOwner {
+        process: process::id(),
+        socket: None,
+    };
+
+    assert_eq!(StoreLock::owner(&path).unwrap(), Some(owner.clone()));
+
+    lock.set_socket(Path::new("/run/a socket")).unwrap();
+    owner.socket = Some("/run/a socket".into());
+
+    assert_eq!(StoreLock::owner(&path).unwrap(), Some(owner));
 
     drop(lock);
 

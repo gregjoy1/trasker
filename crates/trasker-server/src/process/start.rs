@@ -14,7 +14,7 @@ use trasker_operations::store::{StoreError, sqlite::StoreLock};
 
 use super::{
     CHECK_INTERVAL, STORE_IN_USE,
-    client::{Answer, ClientError, ask},
+    client::{Answer, ClientError, FoundServer, ask, find_server},
 };
 use crate::{
     arguments::ServerArguments,
@@ -30,18 +30,26 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 pub(crate) fn start(arguments: ServerArguments) -> Result<(), StartError> {
     let workspace = ConfiguredWorkspace::find(arguments)?;
     let store = workspace.configuration.store();
+    let socket = &workspace.configuration.socket;
     let mut server: Option<BackgroundServer> = None;
     let mut last_answer = Instant::now();
 
     loop {
-        match ask(&workspace.configuration.socket, &store)? {
+        match ask(socket, &store)? {
             Answer::Ready => break,
             Answer::NotReady => last_answer = Instant::now(),
             Answer::Nothing if server.is_none() && !StoreLock::is_held(&store)? => {
                 server = Some(BackgroundServer::start(&workspace)?);
             }
-            // The server starts, or a different process has the store for now.
-            Answer::Nothing => {}
+            Answer::Nothing => {
+                if let Some(old) = find_server(socket, &store)?
+                    && old.socket != *socket
+                {
+                    return Err(StartError::SocketChanged(old));
+                }
+
+                // The server starts, or a different process has the store for now.
+            }
         }
 
         if let Some(running) = &mut server
@@ -145,6 +153,12 @@ pub(crate) enum StartError {
     Client(#[from] ClientError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(
+        "the socket in the server configuration changed. The server runs as the process {} and \
+         still listens on {}. Stop it, then start it again",
+        .0.process, .0.socket.display()
+    )]
+    SocketChanged(FoundServer),
     #[error("cannot start the process of the server")]
     Process(#[source] io::Error),
     #[error("cannot use the server log {}", path.display())]

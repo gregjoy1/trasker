@@ -24,7 +24,7 @@ use trasker_operations::store::{
 
 use super::{
     CHECK_INTERVAL,
-    client::{ClientError, connect},
+    client::{ClientError, refuse_listener},
 };
 use crate::{
     arguments::ServerArguments,
@@ -66,9 +66,12 @@ pub(crate) fn run(arguments: ServerArguments) -> Result<(), RunError> {
 async fn serve(socket: &Path, lock: StoreLock) -> Result<(), RunError> {
     let mut stop_signals = StopSignals::listen().map_err(RunError::Runtime)?;
     let listener = tokio::select! {
-        listener = bind(socket) => listener?,
+        listener = bind(socket, lock.store()) => listener?,
         () = stop_signals.next() => return Ok(()),
     };
+
+    lock.set_socket(socket)?;
+
     let shared = Arc::new(Shared {
         store: OnceLock::new(),
     });
@@ -125,7 +128,7 @@ async fn operate(
 /// Replaces the socket file of a server that stopped without its last steps.
 /// The caller has the lock, so no server of this store uses the file. But a
 /// different process can listen on it.
-async fn bind(socket: &Path) -> Result<UnixListener, RunError> {
+async fn bind(socket: &Path, store: &Path) -> Result<UnixListener, RunError> {
     // Two servers with the same socket path have different store locks. Without
     // this lock, one could remove the new socket of the other. It ends with the
     // function.
@@ -133,10 +136,7 @@ async fn bind(socket: &Path) -> Result<UnixListener, RunError> {
 
     match fs::symlink_metadata(socket) {
         Ok(metadata) if metadata.file_type().is_socket() => {
-            if connect(socket).await?.is_some() {
-                return Err(RunError::SocketInUse(socket.to_owned()));
-            }
-
+            refuse_listener(socket, store).await?;
             fs::remove_file(socket).map_err(socket_error(socket))?;
         }
         Ok(_) => return Err(RunError::NotASocket(socket.to_owned())),
@@ -220,12 +220,6 @@ pub(crate) enum RunError {
     Runtime(#[source] io::Error),
     #[error(transparent)]
     Client(#[from] ClientError),
-    #[error(
-        "a different process listens on the socket {}. \
-         Each workspace needs its own socket path in its server configuration",
-        .0.display()
-    )]
-    SocketInUse(PathBuf),
     #[error("{} is not a socket, and the server does not delete it", .0.display())]
     NotASocket(PathBuf),
     #[error(

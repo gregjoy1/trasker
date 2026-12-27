@@ -1,7 +1,8 @@
 use std::{
+    ffi::OsStr,
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
     process,
     sync::Arc,
@@ -23,7 +24,16 @@ const CHECK_LIMIT: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug)]
 pub struct StoreLock {
     store: PathBuf,
-    _file: Arc<LockedFile>,
+    file: Arc<LockedFile>,
+}
+
+/// What the owner of a store wrote about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreOwner {
+    /// The number of its process.
+    pub process: u32,
+    /// The socket on which it listens. Only a server has one.
+    pub socket: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -64,7 +74,7 @@ impl StoreLock {
 
         Ok(Self {
             store: store.to_owned(),
-            _file: Arc::new(LockedFile(file)),
+            file: Arc::new(LockedFile(file)),
         })
     }
 
@@ -77,8 +87,22 @@ impl StoreLock {
         Ok(open_held(store)?.is_some())
     }
 
-    /// Gives the number of the process that uses the store. There is none if no
-    /// process uses it, or if the owner did not write its number yet.
+    /// Writes the socket of a server next to its process number. Call it one
+    /// time, when the server listens.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the lock file cannot be written.
+    pub fn set_socket(&self, socket: &Path) -> Result<(), StoreError> {
+        let mut line = socket.as_os_str().as_bytes().to_vec();
+
+        line.push(b'\n');
+
+        (&self.file.0).write_all(&line).map_err(failed)
+    }
+
+    /// Gives the process that uses the store. There is none if no process uses
+    /// it, or if the owner did not write its number yet.
     ///
     /// An owner that ended without its last steps leaves its number, and the
     /// next owner replaces it immediately after it gets the lock. So compare the
@@ -87,15 +111,15 @@ impl StoreLock {
     /// # Errors
     ///
     /// Fails if the lock file cannot be read.
-    pub fn owner(store: &Path) -> Result<Option<u32>, StoreError> {
+    pub fn owner(store: &Path) -> Result<Option<StoreOwner>, StoreError> {
         let Some(mut file) = open_held(store)? else {
             return Ok(None);
         };
-        let mut number = String::new();
+        let mut contents = Vec::new();
 
-        file.read_to_string(&mut number).map_err(failed)?;
+        file.read_to_end(&mut contents).map_err(failed)?;
 
-        Ok(number.trim_end().parse().ok())
+        Ok(owner_in(&contents))
     }
 
     /// The file of the store.
@@ -103,6 +127,19 @@ impl StoreLock {
     pub fn store(&self) -> &Path {
         &self.store
     }
+}
+
+/// Reads the number of the process, and the socket on the next line.
+fn owner_in(contents: &[u8]) -> Option<StoreOwner> {
+    let line = contents.iter().position(|byte| *byte == b'\n')?;
+    let (number, socket) = contents.split_at(line);
+
+    Some(StoreOwner {
+        process: str::from_utf8(number).ok()?.parse().ok()?,
+        socket: socket[1..]
+            .strip_suffix(b"\n")
+            .map(|path| PathBuf::from(OsStr::from_bytes(path))),
+    })
 }
 
 /// Gets the lock, although a check can have a shared lock for a moment.
