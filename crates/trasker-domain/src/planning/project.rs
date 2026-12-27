@@ -60,6 +60,11 @@ pub enum ProjectStatus {
 #[error("the project name {0} is not available, so select another one")]
 pub struct ProjectNameTaken(pub Name);
 
+/// New work cannot use an archived project.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("the project {0} is archived")]
+pub struct ProjectArchived(pub Name);
+
 impl Project {
     /// Makes a project, which starts as `Planned`. `projects` has all projects
     /// of the workspace.
@@ -178,6 +183,15 @@ impl Project {
         });
 
         Changed::existing(project, [event(self.id())])
+    }
+
+    /// Checks that a task can come into the project.
+    pub(crate) fn check_new_task(&self) -> Result<(), ProjectArchived> {
+        if self.is_archived() {
+            return Err(ProjectArchived(self.name().clone()));
+        }
+
+        Ok(())
     }
 
     /// An archived project keeps its name, so that a restore always operates.

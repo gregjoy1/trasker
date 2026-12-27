@@ -68,6 +68,7 @@ CREATE TABLE tasks (
         CHECK ((description_origin IS NULL) = (description IS NULL)),
     status_id TEXT NOT NULL REFERENCES statuses (id),
     parent_id TEXT REFERENCES tasks (id),
+    project_id TEXT REFERENCES projects (id),
     -- From 1 (urgent) to 4 (low): `Priority::rank`.
     priority INTEGER NOT NULL,
     due_at INTEGER,

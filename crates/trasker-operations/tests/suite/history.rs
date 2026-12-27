@@ -322,6 +322,13 @@ impl History {
                     &change.parent,
                 );
             }
+            EventData::TaskProjectChanged(change) => {
+                replace(
+                    &mut self.changed(change.of.task, now).project,
+                    &change.project,
+                );
+                self.assert_can_come_into(change.project.new);
+            }
             EventData::TaskStatusChanged(change) => {
                 let task = self.changed(change.of.task, now);
 
@@ -403,6 +410,7 @@ impl History {
         assert_eq!(task.assignment(), None);
         assert!(!self.lanes[&task.lane()].is_archived);
         self.assert_can_get(task.lane(), task.labels().clone());
+        self.assert_can_come_into(task.project());
         self.assert_can_move_to(task.status(), task.status_type());
         self.tasks.insert(task.id(), stored_task(task));
         self.read_mentions(task.id(), None);
@@ -574,6 +582,16 @@ impl History {
         assert!(!has_open_tasks && !is_default, "{status:?}");
         assert!(!status.is_archived);
         status.is_archived = true;
+    }
+
+    /// No task comes into an archived project.
+    fn assert_can_come_into(&self, project: Option<ProjectId>) {
+        let project = project.map(|project| &self.projects[&project]);
+
+        assert!(
+            project.is_none_or(|project| !project.is_archived),
+            "{project:?}"
+        );
     }
 
     /// No task moves to an archived status, and the type is that of the status.
@@ -1155,6 +1173,7 @@ fn stored_task(task: &Task) -> StoredTask {
         status: task.status(),
         status_type: task.status_type(),
         parent: task.parent(),
+        project: task.project(),
         priority: task.priority(),
         labels: task.labels().clone(),
         due_at: task.due_at(),

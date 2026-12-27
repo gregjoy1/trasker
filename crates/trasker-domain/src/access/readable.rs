@@ -25,6 +25,14 @@ pub enum Readable {
         /// It belongs to one of these projects, or is one of them.
         projects: Vec<ProjectId>,
     },
+    /// Each task in one of these lanes now. An event about the project of the task
+    /// must also name one of these projects.
+    Tasks {
+        /// The lanes.
+        lanes: Vec<LaneId>,
+        /// The projects.
+        projects: Vec<ProjectId>,
+    },
     /// Each object between two tasks that are both in one of these lanes now.
     BetweenTasksIn(Vec<LaneId>),
     /// Each object of the workspace itself, and each one that belongs to one of
@@ -44,7 +52,7 @@ impl Readable {
             Self::Only {
                 actor: readable, ..
             } => *readable == Some(actor),
-            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+            Self::Tasks { .. } | Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
         }
     }
 
@@ -66,7 +74,7 @@ impl Readable {
 
                 has_scope || *actor == Some(grant.actor())
             }
-            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+            Self::Tasks { .. } | Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
         }
     }
 }
@@ -95,6 +103,15 @@ impl Access {
             | ObjectType::Question
             | ObjectType::Artifact => self.permits(Level::Read, Scope::Lane(lane)),
         }
+    }
+
+    /// The project of a task, as an actor with this access sees it. A project
+    /// that the actor cannot read looks like no project.
+    ///
+    /// `docs/design/access.md` gives the rule, in "Hidden projects of a task".
+    #[must_use]
+    pub fn visible_project(&self, project: Option<ProjectId>) -> Option<ProjectId> {
+        project.filter(|project| self.permits(Level::Read, Scope::Project(*project)))
     }
 
     /// The objects of a type whose events the actor `reader` can read, if it has
@@ -129,14 +146,16 @@ impl Access {
             },
             // `submit` shows a part of a lane, but its events have all of it.
             // A comment or a question belongs to the lane of its task.
-            ObjectType::Lane
-            | ObjectType::Status
-            | ObjectType::Task
-            | ObjectType::Comment
-            | ObjectType::Question => Readable::Only {
-                actor: None,
+            ObjectType::Lane | ObjectType::Status | ObjectType::Comment | ObjectType::Question => {
+                Readable::Only {
+                    actor: None,
+                    lanes: lanes_with(Level::Read),
+                    projects: Vec::new(),
+                }
+            }
+            ObjectType::Task => Readable::Tasks {
                 lanes: lanes_with(Level::Read),
-                projects: Vec::new(),
+                projects: projects_with(Level::Read),
             },
             ObjectType::Project => Readable::Only {
                 actor: None,

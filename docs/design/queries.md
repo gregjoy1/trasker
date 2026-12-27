@@ -95,7 +95,7 @@ Each list and each search returns one page. The rules are the same for all of th
 
 ## Contents of a row [first]
 
-A row of a task list contains the short fields of the task, its labels, its holder and its calculated values. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
+A row of a task list contains the short fields of the task, its labels, its project, its holder and its calculated values. The project is empty if the caller cannot read it. It does not contain the description or the metadata. It shows only if the task has a description. To get the full task, read that one task.
 
 The full task contains its open questions with their text, and the number of its comments and artifacts, but not their contents. It has the open questions of all actors, also if the task is closed, but not the replies. A caller lists them separately. The number of comments includes the replies and the questions. The number of artifacts includes those of the comments, but not the archived ones. The list of the artifacts of a task has the same rule. No count includes an object that the caller cannot read.
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::{MetadataKey, MetadataValue, Obstacles, Priority, Task};
-use crate::{ActorId, LabelId, Name, StatusId, TaskId, Timestamp, flow::StatusType};
+use crate::{ActorId, LabelId, Name, ProjectId, StatusId, TaskId, Timestamp, flow::StatusType};
 
 /// What a caller selects from the tasks that it can read. A task must match each
 /// part, and an empty part selects all tasks.
@@ -11,6 +11,8 @@ pub struct TaskFilter {
     pub status_types: Vec<StatusType>,
     /// The status is one of these.
     pub statuses: Vec<StatusId>,
+    /// The project is one of these.
+    pub projects: Vec<ProjectId>,
     /// The parent is one of these.
     pub parents: Vec<TaskId>,
     /// The task is at any depth below one of these.
@@ -68,6 +70,7 @@ impl TaskFilter {
         let Self {
             status_types,
             statuses,
+            projects,
             parents,
             ancestors,
             labels,
@@ -93,6 +96,7 @@ impl TaskFilter {
 
         let matches_place = has_one_of(status_types, Some(&task.status_type()))
             && has_one_of(statuses, Some(&task.status()))
+            && has_one_of(projects, task.project().as_ref())
             && has_one_of(parents, task.parent().as_ref())
             && (ancestors.is_empty() || facts.ancestors.iter().any(|id| ancestors.contains(id)));
         let matches_labels = labels

@@ -104,6 +104,7 @@ event_types! {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",
         TaskParentChanged = "task.parent_changed",
+        TaskProjectChanged = "task.project_changed",
         TaskStatusChanged = "task.status_changed",
         TaskLaneChanged = "task.lane_changed",
         TaskLabelsChanged = "task.labels_changed",

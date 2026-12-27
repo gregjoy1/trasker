@@ -7,10 +7,12 @@ use super::{
     TaskNumber, TaskOrder, TaskPlace, sub_tasks,
 };
 use crate::{
-    ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
+    ActorId, Changed, LabelId, LaneId, LongText, Mentions, ProjectId, ShortText, StatusId, TaskId,
+    Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
     flow::{Lane, Status, StatusChoice, StatusError, StatusType},
+    planning::{Project, ProjectArchived},
 };
 
 /// What a task is about, in one line.
@@ -80,6 +82,7 @@ pub struct StoredTask {
     pub status: StatusId,
     pub status_type: StatusType,
     pub parent: Option<TaskId>,
+    pub project: Option<ProjectId>,
     pub priority: Priority,
     pub labels: BTreeSet<LabelId>,
     pub due_at: Option<Timestamp>,
@@ -116,6 +119,7 @@ pub struct NewTask {
     /// Without one, the task gets the default status of the lane.
     pub status: Option<StatusChoice>,
     pub parent: Option<Task>,
+    pub project: Option<Project>,
     pub priority: Priority,
     pub labels: Vec<LabelChoice>,
     pub due_at: Option<Timestamp>,
@@ -136,6 +140,8 @@ pub enum CreateTaskError {
     Label(#[from] LabelError),
     #[error(transparent)]
     ParentClosed(#[from] ParentClosed),
+    #[error(transparent)]
+    ProjectArchived(#[from] ProjectArchived),
 }
 
 impl Task {
@@ -145,7 +151,8 @@ impl Task {
     /// # Errors
     ///
     /// Refuses a status that the lane does not have or that is archived, a label
-    /// that its tasks cannot get, and an open task below a closed parent.
+    /// that its tasks cannot get, an open task below a closed parent, and an
+    /// archived project.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
@@ -163,6 +170,9 @@ impl Task {
         }
 
         sub_tasks::refuse_closed(new.parent.as_ref(), status.status_type().is_closed())?;
+        new.project
+            .as_ref()
+            .map_or(Ok(()), Project::check_new_task)?;
 
         let task = Self(StoredTask {
             id: new.id,
@@ -176,6 +186,7 @@ impl Task {
             status: status.id(),
             status_type: status.status_type(),
             parent: new.parent.as_ref().map(Self::id),
+            project: new.project.as_ref().map(Project::id),
             priority: new.priority,
             labels: task_labels,
             due_at: new.due_at,
@@ -260,6 +271,13 @@ impl Task {
     #[must_use]
     pub fn parent(&self) -> Option<TaskId> {
         self.0.parent
+    }
+
+    /// The outcome that the task is for. A project can have tasks from many
+    /// lanes.
+    #[must_use]
+    pub fn project(&self) -> Option<ProjectId> {
+        self.0.project
     }
 
     /// How important the task is.
@@ -375,6 +393,7 @@ mod tests {
             description: None,
             status,
             parent: None,
+            project: None,
             priority: Priority::default(),
             labels: Vec::new(),
             due_at: None,

@@ -3,13 +3,14 @@
 
 use rusqlite::types::Value;
 use trasker_domain::{
+    LaneId, ProjectId,
     access::Readable,
     events::{EventType, ObjectType},
 };
 
 use super::load::{EVENTS, json_list};
 use crate::{
-    events::format::{NEW_STATUS_TYPE, relation},
+    events::format::{NEW_STATUS_TYPE, TASK_PROJECTS, relation},
     store::{EventGroup, EventSelection},
     stored_name::StoredName,
 };
@@ -97,6 +98,7 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
 
             return both_tasks_are_in_a_lane();
         }
+        Readable::Tasks { lanes, projects } => return tasks(lanes, projects, values),
         Readable::Only {
             actor,
             lanes,
@@ -129,6 +131,21 @@ fn objects(group: &EventGroup, values: &mut Vec<Value>) -> String {
     format!("({})", conditions.join(" OR "))
 }
 
+/// The access to a task does not show its project. The other types of events hide
+/// the project in the reply, but nothing remains of this one.
+fn tasks(lanes: &[LaneId], projects: &[ProjectId], values: &mut Vec<Value>) -> String {
+    let changed = EventType::TaskProjectChanged.name();
+    let [old, new] = TASK_PROJECTS.map(|place| {
+        values.push(json_list(projects).into());
+
+        format!("ifnull(changes ->> '{place}', '') {IN_LIST}")
+    });
+
+    values.push(json_list(lanes).into());
+
+    format!("((type <> '{changed}' OR {old} OR {new}) AND {LANE_OF_TASK} {IN_LIST})")
+}
+
 /// Finds the two tasks in the event, because a relation that is gone has no row.
 fn both_tasks_are_in_a_lane() -> String {
     let [source, target] = [relation::SOURCE, relation::TARGET]
@@ -143,6 +160,8 @@ fn both_tasks_are_in_a_lane() -> String {
 /// Stands for the lane of an object that belongs to the workspace. `NULL` is for
 /// an object that the store does not have.
 const NO_LANE: &str = "workspace";
+
+const LANE_OF_TASK: &str = "(SELECT tasks.lane_id FROM tasks WHERE tasks.id = subject_id)";
 
 const LANE_OF_LABEL: &str =
     "(SELECT ifnull(labels.lane_id, 'workspace') FROM labels WHERE labels.id = subject_id)";
@@ -220,7 +239,7 @@ impl CurrentFacts {
                 ..Self::NONE
             },
             ObjectType::Task => Self {
-                lane: Some("(SELECT tasks.lane_id FROM tasks WHERE tasks.id = subject_id)"),
+                lane: Some(LANE_OF_TASK),
                 ..Self::NONE
             },
         }

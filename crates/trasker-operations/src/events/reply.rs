@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use trasker_domain::{
-    ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
+    ActorId, LabelId, LaneId, ProjectId, StatusId, TaskId, Timestamp,
     access::{Access, Grant, Scope},
     collaboration::{Artifact, ArtifactParent, Comment},
     events::{
@@ -145,6 +145,10 @@ fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
                 optional(parent.as_ref(), |id| task(*id))
             }),
         )]),
+        EventData::TaskProjectChanged(change) => replaced([(
+            "project",
+            both(&change.project, |project| task_project(access, *project)),
+        )]),
         EventData::TaskStatusChanged(change) => {
             replaced(new_status(&change.status, change.status_type))
         }
@@ -251,6 +255,7 @@ fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
             "parent",
             optional(task.parent().as_ref(), |id| self::task(*id)),
         ),
+        ("project", task_project(access, task.project())),
         ("priority", name(task.priority())),
         ("labels", labels(task.labels())),
         ("due_at", optional_time(task.due_at())?),
@@ -297,6 +302,14 @@ fn in_task_lane(access: &Access, lane: LaneId, value: Value) -> Value {
     } else {
         json!(HiddenValue::HIDDEN)
     }
+}
+
+/// A project that the reader cannot read looks like no project. It is not a
+/// `HiddenValue`, because that would say that there is one.
+fn task_project(access: &Access, project: Option<ProjectId>) -> Value {
+    optional(access.visible_project(project).as_ref(), |id| {
+        linked(id.as_uuid())
+    })
 }
 
 fn new_status(

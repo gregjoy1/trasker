@@ -41,6 +41,7 @@ mod work_mention;
 mod work_metadata;
 mod work_move_lane;
 mod work_next;
+mod work_project;
 mod work_relation;
 mod work_sub_tasks;
 mod work_task;
