@@ -10,8 +10,25 @@ pub(crate) struct TextArguments {
 }
 
 impl TextArguments {
+    /// Gives a text of one line. Programs such as `echo` add a line end, so
+    /// standard input loses one.
+    pub(crate) fn one_line(&mut self, argument: String) -> Result<String, ClientError> {
+        let is_input = argument == "-";
+        let mut text = self.exact(argument)?;
+
+        if is_input && text.ends_with('\n') {
+            text.pop();
+
+            if text.ends_with('\r') {
+                text.pop();
+            }
+        }
+
+        Ok(text)
+    }
+
     /// Gives the text of an argument, exactly as the caller wrote it.
-    pub(crate) fn read(&mut self, argument: String) -> Result<String, ClientError> {
+    pub(crate) fn exact(&mut self, argument: String) -> Result<String, ClientError> {
         if argument != "-" {
             return Ok(argument);
         }

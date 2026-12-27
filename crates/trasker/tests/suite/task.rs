@@ -1,7 +1,4 @@
-use std::{
-    fs::{self, File},
-    path::Path,
-};
+use std::{fs, path::Path};
 
 use serde_json::{Value, json};
 
@@ -37,16 +34,29 @@ pub(crate) fn create(client: &ClientHome, flags: &[&str]) -> Value {
     as_human(client, &[&arguments[..], flags].concat()).json()
 }
 
-/// Runs `trasker` as the human with a file as its standard input.
+/// Runs `trasker` as the human with a pipe as its standard input. The shell makes
+/// the pipe: a server that a parallel test starts could get a copy of a pipe of
+/// this process, and the input would then not end.
 pub(crate) fn with_input(client: &ClientHome, input: &[u8], arguments: &[&str]) -> Finished {
     let path = client.home.path("input");
 
     fs::write(&path, input).unwrap();
+
+    let pipe = [
+        "-c",
+        r#"/bin/cat "$0" | "$@""#,
+        path.to_str().unwrap(),
+        env!("CARGO_BIN_EXE_trasker"),
+    ];
+
     finish(
         client
-            .command(&[arguments, &["--as", "human"]].concat())
-            .env("TRASKER_WORKSPACE", "personal")
-            .stdin(File::open(path).unwrap()),
+            .home
+            .command_of(
+                Path::new("/bin/sh"),
+                [&pipe[..], arguments, &["--as", "human"]].concat(),
+            )
+            .env("TRASKER_WORKSPACE", "personal"),
     )
 }
 
@@ -281,7 +291,10 @@ fn a_hyphen_reads_a_text_from_standard_input_exactly() {
         create(text.as_bytes(), &["A task", "--description", "-"]).json()["description"],
         text
     );
-    assert_eq!(create(b"Fix login", &["-"]).json()["title"], "Fix login");
+    assert_eq!(
+        create(b"A plan\r\n", &["A task", "--description", "-"]).json()["description"],
+        "A plan\r\n"
+    );
 
     let long = "ä".repeat(32 * 1_024);
 
@@ -304,6 +317,38 @@ fn a_hyphen_reads_a_text_from_standard_input_exactly() {
 
         assert_eq!(refused.code, Some(2), "{refused:?}");
         assert!(refused.stderr.contains(problem), "{refused:?}");
+    }
+}
+
+#[test]
+fn a_text_of_one_line_loses_exactly_one_line_end_of_standard_input() {
+    let (client, _server) = with_lane();
+    let create = |input: &str, flags: &[&str]| {
+        with_input(
+            &client,
+            input.as_bytes(),
+            &[&["task", "create", "-", "--lane", "ENG"], flags].concat(),
+        )
+    };
+
+    for input in ["Fix login", "Fix login\n", "Fix login\r\n"] {
+        assert_eq!(
+            create(input, &["--json"]).json()["title"],
+            "Fix login",
+            "{input:?}"
+        );
+    }
+
+    for input in [
+        "Fix login\n\n",
+        "Fix login\r\n\r\n",
+        "Fix login\r",
+        "\nFix login\n",
+        "Fix\nlogin\n",
+        "Fix login \n",
+        "\n",
+    ] {
+        create(input, &[]).assert_error(2, "invalid_value");
     }
 }
 

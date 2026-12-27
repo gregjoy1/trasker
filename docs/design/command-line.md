@@ -22,6 +22,8 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 1. The object comes first, then a maximum of one main value. All other values are flags.
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
+
+   Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
 3. `task set-status` takes a status name, or a type with `--type done`. In `task create`, the name is a flag too: `--status Backlog`. A type selects the first status of that type in the lane, by position.
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
