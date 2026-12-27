@@ -253,11 +253,14 @@ fn a_parent_waits_for_its_open_sub_tasks() {
     add_chain(&workspace);
 
     let events = events_of(&workspace, || {
-        for status in [
-            json!({"status_type": "done"}),
-            json!({"status_type": "done", "cancel_sub_tasks": true}),
+        for (status, can_cancel) in [
+            (json!({"status_type": "done"}), false),
+            (
+                json!({"status_type": "done", "cancel_sub_tasks": true}),
+                false,
+            ),
             // To cancel the task is not a choice to cancel its sub-tasks.
-            json!({"status_type": "canceled"}),
+            (json!({"status_type": "canceled"}), true),
         ] {
             let error = set_status(&workspace, &workspace.human(), "ENG-1", &status).unwrap_err();
 
@@ -265,6 +268,7 @@ fn a_parent_waits_for_its_open_sub_tasks() {
             assert_eq!(error.code, "sub_tasks_open");
             assert_eq!(error.details["sub_tasks"][0]["key"], "OPS-1");
             assert_eq!(error.details["sub_tasks"][1]["key"], "ENG-2");
+            assert_eq!(error.message.contains("--cancel-sub-tasks"), can_cancel);
         }
     });
 
@@ -699,7 +703,6 @@ fn the_error_for_open_sub_tasks_says_what_to_do() {
 
     assert_eq!(
         close(&workspace, "ENG-1").unwrap_err().message,
-        "ENG-1 has open sub-tasks: OPS-1, ENG-2. Close the sub-tasks first. Only a command that \
-         cancels the task can also cancel them: --cancel-sub-tasks"
+        "ENG-1 has open sub-tasks: OPS-1, ENG-2. Close the sub-tasks first."
     );
 }

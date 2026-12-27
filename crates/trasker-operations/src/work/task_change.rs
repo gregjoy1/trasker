@@ -200,8 +200,12 @@ pub fn set_task_status(
             SetStatusError::StatusUnknown(unknown) => status_unknown(unknown),
             SetStatusError::Holder(error) => holder_refused(reader, caller, &task.task, error),
             SetStatusError::ParentClosed(error) => parent_closed(reader, error),
-            SetStatusError::SubTasksOpen => {
-                let refusal = Refusal::MustClose;
+            SetStatusError::SubTasksOpen { can_cancel } => {
+                let refusal = if can_cancel {
+                    Refusal::CanCancel
+                } else {
+                    Refusal::MustClose
+                };
                 let open = OpenWork::new(caller, &task.task, &open_sub_tasks, refusal);
 
                 OperationError::SubTasksOpen(Box::new(open))

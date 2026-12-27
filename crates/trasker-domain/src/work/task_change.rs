@@ -144,7 +144,11 @@ pub enum SetStatusError {
     #[error(transparent)]
     ParentClosed(#[from] ParentClosed),
     #[error("the task has open sub-tasks")]
-    SubTasksOpen,
+    SubTasksOpen {
+        /// The new status is `canceled`, so the caller can cancel the sub-tasks
+        /// with the same command.
+        can_cancel: bool,
+    },
 }
 
 impl SavedTask {
@@ -252,7 +256,9 @@ impl SavedTask {
         let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
 
         if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
-            return Err(SetStatusError::SubTasksOpen);
+            return Err(SetStatusError::SubTasksOpen {
+                can_cancel: new_type == StatusType::Canceled,
+            });
         }
 
         let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };

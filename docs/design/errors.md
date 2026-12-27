@@ -49,7 +49,7 @@ What a caller gets when a command fails, and what it must do next.
 | | `subscription_in_use` | A stream of the subscription is open | Stop the other consumer first |
 | | `history_changed` | The store was restored | Read the state again, and select a new position |
 | `refused` | `task_closed` | `take` or `assign` on a closed task | Use `task next` |
-| | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first |
+| | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first. A command that cancels the parent can also cancel them |
 | | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
 | | `loop` | A loop of parents or of `blocks` relations | Remove a link |
 | | `relation_to_self` | Both sides of a relation are the same task | Select a different task |

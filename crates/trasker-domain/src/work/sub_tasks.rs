@@ -236,7 +236,9 @@ mod tests {
 
             assert_eq!(
                 move_to(root, status_type, choice, facts),
-                Err(SetStatusError::SubTasksOpen)
+                Err(SetStatusError::SubTasksOpen {
+                    can_cancel: status_type == CANCELED,
+                })
             );
         }
     }
