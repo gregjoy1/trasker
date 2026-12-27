@@ -381,6 +381,40 @@ fn a_second_create_with_the_same_reference_returns_the_first_task() {
     }
 }
 
+/// The tracker does not check the other values of the second request, so its
+/// reply cannot show if they name a hidden task.
+#[test]
+fn a_second_create_does_not_check_its_parent() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+    let eng = workspace.add_lane("ENG");
+
+    workspace.add_lane("HR");
+    workspace.give_agent(Level::Work, eng);
+
+    let human = workspace.human();
+    let import = json!({"external_ref": "mail 7"});
+    let first = full(create(&workspace, &agent, &import));
+
+    // HR-1 is hidden and open, HR-2 is hidden and closed, and HR-3 is missing.
+    full(create(&workspace, &human, &json!({"lane": "HR"})));
+    full(create(
+        &workspace,
+        &human,
+        &json!({"lane": "HR", "status_type": "done"}),
+    ));
+
+    let events = all_events(&workspace);
+
+    for parent in ["HR-1", "HR-2", "HR-3", "ENG-1"] {
+        let again = json!({"external_ref": "mail 7", "parent": parent});
+
+        assert_eq!(full(create(&workspace, &agent, &again)), first, "{parent}");
+    }
+
+    assert_eq!(all_events(&workspace), events);
+}
+
 /// The key names the lane, so the rules are the same as for a repeat.
 #[test]
 fn a_caller_that_cannot_read_the_first_task_gets_only_what_it_can_see() {

@@ -672,6 +672,88 @@ fn a_cursor_belongs_to_its_filters_and_its_order() {
     }
 }
 
+/// The filter for the access is in the query of the page. After it, a page would
+/// be too short, or would end the list too soon.
+#[test]
+fn hidden_events_take_no_place_in_a_page() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+    let eng = workspace.add_lane("ENG");
+
+    workspace.add_lane("HIDDEN");
+
+    for number in 0..5 {
+        add(&workspace, "ENG", &format!("Visible {number}"));
+
+        for _ in 0..3 {
+            add(&workspace, "HIDDEN", "A hidden title");
+        }
+    }
+
+    workspace.give_agent(Level::Read, eng);
+
+    for newest_first in [false, true] {
+        let mut request = json!({"type": "task", "limit": 2, "newest_first": newest_first});
+        let mut pages = Vec::new();
+
+        loop {
+            let page = list(&workspace, &agent, &request).unwrap();
+
+            pages.push(numbers(&page.items));
+
+            match page.next_cursor {
+                Some(cursor) => request["after"] = cursor.into(),
+                None => break,
+            }
+        }
+
+        let sizes: Vec<_> = pages.iter().map(Vec::len).collect();
+        let mut found = pages.concat();
+
+        if newest_first {
+            found.reverse();
+        }
+
+        assert_eq!(sizes, [2, 2, 1]);
+        assert_eq!(
+            found,
+            numbers(&as_human(
+                &workspace,
+                &json!({"type": "task", "lane": "ENG"})
+            ))
+        );
+    }
+}
+
+/// The server checks the access again for each page. A cursor gives none.
+#[test]
+fn a_cursor_gives_no_access() {
+    let workspace = TestWorkspace::new();
+    let eng = workspace.add_lane("ENG");
+
+    for _ in 0..3 {
+        add(&workspace, "ENG", "One");
+    }
+
+    let first = json!({"type": "task", "limit": 1});
+    let cursor = |by: &Credentials| list(&workspace, by, &first).unwrap().next_cursor;
+    let of_human = cursor(&workspace.human());
+
+    workspace.give_agent(Level::Read, eng);
+
+    let of_agent = cursor(&workspace.agent());
+
+    assert!(of_agent.is_some());
+    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+
+    for cursor in [of_human, of_agent] {
+        let request = json!({"type": "task", "limit": 1, "after": cursor});
+        let page = list(&workspace, &workspace.agent(), &request).unwrap();
+
+        assert_eq!((page.items, page.next_cursor), (Vec::new(), None));
+    }
+}
+
 /// A label of a lane also has the lane in its events.
 #[test]
 fn the_filter_of_a_lane_selects_its_labels_and_not_those_of_the_workspace() {

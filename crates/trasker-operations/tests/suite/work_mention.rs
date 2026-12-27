@@ -254,6 +254,34 @@ fn the_reply_does_not_tell_the_author_if_the_task_exists() {
     }
 }
 
+/// The relation has events of its own, and the conflict must not count them.
+#[test]
+fn a_conflict_after_an_edit_does_not_tell_if_the_mentioned_task_exists() {
+    let conflict = |mentioned: &str| {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+
+        workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+
+        let old = create(&workspace, "ENG", "Nothing").version;
+
+        describe(&workspace, "ENG-1", &format!("See {mentioned}"));
+
+        let has_relation = !links(&workspace, "ENG-1").is_empty();
+        let request = json!({"task": "ENG-1", "version": old, "priority": "low"});
+        let refused = update_task(workspace.context(), &agent, read(&request).unwrap());
+
+        (has_relation, refused.result.unwrap_err().body())
+    };
+    let (found, with_task) = conflict("#OPS-1");
+    let (not_found, without_task) = conflict("#OPS-2");
+
+    assert_eq!((found, not_found), (true, false));
+    assert_eq!(with_task.code, "version_conflict");
+    assert_eq!(with_task.details["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(with_task, without_task);
+}
+
 #[test]
 fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
     let workspace = with_lanes();
