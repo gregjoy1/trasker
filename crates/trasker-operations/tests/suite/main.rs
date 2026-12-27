@@ -15,6 +15,7 @@ mod pages;
 mod random;
 mod random_commands;
 mod repeat;
+mod size;
 mod store_contract;
 mod store_sqlite;
 mod takes;
