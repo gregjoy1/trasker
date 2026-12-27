@@ -1,7 +1,7 @@
 use serde_json::json;
 use trasker_domain::{
-    Changed, RelationId, TaskId, Timestamp,
-    access::{Guarded, Level, Scope},
+    Changed, RelationId, TaskId,
+    access::{Guarded, Level},
     work::{
         AddRelationError, Blockers, LinkLoop, NewRelation, Relation, RelationFacts, RelationType,
         SavedTask, Task,
@@ -11,7 +11,6 @@ use trasker_protocol::{
     self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, MentionLinkType, Operation, Page,
     ParentLinkType, TaskLink,
 };
-use uuid::Uuid;
 
 use super::task::task_reference;
 use crate::{
@@ -21,7 +20,10 @@ use crate::{
     flow::reply_type,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, Changes, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
+    store::{
+        Change, Changes, LinkKind, LinkPlace, LinkSelection, ListedLink, OtherTask, Reader,
+        StoreError,
+    },
 };
 
 /// A relation in a request: what the task is to the other one.
@@ -231,7 +233,8 @@ impl FromFields for ListRelations {
     }
 }
 
-/// Lists the direct links of a task, from the oldest to the newest.
+/// Lists the direct links of a task, from the oldest to the newest. Those to
+/// hidden tasks come last, by key.
 pub fn list_relations(
     context: Context<'_>,
     credentials: &Credentials,
@@ -241,9 +244,9 @@ pub fn list_relations(
         let (task, _permit) = caller.task(reader, &request.task)?;
 
         let task = task.task.id();
-        let after = request.page.after::<(i64, Uuid)>(&identity(task))?;
+        let after = request.page.after(&identity(task))?;
 
-        Ok(links(reader, caller, task, &request.page, after)?)
+        Ok(links(reader, caller, task, &request.page, after.as_ref())?)
     })
 }
 
@@ -268,15 +271,14 @@ fn identity(task: TaskId) -> ListIdentity {
     ListIdentity::new(Operation::RelationList, &json!({"task": task.to_string()}))
 }
 
-/// `after` has the sort values of the row before the page.
+/// `after` is the place of the row before the page.
 fn links(
     reader: &dyn Reader,
     caller: &Caller,
     task: TaskId,
     page: &PageRequest,
-    after: Option<(i64, Uuid)>,
+    after: Option<&LinkPlace>,
 ) -> Result<Page<TaskLink>, StoreError> {
-    let after = after.map(|(created_at, id)| (Timestamp::from_unix_millis(created_at), id));
     let readable_lanes = caller.readable_lanes(reader)?;
     let links = reader.links(&LinkSelection {
         task,
@@ -284,24 +286,18 @@ fn links(
         after,
         limit: page.rows_to_load(),
     })?;
-    let Page { items, next_cursor } = page.page(identity(task), links, |link| {
-        (link.created_at.unix_millis(), link.id)
-    });
+    let Page { items, next_cursor } = page.page(identity(task), links, |link| link.place.clone());
 
     Ok(Page {
-        items: items.iter().map(|link| row(caller, link)).collect(),
+        items: items.iter().map(row).collect(),
         next_cursor,
     })
 }
 
-fn row(caller: &Caller, link: &ListedLink) -> TaskLink {
-    let is_readable = caller
-        .access
-        .permits(Level::Read, Scope::Lane(link.other.lane));
-
+fn row(link: &ListedLink) -> TaskLink {
     TaskLink {
         link_type: link_type(link.kind),
-        task: linked_task(&link.other, is_readable),
+        task: linked_task(&link.other, !link.place.is_hidden),
     }
 }
 

@@ -9,6 +9,7 @@ use std::error::Error as StdError;
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
     ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
@@ -205,26 +206,40 @@ pub struct TaskSelection<'a> {
 pub struct LinkSelection<'a> {
     /// The task.
     pub task: TaskId,
-    /// The lanes that the caller can read. A mention of or by a task in another
-    /// lane does not exist for the caller.
+    /// The lanes that the caller can read. Links to tasks in other lanes come
+    /// last. A mention of or by such a task does not exist for the caller.
     pub readable_lanes: &'a [LaneId],
-    /// Selects only the links after the one with this time and identifier.
-    pub after: Option<(Timestamp, Uuid)>,
+    /// Selects only the links after this place.
+    pub after: Option<&'a LinkPlace>,
     /// The maximum number of links.
     pub limit: u32,
+}
+
+/// The place of a link in the list, and the order of the list.
+///
+/// The caller can read it in a cursor. Thus the place of a link to a hidden task
+/// has only values that the row shows too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPlace {
+    /// Says that the caller cannot read the other task. These links come last.
+    pub is_hidden: bool,
+    /// When someone added the relation, in milliseconds since 1970. A link to a
+    /// parent has the time when someone made the sub-task, so that the order
+    /// never changes. It is 0 for a hidden task.
+    pub time: i64,
+    /// The identifier of the relation or of the sub-task. For a hidden task, the
+    /// key of the task and the type of the link.
+    pub name: String,
 }
 
 /// One link of a task. Except for a mention, it also has the values of a task that
 /// the caller cannot read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedLink {
-    /// The identifier of the relation, or of the sub-task.
-    pub id: Uuid,
+    /// Its place in the list.
+    pub place: LinkPlace,
     /// What the task of the list is to the other one.
     pub kind: LinkKind,
-    /// When someone added the relation. A link to a parent has the time when
-    /// someone made the sub-task, so that the order never changes.
-    pub created_at: Timestamp,
     /// The task at the other end.
     pub other: OtherTask,
 }
