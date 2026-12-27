@@ -1,6 +1,7 @@
 //! The workspace, its actors, and what they can do.
 
 mod actor;
+mod admins;
 mod grant;
 mod grants;
 mod handle;
@@ -9,14 +10,12 @@ mod token;
 mod workspace;
 
 pub use actor::{Actor, ActorKind, ActorState, NewActor, Origin, StoredActor};
-pub use grant::{Grant, GrantToSystem, LastAdmin, Level, Scope, StoredGrant, WorkspaceAdmins};
+pub use admins::{LastAdmin, WorkspaceAdmins};
+pub use grant::{Grant, GrantToSystem, Level, Scope, StoredGrant};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
 pub use readable::Readable;
-pub use token::{
-    AdminTokens, LastAdminToken, NewToken, StoredToken, SystemHasNoToken, Token, TokenInvalid,
-    TokenKind,
-};
+pub use token::{NewToken, StoredToken, SystemHasNoToken, Token, TokenInvalid, TokenKind};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 
 use thiserror::Error;

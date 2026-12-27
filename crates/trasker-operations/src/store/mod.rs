@@ -69,10 +69,6 @@ pub trait Reader {
     /// The grants of an actor that are not revoked.
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError>;
 
-    /// The grants for `WorkspaceAdmins`: `admin` on the workspace, of an active
-    /// actor, and not revoked.
-    fn workspace_admin_grants(&self) -> Result<Vec<Grant>, StoreError>;
-
     /// The grant with this identifier. It can be revoked.
     fn grant(&self, id: GrantId) -> Result<Option<ListedGrant>, StoreError>;
 
@@ -88,7 +84,8 @@ pub trait Reader {
     /// The tokens of a selection, from the oldest to the newest.
     fn tokens(&self, selection: &TokenSelection) -> Result<Vec<Token>, StoreError>;
 
-    /// The tokens of each actor that has `admin` on the workspace.
+    /// The tokens for `WorkspaceAdmins`: those of each actor that has `admin` on
+    /// the workspace, also if they or the actor do not operate.
     fn admin_tokens(&self) -> Result<Vec<Token>, StoreError>;
 
     /// The label with this identifier.
