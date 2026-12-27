@@ -26,7 +26,7 @@ pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), Stor
         match change {
             Change::Workspace(changed) => workspace(connection, changed)?,
             Change::Actor(changed) => actor(connection, changed)?,
-            Change::Grant(changed) => grant(connection, changed.object())?,
+            Change::Grant(changed) => grant(connection, changed)?,
             Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
             Change::Label(changed) => label(connection, changed)?,
             Change::Lane(changed) => lane(connection, changed.object())?,
@@ -118,21 +118,33 @@ fn actor(connection: &Connection, changed: &Changed<Actor>) -> Result<(), StoreE
     check_saved(saved, "actor", actor.id())
 }
 
-fn grant(connection: &Connection, grant: &Grant) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO grants (id, actor_id, level, scope, lane_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            grant.id().to_string(),
-            grant.actor().to_string(),
-            grant.level().stored_name(),
-            scope_name(grant.scope()),
-            grant.scope().lane().map(|lane| lane.to_string()),
-        ])?;
+const NEW_GRANT: &str = "INSERT INTO grants
+     (id, actor_id, level, scope, lane_id, is_revoked)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_GRANT`.
+const EXISTING_GRANT: &str = "UPDATE grants SET
+     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, is_revoked = ?6
+     WHERE id = ?1";
+
+fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreError> {
+    let grant = changed.object();
+    let sql = if changed.is_new() {
+        NEW_GRANT
+    } else {
+        EXISTING_GRANT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        grant.id().to_string(),
+        grant.actor().to_string(),
+        grant.level().stored_name(),
+        scope_name(grant.scope()),
+        grant.scope().lane().map(|lane| lane.to_string()),
+        grant.is_revoked(),
+    ])?;
+
+    check_saved(saved, "grant", grant.id())
 }
 
 fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {

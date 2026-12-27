@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
-    access::Scope,
+    access::{Grant, Scope},
     events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
     work::{Assignment, Hold, Relation, Task},
 };
@@ -66,11 +66,8 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
         EventData::ActorUpdated(change) => {
             replaced([("display_name", both(&change.display_name, text))])
         }
-        EventData::GrantGiven(grant) => created([
-            ("actor", actor(grant.actor())),
-            ("level", name(grant.level())),
-            ("scope", scope(grant.scope())),
-        ]),
+        EventData::GrantGiven(grant) => created(self::grant(grant)),
+        EventData::GrantRevoked(grant) => removed(self::grant(grant)),
         EventData::TokenCreated(token) => created([
             ("name", text(token.name())),
             ("actor", actor(token.actor())),
@@ -174,6 +171,14 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
         ("created_by", actor(task.created_by())),
         ("created_at", time(task.created_at())?),
     ]))
+}
+
+fn grant(grant: &Grant) -> [(&'static str, Value); 3] {
+    [
+        ("actor", actor(grant.actor())),
+        ("level", name(grant.level())),
+        ("scope", scope(grant.scope())),
+    ]
 }
 
 fn blocked(is_blocked: bool) -> Changes {
@@ -341,7 +346,7 @@ fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
         .collect()
 }
 
-/// The fields of an object that is gone, which have no new values.
+/// The fields of an object that is gone or revoked, which have no new values.
 fn removed<const N: usize>(fields: [(&str, Value); N]) -> Changes {
     created(fields)
         .into_iter()

@@ -1,6 +1,7 @@
 use super::{Grant, Level, Scope};
 use crate::{
-    LaneId,
+    ActorId, LaneId,
+    events::ObjectType,
     flow::Lane,
     work::{Label, SavedTask},
 };
@@ -86,6 +87,18 @@ impl Access {
             .any(|grant| grant.level().includes(needed) && grant.scope().covers(scope))
     }
 
+    /// Says if the actor `reader` can know that a grant exists. An actor that
+    /// lost its access to a lane still reads the events of its grant there. But a
+    /// grant itself shows the key of the lane, so it is then hidden.
+    #[must_use]
+    pub fn shows_grant(&self, reader: ActorId, grant: &Grant) -> bool {
+        let lane = grant.scope().lane();
+
+        self.readable(ObjectType::Grant, reader, lane.as_slice())
+            .has_grant(grant)
+            && lane.is_none_or(|lane| self.sight_of(lane).is_some())
+    }
+
     /// How much of a lane the actor sees. For `None`, the lane must look
     /// missing.
     #[must_use]
@@ -104,7 +117,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{ActorId, GrantId};
+    use crate::{GrantId, access::StoredGrant};
 
     const HERE: LaneId = LaneId::new(Uuid::from_u128(1));
     const ELSEWHERE: LaneId = LaneId::new(Uuid::from_u128(2));
@@ -116,7 +129,13 @@ mod tests {
             grants
                 .iter()
                 .map(|(level, scope)| {
-                    Grant::from_stored(GrantId::new(id), ActorId::new(id), *level, *scope)
+                    Grant::from_stored(StoredGrant {
+                        id: GrantId::new(id),
+                        actor: ActorId::new(id),
+                        level: *level,
+                        scope: *scope,
+                        is_revoked: false,
+                    })
                 })
                 .collect(),
         )
@@ -179,6 +198,37 @@ mod tests {
             (&[(Level::Admin, Scope::Lane(ELSEWHERE))], None),
         ] {
             assert_eq!(access(grants).sight_of(HERE), sight, "{grants:?}");
+        }
+    }
+
+    #[test]
+    fn a_grant_shows_itself_to_its_actor_and_to_the_admins_of_its_scope() {
+        let [owner, other] = [9, 8].map(|id| ActorId::new(Uuid::from_u128(id)));
+        let grant = |scope| access(&[(Level::Read, scope)]).grants[0].clone();
+        let (here, workspace) = (Scope::Lane(HERE), Scope::Workspace);
+
+        for (reader, grants, scope, visible) in [
+            (owner, &[(Level::Read, here)][..], here, true),
+            // It lost the grant, and no longer sees the lane.
+            (owner, &[], here, false),
+            (owner, &[], workspace, true),
+            (other, &[(Level::Work, workspace)], here, false),
+            (other, &[(Level::Admin, here)], here, true),
+            (other, &[(Level::Admin, here)], workspace, false),
+            (
+                other,
+                &[(Level::Admin, Scope::Lane(ELSEWHERE))],
+                here,
+                false,
+            ),
+            (other, &[(Level::Admin, workspace)], here, true),
+            (other, &[(Level::Admin, workspace)], workspace, true),
+        ] {
+            assert_eq!(
+                access(grants).shows_grant(reader, &grant(scope)),
+                visible,
+                "{reader} {grants:?} {scope:?}"
+            );
         }
     }
 }

@@ -12,7 +12,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
+    ActorId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
@@ -66,8 +66,18 @@ pub trait Reader {
     /// The actors after a handle, by handle.
     fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError>;
 
-    /// The grants of an actor.
+    /// The grants of an actor that are not revoked.
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError>;
+
+    /// The grants for `WorkspaceAdmins`: `admin` on the workspace, of an active
+    /// actor, and not revoked.
+    fn workspace_admin_grants(&self) -> Result<Vec<Grant>, StoreError>;
+
+    /// The grant with this identifier. It can be revoked.
+    fn grant(&self, id: GrantId) -> Result<Option<ListedGrant>, StoreError>;
+
+    /// The grants of all actors that are not revoked, by identifier.
+    fn all_grants(&self) -> Result<Vec<ListedGrant>, StoreError>;
 
     /// The token with this hash. It can be expired or revoked.
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError>;
@@ -157,6 +167,17 @@ pub trait Reader {
 
     /// The events of a selection.
     fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError>;
+}
+
+/// A grant with the names of its linked objects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedGrant {
+    /// The grant.
+    pub grant: Grant,
+    /// The handle of the actor that has it.
+    pub actor: Handle,
+    /// The key of the lane, if the scope is a lane.
+    pub lane: Option<LaneKey>,
 }
 
 /// Selects one page of events. An event must match each part.

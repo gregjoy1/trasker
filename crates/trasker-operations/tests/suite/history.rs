@@ -173,7 +173,18 @@ impl History {
 
                 replace(name, &change.display_name);
             }
-            EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
+            EventData::GrantGiven(grant) => {
+                let id = grant.id();
+
+                assert!(self.grants.iter().all(|other| other.id() != id));
+                self.grants.push(grant.clone());
+            }
+            EventData::GrantRevoked(revoked) => {
+                let before = self.grants.len();
+
+                self.grants.retain(|grant| grant.id() != revoked.id());
+                assert_eq!(self.grants.len() + 1, before, "{revoked:?}");
+            }
             EventData::LabelCreated(label) => {
                 self.labels.insert(label.id(), stored_label(label));
                 self.assert_name_is_unique(label.id());
