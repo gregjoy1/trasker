@@ -8,6 +8,7 @@
 
 mod access_actor;
 mod access_grant;
+mod access_hidden;
 mod access_last_admin;
 mod access_table;
 mod access_token;
