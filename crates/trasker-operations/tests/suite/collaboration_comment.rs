@@ -255,11 +255,12 @@ fn a_comment_is_external_if_its_author_is_or_if_the_caller_says_so() {
 }
 
 #[test]
-fn a_comment_does_not_change_the_task() {
+fn a_comment_does_not_change_the_task_and_only_its_number_is_in_the_task() {
     let mut workspace = with_task();
     let show = |workspace: &TestWorkspace| human(workspace, show_task, &json!({"task": "ENG-1"}));
     let before = show(&workspace);
 
+    assert_eq!(before.comment_count, 0);
     workspace.set_time(later(1));
 
     let comment = add(&workspace, &workspace.human(), "Secret text");
@@ -271,7 +272,15 @@ fn a_comment_does_not_change_the_task() {
         &json!({"comment": comment.id, "body": "Other text"}),
     );
 
-    assert_eq!(show(&workspace), before);
+    let after = show(&workspace);
+
+    assert_eq!(after.comment_count, 2);
+    assert!(!json!(after).to_string().contains("text"));
+
+    let mut expected = before;
+
+    expected.comment_count = 2;
+    assert_eq!(after, expected);
 }
 
 #[test]

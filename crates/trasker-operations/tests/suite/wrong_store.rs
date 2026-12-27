@@ -115,6 +115,7 @@ impl Reader for WrongWriter<'_> {
         links(selection: &LinkSelection<'_>) -> Vec<ListedLink>;
         comment(id: CommentId) -> Option<ListedComment>;
         comments(selection: &CommentSelection) -> Vec<ListedComment>;
+        comment_count(task: TaskId) -> u32;
         request(actor: ActorId, id: &Name) -> Option<SavedRequest>;
         events_after(after: EventNumber, limit: u32) -> Vec<Event>;
         task_events_after(task: TaskId, after: EventNumber) -> Vec<Event>;

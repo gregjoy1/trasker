@@ -595,6 +595,13 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn comment_count(&self, task: TaskId) -> Result<u32, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached("SELECT count(*) FROM comments WHERE task_id = ?1")?
+            .query_row(params![task.to_string()], |row| row.get(0))?)
+    }
+
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError> {
         one(
             self.connection(),

@@ -74,6 +74,11 @@ fn a_human_adds_replies_edits_and_lists() {
         comment(&client, &["list", "ENG-1"]).success(),
         format!("{first}\n{second}")
     );
+    assert!(
+        as_human(&client, &["task", "show", "ENG-1"])
+            .success()
+            .contains("\n  Comments: 2\n")
+    );
 
     let page = comment(&client, &["list", "ENG-1", "--limit", "1", "--json"]).json();
     let after = page["next_cursor"].as_str().unwrap();

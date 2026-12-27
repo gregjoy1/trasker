@@ -180,6 +180,9 @@ pub trait Reader {
     /// The comments and the replies of a task, from the oldest to the newest.
     fn comments(&self, selection: &CommentSelection) -> Result<Vec<ListedComment>, StoreError>;
 
+    /// The number of the comments and the replies of a task.
+    fn comment_count(&self, task: TaskId) -> Result<u32, StoreError>;
+
     /// The command of an actor with this `request_id`. It can be one that the
     /// tracker must forget.
     fn request(&self, actor: ActorId, id: &Name) -> Result<Option<SavedRequest>, StoreError>;
