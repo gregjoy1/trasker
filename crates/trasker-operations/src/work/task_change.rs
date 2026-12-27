@@ -134,13 +134,7 @@ impl FromFields for SetTaskStatus {
         let task = task_reference(fields);
         let version = fields.version();
         let status = status_choice(fields);
-        let sub_tasks = fields.choice("cancel_sub_tasks").map(|cancels| {
-            if cancels {
-                SubTaskChoice::Cancel
-            } else {
-                SubTaskChoice::Keep
-            }
-        });
+        let sub_tasks = sub_task_choice(fields);
         let release = match fields.choice("release") {
             Some(true) => ExpectedHolder::from_fields(fields).map(Some),
             Some(false) => Some(None),
@@ -159,6 +153,16 @@ impl FromFields for SetTaskStatus {
             release: release?,
         })
     }
+}
+
+pub(super) fn sub_task_choice(fields: &mut Fields) -> Option<SubTaskChoice> {
+    let cancels = fields.choice("cancel_sub_tasks")?;
+
+    Some(if cancels {
+        SubTaskChoice::Cancel
+    } else {
+        SubTaskChoice::Keep
+    })
 }
 
 /// Moves a task to a different status of its lane.
@@ -202,24 +206,7 @@ pub fn set_task_status(
         let ChangedStatus {
             canceled,
             task: new_state,
-        } = moved.map_err(|error| match error {
-            SetStatusError::VersionConflict(conflict) => {
-                version_conflict(reader, caller, &task, conflict)
-            }
-            SetStatusError::Status(error) => status_error(error),
-            SetStatusError::Holder(error) => holder_refused(reader, caller, &task.task, error),
-            SetStatusError::ParentClosed(error) => parent_closed(reader, error),
-            SetStatusError::SubTasksOpen { can_cancel } => {
-                let refusal = if can_cancel {
-                    Refusal::CanCancel
-                } else {
-                    Refusal::MustClose
-                };
-                let open = OpenWork::new(caller, &task.task, &open_sub_tasks, refusal);
-
-                OperationError::SubTasksOpen(Box::new(open))
-            }
-        })?;
+        } = moved.map_err(|error| status_refused(reader, caller, &task, &open_sub_tasks, error))?;
 
         let mut changes = permit.changes();
 
@@ -231,6 +218,34 @@ pub fn set_task_status(
 
         Ok((changes, task.task.id()))
     })
+}
+
+/// The error for a task that does not get a status.
+pub(super) fn status_refused(
+    reader: &dyn Reader,
+    caller: &Caller,
+    task: &SavedTask,
+    open_sub_tasks: &[SavedTask],
+    error: SetStatusError,
+) -> OperationError {
+    match error {
+        SetStatusError::VersionConflict(conflict) => {
+            version_conflict(reader, caller, task, conflict)
+        }
+        SetStatusError::Status(error) => status_error(error),
+        SetStatusError::Holder(error) => holder_refused(reader, caller, &task.task, error),
+        SetStatusError::ParentClosed(error) => parent_closed(reader, error),
+        SetStatusError::SubTasksOpen { can_cancel } => {
+            let refusal = if can_cancel {
+                Refusal::CanCancel
+            } else {
+                Refusal::MustClose
+            };
+            let open = OpenWork::new(caller, &task.task, open_sub_tasks, refusal);
+
+            OperationError::SubTasksOpen(Box::new(open))
+        }
+    }
 }
 
 /// The error for a caller that read a different version.

@@ -245,42 +245,10 @@ impl SavedTask {
     ) -> Result<ChangedStatus, SetStatusError> {
         self.check_version(expected)?;
 
-        let StatusFacts {
-            statuses,
-            parent,
-            sub_tasks: open_sub_tasks,
-            mut blockers,
-            mut open,
-        } = facts;
-        let status = find_status(&statuses, self.task.lane(), choice)?;
-        let new_type = status.status_type();
+        let status = find_status(&facts.statuses, self.task.lane(), choice)?.clone();
+        let unchanged = Changed::existing(self.task.clone(), []);
 
-        sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
-
-        let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
-
-        if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
-            return Err(SetStatusError::SubTasksOpen {
-                can_cancel: new_type == StatusType::Canceled,
-            });
-        }
-
-        let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };
-        let canceled: Result<_, SetStatusError> = to_cancel
-            .iter()
-            .rev()
-            .map(|task| {
-                let choice = StatusChoice::Type(StatusType::Canceled);
-                let status = find_status(&statuses, task.lane(), &choice)?;
-
-                Ok(task.move_to(status, &mut blockers, &mut open, now))
-            })
-            .collect();
-
-        Ok(ChangedStatus {
-            canceled: canceled?,
-            task: self.task.move_to(status, &mut blockers, &mut open, now),
-        })
+        with_status(unchanged, &status, sub_tasks, facts, now)
     }
 
     /// Moves the task like `set_status`, and also releases it.
@@ -376,8 +344,8 @@ impl Task {
     }
 
     /// Decides what a different status changes. Each command that gives a task
-    /// a status of the same lane must come here. A task that closes is always
-    /// released.
+    /// a different status must come here, except a move to a different lane that
+    /// keeps the type. A task that closes is always released.
     fn move_to(
         &self,
         status: &Status,
@@ -417,6 +385,52 @@ impl Task {
             moved
         }
     }
+}
+
+/// Gives a task a status, and checks the rules for its parent and its sub-tasks.
+/// `task` has the earlier changes of the same command.
+pub(super) fn with_status(
+    task: Changed<Task>,
+    status: &Status,
+    sub_tasks: SubTaskChoice,
+    facts: StatusFacts,
+    now: Timestamp,
+) -> Result<ChangedStatus, SetStatusError> {
+    let StatusFacts {
+        statuses,
+        parent,
+        sub_tasks: open_sub_tasks,
+        mut blockers,
+        mut open,
+    } = facts;
+    let new_type = status.status_type();
+
+    sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
+
+    let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
+
+    if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
+        return Err(SetStatusError::SubTasksOpen {
+            can_cancel: new_type == StatusType::Canceled,
+        });
+    }
+
+    let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };
+    let canceled: Result<_, SetStatusError> = to_cancel
+        .iter()
+        .rev()
+        .map(|task| {
+            let choice = StatusChoice::Type(StatusType::Canceled);
+            let status = find_status(&statuses, task.lane(), &choice)?;
+
+            Ok(task.move_to(status, &mut blockers, &mut open, now))
+        })
+        .collect();
+
+    Ok(ChangedStatus {
+        canceled: canceled?,
+        task: task.and_then(|task| task.move_to(status, &mut blockers, &mut open, now)),
+    })
 }
 
 /// Finds the selected status among the statuses of a lane.
