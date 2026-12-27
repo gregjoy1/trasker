@@ -181,7 +181,7 @@ A user writes `#EMAIL-12` in the description or a comment of a task. [Names and 
 8. External text makes no mentions. Otherwise an email could connect itself to internal tasks.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
-Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open.
+Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open. The parent has the name `sub_task_of`, and a sub-task has the name `parent_of`. `update` changes the parent, and the commands of `Relation` do not accept these names.
 
 ## `Label` [first]
 

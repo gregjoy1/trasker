@@ -10,9 +10,12 @@ use trasker_operations::{
     Credentials,
     events::list_events,
     store::Store,
-    work::{add_relation, create_task, set_task_status, show_task, take_task, update_task},
+    work::{
+        add_relation, create_task, list_relations, set_task_status, show_task, take_task,
+        update_task,
+    },
 };
-use trasker_protocol::{ErrorBody, ErrorClass, Task, TaskOrKey};
+use trasker_protocol::{ErrorBody, ErrorClass, Page, Task, TaskLink, TaskOrKey};
 
 use crate::common::{TestWorkspace, all_events, read, stored_changes};
 
@@ -538,6 +541,110 @@ fn the_parent_learns_when_its_last_open_sub_task_is_gone() {
     });
 
     assert_eq!(types(&leaves), ["task.parent_changed"]);
+}
+
+fn links(workspace: &TestWorkspace, by: &Credentials, task: &str) -> Page<TaskLink> {
+    list_relations(
+        workspace.context(),
+        by,
+        read(&json!({"task": task})).unwrap(),
+    )
+    .result
+    .unwrap()
+}
+
+#[test]
+fn the_links_of_a_task_contain_its_parent_and_its_sub_tasks() {
+    let workspace = with_lanes();
+
+    add_chain(&workspace);
+    create(&workspace, "ENG", None);
+
+    let relation = json!({"task": "OPS-1", "type": "blocks", "other": "ENG-3"});
+
+    add_relation(
+        workspace.context(),
+        &workspace.human(),
+        read(&relation).unwrap(),
+    )
+    .result
+    .unwrap();
+
+    let page = links(&workspace, &workspace.human(), "OPS-1");
+    let names: Vec<_> = page
+        .items
+        .iter()
+        .map(|link| (link.link_type.name(), link.task.key.as_str()))
+        .collect();
+
+    assert_eq!(names.len(), 3);
+
+    for link in [
+        ("sub_task_of", "ENG-1"),
+        ("parent_of", "ENG-2"),
+        ("blocks", "ENG-3"),
+    ] {
+        assert!(names.contains(&link), "{link:?}");
+    }
+
+    // A hidden one shows only its key and whether it is open, also as a parent.
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+
+    let hidden = links(&workspace, &workspace.agent(), "ENG-1")
+        .items
+        .remove(0);
+    let parent = show(&workspace, &workspace.agent(), "ENG-2")
+        .parent
+        .unwrap();
+
+    assert_eq!(hidden.link_type.name(), "parent_of");
+
+    for task in [hidden.task, parent] {
+        assert_eq!(task.key, "OPS-1");
+        assert!(task.is_open);
+        assert_eq!((task.id, task.title, task.status), (None, None, None));
+    }
+}
+
+#[test]
+fn a_page_of_links_can_end_between_two_sub_tasks() {
+    let workspace = with_lanes();
+    let human = workspace.human();
+
+    create(&workspace, "ENG", None);
+
+    for _ in 0..3 {
+        create(&workspace, "OPS", Some("ENG-1"));
+    }
+
+    let mut after = None;
+    let mut keys = Vec::new();
+
+    loop {
+        let request = json!({"task": "ENG-1", "limit": 1, "after": after});
+        let page = list_relations(workspace.context(), &human, read(&request).unwrap());
+        let page = page.result.unwrap();
+
+        keys.extend(page.items.into_iter().map(|link| link.task.key));
+        after = page.next_cursor;
+
+        if after.is_none() {
+            break;
+        }
+    }
+
+    assert_eq!(keys, ["OPS-1", "OPS-2", "OPS-3"]);
+}
+
+#[test]
+fn only_an_update_changes_the_parent() {
+    use trasker_operations::work::AddRelation;
+
+    for name in ["parent_of", "sub_task_of"] {
+        let request = json!({"task": "ENG-1", "type": name, "other": "ENG-2"});
+
+        assert!(read::<AddRelation>(&request).is_err());
+    }
 }
 
 /// See `the_stored_form_of_an_event_does_not_change`.

@@ -32,6 +32,14 @@ fn flags_give_and_remove_a_parent() {
 
     update(&["--parent", "eng-1"]).success();
     assert_eq!(show()["parent"]["key"], "ENG-1");
+    assert_eq!(
+        as_human(&client, &["relation", "list", "ENG-2"]).success(),
+        "sub task of    ENG-1       Fix login  (open, Todo)\n"
+    );
+    assert_eq!(
+        as_human(&client, &["relation", "list", "ENG-1"]).success(),
+        "parent of      ENG-2       Fix login  (open, Todo)\n"
+    );
 }
 
 #[test]

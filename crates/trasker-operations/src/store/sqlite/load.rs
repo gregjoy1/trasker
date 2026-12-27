@@ -21,8 +21,8 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkSelection, ListedLink, ListedTask, OtherTask, Position, Reader,
-        StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkSelection, ListedLink, ListedTask, OtherTask, Position,
+        Reader, StoreError, TaskSelection,
     },
     stored_name::{StoredName, priority_from_number, priority_number, stored_scope},
 };
@@ -75,6 +75,12 @@ const LINKS: &str = "WITH links AS (
         UNION ALL
         SELECT id, type, FALSE, source_id, created_at
         FROM relations WHERE target_id = ?1
+        UNION ALL
+        SELECT id, 'sub_task_of', NULL, parent_id, created_at
+        FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL
+        UNION ALL
+        SELECT id, 'parent_of', NULL, id, created_at
+        FROM tasks WHERE parent_id = ?1
      )
      SELECT links.id AS link_id, links.type AS link_type, is_source,
         links.created_at AS linked_at, tasks.id, lanes.key AS lane_key, tasks.number, title,
@@ -612,6 +618,20 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
     })
 }
 
+/// The names of the links to a parent are only in `LINKS`.
+fn link_kind(row: &Row<'_>) -> Result<LinkKind, StoreError> {
+    let name: String = row.get("link_type")?;
+
+    Ok(match name.as_str() {
+        "sub_task_of" => LinkKind::SubTaskOf,
+        "parent_of" => LinkKind::ParentOf,
+        _ => LinkKind::Relation {
+            relation_type: named(row, "link_type")?,
+            is_source: row.get("is_source")?,
+        },
+    })
+}
+
 fn closed_types() -> String {
     let closed = StatusType::ALL
         .into_iter()
@@ -625,8 +645,7 @@ fn listed_link(row: &Row<'_>) -> Result<ListedLink, StoreError> {
 
     Ok(ListedLink {
         id: uuid(row, "link_id")?,
-        relation_type: named(row, "link_type")?,
-        is_source: row.get("is_source")?,
+        kind: link_kind(row)?,
         created_at: Timestamp::from_unix_millis(row.get("linked_at")?),
         other: OtherTask {
             id: TaskId::new(uuid(row, "id")?),

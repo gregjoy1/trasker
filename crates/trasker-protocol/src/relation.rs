@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Call, LinkedStatus, Operation, Page, PageRequest, choice::choices};
+use crate::{Call, Choice, LinkedStatus, Operation, Page, PageRequest, choice::choices};
 
 /// Links two tasks. If they have this relation, nothing changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -63,9 +63,31 @@ impl Call for ListRelations {
 pub struct TaskLink {
     /// What the task of the list is to the other one.
     #[serde(rename = "type")]
-    pub link_type: RelationType,
+    pub link_type: LinkType,
     /// The other task.
     pub task: LinkedTask,
+}
+
+/// What one task is to another one, in a list of links. It has more names than a
+/// request can use, because `task update` changes the parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LinkType {
+    /// They have a relation.
+    Relation(RelationType),
+    /// One is the parent of the other.
+    Parent(ParentLinkType),
+}
+
+impl LinkType {
+    /// The name in the API.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relation(relation_type) => relation_type.name(),
+            Self::Parent(link_type) => link_type.name(),
+        }
+    }
 }
 
 /// A task that another object names. If the caller cannot read it, only the key
@@ -82,6 +104,16 @@ pub struct LinkedTask {
     pub title: Option<String>,
     /// The step in the workflow of its lane.
     pub status: Option<LinkedStatus>,
+}
+
+choices! {
+    /// The two sides of the link between a task and its parent.
+    ParentLinkType {
+        /// The other task is a part of this one.
+        ParentOf = "parent_of",
+        /// This task is a part of the other one.
+        SubTaskOf = "sub_task_of",
+    }
 }
 
 choices! {

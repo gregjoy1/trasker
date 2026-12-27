@@ -26,7 +26,8 @@ pub use label::{
 pub use operation::{Call, Entry, Method, Operation};
 pub use page::{MAX_PAGE_ROWS, Page, PageRequest, USUAL_PAGE_ROWS};
 pub use relation::{
-    AddRelation, LinkedTask, ListRelations, RelationType, RemoveRelation, TaskLink,
+    AddRelation, LinkType, LinkedTask, ListRelations, ParentLinkType, RelationType, RemoveRelation,
+    TaskLink,
 };
 pub use reply::Reply;
 pub use server::ServerState;

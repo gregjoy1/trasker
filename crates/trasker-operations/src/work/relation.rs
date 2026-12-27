@@ -8,7 +8,8 @@ use trasker_domain::{
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, LinkedStatus, LinkedTask, Operation, Page, TaskLink,
+    self as protocol, Choice, LinkType, LinkedStatus, LinkedTask, Operation, Page, ParentLinkType,
+    TaskLink,
 };
 use uuid::Uuid;
 
@@ -20,7 +21,7 @@ use crate::{
     flow::reply_type,
     page::ListIdentity,
     reply::Reply,
-    store::{Change, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
+    store::{Change, LinkKind, LinkSelection, ListedLink, OtherTask, Reader, StoreError},
 };
 
 /// A relation in a request: what the task is to the other one.
@@ -294,7 +295,7 @@ fn row(caller: &Caller, link: &ListedLink) -> TaskLink {
         .permits(Level::Read, Scope::Lane(link.other.lane));
 
     TaskLink {
-        link_type: name(link.relation_type, link.is_source),
+        link_type: link_type(link.kind),
         task: linked_task(&link.other, is_readable),
     }
 }
@@ -476,6 +477,17 @@ fn sides<T>(relation_type: protocol::RelationType, task: T, other: T) -> (Relati
         protocol::RelationType::RelatesTo => (RelationType::RelatesTo, task, other),
         protocol::RelationType::SpawnedFrom => (RelationType::SpawnedFrom, task, other),
         protocol::RelationType::Spawned => (RelationType::SpawnedFrom, other, task),
+    }
+}
+
+fn link_type(kind: LinkKind) -> LinkType {
+    match kind {
+        LinkKind::Relation {
+            relation_type,
+            is_source,
+        } => LinkType::Relation(name(relation_type, is_source)),
+        LinkKind::ParentOf => LinkType::Parent(ParentLinkType::ParentOf),
+        LinkKind::SubTaskOf => LinkType::Parent(ParentLinkType::SubTaskOf),
     }
 }
 
