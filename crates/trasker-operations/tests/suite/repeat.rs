@@ -10,11 +10,11 @@ use trasker_operations::{
     Answer, Context, OperationError, Sender,
     fields::{Fields, FromFields, ResponseTo},
     flow::create_lane,
-    work::{CreateTask, create_task, set_task_status, update_task},
+    work::{CreateTask, create_task, move_task_lane, set_task_status, update_task},
 };
-use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, Task, TaskOrKey};
+use trasker_protocol::{Call, ErrorBody, ErrorClass, Lane, Operation, TaskOrKey};
 
-use crate::common::{FixedClock, NOW, TestWorkspace, all_events, change_store, path};
+use crate::common::{FixedClock, NOW, TestWorkspace, all_events, full_answer as full, path};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 
@@ -37,14 +37,6 @@ fn create(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer
 
 fn task_request(request_id: &str) -> Value {
     json!({"lane": "ENG", "title": "Fix login", "request_id": request_id})
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the sender can read the task");
-    };
-
-    *task
 }
 
 fn error<T: std::fmt::Debug>(answer: Answer<T>) -> ErrorBody {
@@ -70,10 +62,9 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
     assert!(!first.is_repeat());
 
     let first = full(first);
-    let events = all_events(&workspace);
 
     assert_eq!(
-        events
+        all_events(&workspace)
             .last()
             .unwrap()
             .cause
@@ -84,18 +75,16 @@ fn a_repeat_changes_nothing_and_returns_the_current_state() {
         "first"
     );
 
-    change_store(&workspace, "UPDATE tasks SET title = 'Fix logout'");
+    let update = json!({"task": "ENG-1", "version": first.version, "title": "Fix logout"});
+    let changed = full(send(workspace.context(), &human, update_task, &update));
 
+    assert_eq!(changed.title, "Fix logout");
+
+    let events = all_events(&workspace);
     let repeat = create(&workspace, &human, &task_request("first"));
 
     assert!(repeat.is_repeat());
-    assert_eq!(
-        full(repeat),
-        Task {
-            title: "Fix logout".to_owned(),
-            ..first
-        }
-    );
+    assert_eq!(full(repeat), changed);
     assert_eq!(all_events(&workspace), events);
 
     let second = create(&workspace, &human, &task_request("second"));
@@ -270,7 +259,7 @@ fn a_request_id_is_forgotten_after_7_days() {
 fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
     let workspace = TestWorkspace::new();
     let lane = workspace.add_lane("ENG");
-    let agent = workspace.agent();
+    let (token, agent) = workspace.add_token("agent", &json!({}));
     let lane_request = json!({"key": "OPS", "name": "Operations", "request_id": "second"});
     let create_ops =
         || -> Answer<Lane> { send(workspace.context(), &agent, create_lane, &lane_request) };
@@ -280,12 +269,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
     let task = full(create(&workspace, &agent, &task_request("first")));
     let ops = create_ops().result.unwrap();
 
-    // No operation can revoke a grant yet.
-    change_store(
-        &workspace,
-        "DELETE FROM grants
-         WHERE actor_id = (SELECT id FROM actors WHERE handle = 'agent')",
-    );
+    workspace.revoke_all_of_agent();
     workspace.give_agent(Level::Submit, lane);
 
     let only_key = create(&workspace, &agent, &task_request("first"));
@@ -314,7 +298,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         ops.id.to_string(),
     );
 
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     // The key of the task names a lane that the agent cannot see.
     let hidden = create(&workspace, &agent, &task_request("first"));
@@ -332,7 +316,7 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
 
     assert_eq!((partly.key.as_str(), partly.default_status), ("OPS", None));
 
-    change_store(&workspace, "UPDATE tokens SET revoked_at = 1");
+    workspace.revoke_token(&token.id.to_string());
 
     let refused = create(&workspace, &agent, &task_request("first"));
 
@@ -340,6 +324,46 @@ fn a_caller_that_lost_its_access_does_not_see_the_object_of_its_repeat() {
         refused.result,
         Err(OperationError::TokenInvalid(_))
     ));
+}
+
+/// The first command succeeded, but the new lane of the task can be hidden now.
+#[test]
+fn a_repeated_move_never_names_a_lane_that_the_caller_cannot_see() {
+    let workspace = TestWorkspace::new();
+    let agent = workspace.agent();
+
+    for lane in ["ENG", "OPS", "HR"] {
+        workspace.add_lane(lane);
+    }
+
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+    workspace.give_agent(Level::Submit, workspace.lane_scope("OPS"));
+
+    let task = full(create(&workspace, &agent, &task_request("first")));
+    let request = json!({
+        "task": "ENG-1", "version": task.version, "lane": "OPS", "request_id": "move",
+    });
+    let move_task = || send(workspace.context(), &agent, move_task_lane, &request);
+    let key = |answer: Answer<TaskOrKey>| serde_json::to_value(answer.result.unwrap()).unwrap();
+
+    assert_eq!(key(move_task()), json!({"key": "OPS-1"}));
+
+    let again = move_task();
+
+    assert!(again.is_repeat());
+    assert_eq!(key(again), json!({"key": "OPS-1"}));
+
+    workspace.move_task("OPS-1", "HR");
+
+    let hidden = move_task();
+
+    assert!(hidden.is_repeat());
+
+    let error = error(hidden);
+
+    assert_eq!(error.code, "not_found");
+    assert_eq!(error.details["name"], task.id.to_string());
+    assert!(!error.message.contains("HR"));
 }
 
 #[test]

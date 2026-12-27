@@ -131,17 +131,35 @@ fn changed_fields(data: &EventData) -> Vec<&'static str> {
         .collect(),
         EventData::TaskParentChanged(_) => vec!["parent"],
         EventData::TaskStatusChanged(_) => vec!["status"],
+        EventData::TaskLaneChanged(change) => {
+            // Without a status here, `task.status_changed` gives it.
+            let status = change.status.map(|_| "status");
+
+            ["lane"].into_iter().chain(status).collect()
+        }
         EventData::TaskLabelsChanged(_) => vec!["labels"],
         EventData::WorkspaceInitialized(_)
+        | EventData::WorkspaceUpdated(_)
         | EventData::ActorCreated(_)
+        | EventData::ActorUpdated(_)
+        | EventData::ActorDeactivated(_)
+        | EventData::ActorReactivated(_)
         | EventData::GrantGiven(_)
+        | EventData::GrantRevoked(_)
         | EventData::TokenCreated(_)
+        | EventData::TokenRevoked(_)
         | EventData::LabelCreated(_)
         | EventData::LabelUpdated(_)
         | EventData::LabelArchived(_)
         | EventData::LabelRestored(_)
         | EventData::LaneCreated(_)
+        | EventData::LaneUpdated(_)
+        | EventData::LaneArchived(_)
+        | EventData::LaneRestored(_)
         | EventData::StatusCreated(_)
+        | EventData::StatusUpdated(_)
+        | EventData::StatusArchived(_)
+        | EventData::StatusRestored(_)
         | EventData::TaskCreated(_)
         | EventData::TaskBlocked(_)
         | EventData::TaskUnblocked(_)

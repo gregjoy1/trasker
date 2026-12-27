@@ -10,7 +10,7 @@ use crate::{
     ActorId, Changed, LabelId, LaneId, LongText, Mentions, ShortText, StatusId, TaskId, Timestamp,
     access::Origin,
     events::{EventData, EventNumber},
-    flow::{Lane, Status, StatusChoice, StatusType},
+    flow::{Lane, Status, StatusChoice, StatusError, StatusType},
 };
 
 /// What a task is about, in one line.
@@ -19,6 +19,15 @@ pub type Title = ShortText<200>;
 /// The identifier of a task in the system it came from, such as an email message
 /// ID. Only one task can have it.
 pub type ExternalRef = ShortText<1_000>;
+
+/// The details of a task, and where they came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Description {
+    /// The text, in Markdown.
+    pub text: LongText,
+    /// It is external if the task is, or if an external actor wrote the text.
+    pub origin: Origin,
+}
 
 /// How important a task is. A later one is more important.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,7 +75,7 @@ pub struct StoredTask {
     pub id: TaskId,
     pub key: TaskKey,
     pub title: Title,
-    pub description: Option<LongText>,
+    pub description: Option<Description>,
     pub lane: LaneId,
     pub status: StatusId,
     pub status_type: StatusType,
@@ -117,18 +126,12 @@ pub struct NewTask {
     pub created_at: Timestamp,
 }
 
-/// The lane has no status that the choice selects. For `None`, the default
-/// status is missing.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("the lane does not have the selected status")]
-pub struct StatusUnknown(pub Option<StatusChoice>);
-
 /// The reason that a lane does not get a new task.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[expect(missing_docs, reason = "each error describes itself")]
 pub enum CreateTaskError {
     #[error(transparent)]
-    StatusUnknown(#[from] StatusUnknown),
+    Status(#[from] StatusError),
     #[error(transparent)]
     Label(#[from] LabelError),
     #[error(transparent)]
@@ -141,23 +144,17 @@ impl Task {
     ///
     /// # Errors
     ///
-    /// Refuses a status that the lane does not have, a label that its tasks
-    /// cannot get, and an open task below a closed parent.
+    /// Refuses a status that the lane does not have or that is archived, a label
+    /// that its tasks cannot get, and an open task below a closed parent.
     pub fn create(
         lane: &Lane,
         statuses: &[Status],
         labels: &[Label],
         new: NewTask,
     ) -> Result<Changed<Self>, CreateTaskError> {
-        let default = StatusChoice::Id(lane.default_status());
-        let status = new
-            .status
-            .as_ref()
-            .unwrap_or(&default)
-            .find(statuses)
-            .filter(|status| status.lane() == lane.id());
-        let Some(status) = status else {
-            return Err(StatusUnknown(new.status).into());
+        let status = match &new.status {
+            Some(choice) => choice.select(lane.id(), statuses)?,
+            None => lane.default_among(statuses)?,
         };
         let mut task_labels = BTreeSet::new();
 
@@ -171,7 +168,10 @@ impl Task {
             id: new.id,
             key: TaskKey::new(lane.key().clone(), new.number),
             title: new.title,
-            description: new.description,
+            description: new.description.map(|text| Description {
+                text,
+                origin: new.origin,
+            }),
             lane: lane.id(),
             status: status.id(),
             status_type: status.status_type(),
@@ -215,9 +215,9 @@ impl Task {
         &self.0.title
     }
 
-    /// The details, in Markdown.
+    /// The details, with their origin.
     #[must_use]
-    pub fn description(&self) -> Option<&LongText> {
+    pub fn description(&self) -> Option<&Description> {
         self.0.description.as_ref()
     }
 
@@ -225,9 +225,16 @@ impl Task {
     /// nothing, so that an email cannot connect itself to internal tasks.
     #[must_use]
     pub fn mentioned_keys(&self) -> Vec<TaskKey> {
-        match (self.origin(), self.description()) {
-            (Origin::Internal, Some(text)) => Mentions::in_text(text).tasks().to_vec(),
-            (Origin::Internal, None) | (Origin::External, _) => Vec::new(),
+        match self.description() {
+            Some(Description {
+                text,
+                origin: Origin::Internal,
+            }) => Mentions::in_text(text).tasks().to_vec(),
+            Some(Description {
+                origin: Origin::External,
+                ..
+            })
+            | None => Vec::new(),
         }
     }
 
@@ -291,7 +298,8 @@ impl Task {
         self.0.assignment.as_ref()
     }
 
-    /// Whether the text of the task came from outside. It never changes.
+    /// Whether the task came from outside. It never changes, and it says nothing
+    /// about a later description of an internal task.
     #[must_use]
     pub fn origin(&self) -> Origin {
         self.0.origin
@@ -405,7 +413,7 @@ mod tests {
 
         assert_eq!(
             create(&lane, &statuses, unknown.clone()),
-            Err(StatusUnknown(unknown).into())
+            Err(StatusError::Unknown(unknown).into())
         );
     }
 
@@ -423,6 +431,9 @@ mod tests {
             name: Name::new("Planning").unwrap(),
             status_type: StatusType::Active,
             position: first.position() - 1,
+            color: None,
+            description: None,
+            is_archived: false,
         });
 
         statuses.push(earlier.clone());

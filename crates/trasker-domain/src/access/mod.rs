@@ -1,6 +1,7 @@
 //! The workspace, its actors, and what they can do.
 
 mod actor;
+mod admins;
 mod grant;
 mod grants;
 mod handle;
@@ -8,16 +9,20 @@ mod readable;
 mod token;
 mod workspace;
 
-pub use actor::{Actor, ActorKind, ActorState, Origin, StoredActor};
-pub use grant::{Grant, Level, Scope};
+pub use actor::{
+    Actor, ActorKind, ActorState, DeactivateError, Deactivated, NewActor, Origin, StoredActor,
+};
+pub use admins::{AdminEnd, LastAdmin, WorkspaceAdmins};
+pub use grant::{Grant, GrantToSystem, Level, Scope, StoredGrant};
 pub use grants::{Access, Guarded, LaneSight};
 pub use handle::{Handle, HandleTaken};
 pub use readable::Readable;
-pub use token::{StoredToken, Token, TokenInvalid, TokenKind};
+pub use token::{NewToken, StoredToken, SystemHasNoToken, Token, TokenInvalid, TokenKind};
 pub use workspace::{AlreadyInitialized, Workspace, WorkspaceName};
 
 use thiserror::Error;
 
+/// The limit of a handle and of the name of a workspace.
 const MAX_CHARACTERS: usize = 32;
 
 /// The rule that a handle or the name of a workspace breaks.
@@ -38,6 +43,17 @@ pub enum FormatError {
     /// A handle ends with a hyphen.
     #[error("must not end with a hyphen")]
     End,
+}
+
+impl FormatError {
+    /// The limit and the actual number of characters, if the text is too long.
+    #[must_use]
+    pub fn excess(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Length { actual } if *actual > MAX_CHARACTERS => Some((MAX_CHARACTERS, *actual)),
+            Self::Length { .. } | Self::Start | Self::Characters | Self::End => None,
+        }
+    }
 }
 
 /// Checks the rules that a handle and the name of a workspace share.

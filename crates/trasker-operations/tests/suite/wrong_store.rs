@@ -1,17 +1,17 @@
 //! A store with a fault that no correct driver has.
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, TaskId,
+    ActorId, GrantId, LabelId, LaneId, Name, StatusId, TaskId, TokenId,
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{ExternalRef, Label, Relation, SavedTask, TaskFilter, TaskKey, TaskNumber},
+    work::{ExternalRef, Label, Relation, SavedTask, Task, TaskFilter, TaskKey, TaskNumber},
 };
 use trasker_operations::{
     access::SecretHash,
     store::{
-        Changes, EventSelection, LinkSelection, ListedLink, ListedTask, Position, Prepared, Reader,
-        Store, StoreError, TaskSelection, Writer,
+        Changes, EventSelection, LinkSelection, ListedGrant, ListedLink, ListedTask, Position,
+        Prepared, Reader, Store, StoreError, TaskSelection, TokenSelection, Writer,
     },
 };
 
@@ -81,14 +81,23 @@ impl Reader for WrongWriter<'_> {
         workspace() -> Option<Workspace>;
         actor(id: ActorId) -> Option<Actor>;
         actor_by_handle(handle: &Handle) -> Option<Actor>;
+        actors(after: Option<&str>, limit: u32) -> Vec<Actor>;
         grants(actor: ActorId) -> Vec<Grant>;
+        grant(id: GrantId) -> Option<ListedGrant>;
+        all_grants() -> Vec<ListedGrant>;
         token_by_hash(hash: &SecretHash) -> Option<Token>;
+        token(id: TokenId) -> Option<Token>;
+        tokens(selection: &TokenSelection) -> Vec<Token>;
+        admin_tokens() -> Vec<Token>;
         label(id: LabelId) -> Option<Label>;
         labels() -> Vec<Label>;
         lane(id: LaneId) -> Option<Lane>;
         lane_by_key(key: &LaneKey) -> Option<Lane>;
         lanes() -> Vec<Lane>;
         lane_statuses(lane: LaneId) -> Vec<Status>;
+        status(id: StatusId) -> Option<Status>;
+        open_tasks_with_status(status: StatusId) -> u32;
+        open_tasks_in_lane(lane: LaneId) -> u32;
         next_task_number(lane: LaneId) -> TaskNumber;
         task(id: TaskId) -> Option<SavedTask>;
         task_by_key(key: &TaskKey) -> Option<SavedTask>;
@@ -97,6 +106,7 @@ impl Reader for WrongWriter<'_> {
         open_sub_tasks(task: TaskId) -> Vec<SavedTask>;
         open_sub_task_ids(task: TaskId) -> Vec<TaskId>;
         parents_above(task: TaskId) -> Vec<(TaskId, TaskId)>;
+        tasks_assigned_to(actor: ActorId) -> Vec<Task>;
         relations(task: TaskId) -> Vec<Relation>;
         mentions_of(task: TaskId) -> Vec<(Relation, LaneId)>;
         blocks_after(task: TaskId) -> Vec<(TaskId, TaskId)>;

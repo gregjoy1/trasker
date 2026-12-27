@@ -13,14 +13,23 @@ use axum::{
 };
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
+    access::{
+        create_actor, create_token, deactivate_actor, give_grant, list_actors, list_grants,
+        list_tokens, reactivate_actor, revoke_grant, revoke_token, show_actor, show_workspace,
+        update_actor, update_workspace,
+    },
     events::list_events,
     fields::{FromFields, ResponseTo},
-    flow::{create_lane, list_lanes},
+    flow::{
+        archive_lane, archive_status, create_lane, create_status, list_lanes, reorder_statuses,
+        restore_lane, restore_status, show_lane, update_lane, update_status,
+    },
     store::Store,
     work::{
         add_relation, archive_label, assign_task, create_label, create_task, list_labels,
-        list_relations, list_tasks, next_task, release_task, remove_relation, restore_label,
-        set_task_metadata, set_task_status, show_task, take_task, update_label, update_task,
+        list_relations, list_tasks, move_task_lane, next_task, release_task, remove_relation,
+        restore_label, set_task_metadata, set_task_status, show_task, take_task, update_label,
+        update_task,
     },
 };
 use trasker_protocol::{Call, GRANTS_HEADER, NO_GRANTS, Operation, POSITION_HEADER, Reply};
@@ -38,9 +47,16 @@ type Handler = (Operation, MethodRouter<Arc<Shared>>);
 pub(super) type PathValues = Result<RawPathParams, RawPathParamsRejection>;
 
 pub(super) fn routes() -> Router<Arc<Shared>> {
+    // `create` is also a correct handle, and without this the route of
+    // `actor create` would hide the actor.
+    let actor_with_name_of_operation = Router::new().route(
+        Operation::ActorCreate.entry().path,
+        handler(Operation::ActorShow).1,
+    );
+
     Operation::ALL
         .into_iter()
-        .fold(Router::new(), |router, operation| {
+        .fold(actor_with_name_of_operation, |router, operation| {
             // The route of the steps. If `handler` has the wrong steps, two of
             // them have the same route, and the server does not start.
             let (operation, handler) = handler(operation);
@@ -51,27 +67,51 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
 
 fn handler(operation: Operation) -> Handler {
     match operation {
+        Operation::ActorCreate => command(create_actor),
+        Operation::ActorDeactivate => command(deactivate_actor),
+        Operation::ActorList => query(list_actors),
+        Operation::ActorReactivate => command(reactivate_actor),
+        Operation::ActorShow => query(show_actor),
+        Operation::ActorUpdate => command(update_actor),
         Operation::EventList => query(list_events),
+        Operation::GrantGive => command(give_grant),
+        Operation::GrantList => query(list_grants),
+        Operation::GrantRevoke => command(revoke_grant),
         Operation::LabelArchive => command(archive_label),
         Operation::LabelCreate => command(create_label),
         Operation::LabelList => query(list_labels),
         Operation::LabelRestore => command(restore_label),
         Operation::LabelUpdate => command(update_label),
+        Operation::LaneArchive => command(archive_lane),
         Operation::LaneCreate => command(create_lane),
         Operation::LaneList => query(list_lanes),
+        Operation::LaneRestore => command(restore_lane),
+        Operation::LaneShow => query(show_lane),
+        Operation::LaneUpdate => command(update_lane),
         Operation::RelationAdd => command(add_relation),
         Operation::RelationList => query(list_relations),
         Operation::RelationRemove => command(remove_relation),
+        Operation::StatusArchive => command(archive_status),
+        Operation::StatusCreate => command(create_status),
+        Operation::StatusReorder => command(reorder_statuses),
+        Operation::StatusRestore => command(restore_status),
+        Operation::StatusUpdate => command(update_status),
         Operation::TaskAssign => command(assign_task),
         Operation::TaskCreate => command(create_task),
         Operation::TaskList => query(list_tasks),
         Operation::TaskNext => command(next_task),
         Operation::TaskRelease => command(release_task),
         Operation::TaskSetMetadata => command(set_task_metadata),
+        Operation::TaskMoveLane => command(move_task_lane),
         Operation::TaskSetStatus => command(set_task_status),
         Operation::TaskShow => query(show_task),
         Operation::TaskTake => command(take_task),
         Operation::TaskUpdate => command(update_task),
+        Operation::TokenCreate => command(create_token),
+        Operation::TokenList => query(list_tokens),
+        Operation::TokenRevoke => command(revoke_token),
+        Operation::WorkspaceShow => query(show_workspace),
+        Operation::WorkspaceUpdate => command(update_workspace),
     }
 }
 
@@ -88,7 +128,7 @@ where
             let token = secret_hash(&headers)?;
             let mut fields = request::from_body(&headers, body).await?;
 
-            request::add_path(&mut fields, &uri, path)?;
+            request::add_path(&mut fields, Q::Call::OPERATION, &uri, path)?;
 
             let sender = Sender::of_command(token, Q::Call::OPERATION, &mut fields);
             let request = fields.read()?;
@@ -118,7 +158,7 @@ where
             let token = secret_hash(&headers)?;
             let mut fields = request::from_query(query.as_deref());
 
-            request::add_path(&mut fields, &uri, path)?;
+            request::add_path(&mut fields, Q::Call::OPERATION, &uri, path)?;
 
             let request = fields.read()?;
             let sender = Sender::of_query(token);
@@ -213,7 +253,7 @@ mod tests {
         shared: Arc<Shared>,
         human: Secret,
         runtime: Runtime,
-        directory: TempDir,
+        _directory: TempDir,
     }
 
     impl Service {
@@ -237,7 +277,7 @@ mod tests {
                 }),
                 human: secrets.human,
                 runtime: Builder::new_multi_thread().build().unwrap(),
-                directory,
+                _directory: directory,
             }
         }
 
@@ -247,14 +287,18 @@ mod tests {
 
         /// Prepares a command to create a lane. It starts at its first poll.
         fn create_lane(&self, path: &str, key: &str) -> PendingReply {
+            let lane = json!({"key": key, "name": "A lane"});
+
+            self.post(path, self.human.expose(), &lane)
+        }
+
+        fn post(&self, path: &str, secret: &str, body: &Value) -> PendingReply {
             let routes = routes()
                 .route(PANIC, command(prepare_and_panic).1)
                 .with_state(Arc::clone(&self.shared));
             let request = Request::post(path)
-                .header("Authorization", format!("Bearer {}", self.human.expose()))
-                .body(Body::from(
-                    json!({"key": key, "name": "A lane"}).to_string(),
-                ))
+                .header("Authorization", format!("Bearer {secret}"))
+                .body(Body::from(body.to_string()))
                 .unwrap();
 
             Box::pin(async { routes.oneshot(request).await.unwrap() })
@@ -360,24 +404,29 @@ mod tests {
     #[test]
     fn a_token_that_is_revoked_while_its_command_waits_does_not_operate() {
         let service = Service::new();
+        let human = service.human.expose();
+        let create = service.post("/v1/tokens/create", human, &json!({"actor": "greg"}));
+        let (_, token) = service.finish(create);
         let before = service.position();
         let release = service.hold_write_thread();
-        let mut waiting = service.create_lane("/v1/lanes/create", "SHOP");
+        let revoke = format!("/v1/tokens/{}/revoke", token["id"].as_str().unwrap());
+        let lane = json!({"key": "SHOP", "name": "A lane"});
+        let mut revoked = service.post(&revoke, human, &json!({}));
+        let mut waiting =
+            service.post("/v1/lanes/create", token["secret"].as_str().unwrap(), &lane);
 
+        put_in_queue(&mut revoked);
         put_in_queue(&mut waiting);
-
-        // No operation can revoke a token yet.
-        rusqlite::Connection::open(service.directory.path().join("store.sqlite3"))
-            .unwrap()
-            .execute("UPDATE tokens SET revoked_at = created_at", [])
-            .unwrap();
         drop(release);
+
+        assert_eq!(service.finish(revoked).0, 200);
 
         let (status, body) = service.finish(waiting);
 
         assert_eq!(status, 401);
         assert_eq!(body["error"]["code"], "token_invalid");
-        assert_eq!(service.position(), before);
+        // Only the end of the token.
+        assert_eq!(service.position().event.get(), before.event.get() + 1);
     }
 
     #[test]

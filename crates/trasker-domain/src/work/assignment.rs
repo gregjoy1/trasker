@@ -195,6 +195,13 @@ impl Task {
         }
     }
 
+    /// Releases the task of an actor that an admin deactivates. The reason shows
+    /// the deactivation to all readers of the task, also to those that cannot
+    /// read the state of the actor.
+    pub(crate) fn release_from_deactivated(&self, now: Timestamp) -> Changed<Self> {
+        self.without_assignment(Some(ReleaseReason::fixed("assignee deactivated")), now)
+    }
+
     pub(super) fn without_assignment(
         &self,
         reason: Option<ReleaseReason>,
@@ -235,8 +242,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        GrantId, LaneId, StatusId, TaskId,
-        access::{ActorKind, Grant, Handle, Origin, StoredActor},
+        GrantId, LaneId, StatusId, TaskId, TokenId,
+        access::{ActorKind, Grant, Handle, NewToken, Origin, StoredActor, Token, WorkspaceAdmins},
         events::EventNumber,
         flow::{Status, StatusChoice, StatusType, StoredStatus},
         work::{
@@ -307,12 +314,11 @@ mod tests {
     fn access(level: Level) -> Access {
         let grant = GrantId::new(Uuid::from_u128(5));
 
-        Access::new(vec![Grant::from_stored(
-            grant,
-            AGENT,
-            level,
-            Scope::Lane(LANE),
-        )])
+        Access::new(vec![
+            Grant::give(grant, AGENT, level, Scope::Lane(LANE))
+                .object()
+                .clone(),
+        ])
     }
 
     fn actor(state: ActorState) -> Actor {
@@ -326,6 +332,59 @@ mod tests {
             origin: Origin::Internal,
             state,
         })
+    }
+
+    /// A workspace admin that has a usable token and is not `AGENT`.
+    fn other_admin() -> WorkspaceAdmins {
+        let handle = Handle::new("greg").unwrap();
+        let other = Actor::from_stored(StoredActor {
+            id: OTHER,
+            display_name: handle.to_name(),
+            handle,
+            kind: ActorKind::Human,
+            origin: Origin::Internal,
+            state: ActorState::Active,
+        });
+        let new = NewToken {
+            id: TokenId::new(Uuid::from_u128(6)),
+            name: None,
+            kind: None,
+            created_at: CREATED,
+            expires_at: None,
+        };
+        let token = Token::create(new, &other).unwrap().object().clone();
+
+        WorkspaceAdmins::new(vec![(other, token)])
+    }
+
+    #[test]
+    fn a_deactivation_releases_the_tasks_of_the_actor() {
+        let tasks = [reserved(AGENT), held(AGENT, session("one"))].map(open);
+        let active = actor(ActorState::Active);
+        let deactivated = active.deactivate(&tasks, &other_admin(), LATER).unwrap();
+
+        assert_eq!(deactivated.released.len(), 2);
+
+        for (task, released) in tasks.iter().zip(&deactivated.released) {
+            let after = released.object();
+
+            assert_eq!(after.assignment(), None);
+            assert_eq!(after.status(), task.status());
+            assert_eq!(after.updated_at(), LATER);
+            assert_eq!(
+                released.events(),
+                [EventData::TaskReleased(
+                    AssignmentChange {
+                        of: TaskOfLane::of(task),
+                        assignment: Replaced {
+                            old: task.assignment().cloned(),
+                            new: None,
+                        },
+                    },
+                    Some(ReleaseReason::new("assignee deactivated").unwrap()),
+                )]
+            );
+        }
     }
 
     #[test]
@@ -551,6 +610,9 @@ mod tests {
                 name: Name::new(format!("Status {id}")).unwrap(),
                 status_type,
                 position: u32::try_from(id).unwrap(),
+                color: None,
+                description: None,
+                is_archived: false,
             })
         })
         .into()
@@ -575,7 +637,7 @@ mod tests {
                 let moved = saved(before.clone())
                     .set_status(
                         VERSION,
-                        StatusChoice::Type(closed),
+                        &StatusChoice::Type(closed),
                         SubTaskChoice::Keep,
                         facts(),
                         NOW,
@@ -604,7 +666,7 @@ mod tests {
         let set = |status_type, expected, caller, version| {
             saved(before.clone()).set_status_and_release(
                 version,
-                StatusChoice::Type(status_type),
+                &StatusChoice::Type(status_type),
                 SubTaskChoice::Keep,
                 facts(),
                 &HolderCheck {

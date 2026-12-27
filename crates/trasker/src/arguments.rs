@@ -3,8 +3,9 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::{
-    event::EventCommand, init::InitArguments, label::LabelCommand, lane::LaneCommand,
-    relation::RelationCommand, task::TaskCommand,
+    actor::ActorCommand, event::EventCommand, grant::GrantCommand, init::InitArguments,
+    label::LabelCommand, lane::LaneCommand, relation::RelationCommand, status::StatusCommand,
+    task::TaskCommand, token::TokenCommand, workspace::WorkspaceCommand,
 };
 
 /// Tracks the work of humans and agents.
@@ -63,9 +64,15 @@ pub(crate) enum Command {
     /// `TRASKER_WORKSPACE` and `TRASKER_LANE`, because the connection stays after a
     /// variable is gone
     Init(InitArguments),
+    /// The users of the tracker: humans, agents and importers
+    #[command(subcommand)]
+    Actor(ActorCommand),
     /// The history: a permanent record of each change
     #[command(subcommand)]
     Event(EventCommand),
+    /// What each actor can do, and where
+    #[command(subcommand)]
+    Grant(GrantCommand),
     /// Print the guide for agents: how to work with trasker. It needs no server
     Guide,
     /// Words that classify tasks
@@ -77,7 +84,16 @@ pub(crate) enum Command {
     /// Links between tasks
     #[command(subcommand)]
     Relation(RelationCommand),
+    /// The steps in the workflow of a lane. `lane show` lists them
+    #[command(subcommand)]
+    Status(StatusCommand),
     /// Units of work
     #[command(subcommand)]
     Task(Box<TaskCommand>),
+    /// Secrets that prove which actor sends a command
+    #[command(subcommand)]
+    Token(TokenCommand),
+    /// The full contents of one store
+    #[command(subcommand)]
+    Workspace(WorkspaceCommand),
 }

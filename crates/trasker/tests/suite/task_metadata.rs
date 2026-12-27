@@ -122,3 +122,40 @@ fn an_import_makes_one_task_and_marks_its_text() {
         as_human(&client, &[&arguments[..], &flags].concat()).assert_error(2, "invalid_value");
     }
 }
+
+#[test]
+fn a_task_shows_that_only_its_description_is_external() {
+    let (client, _server) = with_lane();
+    let task = create(&client, &["--description", "It fails."]);
+    let show = |flags: &[&str]| as_human(&client, &[&["task", "show", "ENG-1"], flags].concat());
+
+    assert_eq!(task["description_origin"], "internal");
+    assert!(!show(&[]).success().contains("Description origin"));
+
+    for command in [
+        &[
+            "actor", "create", "mail", "--kind", "agent", "--origin", "external",
+        ][..],
+        &["grant", "give", "mail", "work", "--lane", "ENG"],
+        &["token", "create", "mail", "--save", "mail"],
+    ] {
+        as_human(&client, command).success();
+    }
+
+    let version = task["version"].to_string();
+    let update = ["task", "update", "ENG-1", "--description", "From an email."];
+
+    client
+        .run(&[&update[..], &["--version", &version, "--as", "mail"]].concat())
+        .success();
+
+    let shown = show(&[]).success();
+    let task = show(&["--json"]).json();
+
+    assert!(
+        shown.contains("\n  Origin: internal\n  Description origin: external\n"),
+        "{shown}"
+    );
+    assert_eq!(task["origin"], "internal");
+    assert_eq!(task["description_origin"], "external");
+}

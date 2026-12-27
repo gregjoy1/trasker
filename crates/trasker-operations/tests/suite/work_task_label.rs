@@ -12,7 +12,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Label, Task, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, full_answer as full, read, stored_changes};
 
 /// A workspace with the lanes `ENG` and `OPS`. `ENG` has the label `ui`, `OPS`
 /// has `disk`, and the workspace has `Bug`.
@@ -71,14 +71,6 @@ fn show(workspace: &TestWorkspace) -> Task {
     show_task(workspace.context(), &workspace.human(), request)
         .result
         .unwrap()
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the caller can read the task");
-    };
-
-    *task
 }
 
 fn error(answer: Answer<TaskOrKey>) -> ErrorBody {

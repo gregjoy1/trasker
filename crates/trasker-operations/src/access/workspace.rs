@@ -2,17 +2,21 @@ use thiserror::Error;
 use trasker_domain::{
     ActorId, GrantId, LabelId, TokenId, WorkspaceId,
     access::{
-        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, Scope, Token,
-        TokenKind, Workspace, WorkspaceName,
+        Actor, ActorKind, AlreadyInitialized, Grant, Handle, HandleTaken, Level, NewActor,
+        NewToken, Origin, Scope, SystemHasNoToken, Token, Workspace, WorkspaceName,
     },
     events::Cause,
     work::{Label, LabelNameTaken, NewLabel},
 };
+use trasker_protocol as protocol;
 
 use super::{Secret, SecretError};
 use crate::{
-    Clock, Identifiers,
-    store::{Change, Changes, Store, StoreError},
+    Answer, Clock, Context, Identifiers, Sender,
+    caller::Caller,
+    fields::{Fields, FromFields},
+    reply::Reply,
+    store::{Change, Changes, Reader, Store, StoreError},
 };
 
 /// The secrets of the first two tokens. No one can read them again.
@@ -47,9 +51,15 @@ pub fn initialize(
     let workspace = Workspace::initialize(WorkspaceId::new(ids.next()), name, existing.as_ref())?;
 
     let create_actor = |handle: Handle, kind| {
-        let display_name = handle.to_name();
+        let new = NewActor {
+            id: ActorId::new(ids.next()),
+            display_name: handle.to_name(),
+            handle,
+            kind,
+            origin: Origin::Internal,
+        };
 
-        Actor::create(ActorId::new(ids.next()), handle, display_name, kind, false)
+        Actor::create(new, false)
     };
     let system = Actor::system(ActorId::new(ids.next()));
     let human = create_actor(human_handle, ActorKind::Human)?;
@@ -62,17 +72,19 @@ pub fn initialize(
         Scope::Workspace,
     );
 
-    let create_token = |actor: &Actor, kind: TokenKind| {
-        Token::create(
-            TokenId::new(ids.next()),
-            kind.first_name(),
-            actor.id(),
-            kind,
-            now,
-        )
+    let create_token = |actor: &Actor| {
+        let new = NewToken {
+            id: TokenId::new(ids.next()),
+            name: None,
+            kind: None,
+            created_at: now,
+            expires_at: None,
+        };
+
+        Token::create(new, actor)
     };
-    let human_token = create_token(human.object(), TokenKind::Human);
-    let agent_token = create_token(agent.object(), TokenKind::Agent);
+    let human_token = create_token(human.object())?;
+    let agent_token = create_token(agent.object())?;
     let secrets = Initialized {
         human: Secret::generate()?,
         agent: Secret::generate()?,
@@ -85,8 +97,8 @@ pub fn initialize(
     changes.add(ids, Change::Actor(human));
     changes.add(ids, Change::Actor(agent));
     changes.add(ids, Change::Grant(grant));
-    changes.add(ids, Change::Token(human_token, secrets.human.hash()));
-    changes.add(ids, Change::Token(agent_token, secrets.agent.hash()));
+    changes.add(ids, Change::NewToken(human_token, secrets.human.hash()));
+    changes.add(ids, Change::NewToken(agent_token, secrets.agent.hash()));
 
     for (name, description) in Label::starters() {
         let new = NewLabel {
@@ -116,6 +128,9 @@ pub enum InitializeError {
     /// The human cannot have the handle.
     #[error(transparent)]
     HandleTaken(#[from] HandleTaken),
+    /// One of the first two tokens belongs to the `system` actor.
+    #[error(transparent)]
+    SystemHasNoToken(#[from] SystemHasNoToken),
     /// Two of the first labels have the same name.
     #[error(transparent)]
     LabelNameTaken(#[from] LabelNameTaken),
@@ -125,4 +140,93 @@ pub enum InitializeError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// The checked form of [`protocol::ShowWorkspace`].
+#[derive(Clone, Copy, Debug)]
+pub struct ShowWorkspace;
+
+impl FromFields for ShowWorkspace {
+    type Call = protocol::ShowWorkspace;
+
+    fn from_fields(_: &mut Fields) -> Option<Self> {
+        Some(Self)
+    }
+}
+
+/// Shows the workspace to each caller with a valid token.
+pub fn show_workspace(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ShowWorkspace,
+) -> Answer<protocol::Workspace> {
+    context.query(sender, request, |reader, _, ShowWorkspace| {
+        Ok(reply(&only_workspace(reader)?))
+    })
+}
+
+/// The checked form of [`protocol::UpdateWorkspace`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct UpdateWorkspace {
+    pub name: WorkspaceName,
+}
+
+impl FromFields for UpdateWorkspace {
+    type Call = protocol::UpdateWorkspace;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            name: fields.required("name", WorkspaceName::new)?,
+        })
+    }
+}
+
+/// Changes the name of the workspace in its store.
+pub fn update_workspace(
+    context: Context<'_>,
+    sender: &Sender,
+    request: UpdateWorkspace,
+) -> Answer<protocol::Workspace> {
+    context.command(sender, request, |reader, caller, request| {
+        let permit = caller.check(reader, Scope::Workspace)?;
+        let workspace = only_workspace(reader)?;
+        let mut changes = permit.changes();
+
+        changes.add(
+            context.ids,
+            Change::Workspace(workspace.update(request.name)),
+        );
+
+        Ok((changes, workspace.id()))
+    })
+}
+
+impl Reply for protocol::Workspace {
+    type Id = WorkspaceId;
+
+    const OBJECT: &'static str = "workspace";
+
+    /// Each caller can read the name.
+    fn read(reader: &dyn Reader, _: &Caller, id: WorkspaceId) -> Result<Option<Self>, StoreError> {
+        let workspace = reader.workspace()?;
+
+        Ok(workspace
+            .filter(|workspace| workspace.id() == id)
+            .as_ref()
+            .map(reply))
+    }
+}
+
+fn only_workspace(reader: &dyn Reader) -> Result<Workspace, StoreError> {
+    reader
+        .workspace()?
+        .ok_or_else(|| StoreError::Damaged("the workspace is missing".to_owned()))
+}
+
+fn reply(workspace: &Workspace) -> protocol::Workspace {
+    protocol::Workspace {
+        id: workspace.id().as_uuid(),
+        name: workspace.name().to_string(),
+    }
 }

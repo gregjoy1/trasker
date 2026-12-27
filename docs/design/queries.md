@@ -19,7 +19,7 @@ A caller can list tasks with these filters, and can combine them:
 
 - **Access.** The result contains only tasks that the caller can read. If a filter names a hidden object, the caller gets the error of a missing one.
 - **Closed tasks.** Without a filter for the status or the type, the list has only open tasks, and the caller can add the closed ones. A filter for the status or the type selects exactly what it names. Thus `status_type=done` gives the tasks that are done, and the caller does not also ask for closed tasks.
-- **Names in many lanes.** A status or a label name selects the statuses or labels with this name in all lanes that the caller can read. An archived label operates too, because old tasks keep it. A name that no lane has is an error, because an empty list would hide a misspelled name.
+- **Names in many lanes.** A status or a label name selects the statuses or labels with this name in all lanes that the caller can read. An archived status or label operates too, because old tasks keep it. A name that no lane has is an error, because an empty list would hide a misspelled name.
 - **All levels below.** The filter follows a parent link only if the caller can read one of its two tasks. Otherwise the result would show that two hidden tasks are linked.
 - **Ranges.** A range does not include its limits. A task without a due date is in no range of due dates. For the priority, the caller names each value.
 - **Metadata.** Two values for one key select the tasks with one of them. Two keys select the tasks that match both.

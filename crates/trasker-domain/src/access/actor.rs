@@ -1,5 +1,11 @@
-use super::{Handle, HandleTaken};
-use crate::{ActorId, Changed, Name, events::EventData};
+use thiserror::Error;
+
+use super::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, WorkspaceAdmins};
+use crate::{
+    ActorId, Changed, Name, Timestamp,
+    events::{ActorUpdated, EventData, Replaced},
+    work::Task,
+};
 
 /// The label that says what an actor is. It gives no access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +16,18 @@ pub enum ActorKind {
     Agent,
     /// The tracker itself.
     System,
+}
+
+impl ActorKind {
+    /// The level that a new actor gets on the workspace. An admin gives an agent
+    /// its grants.
+    #[must_use]
+    pub fn first_level(self) -> Option<Level> {
+        match self {
+            Self::Human => Some(Level::Work),
+            Self::Agent | Self::System => None,
+        }
+    }
 }
 
 /// Whether text came from inside or outside, such as an email.
@@ -60,6 +78,39 @@ pub struct StoredActor {
     pub state: ActorState,
 }
 
+/// The values that a caller gives to a new actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct NewActor {
+    pub id: ActorId,
+    pub handle: Handle,
+    pub display_name: Name,
+    pub kind: ActorKind,
+    pub origin: Origin,
+}
+
+/// The reason that an actor stays active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum DeactivateError {
+    /// The `system` actor causes the calculated events.
+    #[error("is the tracker itself, and it stays active. Select a different actor")]
+    System,
+    /// No one could give access again.
+    #[error(transparent)]
+    LastAdmin(#[from] LastAdmin),
+}
+
+/// The result of a deactivation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deactivated {
+    /// The actor itself.
+    pub actor: Changed<Actor>,
+    /// The tasks that were assigned to it. The tracker releases them, so the
+    /// `system` actor causes their events, and the event of the actor started
+    /// them.
+    pub released: Vec<Changed<Task>>,
+}
+
 impl Actor {
     /// Makes the actor that causes the calculated events and the events of
     /// offline commands. A workspace has only one.
@@ -68,37 +119,129 @@ impl Actor {
         let handle = Handle::system();
         let display_name = handle.to_name();
 
-        Self::new(id, handle, display_name, ActorKind::System)
+        Self::new(NewActor {
+            id,
+            handle,
+            display_name,
+            kind: ActorKind::System,
+            origin: Origin::Internal,
+        })
     }
 
-    /// Makes an active, internal actor. `handle_exists` says if the store
-    /// already has an actor with this handle.
+    /// Makes an active actor. `handle_exists` says if the store already has an
+    /// actor with this handle. A handle never changes, so no actor had it before
+    /// if none has it now.
     ///
     /// # Errors
     ///
     /// Refuses a handle of a different actor. The handle `system` always
     /// belongs to the actor of [`Actor::system`].
-    pub fn create(
-        id: ActorId,
-        handle: Handle,
-        display_name: Name,
-        kind: ActorKind,
-        handle_exists: bool,
-    ) -> Result<Changed<Self>, HandleTaken> {
-        if handle_exists || handle == Handle::system() {
-            return Err(HandleTaken(handle));
+    pub fn create(new: NewActor, handle_exists: bool) -> Result<Changed<Self>, HandleTaken> {
+        if handle_exists || new.handle == Handle::system() {
+            return Err(HandleTaken(new.handle));
         }
 
-        Ok(Self::new(id, handle, display_name, kind))
+        Ok(Self::new(new))
     }
 
-    fn new(id: ActorId, handle: Handle, display_name: Name, kind: ActorKind) -> Changed<Self> {
+    /// Changes the display name. `None` keeps it.
+    #[must_use]
+    pub fn update(&self, display_name: Option<Name>) -> Changed<Self> {
+        let old = self.display_name();
+        let Some(new) = display_name.filter(|new| new != old) else {
+            return Changed::existing(self.clone(), []);
+        };
+
+        let event = EventData::ActorUpdated(ActorUpdated {
+            actor: self.id(),
+            display_name: Replaced {
+                old: old.clone(),
+                new: new.clone(),
+            },
+        });
+        let updated = Self(StoredActor {
+            display_name: new,
+            ..self.0.clone()
+        });
+
+        Changed::existing(updated, [event])
+    }
+
+    /// Stops all tokens of the actor, and releases its tasks. It keeps its grants
+    /// and its tokens. `assigned` has all tasks that are assigned to it, in all
+    /// lanes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the `system` actor, and the last workspace admin that has a usable
+    /// token.
+    pub fn deactivate(
+        &self,
+        assigned: &[Task],
+        admins: &WorkspaceAdmins,
+        now: Timestamp,
+    ) -> Result<Deactivated, DeactivateError> {
+        if self.is_system() {
+            return Err(DeactivateError::System);
+        }
+
+        let actor = self.with_state(ActorState::Deactivated, EventData::ActorDeactivated);
+
+        if self.state() == ActorState::Deactivated {
+            return Ok(Deactivated {
+                actor,
+                released: Vec::new(),
+            });
+        }
+
+        admins.check_without(now, AdminEnd::Actor, |actor, _| actor.id() == self.id())?;
+
+        Ok(Deactivated {
+            actor,
+            released: assigned
+                .iter()
+                .map(|task| task.release_from_deactivated(now))
+                .collect(),
+        })
+    }
+
+    /// Permits the tokens and the grants of the actor to operate again.
+    #[must_use]
+    pub fn reactivate(&self) -> Changed<Self> {
+        self.with_state(ActorState::Active, EventData::ActorReactivated)
+    }
+
+    fn with_state(
+        &self,
+        state: ActorState,
+        event: impl FnOnce(ActorId) -> EventData,
+    ) -> Changed<Self> {
+        if self.state() == state {
+            return Changed::existing(self.clone(), []);
+        }
+
+        let actor = Self(StoredActor {
+            state,
+            ..self.0.clone()
+        });
+
+        Changed::existing(actor, [event(self.id())])
+    }
+
+    fn new(new: NewActor) -> Changed<Self> {
+        let NewActor {
+            id,
+            handle,
+            display_name,
+            kind,
+            origin,
+        } = new;
         let actor = Self(StoredActor {
             id,
             handle,
             display_name,
             kind,
-            origin: Origin::Internal,
+            origin,
             state: ActorState::Active,
         });
 
@@ -109,6 +252,13 @@ impl Actor {
     #[must_use]
     pub fn from_stored(stored: StoredActor) -> Self {
         Self(stored)
+    }
+
+    /// Says that this is the tracker itself, which has no tokens and no grants.
+    /// The kind of an actor is only a label, so no rule reads it.
+    #[must_use]
+    pub fn is_system(&self) -> bool {
+        *self.handle() == Handle::system()
     }
 
     /// The permanent identifier.
@@ -151,7 +301,13 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        TokenId,
+        access::{NewToken, Token},
+    };
     use uuid::Uuid;
+
+    const NOW: Timestamp = Timestamp::from_unix_millis(1_000);
 
     #[test]
     fn no_mark_makes_the_object_of_an_external_actor_internal() {
@@ -169,6 +325,16 @@ mod tests {
         }
     }
 
+    fn new_actor(handle: &str) -> NewActor {
+        NewActor {
+            id: ActorId::new(Uuid::from_u128(1)),
+            handle: Handle::new(handle).unwrap(),
+            display_name: Name::new("Greg").unwrap(),
+            kind: ActorKind::Human,
+            origin: Origin::External,
+        }
+    }
+
     #[test]
     fn a_handle_has_one_actor() {
         for (handle, handle_exists, permitted) in [
@@ -176,15 +342,129 @@ mod tests {
             ("greg", true, false),
             ("system", false, false),
         ] {
-            let created = Actor::create(
-                ActorId::new(Uuid::from_u128(1)),
-                Handle::new(handle).unwrap(),
-                Name::new(handle).unwrap(),
-                ActorKind::Human,
-                handle_exists,
-            );
+            let created = Actor::create(new_actor(handle), handle_exists);
 
             assert_eq!(created.is_ok(), permitted, "{handle}");
         }
+    }
+
+    #[test]
+    fn only_a_new_human_gets_a_level() {
+        for (kind, level) in [
+            (ActorKind::Human, Some(Level::Work)),
+            (ActorKind::Agent, None),
+            (ActorKind::System, None),
+        ] {
+            assert_eq!(kind.first_level(), level, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_update_changes_only_the_display_name() {
+        let created = Actor::create(new_actor("greg"), false).unwrap();
+        let actor = created.object();
+        let [old, new] = ["Greg", "Greg Joy"].map(|name| Name::new(name).unwrap());
+
+        for same in [None, Some(old.clone())] {
+            let unchanged = actor.update(same);
+
+            assert_eq!(unchanged.object(), actor);
+            assert_eq!(unchanged.events(), []);
+        }
+
+        let updated = actor.update(Some(new.clone()));
+
+        assert!(!updated.is_new());
+        assert_eq!(
+            *updated.object(),
+            Actor(StoredActor {
+                display_name: new.clone(),
+                ..actor.0.clone()
+            })
+        );
+        assert_eq!(
+            updated.events(),
+            [EventData::ActorUpdated(ActorUpdated {
+                actor: actor.id(),
+                display_name: Replaced { old, new },
+            })]
+        );
+    }
+
+    /// The tokens of `other` do not depend on the actor that a test changes.
+    fn admins_with(other: u128) -> WorkspaceAdmins {
+        let actor = Actor::from_stored(StoredActor {
+            id: ActorId::new(Uuid::from_u128(other)),
+            ..Actor::create(new_actor("greg"), false)
+                .unwrap()
+                .object()
+                .0
+                .clone()
+        });
+        let new = NewToken {
+            id: TokenId::new(Uuid::from_u128(1)),
+            name: None,
+            kind: None,
+            created_at: NOW,
+            expires_at: None,
+        };
+        let token = Token::create(new, &actor).unwrap().object().clone();
+
+        WorkspaceAdmins::new(vec![(actor, token)])
+    }
+
+    #[test]
+    fn a_state_changes_one_time_and_nothing_else_changes() {
+        let created = Actor::create(new_actor("greg"), false).unwrap();
+        let active = created.object();
+        let admins = admins_with(2);
+        let deactivated = active.deactivate(&[], &admins, NOW).unwrap().actor;
+
+        assert_eq!(
+            *deactivated.object(),
+            Actor(StoredActor {
+                state: ActorState::Deactivated,
+                ..active.0.clone()
+            })
+        );
+        assert_eq!(
+            deactivated.events(),
+            [EventData::ActorDeactivated(active.id())]
+        );
+
+        let again = deactivated
+            .object()
+            .deactivate(&[], &admins, NOW)
+            .unwrap()
+            .actor;
+
+        assert_eq!(
+            (again.object(), again.events()),
+            (deactivated.object(), &[][..])
+        );
+
+        let reactivated = deactivated.object().reactivate();
+
+        assert_eq!(reactivated.object(), active);
+        assert_eq!(
+            reactivated.events(),
+            [EventData::ActorReactivated(active.id())]
+        );
+        assert_eq!(active.reactivate().events(), []);
+    }
+
+    #[test]
+    fn the_system_actor_and_the_last_admin_stay_active() {
+        let system = Actor::system(ActorId::new(Uuid::from_u128(9)));
+        let greg = Actor::create(new_actor("greg"), false).unwrap();
+
+        assert_eq!(
+            system.object().deactivate(&[], &admins_with(2), NOW),
+            Err(DeactivateError::System)
+        );
+        assert_eq!(
+            greg.object().deactivate(&[], &admins_with(1), NOW),
+            Err(DeactivateError::LastAdmin(LastAdmin(AdminEnd::Actor)))
+        );
     }
 }

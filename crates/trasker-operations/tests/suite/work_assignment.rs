@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use trasker_domain::{Name, Timestamp, access::Level, events::EventData};
 use trasker_operations::{
     Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    fields::{Fields, FromFields, ResponseTo},
+    fields::{Fields, FromFields},
     work::{
         CreateTask, ListTasks, ShowTask, assign_task, create_task, list_tasks, release_task,
         set_task_status, show_task, take_task, update_task,
@@ -14,13 +14,13 @@ use trasker_operations::{
 };
 use trasker_protocol::{CalculatedValues, ErrorBody, ErrorClass, Task, TaskOrKey};
 
-use crate::common::{NOW, TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{
+    NOW, Steps, TestWorkspace, all_events, full_answer as full, read, stored_changes,
+};
 
 const MINUTE: i64 = 60_000;
 /// `NOW`, in the form of a reply.
 const NOW_TEXT: &str = "2027-01-15T08:00:00.000Z";
-
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 /// A workspace with the lane `ENG`, one task in it, and an agent with `work`.
 fn with_task() -> (TestWorkspace, Task) {
@@ -91,14 +91,6 @@ fn show(workspace: &TestWorkspace) -> Task {
     show_task(workspace.context(), &workspace.human(), request)
         .result
         .unwrap()
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the caller can read the task");
-    };
-
-    *task
 }
 
 fn error(answer: Answer<TaskOrKey>) -> ErrorBody {
@@ -355,10 +347,27 @@ fn a_new_assignee_must_exist_and_have_work_on_the_lane() {
     assert_eq!(refused.class, ErrorClass::Refused);
     assert_eq!(
         refused.message,
-        "The actor system does not have the level work on the lane ENG. Select a different actor."
+        "The actor system is deactivated, or does not have the level work on the lane ENG. Select \
+         a different actor."
     );
     assert_eq!(refused.details["actor"]["handle"], "system");
     assert_eq!(show(&workspace), before);
+}
+
+#[test]
+fn a_deactivated_actor_gets_no_task() {
+    let (workspace, free) = with_task();
+    let human = workspace.human();
+
+    workspace.deactivate("agent");
+
+    let refused = error(assign(&workspace, &human, &free, "agent"));
+
+    assert_eq!(refused.code, "actor_lacks_access");
+    assert!(refused.message.contains("agent is deactivated, or"));
+
+    workspace.reactivate("agent");
+    full(assign(&workspace, &human, &free, "agent"));
 }
 
 /// `greg` has `admin`, and `agent` has only `work`.
@@ -601,7 +610,7 @@ fn a_holder_without_access_can_do_nothing_and_an_admin_can_release_the_task() {
     let (workspace, _) = with_task();
     let held = full(take(&workspace, &workspace.agent()));
 
-    change_store(&workspace, "DELETE FROM grants WHERE level = 'work'");
+    workspace.revoke_all_of_agent();
     assert_eq!(
         error(release(&workspace, &workspace.agent(), &held)).code,
         "not_found"

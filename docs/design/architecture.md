@@ -71,7 +71,7 @@ Steps 1, 2 and 5 to 7 are shared code: `Context::command` for a command, and `Co
 
 `Context::command` also handles the [`request_id`](events.md#rules-for-all-changes). It looks for the `request_id` before step 3, and saves it in step 5. For a repeat, it does only step 6. Each response type of a command implements the trait `Reply`, which reads the object by its identifier and checks what the caller can see. Without it, the command does not compile. Thus each command can be repeated, and the first reply and the reply to a repeat come from the same code. A command that can find nothing to do, such as `next`, uses `Context::command_or_nothing`. If it finds nothing, it saves nothing, also not the `request_id`.
 
-The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. But the compiler does not know if the scope is correct, so a test of each operation must show it. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
+The operation then checks the level in its own scope. This check gives a `Permit`, and only a `Permit` starts the changes of a command. Thus an operation cannot forget the check. For each level above `read`, the check also refuses an [archived lane](flow.md#lane-first). But the compiler does not know if the scope is correct, so a test of each operation must show it. For an object that the request names, one shared helper loads it and does the check. A hidden object gets the same `not_found` as a missing one, and only a visible object can give `access_denied`. See [Hidden objects](errors.md#hidden-objects-first).
 
 All operations share the type `OperationError`. It gives each error its class, code and message in one place.
 
@@ -131,6 +131,8 @@ These commands do more than send one request:
 | `artifact add`, `artifact download` | Send or get a file |
 | `token create --save` | Writes the secret and the client configuration |
 | `question reply` | Finds the question from a task key |
+| `label update`, `label archive`, `label restore` | Find the label from its name |
+| `status update`, `status archive`, `status restore` | Find the status from its name and its lane |
 | Changes to a task | Read the version or the holder first, if necessary. One shared helper does this. |
 | Commands with a [warning](command-line.md#confirmation-first) | Ask the user, or need `--yes`. One shared helper does this. |
 

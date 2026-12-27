@@ -17,7 +17,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{Call, ErrorBody, ErrorClass, Origin, Task, TaskOrKey};
 
-use crate::common::{NOW, TestWorkspace, all_events, change_store, read};
+use crate::common::{NOW, TestWorkspace, all_events, full_answer as full, read};
 
 fn create(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<TaskOrKey> {
     let mut request = json!({"lane": "ENG", "title": "Fix login"});
@@ -44,14 +44,6 @@ fn set(workspace: &TestWorkspace, sender: &Sender, values: &Value) -> Answer<Tas
     let request: SetTaskMetadata = read(&request).unwrap();
 
     set_task_metadata(workspace.context(), sender, request)
-}
-
-fn full(answer: Answer<TaskOrKey>) -> Task {
-    let TaskOrKey::Task(task) = answer.result.unwrap() else {
-        unreachable!("the caller can read the task");
-    };
-
-    *task
 }
 
 fn error(answer: Answer<TaskOrKey>) -> ErrorBody {
@@ -488,12 +480,17 @@ fn a_task_is_external_if_its_actor_is_or_if_the_caller_says_so() {
     assert_eq!(origin(json!({})), Origin::Internal);
     assert_eq!(origin(json!({"origin": "external"})), Origin::External);
 
-    // No operation can make an external actor yet.
-    change_store(
-        &workspace,
-        "UPDATE actors SET origin = 'external' WHERE handle = 'agent'",
-    );
-    assert_eq!(origin(json!({})), Origin::External);
+    let external = json!({"origin": "external"});
+    let (importer, importer_sender) = workspace.add_actor("importer", "agent", &external);
+
+    workspace.give(importer, Level::Work, Scope::Workspace);
+
+    for values in [json!({}), json!({"origin": null}), external] {
+        let task = full(create(&workspace, &importer_sender, &values));
+
+        assert_eq!(task.origin, Origin::External);
+        assert_eq!(task.created_by.handle, "importer");
+    }
 
     let request: ListTasks = read(&json!({})).unwrap();
     let rows = list_tasks(workspace.context(), &agent, request);
@@ -507,7 +504,13 @@ fn a_task_is_external_if_its_actor_is_or_if_the_caller_says_so() {
 
     assert_eq!(
         origins,
-        [Origin::Internal, Origin::External, Origin::External]
+        [
+            Origin::Internal,
+            Origin::External,
+            Origin::External,
+            Origin::External,
+            Origin::External
+        ]
     );
 }
 

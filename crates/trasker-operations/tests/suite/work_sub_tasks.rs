@@ -17,7 +17,7 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Page, Task, TaskLink, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, stored_changes, with_version};
 
 type Reply = Result<TaskOrKey, ErrorBody>;
 
@@ -70,14 +70,6 @@ fn show(workspace: &TestWorkspace, by: &Sender, task: &str) -> Task {
 
 fn status_type(workspace: &TestWorkspace, task: &str) -> Value {
     json!(show(workspace, &workspace.human(), task).status.status_type)
-}
-
-/// Adds the version that the task has now.
-fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Value {
-    request["task"] = task.into();
-    request["version"] = show(workspace, &workspace.human(), task).version.into();
-
-    request
 }
 
 fn set_parent(workspace: &TestWorkspace, by: &Sender, task: &str, parent: Option<&str>) -> Reply {
@@ -220,6 +212,8 @@ fn a_loop_of_parents_names_only_the_tasks_that_the_caller_reads() {
     add_chain(&workspace);
     workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
 
+    let hidden = show(&workspace, &workspace.human(), "OPS-1").id.to_string();
+
     for (by, expected) in [
         (workspace.human(), vec!["ENG-1", "ENG-2", "OPS-1"]),
         (workspace.agent(), vec!["ENG-1", "ENG-2"]),
@@ -238,7 +232,12 @@ fn a_loop_of_parents_names_only_the_tasks_that_the_caller_reads() {
             (ErrorClass::Refused, "loop")
         );
         assert_eq!(keys, expected);
-        assert_eq!(error.message.contains("OPS"), expected.len() == 3);
+
+        let text = serde_json::to_string(&error).unwrap();
+
+        for sign in ["OPS", hidden.as_str()] {
+            assert_eq!(text.contains(sign), expected.len() == 3, "{text}");
+        }
     }
 
     let itself = set_parent(&workspace, &workspace.human(), "ENG-1", Some("ENG-1"));

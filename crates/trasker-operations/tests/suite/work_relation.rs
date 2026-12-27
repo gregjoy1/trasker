@@ -284,7 +284,8 @@ fn a_loop_of_blockers_is_refused_and_names_only_the_readable_tasks() {
     let human = workspace.human();
 
     add_tasks(&workspace, 2);
-    create(&workspace, "OPS", &json!({}));
+
+    let hidden = create(&workspace, "OPS", &json!({}));
 
     // ENG-1 blocks OPS-1, which blocks ENG-2.
     add(&workspace, &human, ["ENG-1", "blocks", "OPS-1"]).unwrap();
@@ -302,17 +303,20 @@ fn a_loop_of_blockers_is_refused_and_names_only_the_readable_tasks() {
 
         assert_eq!((error.class, &*error.code), (ErrorClass::Refused, "loop"));
 
-        (error.message, keys)
+        (serde_json::to_string(&error).unwrap(), keys)
     };
-    let (message, keys) = refused(&human);
+    let hidden = hidden.id.to_string();
+    let (error, keys) = refused(&human);
 
     assert_eq!(keys, ["ENG-2", "ENG-1", "OPS-1"]);
-    assert!(message.contains("ENG-2, ENG-1, OPS-1"), "{message}");
+    assert!(error.contains("ENG-2, ENG-1, OPS-1"), "{error}");
+    assert!(error.contains(&hidden), "{error}");
 
-    let (message, keys) = refused(&workspace.agent());
+    let (error, keys) = refused(&workspace.agent());
 
     assert_eq!(keys, ["ENG-2", "ENG-1"]);
-    assert!(!message.contains("OPS"), "{message}");
+    assert!(!error.contains("OPS"), "{error}");
+    assert!(!error.contains(&hidden), "{error}");
 
     // Only `blocks` relations make a loop.
     add(&workspace, &human, ["ENG-2", "duplicates", "ENG-1"]).unwrap();

@@ -4,20 +4,22 @@
 use std::{collections::BTreeSet, fmt::Display};
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, Timestamp,
-    access::{Access, Guarded, Handle, Level, Origin, Scope, Token, TokenInvalid},
-    events::{Cause, SavedRequest, SentRequest},
-    flow::Lane,
+    ActorId, GrantId, LabelId, LaneId, Name, StatusId, Timestamp, TokenId,
+    access::{
+        Access, Actor, Grant, Guarded, Handle, Level, Origin, Readable, Scope, Token, TokenInvalid,
+    },
+    events::{Cause, ObjectType, SavedRequest, SentRequest},
+    flow::{Lane, Status},
     work::{Label, SavedTask},
 };
-use trasker_protocol::{Call, Operation};
+use trasker_protocol::{self as protocol, Call, Operation};
 use uuid::Uuid;
 
 use crate::{
-    Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
-    access::SecretHash,
+    ActorReference, Clock, Identifiers, LaneReference, OperationError, Reference, TaskReference,
+    access::{SecretHash, find_actor},
     error::DeniedScope,
-    fields::{Fields, FromFields, ResponseTo},
+    fields::{Fields, FromFields, Problem, ResponseTo},
     reply::Reply,
     store::{Changes, Position, Reader, Store, StoreError, Writer},
 };
@@ -33,6 +35,9 @@ pub struct Context<'a> {
     /// Gives the identifiers of new objects and events.
     pub ids: &'a dyn Identifiers,
 }
+
+const NO_REQUEST_ID: &str = "is not permitted here, because the tracker does not keep the secret \
+                             for a repeat. Send the command without it";
 
 /// What a request says about its sender. No one checked it yet.
 #[derive(Clone, Debug)]
@@ -53,7 +58,13 @@ impl Sender {
         // A new session can repeat the command of an old one, so the session is
         // not a part of the content.
         let session = fields.optional("session", Name::new).flatten();
-        let request_id = fields.optional("request_id", Name::new).flatten();
+        let request_id = if operation.accepts_request_id() {
+            fields.optional("request_id", Name::new).flatten()
+        } else {
+            fields
+                .optional("request_id", |_| Err(Problem::new(NO_REQUEST_ID)))
+                .flatten()
+        };
 
         Self {
             token,
@@ -147,7 +158,18 @@ impl Context<'_> {
         Q: FromFields,
         ResponseTo<Q>: Reply,
     {
-        self.command_or_nothing(sender, request, |reader, caller, request| {
+        self.command_for(sender, request, steps)
+    }
+
+    /// The same for a command whose reply has more than the object `R`. The
+    /// operation adds the other part to the answer.
+    pub(crate) fn command_for<Q: FromFields, R: Reply>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<(Changes, R::Id), OperationError>,
+    ) -> Answer<R> {
+        self.run_command(sender, request, |reader, caller, request| {
             steps(reader, caller, request).map(|(changes, id)| Outcome::Object(changes, id))
         })
     }
@@ -163,6 +185,15 @@ impl Context<'_> {
         Q: FromFields,
         ResponseTo<Q>: Reply,
     {
+        self.run_command(sender, request, steps)
+    }
+
+    fn run_command<Q: FromFields, R: Reply>(
+        &self,
+        sender: &Sender,
+        request: Q,
+        steps: impl FnOnce(&dyn Reader, &Caller, Q) -> Result<Outcome<R>, OperationError>,
+    ) -> Answer<R> {
         let opened = self.store.writer().map_err(OperationError::from);
         // After the transaction starts, so a wait does not make the time old.
         let now = self.clock.now();
@@ -233,6 +264,19 @@ impl<T> Answer<T> {
             has_no_grants: false,
             position: None,
             is_repeat: false,
+        }
+    }
+
+    /// Makes the reply of a command that succeeded.
+    pub(crate) fn and_then<U>(
+        self,
+        change: impl FnOnce(T) -> Result<U, OperationError>,
+    ) -> Answer<U> {
+        Answer {
+            result: self.result.and_then(change),
+            has_no_grants: self.has_no_grants,
+            position: self.position,
+            is_repeat: self.is_repeat,
         }
     }
 
@@ -372,7 +416,41 @@ impl Caller {
     }
 
     /// The same for a part of a command that needs a different level.
+    ///
+    /// It also refuses a change in an archived lane, so that no command can
+    /// forget this rule.
     pub(crate) fn check_level(
+        &self,
+        reader: &dyn Reader,
+        level: Level,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        let permit = self.check_access(reader, level, scope)?;
+
+        if let Scope::Lane(id) = scope {
+            let lane = reader
+                .lane(id)?
+                .ok_or_else(|| StoreError::Damaged(format!("the lane {id} is missing")))?;
+
+            lane.check_use(level)?;
+        }
+
+        Ok(permit)
+    }
+
+    /// Checks only the level of the operation, and not that the lane is in use.
+    fn check_also_archived(
+        &self,
+        reader: &dyn Reader,
+        scope: Scope,
+    ) -> Result<Permit<'_>, OperationError> {
+        match self.operation.entry().level {
+            Some(level) => self.check_access(reader, level, scope),
+            None => Ok(Permit(self)),
+        }
+    }
+
+    fn check_access(
         &self,
         reader: &dyn Reader,
         level: Level,
@@ -394,15 +472,36 @@ impl Caller {
         reader: &dyn Reader,
         lane: &LaneReference,
     ) -> Result<(Lane, Permit<'_>), OperationError> {
-        let loaded = match lane {
-            Reference::Id(id) => reader.lane(*id)?,
-            Reference::Name(key) => reader.lane_by_key(key)?,
-        };
-
-        self.permit_object(reader, "lane", lane, loaded)
+        self.permit_object(reader, "lane", lane, find_lane(reader, lane)?)
     }
 
-    /// The same for the task that a request names.
+    /// The same for a command that can also operate on an archived lane. The
+    /// steps must check each change that an archived lane refuses.
+    pub(crate) fn lane_or_archived(
+        &self,
+        reader: &dyn Reader,
+        lane: &LaneReference,
+    ) -> Result<(Lane, Permit<'_>), OperationError> {
+        let found = self.visible("lane", lane, find_lane(reader, lane)?)?;
+        let permit = self.check_also_archived(reader, found.scope())?;
+
+        Ok((found, permit))
+    }
+
+    /// Loads the lane that gets a task from a different one. It needs `submit`,
+    /// as for a new task.
+    pub(crate) fn new_lane(
+        &self,
+        reader: &dyn Reader,
+        lane: &LaneReference,
+    ) -> Result<Lane, OperationError> {
+        let found = self.visible("lane", lane, find_lane(reader, lane)?)?;
+        let _permit = self.check_level(reader, Level::Submit, found.scope())?;
+
+        Ok(found)
+    }
+
+    /// The same as `lane` for the task that a request names.
     pub(crate) fn task(
         &self,
         reader: &dyn Reader,
@@ -432,6 +531,69 @@ impl Caller {
         let loaded = reader.label(id)?;
 
         self.permit_object(reader, "label", &id, loaded)
+    }
+
+    /// The same for the status that a request names.
+    pub(crate) fn status(
+        &self,
+        reader: &dyn Reader,
+        id: StatusId,
+    ) -> Result<(Status, Permit<'_>), OperationError> {
+        let loaded = reader.status(id)?;
+
+        self.permit_object(reader, "status", &id, loaded)
+    }
+
+    /// Loads the actor that a request names, for a caller with the level of the
+    /// operation on the workspace. Each caller can see all actors.
+    pub(crate) fn named_actor(
+        &self,
+        reader: &dyn Reader,
+        actor: &ActorReference,
+    ) -> Result<(Actor, Permit<'_>), OperationError> {
+        let found = find_actor(reader, actor)?;
+        let permit = self.check(reader, Scope::Workspace)?;
+
+        Ok((found, permit))
+    }
+
+    /// The same for the token that a request names. Only its actor and the
+    /// workspace admins can know that it exists.
+    pub(crate) fn token(
+        &self,
+        reader: &dyn Reader,
+        id: TokenId,
+    ) -> Result<(Token, Permit<'_>), OperationError> {
+        let readable = self.readable_tokens();
+        let loaded = reader
+            .token(id)?
+            .filter(|token| readable.has_actor(token.actor()));
+        let token = found(protocol::Token::OBJECT, &id, loaded)?;
+        let permit = self.check(reader, Scope::Workspace)?;
+
+        Ok((token, permit))
+    }
+
+    /// The tokens that the caller can read. The same rule applies to their events.
+    pub(crate) fn readable_tokens(&self) -> Readable {
+        self.access.readable(ObjectType::Token, self.actor(), &[])
+    }
+
+    /// The same for the grant that a request names. An archived lane permits a
+    /// change of its grants, because they control who can read the old data.
+    pub(crate) fn grant(
+        &self,
+        reader: &dyn Reader,
+        id: GrantId,
+    ) -> Result<(Grant, Permit<'_>), OperationError> {
+        let loaded = reader
+            .grant(id)?
+            .map(|listed| listed.grant)
+            .filter(|grant| self.access.shows_grant(self.actor(), grant));
+        let grant = found(protocol::Grant::OBJECT, &id, loaded)?;
+        let permit = self.check_also_archived(reader, grant.scope())?;
+
+        Ok((grant, permit))
     }
 
     /// The lanes that the filter of a list names, or `None` without a filter.
@@ -499,12 +661,29 @@ impl Caller {
         name: &impl Display,
         loaded: Option<T>,
     ) -> Result<T, OperationError> {
-        loaded
-            .filter(|found| found.is_visible(&self.access))
-            .ok_or_else(|| OperationError::NotFound {
-                object,
-                name: name.to_string(),
-            })
+        let visible = loaded.filter(|loaded| loaded.is_visible(&self.access));
+
+        found(object, name, visible)
+    }
+}
+
+/// Gives the object, or the error for one that is missing or hidden. The caller
+/// of this must remove a hidden object first.
+fn found<T>(
+    object: &'static str,
+    name: &impl Display,
+    visible: Option<T>,
+) -> Result<T, OperationError> {
+    visible.ok_or_else(|| OperationError::NotFound {
+        object,
+        name: name.to_string(),
+    })
+}
+
+fn find_lane(reader: &dyn Reader, lane: &LaneReference) -> Result<Option<Lane>, StoreError> {
+    match lane {
+        Reference::Id(id) => reader.lane(*id),
+        Reference::Name(key) => reader.lane_by_key(key),
     }
 }
 
@@ -547,8 +726,8 @@ impl Permit<'_> {
 mod tests {
     use serde::Serialize;
     use trasker_domain::{
-        GrantId, HistoryId, LaneId,
-        access::{Grant, Handle, Level, WorkspaceName},
+        HistoryId, LaneId,
+        access::{Handle, Level, WorkspaceName},
         flow::LaneKey,
     };
     use trasker_protocol::{ErrorBody, ErrorClass};
@@ -556,12 +735,9 @@ mod tests {
     use super::*;
     use crate::{
         RandomIdentifiers, SystemClock,
-        access::{Secret, initialize},
+        access::{GiveGrant, Secret, give_grant, initialize},
         flow::{CreateLane, create_lane},
-        store::{
-            Change,
-            sqlite::{SqliteStore, StoreLock},
-        },
+        store::sqlite::{SqliteStore, StoreLock},
     };
 
     /// A query of the test. `lane create` needs `admin`, so each lower level is
@@ -603,19 +779,14 @@ mod tests {
             .map_err(|error| error.body())
     }
 
-    fn give_agent(context: Context<'_>, level: Level, scope: Scope) {
-        let writer = context.store.writer().unwrap();
-        let actor = |handle| writer.actor_by_handle(&handle).unwrap().unwrap().id();
-        let grant = Grant::give(
-            GrantId::new(context.ids.next()),
-            actor(Handle::first_agent()),
+    fn give_agent(context: Context<'_>, human: &Sender, level: Level, lane: LaneId) {
+        let request = GiveGrant {
+            actor: Reference::Name(Handle::first_agent()),
             level,
-            scope,
-        );
-        let mut changes = Changes::new(Cause::system(actor(Handle::system())), context.clock.now());
+            lane: Some(Reference::Id(lane)),
+        };
 
-        changes.add(context.ids, Change::Grant(grant));
-        writer.prepare(changes).unwrap().commit().unwrap();
+        give_grant(context, human, request).result.unwrap();
     }
 
     #[test]
@@ -636,7 +807,7 @@ mod tests {
             Handle::new("greg").unwrap(),
         )
         .unwrap();
-        let agent = sender(&secrets.agent);
+        let [human, agent] = [&secrets.human, &secrets.agent].map(sender);
         let load = |key| load_lane(context, &agent, key);
 
         let missing = load("SHOP").unwrap_err();
@@ -660,18 +831,18 @@ mod tests {
                 description: None,
                 local_agent_works: false,
             };
-            let created = create_lane(context, &sender(&secrets.human), request);
+            let created = create_lane(context, &human, request);
 
-            Scope::Lane(LaneId::new(created.result.unwrap().id))
+            LaneId::new(created.result.unwrap().id)
         });
 
-        give_agent(context, Level::Admin, eng);
+        give_agent(context, &human, Level::Admin, eng);
         assert_eq!(load("SHOP").unwrap_err(), missing);
         assert_eq!(load("ENG").unwrap(), "ENG");
 
         // `submit` shows the lane, so the caller can learn the level it needs.
         for level in [Level::Submit, Level::Read, Level::Work] {
-            give_agent(context, level, shop);
+            give_agent(context, &human, level, shop);
 
             let denied = load("SHOP").unwrap_err();
 
@@ -681,7 +852,7 @@ mod tests {
             assert!(denied.message.contains("admin on the lane SHOP."));
         }
 
-        give_agent(context, Level::Admin, shop);
+        give_agent(context, &human, Level::Admin, shop);
         assert_eq!(load("SHOP").unwrap(), "SHOP");
     }
 }

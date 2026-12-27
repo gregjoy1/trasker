@@ -1,34 +1,35 @@
 use std::collections::BTreeMap;
 
 use trasker_domain::{
-    LongText, Name, StatusId, TaskId, TextError, Timestamp,
+    LongText, Name, TaskId, Timestamp,
     access::{LaneSight, Level, Origin, Scope},
     flow::{StatusChoice, StatusType},
     work::{
         CalculatedValues, CreateTaskError, ExternalRef, LabelChoice, Metadata, MetadataKey,
-        MetadataValue, NewTask, Priority, SavedTask, StatusUnknown, Task, TaskOrder, TaskPlace,
-        TaskSort, TimeRange, Title,
+        MetadataValue, NewTask, Priority, SavedTask, Task, TaskOrder, TaskPlace, TaskSort,
+        TimeRange, Title,
     },
 };
 use trasker_protocol::{
-    self as protocol, Choice, ExternalOrigin, LinkedActor, LinkedLane, LinkedStatus, LinkedTask,
-    Page, TaskOrKey, time_from_text, time_to_text,
+    self as protocol, Choice, LinkedActor, LinkedLane, LinkedStatus, LinkedTask, Page, TaskOrKey,
+    time_from_text, time_to_text,
 };
 
 use super::{
     filter::{RequestedFilter, UsedFilters, obstacles},
-    holder::{ReplyAssignment, actor_reference, find_actor},
+    holder::ReplyAssignment,
     label::{label_choices, label_error, linked_labels, visible_labels},
     metadata::metadata_values,
     relation::{NewRelations, RequestedRelation, follow_mentions, linked_task, others_of_new_task},
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
-    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
+    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Sender,
     TaskReference,
+    access::{find_actor, reply_origin, requested_origin},
     caller::Caller,
     fields::{Fields, FromFields, Problem},
-    flow::{linked_status, reply_type, requested_type},
+    flow::{linked_status, named_status, reply_type, requested_type, status_error},
     metadata,
     reply::Reply,
     store::{Change, ListedTask, OtherTask, Reader, StoreError, TaskSelection},
@@ -92,14 +93,6 @@ impl FromFields for CreateTask {
     }
 }
 
-/// Reads the name or the identifier of a status.
-pub(super) fn named_status(text: String) -> Result<StatusChoice, TextError> {
-    Ok(match Reference::parse(text, StatusId::new, Name::new)? {
-        Reference::Id(id) => StatusChoice::Id(id),
-        Reference::Name(name) => StatusChoice::Name(name),
-    })
-}
-
 /// Reads the status that a request selects, with its name or with its type.
 #[expect(
     clippy::option_option,
@@ -130,13 +123,15 @@ pub fn create_task(
     request: CreateTask,
 ) -> Answer<TaskOrKey> {
     context.command(sender, request, |reader, caller, request| {
-        let (lane, permit) = caller.lane(reader, &request.lane)?;
+        let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
 
         if let Some(external_ref) = &request.external_ref
             && let Some(first) = reader.task_by_external_ref(external_ref)?
         {
             return Ok((permit.changes(), first));
         }
+
+        lane.check_use(Level::Submit)?;
 
         let parent = match &request.parent {
             Some(parent) => Some(requested_parent(reader, caller, parent)?),
@@ -163,7 +158,7 @@ pub fn create_task(
         let statuses = reader.lane_statuses(lane.id())?;
         let labels = visible_labels(reader, caller)?;
         let task = Task::create(&lane, &statuses, &labels, new).map_err(|error| match error {
-            CreateTaskError::StatusUnknown(unknown) => status_unknown(unknown),
+            CreateTaskError::Status(error) => status_error(error),
             CreateTaskError::Label(error) => label_error(error),
             CreateTaskError::ParentClosed(error) => parent_closed(reader, error),
         })?;
@@ -235,7 +230,7 @@ impl FromFields for ListTasks {
         let lanes = fields.list("lane", LaneReference::of_lane);
         let closed = fields.choice("closed");
         let filter = RequestedFilter::from_fields(fields);
-        let assignees = fields.list("assignee", actor_reference);
+        let assignees = fields.list("assignee", ActorReference::of_actor);
         let sessions = fields.list("assignee_session", Name::new);
         let is_held = fields.optional_choice("held");
         let priorities = fields.some_of("priority");
@@ -462,7 +457,7 @@ fn row(caller: &Caller, task: &ListedTask) -> Result<protocol::TaskRow, StoreErr
         assignee: assignment.assignee,
         assignee_session: assignment.session,
         taken_at: assignment.taken_at,
-        origin: origin(task.origin),
+        origin: reply_origin(task.origin),
         external_ref: task.external_ref.as_ref().map(ToString::to_string),
         has_description: task.has_description,
         calculated: reply_values(calculated),
@@ -556,8 +551,13 @@ fn reply(
         assignee: assignment.assignee,
         assignee_session: assignment.session,
         taken_at: assignment.taken_at,
-        description: task.description().map(ToString::to_string),
-        origin: origin(task.origin()),
+        description: task
+            .description()
+            .map(|description| description.text.to_string()),
+        description_origin: task
+            .description()
+            .map(|description| reply_origin(description.origin)),
+        origin: reply_origin(task.origin()),
         external_ref: task.external_ref().map(ToString::to_string),
         metadata: metadata::to_json(task.metadata()).into_iter().collect(),
         calculated: reply_values(calculated),
@@ -602,32 +602,6 @@ pub(crate) fn time_text(time: Timestamp) -> Result<String, StoreError> {
     time_to_text(time).ok_or_else(|| {
         StoreError::Damaged(format!("no calendar has the time {}", time.unix_millis()))
     })
-}
-
-pub(super) fn status_unknown(StatusUnknown(choice): StatusUnknown) -> OperationError {
-    let (object, name) = match choice {
-        Some(StatusChoice::Id(id)) => ("status", id.to_string()),
-        Some(StatusChoice::Name(name)) => ("status", name.to_string()),
-        Some(StatusChoice::Type(status_type)) => {
-            ("status type", reply_type(status_type).name().to_owned())
-        }
-        None => return StoreError::Damaged("a lane has no default status".to_owned()).into(),
-    };
-
-    OperationError::NotFound { object, name }
-}
-
-fn origin(origin: Origin) -> protocol::Origin {
-    match origin {
-        Origin::Internal => protocol::Origin::Internal,
-        Origin::External => protocol::Origin::External,
-    }
-}
-
-fn requested_origin(origin: ExternalOrigin) -> Origin {
-    match origin {
-        ExternalOrigin::External => Origin::External,
-    }
 }
 
 fn priority(priority: Priority) -> protocol::Priority {

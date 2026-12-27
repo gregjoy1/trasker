@@ -1,16 +1,14 @@
 //! The operations for labels.
 
-use std::fmt::Debug;
-
 use serde_json::{Value, json};
 use trasker_domain::{
     access::{Level, Scope},
     events::EventData,
 };
 use trasker_operations::{
-    Answer, Context, OperationError, Sender,
+    OperationError, Sender,
     events::list_events,
-    fields::{FromFields, Mistakes, ResponseTo},
+    fields::Mistakes,
     work::{
         CreateLabel, UpdateLabel, archive_label, create_label, list_labels, restore_label,
         update_label,
@@ -18,22 +16,9 @@ use trasker_operations::{
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Label};
 
-use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
+use crate::common::{TestWorkspace, all_events, read, refused, run, stored_changes};
 
 const MISSING: &str = "01900000-0000-7000-8000-000000000000";
-
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
-
-fn run<Q: FromFields>(
-    workspace: &TestWorkspace,
-    sender: &Sender,
-    steps: Steps<Q>,
-    request: &Value,
-) -> Result<ResponseTo<Q>, ErrorBody> {
-    steps(workspace.context(), sender, read(request).unwrap())
-        .result
-        .map_err(|error| error.body())
-}
 
 /// Makes a label as the human.
 fn add(workspace: &TestWorkspace, request: &Value) -> Label {
@@ -54,14 +39,6 @@ fn names(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Vec<Str
         // Each workspace has these.
         .filter(|name| name != "ready-for-agent" && !name.starts_with("wayfinder:"))
         .collect()
-}
-
-fn refused<T: Debug>(result: Result<T, ErrorBody>, code: &str) -> ErrorBody {
-    let error = result.unwrap_err();
-
-    assert_eq!(error.code, code, "{error:?}");
-
-    error
 }
 
 #[test]
@@ -434,8 +411,7 @@ fn a_repeat_shows_a_label_only_to_a_caller_that_can_read_it() {
         created
     );
 
-    // No operation can revoke a grant yet.
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     let hidden = refused(run(&workspace, &agent, create_label, &request), "not_found");
 

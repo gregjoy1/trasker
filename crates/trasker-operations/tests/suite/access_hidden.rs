@@ -1,0 +1,567 @@
+//! What a caller learns about objects that it cannot read: nothing.
+//! `docs/design/errors.md`, "Hidden objects".
+
+#![warn(clippy::wildcard_enum_match_arm)]
+
+use serde_json::{Value, json};
+use trasker_domain::{Timestamp, access::Level};
+use trasker_operations::Sender;
+use trasker_protocol::{ErrorClass, Method, Operation};
+
+use crate::{
+    common::{NOW, TestWorkspace, all_events},
+    send::send,
+};
+
+/// How a request names the objects of a lane.
+struct Names {
+    /// The key or the identifier.
+    lane: String,
+    /// The key or the identifier.
+    task: String,
+    /// The name or the identifier.
+    label: String,
+    /// The name or the identifier.
+    status: String,
+    label_id: String,
+    status_id: String,
+    grant: String,
+    token: String,
+    /// The identifiers of all objects, which `event list` accepts.
+    subjects: Vec<String>,
+}
+
+fn human(workspace: &TestWorkspace, operation: Operation, request: &Value) -> Value {
+    send(workspace, &workspace.human(), operation, request).unwrap()
+}
+
+fn id(object: &Value) -> String {
+    object["id"].as_str().unwrap().to_owned()
+}
+
+/// Makes `ENG`, which the agent administers, and `HR`, which it cannot see.
+/// `ENG-1` mentions `HR-1`. The human holds `HR-1`, and changed it after its
+/// creation. Gives the names in `HR`, and then the same names as identifiers.
+fn with_hidden_lane() -> (TestWorkspace, [Names; 2]) {
+    let workspace = TestWorkspace::new();
+    let human = |operation, request| human(&workspace, operation, &request);
+
+    for lane in ["ENG", "HR"] {
+        workspace.add_lane(lane);
+    }
+
+    workspace.add_actor("builder", "agent", &json!({}));
+    workspace.give_agent(Level::Admin, workspace.lane_scope("ENG"));
+
+    let lane = id(&human(Operation::LaneShow, json!({"lane": "HR"})));
+    let label = id(&human(
+        Operation::LabelCreate,
+        json!({"lane": "HR", "name": "salary"}),
+    ));
+    let status = id(&human(
+        Operation::StatusCreate,
+        json!({"lane": "HR", "name": "Interview", "type": "active"}),
+    ));
+    let task = human(
+        Operation::TaskCreate,
+        json!({"lane": "HR", "title": "Dismiss Tom"}),
+    );
+    let version = &task["version"];
+
+    human(
+        Operation::TaskUpdate,
+        json!({"task": "HR-1", "version": version, "title": "Dismiss Ann"}),
+    );
+    human(Operation::TaskTake, json!({"task": "HR-1"}));
+    human(
+        Operation::TaskCreate,
+        json!({"lane": "HR", "title": "Second", "relates_to": ["HR-1"]}),
+    );
+    human(
+        Operation::TaskCreate,
+        json!({"lane": "ENG", "title": "One", "description": "#HR-1"}),
+    );
+
+    let grant = id(&human(
+        Operation::GrantGive,
+        json!({"actor": "builder", "level": "read", "lane": "HR"}),
+    ));
+    let token = id(&human(Operation::TokenCreate, json!({"actor": "builder"})));
+    let relations = human(Operation::EventList, json!({"type": "relation"}));
+    let relations = relations["items"].as_array().unwrap();
+
+    assert_eq!(relations.len(), 2);
+
+    let mut subjects: Vec<_> = relations
+        .iter()
+        .map(|event| id(&event["subject"]))
+        .collect();
+    let task = id(&task);
+
+    subjects.extend([&lane, &label, &status, &task, &grant, &token].map(Clone::clone));
+
+    let names = |[lane, task, label_name, status_name]: [&str; 4]| Names {
+        lane: lane.to_owned(),
+        task: task.to_owned(),
+        label: label_name.to_owned(),
+        status: status_name.to_owned(),
+        label_id: label.clone(),
+        status_id: status.clone(),
+        grant: grant.clone(),
+        token: token.clone(),
+        subjects: subjects.clone(),
+    };
+    let both = [
+        names(["HR", "HR-1", "salary", "Interview"]),
+        names([&lane, &task, &label, &status]),
+    ];
+
+    (workspace, both)
+}
+
+/// Names of the same form, without an object.
+fn missing_names() -> [Names; 2] {
+    const MISSING: &str = "01900000-0000-7000-8000-000000000000";
+
+    [["NONE", "NONE-1", "missing", "Missing"], [MISSING; 4]].map(|[lane, task, label, status]| {
+        let missing = || MISSING.to_owned();
+
+        Names {
+            lane: lane.to_owned(),
+            task: task.to_owned(),
+            label: label.to_owned(),
+            status: status.to_owned(),
+            label_id: missing(),
+            status_id: missing(),
+            grant: missing(),
+            token: missing(),
+            subjects: vec![missing(); 8],
+        }
+    })
+}
+
+/// The requests of an operation that name an object of `Names`, with the name.
+/// `ENG-1` has this version. A new operation does not compile without them.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is a list with one entry for each operation"
+)]
+fn naming(operation: Operation, names: &Names, version: &Value) -> Vec<(Value, String)> {
+    let Names {
+        lane,
+        task,
+        label,
+        status,
+        label_id,
+        status_id,
+        grant,
+        token,
+        subjects,
+    } = names;
+    let of_lane = |request: Value| (request, lane.clone());
+    let of_task = |request: Value| (request, task.clone());
+    let of_label = |request: Value| (request, label.clone());
+    let of_status = |request: Value| (request, status.clone());
+
+    match operation {
+        // They name no object, or only actors, and each actor knows all handles.
+        Operation::ActorCreate
+        | Operation::ActorDeactivate
+        | Operation::ActorList
+        | Operation::ActorReactivate
+        | Operation::ActorShow
+        | Operation::ActorUpdate
+        | Operation::GrantList
+        | Operation::LaneList
+        | Operation::TokenCreate
+        | Operation::TokenList
+        | Operation::WorkspaceShow
+        | Operation::WorkspaceUpdate
+        // Only a workspace admin can learn that a key is in use.
+        | Operation::LaneCreate => Vec::new(),
+        Operation::EventList => subjects
+            .iter()
+            .chain([lane, task])
+            .map(|subject| (json!({"subject": subject}), subject.clone()))
+            .chain([of_lane(json!({"lane": ["ENG", lane]}))])
+            .collect(),
+        Operation::GrantGive => vec![of_lane(
+            json!({"actor": "greg", "level": "read", "lane": lane}),
+        )],
+        Operation::GrantRevoke => vec![(json!({"grant": grant}), grant.clone())],
+        Operation::LabelArchive | Operation::LabelRestore => {
+            vec![(json!({"label": label_id}), label_id.clone())]
+        }
+        Operation::LabelUpdate => {
+            vec![(json!({"label": label_id, "name": "new"}), label_id.clone())]
+        }
+        Operation::LabelCreate => vec![of_lane(json!({"lane": lane, "name": "new"}))],
+        Operation::LabelList
+        | Operation::LaneArchive
+        | Operation::LaneRestore
+        | Operation::LaneShow => vec![of_lane(json!({"lane": lane}))],
+        Operation::LaneUpdate => vec![
+            of_lane(json!({"lane": lane, "name": "New"})),
+            of_status(json!({"lane": "ENG", "default_status": status})),
+        ],
+        Operation::RelationAdd | Operation::RelationRemove => vec![
+            of_task(json!({"task": "ENG-1", "type": "relates_to", "other": task})),
+            of_task(json!({"task": task, "type": "relates_to", "other": "ENG-1"})),
+            of_task(json!({"task": task, "type": "relates_to", "other": task})),
+            // This relation exists, between two hidden tasks.
+            of_task(json!({"task": task, "type": "relates_to", "other": "HR-2"})),
+        ],
+        Operation::RelationList | Operation::TaskShow | Operation::TaskTake => {
+            vec![of_task(json!({"task": task}))]
+        }
+        Operation::StatusArchive | Operation::StatusRestore => {
+            vec![(json!({"status": status_id}), status_id.clone())]
+        }
+        Operation::StatusUpdate => {
+            vec![(json!({"status": status_id, "name": "New"}), status_id.clone())]
+        }
+        Operation::StatusCreate => {
+            vec![of_lane(json!({"lane": lane, "name": "New", "type": "active"}))]
+        }
+        Operation::StatusReorder => vec![
+            of_lane(json!({"lane": lane, "statuses": ["Todo"]})),
+            of_status(json!({"lane": "ENG", "statuses": [status]})),
+        ],
+        Operation::TaskAssign => vec![of_task(
+            json!({"task": task, "assignee": "agent", "expected_assignee": null}),
+        )],
+        Operation::TaskCreate => ["blocks", "blocked_by", "duplicates", "duplicated_by",
+                                  "relates_to", "spawned_from", "spawned"]
+            .iter()
+            .map(|relation| {
+                of_task(json!({"lane": "ENG", "title": "New", *relation: [task]}))
+            })
+            .chain([
+                of_lane(json!({"lane": lane, "title": "New"})),
+                of_task(json!({"lane": "ENG", "title": "New", "parent": task})),
+                of_label(json!({"lane": "ENG", "title": "New", "labels": [label]})),
+                of_status(json!({"lane": "ENG", "title": "New", "status": status})),
+            ])
+            .collect(),
+        Operation::TaskList | Operation::TaskNext => vec![
+            of_lane(json!({"lane": ["ENG", lane]})),
+            of_task(json!({"parent": task})),
+            of_task(json!({"below": task})),
+            of_label(json!({"label": label})),
+            of_label(json!({"without_label": label})),
+            of_status(json!({"status": status})),
+        ],
+        Operation::TaskMoveLane => vec![
+            of_task(json!({"task": task, "version": 1, "lane": "ENG"})),
+            of_lane(json!({"task": "ENG-1", "version": version, "lane": lane})),
+        ],
+        Operation::TaskRelease => vec![of_task(
+            json!({"task": task, "expected_assignee": null}),
+        )],
+        Operation::TaskSetMetadata => vec![
+            of_task(json!({"task": task, "metadata": {"ci.run": 1}})),
+            of_task(json!({"task": task, "version": 1, "metadata": {"ci.run": 1}})),
+        ],
+        Operation::TaskSetStatus => vec![
+            of_task(json!({"task": task, "version": 1, "status": "Todo"})),
+            of_status(json!({"task": "ENG-1", "version": version, "status": status})),
+        ],
+        Operation::TaskUpdate => vec![
+            of_task(json!({"task": task, "version": 1, "title": "New"})),
+            of_task(json!({"task": "ENG-1", "version": version, "parent": task})),
+            of_label(json!({"task": "ENG-1", "version": version, "add_labels": [label]})),
+            of_label(json!({"task": "ENG-1", "version": version, "remove_labels": [label]})),
+        ],
+        Operation::TokenRevoke => vec![(json!({"token": token}), token.clone())],
+    }
+}
+
+/// The requests have an old version and an old holder of the hidden task. The
+/// check of the access comes first, so they do not change the error.
+#[test]
+fn a_hidden_object_gives_the_full_error_of_a_missing_one() {
+    let (workspace, hidden) = with_hidden_lane();
+    let agent = workspace.agent();
+    let version = &human(&workspace, Operation::TaskShow, &json!({"task": "ENG-1"}))["version"];
+    let events = all_events(&workspace);
+    let refused = |operation, (request, name): (Value, String)| {
+        let error = send(&workspace, &agent, operation, &request).unwrap_err();
+
+        assert_eq!(error.class, ErrorClass::NotFound, "{operation:?} {request}");
+        assert_eq!(error.details["name"], *name, "{operation:?} {request}");
+
+        // The class, the code, the message and the details.
+        let text = serde_json::to_string(&error).unwrap();
+
+        (request, text.replace(&name, "<name>"))
+    };
+
+    for (hidden, missing) in hidden.iter().zip(&missing_names()) {
+        for operation in Operation::ALL {
+            let hidden = naming(operation, hidden, version);
+            let missing = naming(operation, missing, version);
+
+            assert_eq!(hidden.len(), missing.len(), "{operation:?}");
+
+            for (hidden, missing) in hidden.into_iter().zip(missing) {
+                let (request, of_hidden) = refused(operation, hidden);
+                let (_, of_missing) = refused(operation, missing);
+
+                assert_eq!(of_hidden, of_missing, "{operation:?} {request}");
+            }
+        }
+    }
+
+    assert_eq!(all_events(&workspace), events);
+}
+
+/// Each actor can see all handles, so only an actor that exists can give
+/// `access_denied`.
+#[test]
+fn an_unknown_actor_gives_the_same_error_at_each_level() {
+    let workspace = TestWorkspace::new();
+
+    workspace.add_lane("ENG");
+    workspace.add_actor("reader", "agent", &json!({}));
+
+    let requests = |actor: &str| {
+        [
+            (
+                Operation::ActorUpdate,
+                json!({"actor": actor, "display_name": "Anna"}),
+            ),
+            (Operation::ActorDeactivate, json!({"actor": actor})),
+            (Operation::ActorReactivate, json!({"actor": actor})),
+            (Operation::TokenCreate, json!({"actor": actor})),
+            (
+                Operation::GrantGive,
+                json!({"actor": actor, "level": "read", "whole_workspace": true}),
+            ),
+            (
+                Operation::GrantGive,
+                json!({"actor": actor, "level": "read", "lane": "ENG"}),
+            ),
+        ]
+    };
+    let error = |sender: &Sender, (operation, request): (Operation, Value)| {
+        send(&workspace, sender, operation, &request).unwrap_err()
+    };
+    let assert_unknown = || {
+        for request in requests("nobody") {
+            let [of_agent, of_admin] = [workspace.agent(), workspace.human()]
+                .map(|sender| error(&sender, request.clone()));
+
+            assert_eq!(of_agent.code, "not_found", "{request:?}");
+            assert_eq!(of_agent.details["object"], "actor", "{request:?}");
+            assert_eq!(
+                serde_json::to_string(&of_agent).unwrap(),
+                serde_json::to_string(&of_admin).unwrap()
+            );
+        }
+    };
+
+    assert_unknown();
+    workspace.give_agent(Level::Read, workspace.lane_scope("ENG"));
+    assert_unknown();
+
+    for request in requests("reader") {
+        assert_eq!(
+            error(&workspace.agent(), request.clone()).code,
+            "access_denied",
+            "{request:?}"
+        );
+    }
+}
+
+/// The requests that show everything that the agent can see.
+fn views(operation: Operation) -> Vec<Value> {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the caller gives only queries, and a new one stops the test"
+    )]
+    match operation {
+        Operation::ActorShow => vec![json!({"actor": "greg"}), json!({"actor": "builder"})],
+        Operation::EventList => vec![
+            json!({}),
+            json!({"newest_first": true}),
+            json!({"lane": "ENG"}),
+            json!({"type": ["relation", "grant", "token"]}),
+        ],
+        Operation::ActorList
+        | Operation::GrantList
+        | Operation::LabelList
+        | Operation::LaneList
+        | Operation::TokenList
+        | Operation::WorkspaceShow => vec![json!({})],
+        Operation::LaneShow => vec![json!({"lane": "ENG"})],
+        Operation::TaskList => vec![
+            json!({}),
+            json!({"closed": true, "sort": "updated_at"}),
+            json!({"below": "ENG-1"}),
+            json!({"blocked": true}),
+        ],
+        Operation::RelationList | Operation::TaskShow => {
+            vec![json!({"task": "ENG-1"}), json!({"task": "ENG-2"})]
+        }
+        other => unreachable!("{other:?} has no view"),
+    }
+}
+
+/// All replies to the queries of a caller. A list comes in pages of one row, so
+/// that each row also has its cursor.
+fn everything(workspace: &TestWorkspace, sender: &Sender) -> Vec<(Operation, Value)> {
+    let mut replies = Vec::new();
+
+    for operation in Operation::ALL {
+        if operation.entry().method != Method::Get {
+            continue;
+        }
+
+        for mut request in views(operation) {
+            let is_list = operation.entry().name == "list";
+
+            if is_list {
+                request["limit"] = 1.into();
+            }
+
+            loop {
+                let reply = send(workspace, sender, operation, &request).unwrap();
+                let cursor = reply["next_cursor"].clone();
+
+                replies.push((operation, reply));
+
+                if cursor.is_null() {
+                    break;
+                }
+
+                request["after"] = cursor;
+            }
+        }
+    }
+
+    replies
+}
+
+/// Changes that the agent cannot see. They need no version.
+fn changes_in_hidden_lanes(names: &Names) -> Vec<(Operation, Value)> {
+    vec![
+        (
+            Operation::LaneUpdate,
+            json!({"lane": "HR", "name": "People"}),
+        ),
+        (
+            Operation::StatusUpdate,
+            json!({"status": names.status_id, "name": "Call"}),
+        ),
+        (Operation::StatusArchive, json!({"status": names.status_id})),
+        (
+            Operation::LabelUpdate,
+            json!({"label": names.label_id, "name": "pay"}),
+        ),
+        (Operation::LabelArchive, json!({"label": names.label_id})),
+        (Operation::LabelCreate, json!({"lane": "HR", "name": "new"})),
+        (Operation::GrantRevoke, json!({"grant": names.grant})),
+        (
+            Operation::GrantGive,
+            json!({"actor": "builder", "level": "read", "lane": "ENG"}),
+        ),
+        (
+            Operation::GrantGive,
+            json!({"actor": "builder", "level": "work", "whole_workspace": true}),
+        ),
+        (Operation::TokenRevoke, json!({"token": names.token})),
+        (Operation::TokenCreate, json!({"actor": "builder"})),
+        (Operation::ActorDeactivate, json!({"actor": "builder"})),
+        (
+            Operation::TaskCreate,
+            json!({"lane": "HR", "title": "Third", "description": "#ENG-1 #ENG-2",
+                   "parent": "HR-1", "external_ref": "mail 1"}),
+        ),
+        (
+            Operation::RelationAdd,
+            json!({"task": "HR-3", "type": "blocks", "other": "HR-1"}),
+        ),
+        (
+            Operation::RelationRemove,
+            json!({"task": "HR-2", "type": "relates_to", "other": "HR-1"}),
+        ),
+        (
+            Operation::TaskSetMetadata,
+            json!({"task": "HR-1", "metadata": {"ci.run": 1}}),
+        ),
+        (Operation::TaskNext, json!({"lane": "HR"})),
+        (Operation::LaneArchive, json!({"lane": "LEGAL"})),
+        (Operation::LaneRestore, json!({"lane": "LEGAL"})),
+        (
+            Operation::LaneCreate,
+            json!({"key": "BOARD", "name": "Board"}),
+        ),
+    ]
+}
+
+#[test]
+fn changes_of_hidden_objects_change_no_list_and_no_cursor() {
+    let (mut workspace, [names, _]) = with_hidden_lane();
+
+    workspace.revoke_all_of_agent();
+    workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
+    workspace.add_lane("LEGAL");
+    // `ENG-2` has links to a hidden task, which show only its key and if it is
+    // open.
+    human(
+        &workspace,
+        Operation::TaskCreate,
+        &json!({"lane": "ENG", "title": "Two", "parent": "ENG-1", "blocked_by": ["HR-1"],
+                "relates_to": ["HR-1"]}),
+    );
+
+    let before = everything(&workspace, &workspace.agent());
+
+    workspace.set_time(Timestamp::from_unix_millis(NOW.unix_millis() + 60_000));
+
+    let version = |task: &str| {
+        human(&workspace, Operation::TaskShow, &json!({"task": task}))["version"].clone()
+    };
+    let change = |operation: Operation, request: Value| {
+        let events = all_events(&workspace).len();
+        let reply = human(&workspace, operation, &request);
+
+        assert!(all_events(&workspace).len() > events, "{operation:?}");
+        assert_eq!(
+            everything(&workspace, &workspace.agent()),
+            before,
+            "{operation:?} {request}"
+        );
+
+        reply
+    };
+
+    for (operation, request) in changes_in_hidden_lanes(&names) {
+        change(operation, request);
+    }
+
+    for (operation, task, values) in [
+        (
+            Operation::TaskUpdate,
+            "HR-1",
+            json!({"title": "New", "description": "#ENG-1 #ENG-2", "priority": "urgent"}),
+        ),
+        (
+            Operation::TaskSetStatus,
+            "HR-1",
+            json!({"status_type": "active"}),
+        ),
+        (Operation::TaskMoveLane, "HR-3", json!({"lane": "LEGAL"})),
+        (
+            Operation::TaskSetStatus,
+            "LEGAL-1",
+            json!({"status_type": "done"}),
+        ),
+    ] {
+        let mut request = values;
+
+        request["task"] = task.into();
+        request["version"] = version(task);
+        change(operation, request);
+    }
+}

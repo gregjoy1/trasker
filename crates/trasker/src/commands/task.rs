@@ -1,25 +1,23 @@
 use std::collections::BTreeMap;
 
-use clap::{
-    Args, Subcommand, ValueEnum,
-    builder::{PossibleValuesParser, TypedValueParser},
-};
+use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use trasker_protocol::{
     AssignTask, Call, Choice, CreateTask, ExpectedHolder, ExternalOrigin, LinkedLabel, ListTasks,
-    NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus,
-    ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort,
-    UpdateTask,
+    MoveTaskLane, NextTask, Origin, Page, PageRequest, Priority, ReleaseTask, SetTaskMetadata,
+    SetTaskStatus, ShowTask, StatusType, TakeTask, TakenTask, Task, TaskFilter, TaskOrKey, TaskRow,
+    TaskSort, UpdateTask,
 };
 
 use super::{
-    Completion, PageArguments, call, call_with, edit, exchange, key, keys, list,
+    Completion, PageArguments, call, call_with, choices, edit, exchange, key, keys, list,
     relation::RelationArguments,
 };
 use crate::{
     arguments::CommonArguments,
     error::{ClientError, ReadValues},
     output::Output,
+    prompt::confirm,
     selection::Selection,
     text_argument::TextArguments,
     time::{length_since, local_time, time_argument, time_before_argument},
@@ -34,6 +32,9 @@ pub(crate) enum TaskCommand {
     /// List the open tasks that you can read, by priority and then by age. A task
     /// must match all filters
     List(Box<ListArguments>),
+    /// Move a task with its full history to a different lane. It gets a new key,
+    /// and the old one still finds it
+    MoveLane(MoveLaneArguments),
     /// Take the ready task with the highest priority, and then the oldest one, and
     /// print it in full. The exit code 3 says that no task is ready. The task must
     /// match all filters
@@ -422,6 +423,39 @@ pub(crate) struct SetStatusArguments {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct MoveLaneArguments {
+    /// The key of the task, such as `ENG-12`, or its identifier
+    task: String,
+
+    /// The key of the new lane, or its identifier
+    lane: String,
+
+    /// The name of a status of the new lane. Without it, the first status with
+    /// the type that the task has, or the default status of the lane. If the task
+    /// is already in the lane, use `trasker task set-status`
+    #[arg(long, value_name = "NAME", conflicts_with = "status_type")]
+    status: Option<String>,
+
+    /// Use the first status of this type
+    #[arg(long = "type", value_name = "TYPE", value_parser = choices::<StatusType>())]
+    status_type: Option<StatusType>,
+
+    /// The version that you read. The command is refused if the task changed
+    /// after it. An agent must always give it
+    #[arg(long, value_name = "NUMBER")]
+    version: Option<i64>,
+
+    /// If the new status has the type `canceled`, cancel all open sub-tasks too,
+    /// also those of sub-tasks and those in other lanes
+    #[arg(long)]
+    cancel_sub_tasks: bool,
+
+    /// Move the task without a question. Read first what the command warns about
+    #[arg(long)]
+    yes: bool,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct UpdateArguments {
     /// The key of the task, such as `ENG-12`, or its identifier
     task: String,
@@ -504,6 +538,12 @@ pub(super) fn run(
             call_with(&selection, output, &request, changed)
         }
         TaskCommand::List(arguments) => list_tasks(*arguments, common, output),
+        TaskCommand::MoveLane(arguments) => {
+            let selection = Selection::find(common)?;
+            let (request, read) = move_lane(arguments, &selection, output)?;
+
+            send_change(&selection, output, &request, read, changed)
+        }
         TaskCommand::Next(arguments) => return next(arguments, common, output),
         TaskCommand::Release(arguments) => {
             let selection = Selection::find(common)?;
@@ -825,6 +865,92 @@ fn set_status(
     Ok((request, read))
 }
 
+/// Reads the task before the question, so that the person decides about the task
+/// as it is now. There is no question if the task is already in the lane. If it
+/// moves after this read, it has a new version, and the server refuses the
+/// command.
+fn move_lane(
+    arguments: MoveLaneArguments,
+    selection: &Selection,
+    output: Output,
+) -> Result<(MoveTaskLane, ReadValues), ClientError> {
+    let MoveLaneArguments {
+        task,
+        lane,
+        status,
+        status_type,
+        version,
+        cancel_sub_tasks,
+        yes,
+    } = arguments;
+    let task = key(&task);
+    let lane = key(&lane);
+    let (version, read, shown) = task_to_move(version, &task, selection, output)?;
+
+    if !shown.is_some_and(|shown| is_in_lane(&shown, &lane)) {
+        output.preview(
+            "move_lane",
+            &format!(
+                "Move {task} to the lane {lane}.\n  \
+                 All readers of {lane} can then read the full history of the task, also old \
+                 texts.\n  \
+                 The task loses the labels of its old lane.\n  \
+                 If its assignee cannot work in {lane}, the task is released.\n  \
+                 For private work, make a new task in {lane}, and do not move this one."
+            ),
+        );
+        confirm("Move the task?", yes)?;
+    }
+
+    let request = MoveTaskLane {
+        task,
+        version,
+        lane,
+        status,
+        status_type,
+        cancel_sub_tasks,
+    };
+
+    Ok((request, read))
+}
+
+/// Gives the expected version, and the task if the caller can read it.
+fn task_to_move(
+    version: Option<i64>,
+    task: &str,
+    selection: &Selection,
+    output: Output,
+) -> Result<(i64, ReadValues, Option<Value>), ClientError> {
+    let Some(version) = version else {
+        let (version, shown) = read_version(task, selection, output)?;
+        let read = ReadValues {
+            version: Some(version),
+            ..ReadValues::default()
+        };
+
+        return Ok((version, read, Some(shown)));
+    };
+
+    // The command can be a repeat of a move to a lane that the caller cannot
+    // read. The server then still gives the first result.
+    let shown = match read_task(task, selection, output) {
+        Ok(shown) => Some(shown),
+        Err(ClientError::Server(body)) if body.code == "not_found" => None,
+        Err(error) => return Err(error),
+    };
+
+    Ok((version, ReadValues::default(), shown))
+}
+
+/// `lane` is a key or an identifier.
+fn is_in_lane(task: &Value, lane: &str) -> bool {
+    ["key", "id"].iter().any(|name| {
+        task["lane"][name]
+            .as_str()
+            .is_some_and(|value| value.eq_ignore_ascii_case(lane))
+    })
+}
+
 fn update(
     arguments: UpdateArguments,
     selection: &Selection,
@@ -890,6 +1016,19 @@ fn expected_version(
         return Ok(version);
     }
 
+    let (version, _) = read_version(task, selection, output)?;
+
+    read.version = Some(version);
+
+    Ok(version)
+}
+
+/// Reads the task, and gives its version too.
+fn read_version(
+    task: &str,
+    selection: &Selection,
+    output: Output,
+) -> Result<(i64, Value), ClientError> {
     if selection.request_id.is_some() {
         return Err(ClientError::RepeatNeedsVersion {
             task: task.to_owned(),
@@ -901,9 +1040,7 @@ fn expected_version(
         .as_i64()
         .ok_or(ClientError::ReplyNotKnown)?;
 
-    read.version = Some(version);
-
-    Ok(version)
+    Ok((version, shown))
 }
 
 impl ExpectedArguments {
@@ -1007,12 +1144,6 @@ fn send_change<C: Call>(
         },
         other => other,
     })
-}
-
-/// Permits the names of a fixed list, and shows them in the help.
-fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
-    PossibleValuesParser::new(T::ALL.iter().map(|choice| choice.name()))
-        .try_map(|name| T::from_name(&name).ok_or("it is not in the list"))
 }
 
 /// Does not repeat the description, because the caller just wrote it.
@@ -1168,6 +1299,13 @@ fn summary(task: &Task) -> String {
     }
 
     lines.push(format!("  Origin: {}", task.origin.name()));
+
+    // The description of an external task is always external.
+    if let Some(origin) = task.description_origin
+        && origin != task.origin
+    {
+        lines.push(format!("  Description origin: {}", origin.name()));
+    }
 
     if let Some(external_ref) = &task.external_ref {
         lines.push(format!("  External reference: {external_ref}"));

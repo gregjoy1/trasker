@@ -3,16 +3,18 @@ use std::fmt;
 use serde_json::{Value, json};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, LaneId, TaskId,
-    access::{Handle, Level, Scope, TokenInvalid},
+    ActorId, LaneId, Name, TaskId,
+    access::{AdminEnd, Handle, HandleTaken, LastAdmin, Level, Scope, TokenInvalid},
     events::RequestIdReused,
-    flow::{LaneKey, LaneKeyTaken},
+    flow::{ArchiveStatusError, LaneArchived, LaneInUse, LaneKey, LaneKeyTaken, StatusNameTaken},
     work::{LabelNameTaken, Metadata, MetadataFull, MetadataKey, TaskKey},
 };
-use trasker_protocol::{ErrorBody, ErrorClass};
+use trasker_protocol::{Choice, ErrorBody, ErrorClass};
 
 use crate::{
+    access::SecretError,
     fields::Mistakes,
+    flow::reply_type,
     store::{Reader, StoreError},
     work::{ChangedMetadata, ChangedTask, OpenWork, TaskHolder},
 };
@@ -49,9 +51,21 @@ pub enum OperationError {
         /// The scope in which the caller needs it.
         scope: DeniedScope,
     },
+    /// The handle belongs to an actor.
+    #[error(
+        "The handle {} is not available, and no handle is used again. Select a different one.",
+        .0.0
+    )]
+    HandleTaken(#[from] HandleTaken),
+    /// The computer cannot make a secret.
+    #[error(transparent)]
+    Secret(#[from] SecretError),
     /// The key belongs to a lane.
     #[error("The key {} is not available, and no key is used again. Select a different one.", .0.0)]
     LaneKeyTaken(#[from] LaneKeyTaken),
+    /// The workspace would have no active admin that has a usable token.
+    #[error("{}", last_admin_message(.0.0))]
+    LastAdmin(#[from] LastAdmin),
     /// The name belongs to a label. A lane and the workspace share their names.
     #[error(
         "The label name {} is not available, because each name must mean one label for a task. \
@@ -59,6 +73,16 @@ pub enum OperationError {
         .0.0
     )]
     LabelNameTaken(#[from] LabelNameTaken),
+    /// The name belongs to a status of the lane.
+    #[error(
+        "The status name {} is not available, because each name must mean one status of the lane. \
+         An archived status keeps its name. Select a different one.",
+        .0.0
+    )]
+    StatusNameTaken(#[from] StatusNameTaken),
+    /// The lane needs the status, or tasks are still there.
+    #[error("{}", archive_refused(.0))]
+    StatusNotArchived(#[from] ArchiveStatusError),
     /// New data cannot use an archived object.
     #[error("The {object} {name} is archived. Restore it, or use a different one.")]
     Archived {
@@ -67,6 +91,16 @@ pub enum OperationError {
         /// Its name.
         name: String,
     },
+    /// An archived lane and its contents are read-only.
+    #[error("The lane {} is archived, so it is read-only. Restore it, or use a different one.", .0.0)]
+    LaneArchived(#[from] LaneArchived),
+    /// The lane has work that no one could complete after an archive.
+    #[error(
+        "The lane {} has open tasks ({}), so it cannot be archived. Close the tasks, or move them \
+         to a different lane first.",
+        .0.lane, .0.open_tasks
+    )]
+    LaneInUse(#[from] LaneInUse),
     /// The caller read an old version of the task.
     #[error("{0}")]
     VersionConflict(Box<ChangedTask>),
@@ -112,8 +146,8 @@ pub enum OperationError {
     TaskClosed(TaskKey),
     /// The new assignee cannot do the task.
     #[error(
-        "The actor {handle} does not have the level work on the lane {lane}. Select a different \
-         actor."
+        "The actor {handle} is deactivated, or does not have the level work on the lane {lane}. \
+         Select a different actor."
     )]
     ActorLacksAccess {
         /// The permanent identifier of the actor.
@@ -129,6 +163,13 @@ pub enum OperationError {
     /// An open task would be below a closed one. It gives the closed parent.
     #[error("{0} is closed, so it cannot have an open sub-task. Reopen {0} first.")]
     ParentClosed(TaskKey),
+    /// A move to the lane that the task has selects a different status.
+    #[error(
+        "{0} is already in the lane {lane}, so this command does not change its status. Nothing \
+         changed. To change the status, use: trasker task set-status {0} <status>",
+        lane = .0.lane()
+    )]
+    AlreadyInLane(TaskKey),
     /// A metadata key does not have the value that the caller expected.
     #[error(
         "The metadata of {key} does not have the expected value of {}. Read the task again before \
@@ -161,6 +202,23 @@ pub enum OperationError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// A different token is sufficient after the end of a token. After the end of a
+/// grant or an actor, there must be a different admin.
+fn last_admin_message(ended: AdminEnd) -> &'static str {
+    match ended {
+        AdminEnd::Token => {
+            "This is the last token that a workspace admin can use, so nothing changed. First make \
+             a new token for a workspace admin: trasker token create <actor>"
+        }
+        AdminEnd::Grant | AdminEnd::Actor => {
+            "This would end the access of the last workspace admin that has a usable token, so \
+             nothing changed. First give this level to a different active actor: trasker grant \
+             give <actor> admin --whole-workspace. If that actor has no usable token, also make \
+             one: trasker token create <actor>"
+        }
+    }
 }
 
 /// A [`Scope`] with the name that a person knows.
@@ -250,20 +308,70 @@ impl OperationError {
                     .with("level", level_name(*level))
                     .with("scope", scope)
             }
+            Self::HandleTaken(HandleTaken(handle)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "actor")
+                    .with("handle", handle.as_str())
+            }
             Self::LaneKeyTaken(LaneKeyTaken(key)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "lane")
                     .with("key", key.as_str())
+            }
+            Self::LastAdmin(LastAdmin(ended)) => {
+                let object = match ended {
+                    AdminEnd::Grant => "grant",
+                    AdminEnd::Actor => "actor",
+                    AdminEnd::Token => "token",
+                };
+
+                ErrorBody::new(ErrorClass::Refused, "last_one", message)
+                    .with("object", object)
+                    .with("level", level_name(Level::Admin))
+                    .with("scope", json!({"type": "workspace"}))
             }
             Self::LabelNameTaken(LabelNameTaken(name)) => {
                 ErrorBody::new(ErrorClass::Refused, "name_taken", message)
                     .with("object", "label")
                     .with("name", name.as_str())
             }
+            Self::StatusNameTaken(StatusNameTaken(name)) => {
+                ErrorBody::new(ErrorClass::Refused, "name_taken", message)
+                    .with("object", "status")
+                    .with("name", name.as_str())
+            }
+            Self::StatusNotArchived(error) => {
+                let refused = |code, name: &Name| {
+                    ErrorBody::new(ErrorClass::Refused, code, message)
+                        .with("object", "status")
+                        .with("name", name.as_str())
+                };
+
+                match error {
+                    ArchiveStatusError::Default(name) => refused("last_one", name),
+                    ArchiveStatusError::LastOfType { name, status_type } => {
+                        refused("last_one", name).with("type", reply_type(*status_type).name())
+                    }
+                    ArchiveStatusError::InUse { name, open_tasks } => {
+                        refused("in_use", name).with("open_tasks", *open_tasks)
+                    }
+                }
+            }
             Self::Archived { object, name } => {
                 ErrorBody::new(ErrorClass::Refused, "archived", message)
                     .with("object", *object)
                     .with("name", name.as_str())
+            }
+            Self::LaneArchived(LaneArchived(key)) => {
+                ErrorBody::new(ErrorClass::Refused, "archived", message)
+                    .with("object", "lane")
+                    .with("name", key.as_str())
+            }
+            Self::LaneInUse(LaneInUse { lane, open_tasks }) => {
+                ErrorBody::new(ErrorClass::Refused, "in_use", message)
+                    .with("object", "lane")
+                    .with("name", lane.as_str())
+                    .with("open_tasks", *open_tasks)
             }
             Self::VersionConflict(changed) => {
                 let body = ErrorBody::new(ErrorClass::Conflict, "version_conflict", message);
@@ -312,6 +420,11 @@ impl OperationError {
                 ErrorBody::new(ErrorClass::Refused, "parent_closed", message)
                     .with("parent", parent.to_string())
             }
+            Self::AlreadyInLane(key) => {
+                ErrorBody::new(ErrorClass::Refused, "already_in_lane", message)
+                    .with("key", key.to_string())
+                    .with("lane", key.lane().as_str())
+            }
             Self::MetadataChanged(ChangedMetadata {
                 task,
                 key,
@@ -345,13 +458,32 @@ impl OperationError {
                 "The server cannot use its store. The disk can be full. Tell a human, and \
                  repeat the command after the correction.",
             ),
-            Self::Store(
+            Self::Secret(_)
+            | Self::Store(
                 StoreError::InUse
                 | StoreError::NotAStore
                 | StoreError::NewerFormat { .. }
                 | StoreError::Damaged(_),
             ) => ErrorBody::internal(),
         }
+    }
+}
+
+fn archive_refused(error: &ArchiveStatusError) -> String {
+    match error {
+        ArchiveStatusError::Default(name) => format!(
+            "The status {name} is the default status of its lane, so it cannot be archived. First \
+             give the lane a different one: trasker lane update <lane> --default-status <status>"
+        ),
+        ArchiveStatusError::LastOfType { name, status_type } => format!(
+            "The status {name} is the last one of its lane with the type {}, so it cannot be \
+             archived. First make or restore a different one.",
+            reply_type(*status_type).name()
+        ),
+        ArchiveStatusError::InUse { name, open_tasks } => format!(
+            "The status {name} has open tasks ({open_tasks}), so it cannot be archived. Move the \
+             tasks to a different status first."
+        ),
     }
 }
 

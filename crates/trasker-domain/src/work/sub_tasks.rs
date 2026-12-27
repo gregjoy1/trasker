@@ -96,13 +96,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        ActorId, Changed, Name, StatusId, Timestamp,
+        ActorId, Changed, Edit, Name, StatusId, Timestamp,
         access::Origin,
         events::{EventNumber, Replaced},
         flow::{Status, StatusChoice, StatusType, StoredStatus},
         work::{
-            ChangedStatus, Edit, Metadata, NewParent, Priority, SavedTask, SetStatusError,
-            StatusFacts, StoredTask, SubTaskChoice, TaskKey, TaskUpdate, Title, UpdateTaskError,
+            ChangedStatus, Metadata, NewParent, Priority, SavedTask, SetStatusError, StatusFacts,
+            StoredTask, SubTaskChoice, TaskKey, TaskUpdate, Title, UpdateTaskError,
         },
     };
 
@@ -134,6 +134,9 @@ mod tests {
                     name: Name::new(format!("Status {position}")).unwrap(),
                     status_type,
                     position,
+                    color: None,
+                    description: None,
+                    is_archived: false,
                 })
             })
             .collect()
@@ -183,7 +186,13 @@ mod tests {
             version: VERSION,
         };
 
-        task.set_status(VERSION, StatusChoice::Type(status_type), choice, facts, NOW)
+        task.set_status(
+            VERSION,
+            &StatusChoice::Type(status_type),
+            choice,
+            facts,
+            NOW,
+        )
     }
 
     /// Task 2 is in task 1, and the tasks 3 and 4 are in task 2. All are open.
@@ -293,7 +302,7 @@ mod tests {
             ..TaskUpdate::default()
         };
 
-        task.update(VERSION, update, &[], open, NOW)
+        task.update(VERSION, update, Origin::Internal, &[], open, NOW)
     }
 
     #[test]

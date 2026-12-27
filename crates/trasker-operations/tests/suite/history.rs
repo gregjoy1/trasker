@@ -10,28 +10,35 @@ use std::{
 };
 
 use trasker_domain::{
-    ActorId, LabelId, LaneId, Name, RelationId, TaskId, Timestamp,
-    access::{Access, ActorState, Grant, Level, Origin, Scope},
+    ActorId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, TaskId, Timestamp, TokenId,
+    access::{Access, Actor, ActorState, Grant, Level, Origin, Scope, Token, Workspace},
     events::{
-        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, Replaced,
-        TaskMetadataChanged, TaskUpdated,
+        AssignmentChange, Event, EventData, EventNumber, LabelUpdated, LaneUpdated, Replaced,
+        StatusUpdated, TaskLaneChanged, TaskMetadataChanged, TaskUpdated,
     },
-    flow::StatusType,
+    flow::{Lane, Status, StatusType, StoredLane, StoredStatus},
     work::{
-        Assignment, Label, Metadata, Obstacles, Relation, RelationType, SavedTask, StoredLabel,
-        StoredTask, Task,
+        Assignment, Label, Metadata, Obstacles, Relation, RelationType, ReleaseReason, SavedTask,
+        StoredLabel, StoredTask, Task, TaskKey,
     },
 };
 use trasker_operations::store::{Reader, Store};
 
 use crate::work_next::all_tasks;
 
+/// What a command `next` can take.
+pub(crate) struct Next {
+    pub(crate) status_type: StatusType,
+    /// The keys of the lanes. Without one, all lanes.
+    pub(crate) lanes: Vec<String>,
+}
+
 /// Replays all events of a store. It checks the rules after each event, and at
 /// the end the state of the store. `nexts` has the `request_id` of each command
-/// `next`, and the type of the tasks that it can take.
+/// `next`.
 pub(crate) fn assert_events_explain(
     store: &dyn Store,
-    nexts: &BTreeMap<String, StatusType>,
+    nexts: &BTreeMap<String, Next>,
 ) -> Vec<Event> {
     let reader = store.reader().unwrap();
     let events = reader.events_after(EventNumber::START, u32::MAX).unwrap();
@@ -39,7 +46,7 @@ pub(crate) fn assert_events_explain(
     let mut rest = events.as_slice();
 
     while let [event, after @ ..] = rest {
-        let is_effect = |event: &&Event| effect(&event.data).is_some();
+        let is_effect = |event: &&Event| effect(event).is_some();
         let effects = after.iter().take_while(is_effect).count();
         let (effects, next) = after.split_at(effects);
 
@@ -59,28 +66,45 @@ enum Effect {
     Blocked,
     Unblocked,
     SubTasksClosed,
+    Released,
 }
 
-fn effect(event: &EventData) -> Option<(Effect, TaskId)> {
+fn effect(event: &Event) -> Option<(Effect, TaskId)> {
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`follow` refuses a new event that no one handles"
     )]
-    match event {
+    match &event.data {
         EventData::TaskBlocked(of) => Some((Effect::Blocked, of.task)),
         EventData::TaskUnblocked(of) => Some((Effect::Unblocked, of.task)),
         EventData::TaskSubTasksClosed(of) => Some((Effect::SubTasksClosed, of.task)),
+        // A caller causes the other releases.
+        EventData::TaskReleased(change, _) if event.cause.caused_by.is_some() => {
+            Some((Effect::Released, change.of.task))
+        }
         _ => None,
     }
 }
 
 #[derive(Default)]
 struct History {
+    workspace: Option<Workspace>,
     tasks: BTreeMap<TaskId, StoredTask>,
+    /// The tasks that moved, with each key that they had before.
+    old_keys: BTreeMap<String, TaskId>,
     versions: BTreeMap<TaskId, EventNumber>,
     relations: BTreeMap<RelationId, Relation>,
     labels: BTreeMap<LabelId, StoredLabel>,
-    grants: Vec<Grant>,
+    lanes: BTreeMap<LaneId, StoredLane>,
+    statuses: BTreeMap<StatusId, StoredStatus>,
+    /// The grants that no one revoked.
+    grants: BTreeMap<GrantId, Grant>,
+    /// The tokens that no one revoked.
+    tokens: BTreeMap<TokenId, Token>,
+    /// The display name of each actor.
+    actors: BTreeMap<ActorId, Name>,
+    /// The actors that cannot send commands.
+    deactivated: BTreeSet<ActorId>,
     system: Option<ActorId>,
     /// The tasks that the text of each task named when it was written.
     mentioned: BTreeMap<TaskId, BTreeSet<TaskId>>,
@@ -91,7 +115,7 @@ struct History {
 }
 
 impl History {
-    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, StatusType>) {
+    fn follow(&mut self, event: &Event, effects: &[Event], nexts: &BTreeMap<String, Next>) {
         let command = event.cause.request_id.as_ref();
 
         if command.is_none() || command != self.command.as_ref() {
@@ -104,6 +128,11 @@ impl History {
                 assert!(is_new, "the events of {command} are not together");
             }
         }
+
+        assert!(
+            !self.deactivated.contains(&event.cause.actor),
+            "a deactivated actor caused {event:?}"
+        );
 
         if let EventData::TaskTaken(change) = &event.data {
             self.assert_can_take(event, change, nexts);
@@ -123,11 +152,9 @@ impl History {
         let expected: Vec<_> = with(Effect::Blocked, &new_blocked - &blocked)
             .chain(with(Effect::Unblocked, &blocked - &new_blocked))
             .chain(with(Effect::SubTasksClosed, &parents - &new_parents))
+            .chain(with(Effect::Released, self.tasks_to_release(event)))
             .collect();
-        let mut found: Vec<_> = effects
-            .iter()
-            .filter_map(|event| effect(&event.data))
-            .collect();
+        let mut found: Vec<_> = effects.iter().filter_map(effect).collect();
 
         found.sort_unstable();
         assert_eq!(found, expected, "the effects of {event:?}");
@@ -136,25 +163,110 @@ impl History {
             assert_eq!(effect.cause.caused_by, Some(event.id), "{effect:?}");
             assert_eq!(Some(effect.cause.actor), self.system, "{effect:?}");
             assert_eq!(effect.occurred_at, event.occurred_at, "{effect:?}");
+
+            // The other effects change no value.
+            if let EventData::TaskReleased(change, reason) = &effect.data {
+                assert_eq!(change.assignment.new, None);
+                assert_eq!(
+                    reason.as_ref().map(ReleaseReason::as_str),
+                    Some("assignee deactivated")
+                );
+                self.apply(effect);
+            }
         }
     }
 
+    /// The tasks that the tracker must release because of an event.
+    fn tasks_to_release(&self, event: &Event) -> BTreeSet<TaskId> {
+        let EventData::ActorDeactivated(actor) = event.data else {
+            return BTreeSet::new();
+        };
+        let is_assigned = |task: &&StoredTask| {
+            task.assignment
+                .as_ref()
+                .is_some_and(|assignment| assignment.assignee == actor)
+        };
+
+        self.tasks
+            .values()
+            .filter(is_assigned)
+            .map(|task| task.id)
+            .collect()
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it has one part for each type of event"
+    )]
     fn apply(&mut self, event: &Event) {
         let now = event.occurred_at;
 
         match &event.data {
-            EventData::WorkspaceInitialized(_)
-            | EventData::TokenCreated(_)
-            | EventData::LaneCreated(_)
-            | EventData::StatusCreated(_) => {}
-            EventData::ActorCreated(actor) => {
-                assert_eq!(actor.state(), ActorState::Active);
-
-                if actor.handle().as_str() == "system" {
-                    self.system = Some(actor.id());
-                }
+            EventData::WorkspaceInitialized(workspace) => {
+                self.workspace = Some(workspace.clone());
             }
-            EventData::GrantGiven(grant) => self.grants.push(grant.clone()),
+            EventData::WorkspaceUpdated(change) => {
+                let mut name = self.workspace.as_ref().unwrap().name().clone();
+
+                replace(&mut name, &change.name);
+                self.workspace = Some(Workspace::from_stored(change.workspace, name));
+            }
+            EventData::TokenCreated(token) => {
+                let second = self.tokens.insert(token.id(), token.clone());
+
+                assert_eq!(second, None, "a second {token:?}");
+            }
+            EventData::TokenRevoked(change) => {
+                assert!(self.tokens.remove(&change.token).is_some());
+                self.assert_admin_remains(now);
+            }
+            EventData::StatusCreated(status) => {
+                self.statuses.insert(status.id(), stored_status(status));
+            }
+            EventData::StatusUpdated(change) => self.update_status(change),
+            EventData::StatusArchived(change) => self.archive_status(change.status),
+            EventData::StatusRestored(change) => {
+                let status = self.statuses.get_mut(&change.status).unwrap();
+
+                assert!(status.is_archived);
+                status.is_archived = false;
+            }
+            EventData::LaneCreated(lane) => {
+                self.lanes.insert(lane.id(), stored_lane(lane));
+            }
+            EventData::LaneUpdated(change) => self.update_lane(change),
+            EventData::LaneArchived(lane) => self.archive_lane(*lane),
+            EventData::LaneRestored(id) => {
+                let lane = self.lanes.get_mut(id).unwrap();
+
+                assert!(lane.is_archived);
+                lane.is_archived = false;
+            }
+            EventData::ActorCreated(actor) => self.create_actor(actor),
+            EventData::ActorUpdated(change) => {
+                let name = self.actors.get_mut(&change.actor).unwrap();
+
+                replace(name, &change.display_name);
+            }
+            EventData::ActorDeactivated(actor) => {
+                assert!(self.deactivated.insert(*actor), "{actor} was not active");
+                self.assert_admin_remains(now);
+            }
+            EventData::ActorReactivated(actor) => {
+                assert!(self.deactivated.remove(actor), "{actor} was active");
+            }
+            EventData::GrantGiven(grant) => {
+                let second = self.grants.insert(grant.id(), grant.clone());
+
+                assert_eq!(second, None, "a second {grant:?}");
+            }
+            EventData::GrantRevoked(revoked) => {
+                let given = self.grants.remove(&revoked.id()).unwrap();
+                let values = |grant: &Grant| (grant.actor(), grant.level(), grant.scope());
+
+                assert_eq!(values(&given), values(revoked));
+                self.assert_admin_remains(now);
+            }
             EventData::LabelCreated(label) => {
                 self.labels.insert(label.id(), stored_label(label));
                 self.assert_name_is_unique(label.id());
@@ -186,7 +298,9 @@ impl History {
                 replace(&mut task.status, &change.status);
                 assert_eq!(task.status_type, change.status_type.old);
                 task.status_type = change.status_type.new;
+                self.assert_can_move_to(change.status.new, change.status_type.new);
             }
+            EventData::TaskLaneChanged(change) => self.move_lane(change, now),
             EventData::TaskLabelsChanged(change) => {
                 let Replaced { old, new } = &change.labels;
 
@@ -226,6 +340,12 @@ impl History {
     fn changed(&mut self, task: TaskId, now: Timestamp) -> &mut StoredTask {
         let task = self.tasks.get_mut(&task).unwrap();
 
+        assert!(
+            !self.lanes[&task.lane].is_archived,
+            "{} changes in an archived lane",
+            task.key
+        );
+
         task.updated_at = now;
 
         task
@@ -243,7 +363,9 @@ impl History {
         assert_eq!(task.created_by(), event.cause.actor);
         assert_eq!(task.created_at(), event.occurred_at);
         assert_eq!(task.assignment(), None);
+        assert!(!self.lanes[&task.lane()].is_archived);
         self.assert_can_get(task.lane(), task.labels().clone());
+        self.assert_can_move_to(task.status(), task.status_type());
         self.tasks.insert(task.id(), stored_task(task));
         self.read_mentions(task.id());
     }
@@ -267,6 +389,35 @@ impl History {
         if description.is_some() {
             self.read_mentions(of.task);
         }
+    }
+
+    fn move_lane(&mut self, change: &TaskLaneChanged, now: Timestamp) {
+        let TaskLaneChanged {
+            task: id,
+            lane,
+            key,
+            status,
+        } = change;
+        let is_new_key = self.tasks.values().all(|task| task.key != key.new)
+            && !self.old_keys.contains_key(&key.new.to_string());
+        let to = &self.lanes[&lane.new];
+
+        assert!(is_new_key, "a second {}", key.new);
+        assert!(!to.is_archived);
+        assert_eq!(to.key, *key.new.lane());
+
+        let task = self.changed(*id, now);
+
+        replace(&mut task.lane, lane);
+        replace(&mut task.key, key);
+
+        if let Some(change) = status {
+            assert_eq!(task.status_type, change.status_type);
+            replace(&mut task.status, &change.status);
+            self.assert_can_move_to(change.status.new, change.status_type);
+        }
+
+        self.old_keys.insert(key.old.to_string(), *id);
     }
 
     fn set_metadata(&mut self, change: &TaskMetadataChanged, now: Timestamp) {
@@ -296,6 +447,86 @@ impl History {
         self.assert_name_is_unique(change.label);
     }
 
+    fn create_actor(&mut self, actor: &Actor) {
+        let second = self.actors.insert(actor.id(), actor.display_name().clone());
+
+        assert_eq!(actor.state(), ActorState::Active);
+        assert_eq!(second, None, "a second {actor:?}");
+
+        if actor.handle().as_str() == "system" {
+            self.system = Some(actor.id());
+        }
+    }
+
+    /// Without one, no one could give access again.
+    fn assert_admin_remains(&self, now: Timestamp) {
+        let is_admin = |actor| {
+            self.grants.values().any(|grant| {
+                (grant.actor(), grant.level(), grant.scope())
+                    == (actor, Level::Admin, Scope::Workspace)
+            })
+        };
+        let one_remains = self
+            .tokens
+            .values()
+            .filter(|token| token.expires_at().is_none_or(|end| end > now))
+            .map(Token::actor)
+            .any(|actor| !self.deactivated.contains(&actor) && is_admin(actor));
+
+        assert!(one_remains, "no workspace admin has a usable token");
+    }
+
+    fn update_lane(&mut self, change: &LaneUpdated) {
+        let lane = self.lanes.get_mut(&change.lane).unwrap();
+
+        assert!(!lane.is_archived);
+        replace_if(&mut lane.name, change.name.as_ref());
+        replace_if(&mut lane.description, change.description.as_ref());
+        replace_if(&mut lane.default_status, change.default_status.as_ref());
+    }
+
+    fn archive_lane(&mut self, id: LaneId) {
+        let has_open_tasks = self
+            .tasks
+            .values()
+            .any(|task| task.lane == id && !task.status_type.is_closed());
+        let lane = self.lanes.get_mut(&id).unwrap();
+
+        assert!(!has_open_tasks, "{lane:?}");
+        assert!(!lane.is_archived);
+        lane.is_archived = true;
+    }
+
+    fn update_status(&mut self, change: &StatusUpdated) {
+        let status = self.statuses.get_mut(&change.status).unwrap();
+
+        replace_if(&mut status.name, change.name.as_ref());
+        replace_if(&mut status.color, change.color.as_ref());
+        replace_if(&mut status.description, change.description.as_ref());
+        replace_if(&mut status.position, change.position.as_ref());
+    }
+
+    fn archive_status(&mut self, id: StatusId) {
+        let has_open_tasks = self
+            .tasks
+            .values()
+            .any(|task| task.status == id && !task.status_type.is_closed());
+        let is_default = self.lanes.values().any(|lane| lane.default_status == id);
+        let status = self.statuses.get_mut(&id).unwrap();
+
+        assert!(!has_open_tasks && !is_default, "{status:?}");
+        assert!(!status.is_archived);
+        status.is_archived = true;
+    }
+
+    /// No task moves to an archived status, and the type is that of the status.
+    fn assert_can_move_to(&self, status: StatusId, status_type: StatusType) {
+        let status = &self.statuses[&status];
+
+        assert!(!status.is_archived, "{status:?}");
+        assert_eq!(status.status_type, status_type);
+    }
+
     fn relate(&mut self, new: Relation) {
         let [source, target] = [new.source(), new.target()];
         let is_second = self.relations.values().any(|other| {
@@ -315,9 +546,11 @@ impl History {
     /// only as a word, so this needs no Markdown.
     fn read_mentions(&mut self, id: TaskId) {
         let task = &self.tasks[&id];
-        let text = match (task.origin, &task.description) {
-            (Origin::Internal, Some(text)) => text.as_str(),
-            (Origin::Internal, None) | (Origin::External, _) => "",
+        let text = match &task.description {
+            Some(description) if description.origin == Origin::Internal => {
+                description.text.as_str()
+            }
+            Some(_) | None => "",
         };
         let keys: BTreeSet<_> = text
             .split_whitespace()
@@ -326,8 +559,10 @@ impl History {
         let named = self
             .tasks
             .values()
-            .filter(|other| other.id != id && keys.contains(other.key.to_string().as_str()))
-            .map(|other| other.id)
+            .map(|other| (other.key.to_string(), other.id))
+            .chain(self.old_keys.iter().map(|(key, id)| (key.clone(), *id)))
+            .filter(|(key, other)| *other != id && keys.contains(key.as_str()))
+            .map(|(_, other)| other)
             .collect();
 
         self.mentioned.insert(id, named);
@@ -365,7 +600,7 @@ impl History {
         &self,
         event: &Event,
         change: &AssignmentChange,
-        nexts: &BTreeMap<String, StatusType>,
+        nexts: &BTreeMap<String, Next>,
     ) {
         let caller = event.cause.actor;
         let task = &self.tasks[&change.of.task];
@@ -389,17 +624,17 @@ impl History {
             .as_ref()
             .and_then(|id| nexts.get(id.as_str()));
 
-        if let Some(status_type) = next {
+        if let Some(next) = next {
             assert_eq!(
                 Some(change.of.task),
-                self.first_free_for(caller, *status_type),
+                self.first_free_for(caller, next),
                 "{event:?}"
             );
         }
     }
 
-    fn first_free_for(&self, actor: ActorId, status_type: StatusType) -> Option<TaskId> {
-        let grants = self.grants.iter().filter(|grant| grant.actor() == actor);
+    fn first_free_for(&self, actor: ActorId, next: &Next) -> Option<TaskId> {
+        let grants = self.grants.values().filter(|grant| grant.actor() == actor);
         let access = Access::new(grants.cloned().collect());
         let blocked = self.blocked();
         let parents = self.parents_of_open();
@@ -410,7 +645,14 @@ impl History {
             .map(Task::from_stored)
             .filter(|task| access.permits(Level::Work, Scope::Lane(task.lane())))
             .filter(|task| !blocked.contains(&task.id()) && !parents.contains(&task.id()))
-            .filter(|task| task.status_type() == status_type)
+            .filter(|task| task.status_type() == next.status_type)
+            .filter(|task| {
+                next.lanes.is_empty()
+                    || next
+                        .lanes
+                        .iter()
+                        .any(|key| key == task.key().lane().as_str())
+            })
             .filter(|task| task.is_free_for(actor, Obstacles::default()))
             .min_by_key(|task| (Reverse(task.priority()), task.created_at(), task.id()))
             .map(|task| task.id())
@@ -472,6 +714,26 @@ impl History {
                 task.key,
                 self.command
             );
+            assert!(
+                task.assignment
+                    .as_ref()
+                    .is_none_or(|assignment| !self.deactivated.contains(&assignment.assignee)),
+                "{} is assigned to a deactivated actor after the command {:?}",
+                task.key,
+                self.command
+            );
+            assert_eq!(self.statuses[&task.status].lane, task.lane, "{}", task.key);
+            assert_eq!(self.lanes[&task.lane].key, *task.key.lane());
+
+            for label in &task.labels {
+                let scope = self.labels[label].scope;
+
+                assert!(
+                    [Scope::Workspace, Scope::Lane(task.lane)].contains(&scope),
+                    "{} has the label of a different lane",
+                    task.key
+                );
+            }
         }
 
         let mut mentions: BTreeMap<_, BTreeSet<_>> = self
@@ -496,6 +758,28 @@ impl History {
         );
     }
 
+    /// Compares what each number that a lane gave finds in the store.
+    fn assert_same_keys(&self, reader: &dyn Reader) {
+        let keys: BTreeMap<_, _> = self
+            .tasks
+            .values()
+            .map(|task| (task.key.to_string(), task.id))
+            .chain(self.old_keys.clone())
+            .collect();
+        let mut found = BTreeMap::new();
+
+        for lane in reader.lanes().unwrap() {
+            for number in 1..reader.next_task_number(lane.id()).unwrap().get() {
+                let key = TaskKey::parse(&format!("{}-{number}", lane.key())).unwrap();
+                let task = reader.task_by_key(&key).unwrap();
+
+                found.extend(task.map(|saved| (key.to_string(), saved.task.id())));
+            }
+        }
+
+        assert_eq!(found, keys);
+    }
+
     fn assert_is_state_of(self, reader: &dyn Reader) {
         let tasks: BTreeMap<_, _> = all_tasks(reader)
             .into_iter()
@@ -506,6 +790,8 @@ impl History {
             tasks.keys().collect::<Vec<_>>(),
             self.tasks.keys().collect::<Vec<_>>()
         );
+
+        self.assert_same_keys(reader);
 
         let mut relations = BTreeMap::new();
 
@@ -522,6 +808,23 @@ impl History {
             }
         }
 
+        for (id, display_name) in self.actors {
+            let actor = reader.actor(id).unwrap().unwrap();
+
+            assert_eq!(*actor.display_name(), display_name);
+            assert_eq!(
+                actor.state() == ActorState::Deactivated,
+                self.deactivated.contains(&id)
+            );
+        }
+
+        let grants: BTreeMap<_, _> = reader
+            .all_grants()
+            .unwrap()
+            .into_iter()
+            .map(|listed| (listed.grant.id(), listed.grant))
+            .collect();
+
         let labels: BTreeMap<_, _> = reader
             .labels()
             .unwrap()
@@ -529,7 +832,24 @@ impl History {
             .map(|label| (label.id(), stored_label(label)))
             .collect();
 
+        let lanes: BTreeMap<_, _> = reader
+            .lanes()
+            .unwrap()
+            .iter()
+            .map(|lane| (lane.id(), stored_lane(lane)))
+            .collect();
+
+        let statuses: BTreeMap<_, _> = lanes
+            .keys()
+            .flat_map(|lane| reader.lane_statuses(*lane).unwrap())
+            .map(|status| (status.id(), stored_status(&status)))
+            .collect();
+
+        assert_eq!(reader.workspace().unwrap(), self.workspace);
+        assert_eq!(grants, self.grants);
+        assert_eq!(statuses, self.statuses);
         assert_eq!(relations, self.relations);
+        assert_eq!(lanes, self.lanes);
         assert_eq!(labels, self.labels);
     }
 }
@@ -592,6 +912,30 @@ fn stored_task(task: &Task) -> StoredTask {
         created_by: task.created_by(),
         created_at: task.created_at(),
         updated_at: task.updated_at(),
+    }
+}
+
+fn stored_lane(lane: &Lane) -> StoredLane {
+    StoredLane {
+        id: lane.id(),
+        key: lane.key().clone(),
+        name: lane.name().clone(),
+        description: lane.description().cloned(),
+        default_status: lane.default_status(),
+        is_archived: lane.is_archived(),
+    }
+}
+
+fn stored_status(status: &Status) -> StoredStatus {
+    StoredStatus {
+        id: status.id(),
+        lane: status.lane(),
+        name: status.name().clone(),
+        status_type: status.status_type(),
+        position: status.position(),
+        color: status.color().cloned(),
+        description: status.description().cloned(),
+        is_archived: status.is_archived(),
     }
 }
 

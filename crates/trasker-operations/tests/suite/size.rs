@@ -14,16 +14,15 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{Name, Timestamp};
 use trasker_operations::{
-    Answer, Context, RandomIdentifiers, Sender, SystemClock,
-    access::Initialized,
+    Context, RandomIdentifiers, Sender, SystemClock,
     fields::{FromFields, ResponseTo},
     store::sqlite::SqliteStore,
     work::{create_task, list_tasks, next_task, set_task_metadata, set_task_status},
 };
-use trasker_protocol::{TakenTask, Task, TaskOrKey};
+use trasker_protocol::TakenTask;
 
 use crate::{
-    common::{lock, open, path, read},
+    common::{Steps, full, lock, open, path, read},
     history::assert_events_explain,
     random_commands::show,
 };
@@ -41,7 +40,7 @@ const TARGET: Duration = Duration::from_millis(100);
 
 const BASE: Timestamp = Timestamp::from_unix_millis(1_700_000_000_000);
 
-fn make(blocks: u32) -> (TempDir, Initialized) {
+fn make(blocks: u32) -> (TempDir, contents::Secrets) {
     let directory = tempfile::tempdir().unwrap();
     let secrets = contents::make_large(lock(&path(&directory)), BASE, blocks).unwrap();
 
@@ -155,13 +154,11 @@ fn assert_store_is_correct(store: &Path, size: i64) {
 
 struct Workspace<'a> {
     store: &'a SqliteStore,
-    secrets: &'a Initialized,
+    secrets: &'a contents::Secrets,
     /// The server has one thread for all commands. Here an agent waits for its
     /// turn, so that this wait is not a part of the time.
     turn: Mutex<()>,
 }
-
-type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 impl Workspace<'_> {
     /// Gives the times of each `task list` and of each `task next`.
@@ -236,13 +233,6 @@ impl Workspace<'_> {
         let time = start.elapsed();
 
         (answer.result.unwrap(), time)
-    }
-}
-
-fn full(task: TaskOrKey) -> Task {
-    match task {
-        TaskOrKey::Task(task) => *task,
-        TaskOrKey::Key { key } => unreachable!("the agent cannot read {key}"),
     }
 }
 

@@ -126,7 +126,9 @@ fn the_stored_form_of_an_event_does_not_change() {
             r#"{"lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
             r#""name":{"old":null,"new":"Triage"},"#,
             r#""type":{"old":null,"new":"triage"},"#,
-            r#""position":{"old":null,"new":1}}"#
+            r#""position":{"old":null,"new":1},"#,
+            r#""color":{"old":null,"new":null},"#,
+            r#""description":{"old":null,"new":null}}"#
         )
     );
 }
@@ -168,6 +170,7 @@ fn the_stored_form_of_a_new_task_does_not_change() {
             r#"{"key":{"old":null,"new":"SHOP-1"},"#,
             r#""title":{"old":null,"new":"Fix login"},"#,
             r#""description":{"old":null,"new":"One\nTwo\n"},"#,
+            r#""description_origin":{"old":null,"new":"external"},"#,
             r#""lane":{"old":null,"new":"00000000-0000-0000-0000-0000000003e8"},"#,
             r#""status":{"old":null,"new":"00000000-0000-0000-0000-0000000003eb"},"#,
             r#""status_type":{"old":null,"new":"todo"},"#,
@@ -280,8 +283,8 @@ fn a_task_that_cannot_be_saved_leaves_no_event_and_uses_no_number() {
         "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
          BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
         "CREATE TRIGGER refuse AFTER UPDATE OF version ON tasks
-         BEGIN INSERT INTO lanes (id, key, name, default_status_id)
-         VALUES ('bad', 'BAD', 'Bad', 'missing'); END",
+         BEGIN INSERT INTO lanes (id, key, name, default_status_id, is_archived)
+         VALUES ('bad', 'BAD', 'Bad', 'missing', 0); END",
     ] {
         change_store(&workspace, refusal);
 

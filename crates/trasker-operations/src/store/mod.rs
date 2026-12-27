@@ -12,14 +12,14 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trasker_domain::{
-    ActorId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp,
+    ActorId, GrantId, HistoryId, LabelId, LaneId, Name, StatusId, TaskId, Timestamp, TokenId,
     access::{Actor, Grant, Handle, Origin, Readable, Token, Workspace},
     events::{Event, EventNumber, EventType, ObjectType, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
     work::{
         Assignment, CalculatedValues, ExternalRef, Label, Obstacles, Priority, Relation,
-        RelationType, SavedTask, SortValues, TaskFilter, TaskKey, TaskNumber, TaskOrder, TaskPlace,
-        Title,
+        RelationType, SavedTask, SortValues, Task, TaskFilter, TaskKey, TaskNumber, TaskOrder,
+        TaskPlace, Title,
     },
 };
 
@@ -63,11 +63,30 @@ pub trait Reader {
     /// The actor with this handle.
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError>;
 
-    /// The grants of an actor.
+    /// The actors after a handle, by handle.
+    fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError>;
+
+    /// The grants of an actor that are not revoked.
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError>;
+
+    /// The grant with this identifier. It can be revoked.
+    fn grant(&self, id: GrantId) -> Result<Option<ListedGrant>, StoreError>;
+
+    /// The grants of all actors that are not revoked, by identifier.
+    fn all_grants(&self) -> Result<Vec<ListedGrant>, StoreError>;
 
     /// The token with this hash. It can be expired or revoked.
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError>;
+
+    /// The token with this identifier.
+    fn token(&self, id: TokenId) -> Result<Option<Token>, StoreError>;
+
+    /// The tokens of a selection, from the oldest to the newest.
+    fn tokens(&self, selection: &TokenSelection) -> Result<Vec<Token>, StoreError>;
+
+    /// The tokens for `WorkspaceAdmins`: those of each actor that has `admin` on
+    /// the workspace, also if they or the actor do not operate.
+    fn admin_tokens(&self) -> Result<Vec<Token>, StoreError>;
 
     /// The label with this identifier.
     fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError>;
@@ -85,8 +104,17 @@ pub trait Reader {
     /// All lanes, by key.
     fn lanes(&self) -> Result<Vec<Lane>, StoreError>;
 
-    /// The statuses of a lane, by position.
+    /// The statuses of a lane, also the archived ones, by position.
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError>;
+
+    /// The status with this identifier.
+    fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError>;
+
+    /// The number of open tasks in a status.
+    fn open_tasks_with_status(&self, status: StatusId) -> Result<u32, StoreError>;
+
+    /// The number of open tasks in a lane.
+    fn open_tasks_in_lane(&self, lane: LaneId) -> Result<u32, StoreError>;
 
     /// The number for the next task of a lane. No task has or had it. When a
     /// task is saved, the store increases it.
@@ -122,6 +150,9 @@ pub trait Reader {
     /// parent.
     fn parents_above(&self, task: TaskId) -> Result<Vec<(TaskId, TaskId)>, StoreError>;
 
+    /// All tasks that are assigned to an actor, in all lanes.
+    fn tasks_assigned_to(&self, actor: ActorId) -> Result<Vec<Task>, StoreError>;
+
     /// The relations of a task, in both directions.
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError>;
 
@@ -154,6 +185,29 @@ pub trait Reader {
 
     /// The events of a selection.
     fn events(&self, selection: &EventSelection<'_>) -> Result<Vec<Event>, StoreError>;
+}
+
+/// Selects one page of tokens.
+#[derive(Clone, Copy, Debug)]
+pub struct TokenSelection {
+    /// Selects only the tokens of this actor.
+    pub actor: Option<ActorId>,
+    /// Selects only the tokens after this one, which is a time of creation and an
+    /// identifier.
+    pub after: Option<(Timestamp, TokenId)>,
+    /// The maximum number of tokens.
+    pub limit: u32,
+}
+
+/// A grant with the names of its linked objects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedGrant {
+    /// The grant.
+    pub grant: Grant,
+    /// The handle of the actor that has it.
+    pub actor: Handle,
+    /// The key of the lane, if the scope is a lane.
+    pub lane: Option<LaneKey>,
 }
 
 /// Selects one page of events. An event must match each part.

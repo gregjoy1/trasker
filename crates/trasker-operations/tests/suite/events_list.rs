@@ -8,12 +8,11 @@ use trasker_domain::{
 use trasker_operations::{
     Sender,
     events::list_events,
-    store::Store,
     work::{create_label, create_task, set_task_status, update_task},
 };
 use trasker_protocol::{ErrorBody, ErrorClass, Event, Page, TaskOrKey};
 
-use crate::common::{TestWorkspace, all_events, change_store, read};
+use crate::common::{TestWorkspace, all_events, read, types};
 
 fn list(
     workspace: &TestWorkspace,
@@ -97,13 +96,6 @@ fn version(workspace: &TestWorkspace, task: &str) -> i64 {
 
 fn numbers(events: &[Event]) -> Vec<i64> {
     events.iter().map(|event| event.number).collect()
-}
-
-fn types(events: &[Event]) -> Vec<&str> {
-    events
-        .iter()
-        .map(|event| event.event_type.as_str())
-        .collect()
 }
 
 fn subjects(events: &[Event]) -> Vec<String> {
@@ -302,6 +294,7 @@ fn an_event_has_all_its_values_and_names_other_objects_only_by_identifier() {
                 "key": created(json!("ENG-1")),
                 "title": created(json!("Fix login")),
                 "description": created(Value::Null),
+                "description_origin": created(Value::Null),
                 "lane": created(linked(&lane)),
                 "status": created(json!({"id": status})),
                 "status_type": created(json!("todo")),
@@ -464,15 +457,7 @@ fn a_caller_gets_only_the_events_that_it_can_read() {
 fn an_admin_reads_the_grants_of_its_scope() {
     let workspace = TestWorkspace::new();
     let [eng, ops] = ["ENG", "OPS"].map(|key| workspace.add_lane(key));
-    let greg = workspace
-        .test
-        .store
-        .reader()
-        .unwrap()
-        .actor_by_handle(&Handle::new("greg").unwrap())
-        .unwrap()
-        .unwrap()
-        .id();
+    let greg = workspace.actor(&Handle::new("greg").unwrap());
     let grants = |sender: &Sender| {
         list(&workspace, sender, &json!({"type": "grant"}))
             .unwrap()
@@ -507,11 +492,7 @@ fn the_current_lane_of_a_task_decides_who_reads_its_events() {
 
     assert_eq!(subjects(&as_agent(&workspace, &request)), [task]);
 
-    // No operation can move a task yet.
-    change_store(
-        &workspace,
-        "UPDATE tasks SET lane_id = (SELECT id FROM lanes WHERE key = 'OPS')",
-    );
+    workspace.move_task("ENG-1", "OPS");
 
     assert_eq!(as_agent(&workspace, &request), []);
 }
@@ -744,7 +725,7 @@ fn a_cursor_gives_no_access() {
     let of_agent = cursor(&workspace.agent());
 
     assert!(of_agent.is_some());
-    change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+    workspace.revoke_all_of_agent();
 
     for cursor in [of_human, of_agent] {
         let request = json!({"type": "task", "limit": 1, "after": cursor});
@@ -767,10 +748,7 @@ fn the_filter_of_a_lane_selects_its_labels_and_not_those_of_the_workspace() {
     let found = as_human(&workspace, &json!({"lane": "ENG", "type": "label"}));
 
     assert_eq!(found.len(), 1);
-    assert_eq!(
-        found[0].changes["lane"].new,
-        json!({"id": found[0].lanes[0].id})
-    );
+    assert_eq!(found[0].changes["lane"].new, json!(found[0].lanes[0]));
 }
 
 /// The compiler finds a type without a reply. This finds one that the store

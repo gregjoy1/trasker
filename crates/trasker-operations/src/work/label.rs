@@ -261,11 +261,7 @@ pub(super) fn linked_labels(mut labels: Vec<(LabelId, Name)>) -> Vec<LinkedLabel
 
 /// Reads the label in the path of a request. A path cannot contain each name.
 fn label_id(fields: &mut Fields) -> Option<LabelId> {
-    fields.required("label", |text| {
-        Uuid::try_parse(&text)
-            .map(LabelId::new)
-            .map_err(|_| Problem::new("must be the identifier of a label"))
-    })
+    fields.identifier("label", LabelId::new)
 }
 
 impl Reply for protocol::Label {

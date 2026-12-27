@@ -59,15 +59,21 @@ macro_rules! event_types {
 event_types! {
     Workspace = "workspace" {
         WorkspaceInitialized = "workspace.initialized",
+        WorkspaceUpdated = "workspace.updated",
     }
     Actor = "actor" {
         ActorCreated = "actor.created",
+        ActorUpdated = "actor.updated",
+        ActorDeactivated = "actor.deactivated",
+        ActorReactivated = "actor.reactivated",
     }
     Grant = "grant" {
         GrantGiven = "grant.given",
+        GrantRevoked = "grant.revoked",
     }
     Token = "token" {
         TokenCreated = "token.created",
+        TokenRevoked = "token.revoked",
     }
     Label = "label" {
         LabelCreated = "label.created",
@@ -77,15 +83,22 @@ event_types! {
     }
     Lane = "lane" {
         LaneCreated = "lane.created",
+        LaneUpdated = "lane.updated",
+        LaneArchived = "lane.archived",
+        LaneRestored = "lane.restored",
     }
     Status = "status" {
         StatusCreated = "status.created",
+        StatusUpdated = "status.updated",
+        StatusArchived = "status.archived",
+        StatusRestored = "status.restored",
     }
     Task = "task" {
         TaskCreated = "task.created",
         TaskUpdated = "task.updated",
         TaskParentChanged = "task.parent_changed",
         TaskStatusChanged = "task.status_changed",
+        TaskLaneChanged = "task.lane_changed",
         TaskLabelsChanged = "task.labels_changed",
         TaskTaken = "task.taken",
         TaskReleased = "task.released",

@@ -8,20 +8,39 @@ use trasker_domain::access::Level;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "the entry gives the name of each operation")]
 pub enum Operation {
+    ActorCreate,
+    ActorDeactivate,
+    ActorList,
+    ActorReactivate,
+    ActorShow,
+    ActorUpdate,
     EventList,
+    GrantGive,
+    GrantList,
+    GrantRevoke,
     LabelArchive,
     LabelCreate,
     LabelList,
     LabelRestore,
     LabelUpdate,
+    LaneArchive,
     LaneCreate,
     LaneList,
+    LaneRestore,
+    LaneShow,
+    LaneUpdate,
     RelationAdd,
     RelationList,
     RelationRemove,
+    StatusArchive,
+    StatusCreate,
+    StatusReorder,
+    StatusRestore,
+    StatusUpdate,
     TaskAssign,
     TaskCreate,
     TaskList,
+    TaskMoveLane,
     TaskNext,
     TaskRelease,
     TaskSetMetadata,
@@ -29,6 +48,11 @@ pub enum Operation {
     TaskShow,
     TaskTake,
     TaskUpdate,
+    TokenCreate,
+    TokenList,
+    TokenRevoke,
+    WorkspaceShow,
+    WorkspaceUpdate,
 }
 
 /// The facts about one operation.
@@ -45,7 +69,7 @@ pub struct Entry {
     pub path: &'static str,
     /// The level that the caller needs. The steps of the operation give the
     /// scope. `None` is for a query that each valid token can use: it returns
-    /// only what the caller can read. A list with a level checks it only for the
+    /// only what the caller can see. A list with a level checks it only for the
     /// lanes that the request names.
     pub level: Option<Level>,
 }
@@ -71,21 +95,40 @@ pub trait Call: Serialize {
 
 impl Operation {
     /// Every operation. A test of the command line fails if one is missing.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 45] = [
+        Self::ActorCreate,
+        Self::ActorDeactivate,
+        Self::ActorList,
+        Self::ActorReactivate,
+        Self::ActorShow,
+        Self::ActorUpdate,
         Self::EventList,
+        Self::GrantGive,
+        Self::GrantList,
+        Self::GrantRevoke,
         Self::LabelArchive,
         Self::LabelCreate,
         Self::LabelList,
         Self::LabelRestore,
         Self::LabelUpdate,
+        Self::LaneArchive,
         Self::LaneCreate,
         Self::LaneList,
+        Self::LaneRestore,
+        Self::LaneShow,
+        Self::LaneUpdate,
         Self::RelationAdd,
         Self::RelationList,
         Self::RelationRemove,
+        Self::StatusArchive,
+        Self::StatusCreate,
+        Self::StatusReorder,
+        Self::StatusRestore,
+        Self::StatusUpdate,
         Self::TaskAssign,
         Self::TaskCreate,
         Self::TaskList,
+        Self::TaskMoveLane,
         Self::TaskNext,
         Self::TaskRelease,
         Self::TaskSetMetadata,
@@ -93,6 +136,11 @@ impl Operation {
         Self::TaskShow,
         Self::TaskTake,
         Self::TaskUpdate,
+        Self::TokenCreate,
+        Self::TokenList,
+        Self::TokenRevoke,
+        Self::WorkspaceShow,
+        Self::WorkspaceUpdate,
     ];
 
     /// The facts about this operation.
@@ -103,12 +151,78 @@ impl Operation {
     )]
     pub const fn entry(self) -> Entry {
         match self {
+            Self::ActorCreate => Entry {
+                object: "actor",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/actors/create",
+                level: Some(Level::Admin),
+            },
+            Self::ActorDeactivate => Entry {
+                object: "actor",
+                name: "deactivate",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/deactivate",
+                level: Some(Level::Admin),
+            },
+            // Each actor knows the names of the others.
+            Self::ActorList => Entry {
+                object: "actor",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/actors",
+                level: None,
+            },
+            Self::ActorReactivate => Entry {
+                object: "actor",
+                name: "reactivate",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/reactivate",
+                level: Some(Level::Admin),
+            },
+            Self::ActorShow => Entry {
+                object: "actor",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/actors/{actor}",
+                level: None,
+            },
+            Self::ActorUpdate => Entry {
+                object: "actor",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/actors/{actor}/update",
+                level: Some(Level::Admin),
+            },
             Self::EventList => Entry {
                 object: "event",
                 name: "list",
                 method: Method::Get,
                 path: "/v1/events",
                 level: Some(Level::Read),
+            },
+            // In the scope of the grant.
+            Self::GrantGive => Entry {
+                object: "grant",
+                name: "give",
+                method: Method::Post,
+                path: "/v1/grants/give",
+                level: Some(Level::Admin),
+            },
+            // Each actor knows its own grants.
+            Self::GrantList => Entry {
+                object: "grant",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/grants",
+                level: None,
+            },
+            Self::GrantRevoke => Entry {
+                object: "grant",
+                name: "revoke",
+                method: Method::Post,
+                path: "/v1/grants/{grant}/revoke",
+                level: Some(Level::Admin),
             },
             Self::LabelArchive => Entry {
                 object: "label",
@@ -145,6 +259,13 @@ impl Operation {
                 path: "/v1/labels/{label}/update",
                 level: Some(Level::Admin),
             },
+            Self::LaneArchive => Entry {
+                object: "lane",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/archive",
+                level: Some(Level::Admin),
+            },
             Self::LaneCreate => Entry {
                 object: "lane",
                 name: "create",
@@ -158,6 +279,29 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/lanes",
                 level: None,
+            },
+            Self::LaneRestore => Entry {
+                object: "lane",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/restore",
+                level: Some(Level::Admin),
+            },
+            // `read` and `submit` show different parts of a lane, and neither
+            // includes the other.
+            Self::LaneShow => Entry {
+                object: "lane",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/lanes/{lane}",
+                level: None,
+            },
+            Self::LaneUpdate => Entry {
+                object: "lane",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/lanes/{lane}/update",
+                level: Some(Level::Admin),
             },
             // `work` on one of the two tasks, or on the blocked one.
             Self::RelationAdd => Entry {
@@ -181,6 +325,41 @@ impl Operation {
                 path: "/v1/relations/remove",
                 level: Some(Level::Work),
             },
+            Self::StatusArchive => Entry {
+                object: "status",
+                name: "archive",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/archive",
+                level: Some(Level::Admin),
+            },
+            Self::StatusCreate => Entry {
+                object: "status",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/statuses/create",
+                level: Some(Level::Admin),
+            },
+            Self::StatusReorder => Entry {
+                object: "status",
+                name: "reorder",
+                method: Method::Post,
+                path: "/v1/statuses/reorder",
+                level: Some(Level::Admin),
+            },
+            Self::StatusRestore => Entry {
+                object: "status",
+                name: "restore",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/restore",
+                level: Some(Level::Admin),
+            },
+            Self::StatusUpdate => Entry {
+                object: "status",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/statuses/{status}/update",
+                level: Some(Level::Admin),
+            },
             Self::TaskAssign => Entry {
                 object: "task",
                 name: "assign",
@@ -201,6 +380,13 @@ impl Operation {
                 method: Method::Get,
                 path: "/v1/tasks",
                 level: Some(Level::Read),
+            },
+            Self::TaskMoveLane => Entry {
+                object: "task",
+                name: "move-lane",
+                method: Method::Post,
+                path: "/v1/tasks/{task}/move-lane",
+                level: Some(Level::Admin),
             },
             Self::TaskNext => Entry {
                 object: "task",
@@ -251,6 +437,99 @@ impl Operation {
                 path: "/v1/tasks/{task}/update",
                 level: Some(Level::Work),
             },
+            Self::TokenCreate => Entry {
+                object: "token",
+                name: "create",
+                method: Method::Post,
+                path: "/v1/tokens/create",
+                level: Some(Level::Admin),
+            },
+            // Each actor can read its own tokens.
+            Self::TokenList => Entry {
+                object: "token",
+                name: "list",
+                method: Method::Get,
+                path: "/v1/tokens",
+                level: None,
+            },
+            Self::TokenRevoke => Entry {
+                object: "token",
+                name: "revoke",
+                method: Method::Post,
+                path: "/v1/tokens/{token}/revoke",
+                level: Some(Level::Admin),
+            },
+            // Each valid token can read the name, also without grants.
+            Self::WorkspaceShow => Entry {
+                object: "workspace",
+                name: "show",
+                method: Method::Get,
+                path: "/v1/workspace",
+                level: None,
+            },
+            Self::WorkspaceUpdate => Entry {
+                object: "workspace",
+                name: "update",
+                method: Method::Post,
+                path: "/v1/workspace/update",
+                level: Some(Level::Admin),
+            },
+        }
+    }
+
+    /// Says if a `request_id` can make a repeat of this command safe. The tracker
+    /// does not keep the secret of a token, so it could not give the first reply
+    /// again. A client must never repeat such a command.
+    #[must_use]
+    pub const fn accepts_request_id(self) -> bool {
+        match self {
+            // For a second such command, `trasker` also needs a different text of its
+            // errors `NotRepeatable` and `TokenOutcomeUnknown`.
+            Self::TokenCreate => false,
+            Self::ActorCreate
+            | Self::ActorDeactivate
+            | Self::ActorList
+            | Self::ActorReactivate
+            | Self::ActorShow
+            | Self::ActorUpdate
+            | Self::EventList
+            | Self::GrantGive
+            | Self::GrantList
+            | Self::GrantRevoke
+            | Self::LabelArchive
+            | Self::LabelCreate
+            | Self::LabelList
+            | Self::LabelRestore
+            | Self::LabelUpdate
+            | Self::LaneArchive
+            | Self::LaneCreate
+            | Self::LaneList
+            | Self::LaneRestore
+            | Self::LaneShow
+            | Self::LaneUpdate
+            | Self::RelationAdd
+            | Self::RelationList
+            | Self::RelationRemove
+            | Self::StatusArchive
+            | Self::StatusCreate
+            | Self::StatusReorder
+            | Self::StatusRestore
+            | Self::StatusUpdate
+            | Self::TaskAssign
+            | Self::TaskCreate
+            | Self::TaskList
+            | Self::TaskMoveLane
+            | Self::TaskNext
+            | Self::TaskRelease
+            | Self::TaskSetMetadata
+            | Self::TaskSetStatus
+            | Self::TaskShow
+            | Self::TaskTake
+            | Self::TaskUpdate
+            | Self::TokenList
+            | Self::TokenRevoke
+            | Self::WorkspaceShow
+            | Self::WorkspaceUpdate => true,
         }
     }
 }

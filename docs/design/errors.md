@@ -51,13 +51,14 @@ What a caller gets when a command fails, and what it must do next.
 | `refused` | `task_closed` | `take` or `assign` on a closed task | Use `task next` |
 | | `sub_tasks_open` | A parent becomes `done`, or is canceled without its open sub-tasks | Close the sub-tasks first. A command that cancels the parent can also cancel them |
 | | `parent_closed` | An open sub-task below a closed parent | Reopen the parent first |
+| | `already_in_lane` | `move_lane` to the lane that the task has, with a different status | Use `set_status` |
 | | `loop` | A loop of parents or of `blocks` relations | Remove a link |
 | | `relation_to_self` | Both sides of a relation are the same task | Select a different task |
 | | `relation_reversed` | The two tasks have a relation of this type in the other direction. For `blocks`, this is a `loop`. | Remove it first, if it is wrong |
 | | `name_taken` | A name, key or handle that is not available | Select a different one |
 | | `archived` | New data on an archived object | Restore the object, or use a different one |
 | | `in_use` | An archive of a lane or status with open tasks | Move the tasks first |
-| | `last_one` | Removal of the last workspace admin, a necessary status or the default status | Add or select another one first |
+| | `last_one` | A command that would leave no [usable workspace admin](access.md#actor-first). Also the removal of a necessary status or the default status. | Add or select another one first. For a token, make a new one first. |
 | | `actor_lacks_access` | A new assignee or an asked actor without the necessary access | Select a different actor |
 | | `question_closed` | A new answer without `--replace`, or a withdrawal, on an answered question. Any change to a withdrawn question. | Read the answer. To correct it, use `--replace`. If the question is withdrawn, ask a new one. |
 | | `question_to_self` | An actor asks itself | Ask a different actor |
@@ -71,7 +72,7 @@ What a caller gets when a command fails, and what it must do next.
 
 ## Codes from the command line [first]
 
-The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server.
+The command line finds these itself. They have the same form. For a [wrong argument](command-line.md#form-of-a-command-first), it uses the code `invalid_value` of the server. If `trasker init` finds an archived lane, it uses `archived`.
 
 | Class | Code | Cause |
 | --- | --- | --- |
@@ -85,16 +86,17 @@ The command line finds these itself. They have the same form. For a [wrong argum
 | | `holder_required` | A release or an assignment with `--request-id` and without the [expected holder](command-line.md#expected-holder-first). Also a release without it, if a different session holds the task. |
 | | `session_required` | `--mine` without a session name |
 | | `question_ambiguous` | The task has no open question for the caller, or more than one |
-| `refused` | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
+| `refused` | `secret_not_saved` | `token create --save` could not save the secret after the server made the token. The message gives the token to revoke. |
+| | `confirmation_required` | No terminal, and no `--yes` or a different necessary flag. Also a person who does not agree. |
 | `unavailable` | `server_unreachable` | No server answers |
 | | `connection_blocked` | A sandbox or a file permission blocks the socket |
-| | `outcome_unknown` | The reply was lost, and the repeat gave no result. See [Lost replies](command-line.md#lost-replies-first). |
+| | `outcome_unknown` | The reply was lost, and the repeat gave no result. For `token create`, there is no repeat: list the tokens, and revoke one that is not wanted. See [Lost replies](command-line.md#lost-replies-first). |
 
 ## Order of the checks [first]
 
 1. **Format.** The server checks the sizes, characters and fields first, and reports all these mistakes together. These checks do not read the store, so they show nothing hidden.
 2. **Repeat.** The server looks for the `request_id` of the actor. A [repeat](events.md#rules-for-all-changes) skips the other checks, because it changes nothing. Its reply shows only what the caller can see now.
-3. **Access.** The server checks it before all rules.
+3. **Access.** The server checks it before all rules except one. An [archived lane](flow.md#lane-first) refuses a change directly after the access to it, because no newer version or holder would help. In `task create`, this check comes after the search for the `external_ref`.
 4. **Expected values.** The server checks the version, and then the holder.
 5. **Rules.** One of them needs `admin` to release or assign the task of a different actor, and gives `access_denied`. It comes after the expected holder, so that a late command learns that the holder changed. The server reports only the first failure of access, expected values and rules.
 

@@ -2,28 +2,35 @@
 
 use std::{
     cell::Cell,
+    fmt::Debug,
     path::{Path, PathBuf},
 };
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use trasker_domain::{
-    ActorId, GrantId, HistoryId, LaneId, Name, Timestamp,
-    access::{Grant, Handle, Level, Scope, WorkspaceName},
-    events::{Cause, Event, EventNumber},
+    ActorId, HistoryId, LaneId, Name, Timestamp,
+    access::{Handle, Level, Scope, WorkspaceName},
+    events::{Event, EventNumber},
     flow::LaneKey,
+    work::TaskKey,
 };
 use trasker_operations::{
-    Clock, Context, Identifiers, Sender,
-    access::{Initialized, Secret, initialize},
-    fields::{Fields, FromFields, Mistakes},
+    Answer, Clock, Context, Identifiers, Reference, Sender,
+    access::{
+        GiveGrant, Initialized, RevokeGrant, SecretHash, create_actor, create_token,
+        deactivate_actor, give_grant, initialize, reactivate_actor, revoke_grant, revoke_token,
+    },
+    fields::{Fields, FromFields, Mistakes, ResponseTo},
     flow::{CreateLane, create_lane},
     store::{
-        Change, Changes, Store,
+        Store,
         sqlite::{SqliteStore, StoreLock},
     },
+    work::{move_task_lane, show_task},
 };
+use trasker_protocol::{self as protocol, CreatedToken, ErrorBody, Task, TaskOrKey, Token};
 use uuid::Uuid;
 
 pub(crate) const NOW: Timestamp = Timestamp::from_unix_millis(1_800_000_000_000);
@@ -132,12 +139,12 @@ impl TestWorkspace {
 
     /// The workspace admin `greg`.
     pub(crate) fn human(&self) -> Sender {
-        sender(&self.secrets.human)
+        sender(self.secrets.human.hash())
     }
 
     /// The actor `agent`, which has no grants yet.
     pub(crate) fn agent(&self) -> Sender {
-        sender(&self.secrets.agent)
+        sender(self.secrets.agent.hash())
     }
 
     /// Makes a lane, and gives the scope of its grants.
@@ -167,27 +174,118 @@ impl TestWorkspace {
     }
 
     pub(crate) fn give_agent(&self, level: Level, scope: Scope) {
-        let reader = self.test.store.reader().unwrap();
-        let agent = reader.actor_by_handle(&Handle::first_agent()).unwrap();
+        self.give(self.actor(&Handle::first_agent()), level, scope);
+    }
 
-        self.give(agent.unwrap().id(), level, scope);
+    /// Makes an actor with `actor create`, and a token for it. `values` can have
+    /// the other fields of the request.
+    pub(crate) fn add_actor(&self, handle: &str, kind: &str, values: &Value) -> (ActorId, Sender) {
+        let mut request = json!({"handle": handle, "kind": kind});
+
+        for (field, value) in values.as_object().unwrap() {
+            request[field] = value.clone();
+        }
+
+        let created = create_actor(self.context(), &self.human(), read(&request).unwrap());
+        let actor = ActorId::new(created.result.unwrap().id);
+
+        (actor, self.add_token(handle, &json!({})).1)
+    }
+
+    /// Makes a token with `token create`. `values` can have the other fields of the
+    /// request.
+    pub(crate) fn add_token(&self, actor: &str, values: &Value) -> (Token, Sender) {
+        let mut request = json!({"actor": actor});
+
+        for (field, value) in values.as_object().unwrap() {
+            request[field] = value.clone();
+        }
+
+        let created = create_token(self.context(), &self.human(), read(&request).unwrap());
+        let CreatedToken { token, secret } = created.result.unwrap();
+
+        (token, sender(SecretHash::of(secret.expose())))
+    }
+
+    /// Stops a token with `token revoke`, as the human.
+    pub(crate) fn revoke_token(&self, token: &str) {
+        let request = read(&json!({"token": token})).unwrap();
+
+        revoke_token(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Deactivates an actor with `actor deactivate`, as the human.
+    pub(crate) fn deactivate(&self, actor: &str) {
+        let request = read(&json!({"actor": actor})).unwrap();
+
+        deactivate_actor(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Reactivates an actor with `actor reactivate`, as the human.
+    pub(crate) fn reactivate(&self, actor: &str) {
+        let request = read(&json!({"actor": actor})).unwrap();
+
+        reactivate_actor(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Moves a task to a different lane with `task move-lane`, as the human.
+    pub(crate) fn move_task(&self, task: &str, lane: &str) {
+        let reader = self.test.store.reader().unwrap();
+        let saved = reader.task_by_key(&TaskKey::parse(task).unwrap());
+        let version = saved.unwrap().unwrap().version.get();
+        let request = json!({"task": task, "version": version, "lane": lane});
+
+        drop(reader);
+        move_task_lane(self.context(), &self.human(), read(&request).unwrap())
+            .result
+            .unwrap();
     }
 
     pub(crate) fn give(&self, actor: ActorId, level: Level, scope: Scope) {
-        let writer = self.test.store.writer().unwrap();
-        let system = writer.actor_by_handle(&Handle::system()).unwrap().unwrap();
-        let grant = Grant::give(GrantId::new(self.ids.next()), actor, level, scope);
-        let mut changes = Changes::new(Cause::system(system.id()), NOW);
+        let request = GiveGrant {
+            actor: Reference::Id(actor),
+            level,
+            lane: scope.lane().map(Reference::Id),
+        };
 
-        changes.add(&self.ids, Change::Grant(grant));
-        writer.prepare(changes).unwrap().commit().unwrap();
+        give_grant(self.context(), &self.human(), request)
+            .result
+            .unwrap();
+    }
+
+    /// Revokes all grants of the actor `agent`.
+    pub(crate) fn revoke_all_of_agent(&self) {
+        let reader = self.test.store.reader().unwrap();
+        let grants = reader.grants(self.actor(&Handle::first_agent())).unwrap();
+
+        drop(reader);
+
+        for grant in grants {
+            let request = RevokeGrant { grant: grant.id() };
+
+            revoke_grant(self.context(), &self.human(), request)
+                .result
+                .unwrap();
+        }
+    }
+
+    pub(crate) fn actor(&self, handle: &Handle) -> ActorId {
+        let reader = self.test.store.reader().unwrap();
+
+        reader.actor_by_handle(handle).unwrap().unwrap().id()
     }
 }
 
-fn sender(secret: &Secret) -> Sender {
+fn sender(token: SecretHash) -> Sender {
     Sender {
         request: None,
-        token: secret.hash(),
+        token,
         session: Some(Name::new("worker 1").unwrap()),
     }
 }
@@ -203,7 +301,73 @@ pub(crate) fn read<T: FromFields>(request: &Value) -> Result<T, Mistakes> {
     Fields::new(request.as_object().unwrap().clone()).read()
 }
 
-/// Runs a change that no operation can make yet.
+/// A function that does one operation.
+pub(crate) type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
+
+/// Does an operation, and gives its error as a caller gets it.
+pub(crate) fn run<Q: FromFields>(
+    workspace: &TestWorkspace,
+    sender: &Sender,
+    steps: Steps<Q>,
+    request: &Value,
+) -> Result<ResponseTo<Q>, ErrorBody> {
+    steps(workspace.context(), sender, read(request).unwrap())
+        .result
+        .map_err(|error| error.body())
+}
+
+/// Does an operation as the human, which must succeed.
+pub(crate) fn human<Q: FromFields>(
+    workspace: &TestWorkspace,
+    steps: Steps<Q>,
+    request: &Value,
+) -> ResponseTo<Q> {
+    run(workspace, &workspace.human(), steps, request).unwrap()
+}
+
+/// Gives the error of an operation, which must have this code.
+pub(crate) fn refused<T: Debug>(result: Result<T, ErrorBody>, code: &str) -> ErrorBody {
+    let error = result.unwrap_err();
+
+    assert_eq!(error.code, code, "{error:?}");
+
+    error
+}
+
+/// The task in the reply to a caller that can read it.
+pub(crate) fn full(reply: TaskOrKey) -> Task {
+    match reply {
+        TaskOrKey::Task(task) => *task,
+        TaskOrKey::Key { key } => unreachable!("the caller can read {key}"),
+    }
+}
+
+/// The same for the answer to a command that must succeed.
+pub(crate) fn full_answer(answer: Answer<TaskOrKey>) -> Task {
+    full(answer.result.unwrap())
+}
+
+/// Adds the task to a request, and the version that it has now.
+pub(crate) fn with_version(workspace: &TestWorkspace, task: &str, mut request: Value) -> Value {
+    let shown = human(workspace, show_task, &json!({"task": task}));
+
+    request["task"] = task.into();
+    request["version"] = shown.version.into();
+
+    request
+}
+
+/// The types of events in the form of the API.
+pub(crate) fn types(events: &[protocol::Event]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect()
+}
+
+/// Runs a change that no operation can make, such as a failure or an exact time,
+/// or one that would need hundreds of commands. For each other change, use its
+/// operation.
 pub(crate) fn change_store(workspace: &TestWorkspace, sql: &str) {
     Connection::open(path(&workspace.test.directory))
         .unwrap()

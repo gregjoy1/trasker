@@ -4,14 +4,15 @@ use serde_json::json;
 use trasker_domain::{
     GrantId, LaneId, Name, StatusId, Summary,
     access::{Grant, Handle, LaneSight, Level, Scope},
-    flow::{Lane, LaneKey, Status, StatusType},
+    flow::{Lane, LaneKey, LaneUpdate, Status, StatusType, UpdateLaneError},
 };
 use trasker_protocol::{self as protocol, LinkedStatus, Page};
 
+use super::status::{named_status, status_error};
 use crate::{
-    Answer, Context, PageRequest, Sender,
+    Answer, Context, LaneReference, OperationError, PageRequest, Sender,
     caller::Caller,
-    fields::{Fields, FromFields},
+    fields::{Fields, FromFields, Mistakes, Problem},
     page::ListIdentity,
     reply::Reply,
     store::{Change, Reader, StoreError},
@@ -102,6 +103,172 @@ pub fn create_lane(
     })
 }
 
+/// The checked form of [`protocol::ShowLane`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ShowLane {
+    pub lane: LaneReference,
+}
+
+impl FromFields for ShowLane {
+    type Call = protocol::ShowLane;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            lane: lane_reference(fields)?,
+        })
+    }
+}
+
+/// Reads one lane. A caller with only `submit` gets a part of it.
+pub fn show_lane(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ShowLane,
+) -> Answer<protocol::Lane> {
+    context.query(sender, request, |reader, caller, request| {
+        let (lane, _permit) = caller.lane(reader, &request.lane)?;
+        let shown = protocol::Lane::read(reader, caller, lane.id())?;
+
+        shown.ok_or_else(|| OperationError::NotFound {
+            object: protocol::Lane::OBJECT,
+            name: request.lane.to_string(),
+        })
+    })
+}
+
+/// The checked form of [`protocol::UpdateLane`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct UpdateLane {
+    pub lane: LaneReference,
+    pub values: LaneUpdate,
+}
+
+impl FromFields for UpdateLane {
+    type Call = protocol::UpdateLane;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        fields.refuse_removal("name");
+        fields.refuse_removal("default_status");
+
+        let lane = lane_reference(fields);
+        let name = fields.optional("name", Name::new);
+        let description = fields.edit("description", Summary::new);
+        let default_status = fields.optional("default_status", named_status);
+
+        Some(Self {
+            lane: lane?,
+            values: LaneUpdate {
+                name: name?,
+                description: description?,
+                default_status: default_status?,
+            },
+        })
+    }
+}
+
+/// Changes the values of a lane.
+pub fn update_lane(
+    context: Context<'_>,
+    sender: &Sender,
+    request: UpdateLane,
+) -> Answer<protocol::Lane> {
+    context.command(sender, request, |reader, caller, request| {
+        let (lane, permit) = caller.lane(reader, &request.lane)?;
+        let new_state = lane
+            .update(request.values, &reader.lane_statuses(lane.id())?)
+            .map_err(|error| match error {
+                UpdateLaneError::Archived(archived) => archived.into(),
+                UpdateLaneError::Status(error) => status_error(error),
+                UpdateLaneError::DefaultStatusClosed(_) => {
+                    let problem = Problem::new("must be an open status, because new tasks get it");
+
+                    Mistakes::one("default_status", problem).into()
+                }
+            })?;
+
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Lane(new_state));
+
+        Ok((changes, lane.id()))
+    })
+}
+
+/// The checked form of [`protocol::ArchiveLane`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct ArchiveLane {
+    pub lane: LaneReference,
+}
+
+impl FromFields for ArchiveLane {
+    type Call = protocol::ArchiveLane;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            lane: lane_reference(fields)?,
+        })
+    }
+}
+
+/// Makes a lane and its contents read-only.
+pub fn archive_lane(
+    context: Context<'_>,
+    sender: &Sender,
+    request: ArchiveLane,
+) -> Answer<protocol::Lane> {
+    context.command(sender, request, |reader, caller, request| {
+        let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
+        let archived = lane.archive(reader.open_tasks_in_lane(lane.id())?)?;
+
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Lane(archived));
+
+        Ok((changes, lane.id()))
+    })
+}
+
+/// The checked form of [`protocol::RestoreLane`].
+#[derive(Clone, Debug)]
+#[expect(missing_docs, reason = "the request type describes the values")]
+pub struct RestoreLane {
+    pub lane: LaneReference,
+}
+
+impl FromFields for RestoreLane {
+    type Call = protocol::RestoreLane;
+
+    fn from_fields(fields: &mut Fields) -> Option<Self> {
+        Some(Self {
+            lane: lane_reference(fields)?,
+        })
+    }
+}
+
+/// Permits changes to an archived lane again.
+pub fn restore_lane(
+    context: Context<'_>,
+    sender: &Sender,
+    request: RestoreLane,
+) -> Answer<protocol::Lane> {
+    context.command(sender, request, |reader, caller, request| {
+        let (lane, permit) = caller.lane_or_archived(reader, &request.lane)?;
+        let mut changes = permit.changes();
+
+        changes.add(context.ids, Change::Lane(lane.restore()));
+
+        Ok((changes, lane.id()))
+    })
+}
+
+/// Reads the lane in the path of a request.
+fn lane_reference(fields: &mut Fields) -> Option<LaneReference> {
+    fields.required("lane", LaneReference::of_lane)
+}
+
 impl Reply for protocol::Lane {
     type Id = LaneId;
 
@@ -119,6 +286,7 @@ impl Reply for protocol::Lane {
 #[derive(Clone, Debug, Default)]
 #[expect(missing_docs, reason = "the request type describes the values")]
 pub struct ListLanes {
+    pub archived: bool,
     pub page: PageRequest,
 }
 
@@ -126,25 +294,36 @@ impl FromFields for ListLanes {
     type Call = protocol::ListLanes;
 
     fn from_fields(fields: &mut Fields) -> Option<Self> {
+        let archived = fields.choice("archived");
+        let page = PageRequest::from_fields(fields);
+
         Some(Self {
-            page: PageRequest::from_fields(fields)?,
+            archived: archived?,
+            page: page?,
         })
     }
 }
 
-/// Lists the lanes that the caller can read, by key.
+/// Lists the lanes that the caller can see, by key.
 pub fn list_lanes(
     context: Context<'_>,
     sender: &Sender,
     request: ListLanes,
 ) -> Answer<Page<protocol::Lane>> {
-    context.query(sender, request, |reader, caller, ListLanes { page }| {
-        let list = ListIdentity::new(caller.operation, &json!({}));
+    context.query(sender, request, |reader, caller, request| {
+        let ListLanes { archived, page } = request;
+        let filters = if archived {
+            json!({"archived": true})
+        } else {
+            json!({})
+        };
+        let list = ListIdentity::new(caller.operation, &filters);
         let after: Option<String> = page.after(&list)?;
         // Access needs all lanes, and a workspace has few of them.
         let lanes = reader.lanes()?;
         let visible = lanes
             .iter()
+            .filter(|lane| archived || !lane.is_archived())
             .filter(|lane| after.as_deref().is_none_or(|key| lane.key().as_str() > key))
             .filter_map(|lane| Some((lane, caller.access.sight_of(lane.id())?)));
         let Page { items, next_cursor } =
@@ -168,12 +347,13 @@ fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol:
         .find(|status| status.id() == lane.default_status())
         .map(linked_status)
         .ok_or_else(|| StoreError::Damaged(format!("{} has no default status", lane.key())))?;
-    let (description, default_status) = match sight {
+    let (description, default_status, archived) = match sight {
         LaneSight::Full => (
             lane.description().map(ToString::to_string),
             Some(default_status),
+            Some(lane.is_archived()),
         ),
-        LaneSight::ForSubmit => (None, None),
+        LaneSight::ForSubmit => (None, None, None),
     };
 
     Ok(protocol::Lane {
@@ -182,16 +362,21 @@ fn reply(reader: &dyn Reader, lane: &Lane, sight: LaneSight) -> Result<protocol:
         name: lane.name().to_string(),
         description,
         default_status,
-        statuses: statuses
-            .iter()
-            .map(|status| protocol::Status {
-                id: status.id().as_uuid(),
-                name: status.name().to_string(),
-                status_type: reply_type(status.status_type()),
-                position: status.position(),
-            })
-            .collect(),
+        statuses: statuses.iter().map(reply_status).collect(),
+        archived,
     })
+}
+
+pub(super) fn reply_status(status: &Status) -> protocol::Status {
+    protocol::Status {
+        id: status.id().as_uuid(),
+        name: status.name().to_string(),
+        status_type: reply_type(status.status_type()),
+        position: status.position(),
+        color: status.color().map(ToString::to_string),
+        description: status.description().map(ToString::to_string),
+        archived: status.is_archived(),
+    }
 }
 
 pub(crate) fn linked_status(status: &Status) -> LinkedStatus {

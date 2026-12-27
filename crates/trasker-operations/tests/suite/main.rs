@@ -6,24 +6,35 @@
     reason = "clippy permits it only in a test itself"
 )]
 
+mod access_actor;
+mod access_grant;
+mod access_hidden;
+mod access_last_admin;
+mod access_table;
+mod access_token;
 mod access_workspace;
 mod common;
 mod events_list;
 mod flow_lane;
+mod flow_lane_change;
+mod flow_status;
 mod history;
 mod pages;
 mod random;
 mod random_commands;
 mod repeat;
+mod send;
 mod size;
 mod store_contract;
 mod store_sqlite;
 mod takes;
 mod work_assignment;
+mod work_deactivated;
 mod work_filter;
 mod work_label;
 mod work_mention;
 mod work_metadata;
+mod work_move_lane;
 mod work_next;
 mod work_relation;
 mod work_sub_tasks;

@@ -7,7 +7,7 @@ use trasker_operations::{
     events::list_events,
     work::{add_relation, create_task, list_relations, show_task, update_task},
 };
-use trasker_protocol::{ErrorBody, Page, Task, TaskLink, TaskOrKey};
+use trasker_protocol::{ErrorBody, Origin, Page, Task, TaskLink, TaskOrKey};
 
 use crate::common::{TestWorkspace, all_events, change_store, read, stored_changes};
 
@@ -53,11 +53,13 @@ fn create(workspace: &TestWorkspace, lane: &str, description: &str) -> Task {
 }
 
 fn show(workspace: &TestWorkspace, key: &str) -> Task {
+    show_as(workspace, &workspace.human(), key)
+}
+
+fn show_as(workspace: &TestWorkspace, by: &Sender, key: &str) -> Task {
     let request = read(&json!({"task": key})).unwrap();
 
-    show_task(workspace.context(), &workspace.human(), request)
-        .result
-        .unwrap()
+    show_task(workspace.context(), by, request).result.unwrap()
 }
 
 fn update_as(
@@ -182,9 +184,111 @@ fn code_missing_keys_the_task_itself_and_external_text_make_no_relation() {
     assert_eq!(links(&workspace, "ENG-1"), [""; 0]);
 
     create_as(&workspace, &workspace.human(), "ENG", &external).unwrap();
-    describe(&workspace, "ENG-2", "A person changed the text: #OPS-1");
+
+    let edited = describe(&workspace, "ENG-2", "A person changed the text: #OPS-1");
+
+    assert_eq!(edited.description_origin, Some(Origin::External));
     assert_eq!(links(&workspace, "ENG-2"), [""; 0]);
     assert_eq!(links(&workspace, "OPS-1"), [""; 0]);
+}
+
+/// The lanes of `with_lanes`, and an external actor that can work in `ENG` only.
+fn with_importer() -> (TestWorkspace, Sender) {
+    let workspace = with_lanes();
+    let external = json!({"origin": "external"});
+    let (importer, sender) = workspace.add_actor("importer", "agent", &external);
+
+    workspace.give(importer, Level::Work, workspace.lane_scope("ENG"));
+
+    (workspace, sender)
+}
+
+#[test]
+fn a_description_of_an_external_actor_makes_no_mentions_in_an_internal_task() {
+    let (workspace, importer) = with_importer();
+    let human = workspace.human();
+    let update = |by: &Sender, values: Value| {
+        let task = update_as(&workspace, by, "ENG-1", &values).unwrap();
+
+        assert_eq!(task.origin, Origin::Internal);
+
+        (task.description_origin, links(&workspace, "ENG-1"))
+    };
+    let mentions = || vec!["mentions OPS-1".to_owned()];
+    let external = json!({"description": "From an email: #OPS-1"});
+
+    create(&workspace, "ENG", "See #OPS-1");
+    assert_eq!(links(&workspace, "ENG-1"), mentions());
+
+    assert_eq!(
+        update(&importer, external.clone()),
+        (Some(Origin::External), vec![])
+    );
+
+    // The text is still the one of the importer, also if a person sends it again.
+    for later in [json!({"priority": "high"}), external] {
+        assert_eq!(update(&human, later), (Some(Origin::External), vec![]));
+    }
+
+    assert_eq!(
+        update(&human, json!({"description": "A person wrote #OPS-1"})),
+        (Some(Origin::Internal), mentions())
+    );
+
+    // A change of a different field leaves the text of the person internal.
+    assert_eq!(
+        update(&importer, json!({"priority": "low"})),
+        (Some(Origin::Internal), mentions())
+    );
+    assert_eq!(
+        update(&importer, json!({"description": null})),
+        (None, vec![])
+    );
+}
+
+#[test]
+fn an_event_shows_the_origin_of_the_old_and_the_new_description() {
+    let (workspace, importer) = with_importer();
+    let human = workspace.human();
+
+    create(&workspace, "ENG", "One");
+
+    for (by, values) in [
+        (&importer, json!({"description": "Two"})),
+        (&importer, json!({"description": "Three"})),
+        (&human, json!({"priority": "high"})),
+        (&human, json!({"description": "Four"})),
+        (&human, json!({"description": null})),
+    ] {
+        update_as(&workspace, by, "ENG-1", &values).unwrap();
+    }
+
+    let request = json!({"subject": "ENG-1", "type": ["task.created", "task.updated"]});
+    let events = list_events(workspace.context(), &human, read(&request).unwrap())
+        .result
+        .unwrap()
+        .items;
+    let origins: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let origin = event.changes.get("description_origin")?;
+
+            Some((origin.old.clone(), origin.new.clone()))
+        })
+        .collect();
+    let change = |old: Value, new: Value| Some((old, new));
+
+    assert_eq!(
+        origins,
+        [
+            change(Value::Null, json!("internal")),
+            change(json!("internal"), json!("external")),
+            change(json!("external"), json!("external")),
+            None,
+            change(json!("external"), json!("internal")),
+            change(json!("internal"), Value::Null),
+        ]
+    );
 }
 
 #[test]
@@ -254,6 +358,29 @@ fn the_reply_does_not_tell_the_author_if_the_task_exists() {
     }
 }
 
+/// The text of the external author removes the relation in both workspaces.
+#[test]
+fn the_reply_does_not_tell_an_external_author_if_the_task_exists() {
+    let reply = |mentioned: &str| {
+        let (workspace, importer) = with_importer();
+
+        create(&workspace, "ENG", "See #OPS-1");
+
+        let values = json!({"description": format!("From an email: {mentioned}")});
+        let reply = Task {
+            description: None,
+            ..update_as(&workspace, &importer, "ENG-1", &values).unwrap()
+        };
+
+        assert_eq!(links(&workspace, "ENG-1"), [""; 0]);
+        assert_eq!(relation_events(&workspace, &importer, &json!({})), [""; 0]);
+
+        reply
+    };
+
+    assert_eq!(reply("#OPS-1"), reply("#OPS-2"));
+}
+
 /// The relation has events of its own, and the conflict must not count them.
 #[test]
 fn a_conflict_after_an_edit_does_not_tell_if_the_mentioned_task_exists() {
@@ -296,7 +423,7 @@ fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
         ("ENG", "ENG-1", &["mentions ENG-2"][..]),
         ("OPS", "OPS-1", &[]),
     ] {
-        change_store(&workspace, "DELETE FROM grants WHERE lane_id IS NOT NULL");
+        workspace.revoke_all_of_agent();
         workspace.give_agent(Level::Admin, workspace.lane_scope(lane));
 
         assert_eq!(links_as(&workspace, &agent, task), expected);
@@ -331,37 +458,85 @@ fn only_a_reader_of_both_tasks_finds_a_sign_of_the_relation() {
     assert_eq!(relation_events(&workspace, &agent, &json!({})).len(), 2);
 }
 
-/// No command moves a task yet, so the test does it in the store.
+#[test]
+fn a_move_of_one_task_to_a_hidden_lane_leaves_no_sign_of_the_relation() {
+    const MISSING: &str = "01900000-0000-7000-8000-000000000000";
+
+    for (moved, left, link) in [
+        ("OPS-1", "ENG-1", "mentions OPS-1"),
+        ("ENG-1", "OPS-1", "mentioned_by ENG-1"),
+    ] {
+        let workspace = with_lanes();
+        let agent = workspace.agent();
+
+        create(&workspace, "ENG", "#OPS-1");
+        workspace.add_lane("HIDDEN");
+
+        for lane in ["ENG", "OPS"] {
+            workspace.give_agent(Level::Admin, workspace.lane_scope(lane));
+        }
+
+        let events = |request: &Value| {
+            list_events(workspace.context(), &agent, read(request).unwrap())
+                .result
+                .map_err(|error| error.body())
+        };
+        let relation = events(&json!({"type": "relation"})).unwrap().items[0]
+            .subject
+            .id
+            .to_string();
+        let shown = show_as(&workspace, &agent, left);
+
+        assert_eq!(links_as(&workspace, &agent, left), [link]);
+        assert_eq!(
+            events(&json!({"subject": relation})).unwrap().items.len(),
+            1
+        );
+
+        workspace.move_task(moved, "HIDDEN");
+
+        assert_eq!(links_as(&workspace, &agent, left), [""; 0]);
+        assert_eq!(show_as(&workspace, &agent, left), shown);
+
+        for filter in [json!({}), json!({"lane": ["ENG", "OPS"]})] {
+            assert_eq!(relation_events(&workspace, &agent, &filter), [""; 0]);
+        }
+
+        // The agent can remember the identifier.
+        let [hidden, missing] = [relation.as_str(), MISSING].map(|id| {
+            let error = events(&json!({"subject": id})).unwrap_err();
+
+            serde_json::to_string(&error).unwrap().replace(id, "<id>")
+        });
+
+        assert_eq!(hidden, missing);
+
+        // The human still sees it, so the relation is there.
+        assert_eq!(links(&workspace, left).len(), 1);
+    }
+}
+
 #[test]
 fn an_old_key_finds_the_task_and_the_relation_survives_the_move() {
     let workspace = with_lanes();
     let target = show(&workspace, "OPS-1").id;
 
     create(&workspace, "ENG", "#OPS-1");
-    change_store(
-        &workspace,
-        "INSERT INTO old_task_keys (lane_id, number, task_id)
-             SELECT lane_id, number, id FROM tasks WHERE number = 1
-             AND lane_id = (SELECT id FROM lanes WHERE key = 'OPS');
-         UPDATE tasks SET number = 7, lane_id = todo.lane_id, status_id = todo.id
-             FROM (SELECT statuses.id, lane_id FROM statuses JOIN lanes ON lanes.id = lane_id
-                   WHERE key = 'ENG' AND type = 'todo') AS todo
-             WHERE tasks.id IN (SELECT task_id FROM old_task_keys);",
-    );
+    workspace.move_task("OPS-1", "ENG");
 
-    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-2"]);
     assert_eq!(show(&workspace, "OPS-1").id, target);
-    assert_eq!(show(&workspace, "OPS-1").key, "ENG-7");
+    assert_eq!(show(&workspace, "OPS-1").key, "ENG-2");
 
     // The old key and the new one name the same task.
     let events = all_events(&workspace).len();
 
-    describe(&workspace, "ENG-1", "#ENG-7 was #OPS-1");
-    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-7"]);
+    describe(&workspace, "ENG-1", "#ENG-2 was #OPS-1");
+    assert_eq!(links(&workspace, "ENG-1"), ["mentions ENG-2"]);
     assert_eq!(all_events(&workspace).len(), events + 1);
 
     create(&workspace, "OPS", "A text with an old key: #OPS-1");
-    assert_eq!(links(&workspace, "OPS-2"), ["mentions ENG-7"]);
+    assert_eq!(links(&workspace, "OPS-2"), ["mentions ENG-2"]);
 }
 
 #[test]

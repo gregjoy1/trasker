@@ -9,12 +9,14 @@ use std::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trasker_domain::{
-    ColorError, TextError,
+    ColorError, Edit, TextError,
+    access::FormatError,
     events::{ContentHash, EventNumber},
     flow::LaneKeyError,
-    work::{Edit, MetadataKeyError, MetadataValueError, TaskKeyError},
+    work::{MetadataKeyError, MetadataValueError, TaskKeyError},
 };
 use trasker_protocol::{Call, Choice, Operation, TimeError};
+use uuid::Uuid;
 
 /// The maximum number of values in one list. The conditions of a filter are one
 /// expression in `SQLite`, which refuses one that is too deep.
@@ -126,6 +128,15 @@ impl Fields {
         value
     }
 
+    /// The identifier of an object, in the field with the name of its type.
+    pub fn identifier<T>(&mut self, object: &str, new: impl FnOnce(Uuid) -> T) -> Option<T> {
+        self.required(object, |text| {
+            Uuid::try_parse(&text)
+                .map(new)
+                .map_err(|_| Problem::new(format!("must be the identifier of a {object}")))
+        })
+    }
+
     /// A text that the request can have. The outer `None` says that it is
     /// wrong, and the inner one that it is absent.
     pub fn optional<T, E: Into<Problem>>(
@@ -206,6 +217,11 @@ impl Fields {
     /// One of the values of a fixed list. The mistake names all of them.
     pub fn one_of<T: Choice>(&mut self, field: &str) -> Option<Option<T>> {
         self.optional(field, |text| choice_from(&text))
+    }
+
+    /// The same for a value that the request must have.
+    pub fn required_one_of<T: Choice>(&mut self, field: &str) -> Option<T> {
+        self.required(field, |text| choice_from(&text))
     }
 
     /// The same for a field that can repeat.
@@ -487,6 +503,15 @@ impl From<MetadataValueError> for Problem {
         Self {
             message: error.to_string(),
             size,
+        }
+    }
+}
+
+impl From<FormatError> for Problem {
+    fn from(error: FormatError) -> Self {
+        Self {
+            message: error.to_string(),
+            size: error.excess(),
         }
     }
 }

@@ -6,19 +6,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use trasker_domain::{
     ActorId, LabelId, LaneId, StatusId, TaskId, Timestamp,
-    access::Scope,
-    events::{AssignmentChange, Event, EventData, LabelUpdated, Replaced, TaskUpdated},
+    access::{Access, Grant, Scope},
+    events::{
+        AssignmentChange, Event, EventData, LabelUpdated, LaneUpdated, ObjectType, Replaced,
+        StatusUpdated, TaskLaneChanged, TaskUpdated,
+    },
+    flow::{Status, StatusType},
     work::{Assignment, Hold, Relation, Task},
 };
-use trasker_protocol::{self as protocol, Change, EVENT_FORMAT_VERSION, ObjectId};
+use trasker_protocol::{
+    self as protocol, Change, EVENT_FORMAT_VERSION, EventLane, HiddenValue, ObjectId,
+};
 use uuid::Uuid;
 
-use super::format::subject_id;
+use super::format::{DEACTIVATED, REACTIVATED, subject_id};
 use crate::{metadata, store::StoreError, stored_name::StoredName, work::time_text};
 
 type Changes = BTreeMap<String, Change>;
 
-pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
+/// Writes an event for a caller with this access.
+pub(super) fn reply(event: &Event, access: &Access) -> Result<protocol::Event, StoreError> {
     let Event {
         number,
         id,
@@ -26,6 +33,7 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
         cause,
         data,
     } = event;
+    let object_type = data.event_type().object();
     let (token, token_kind) = cause.token.unzip();
 
     Ok(protocol::Event {
@@ -42,9 +50,15 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
         lanes: data
             .lanes()
             .into_iter()
-            .map(|lane| object(lane.as_uuid()))
+            .map(|lane| {
+                if access.shows_lane_in_event(object_type, lane) {
+                    EventLane::Visible(object(lane.as_uuid()))
+                } else {
+                    EventLane::Hidden(HiddenValue::HIDDEN)
+                }
+            })
             .collect(),
-        changes: changes(data)?,
+        changes: changes(data, access)?,
         caused_by: cause.caused_by.map(|event| object(event.as_uuid())),
         request_id: cause.request_id.as_ref().map(ToString::to_string),
     })
@@ -52,9 +66,10 @@ pub(super) fn reply(event: &Event) -> Result<protocol::Event, StoreError> {
 
 /// Gives each field the name and the form that it has in the reply for its
 /// object. A linked object has only its identifier here.
-fn changes(data: &EventData) -> Result<Changes, StoreError> {
+fn changes(data: &EventData, access: &Access) -> Result<Changes, StoreError> {
     let changes = match data {
         EventData::WorkspaceInitialized(workspace) => created([("name", text(workspace.name()))]),
+        EventData::WorkspaceUpdated(change) => replaced([("name", both(&change.name, text))]),
         EventData::ActorCreated(actor) => created([
             ("handle", text(actor.handle())),
             ("display_name", text(actor.display_name())),
@@ -62,11 +77,17 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("origin", name(actor.origin())),
             ("state", name(actor.state())),
         ]),
-        EventData::GrantGiven(grant) => created([
-            ("actor", actor(grant.actor())),
-            ("level", name(grant.level())),
-            ("scope", scope(grant.scope())),
-        ]),
+        EventData::ActorUpdated(change) => {
+            replaced([("display_name", both(&change.display_name, text))])
+        }
+        EventData::ActorDeactivated(_) => {
+            replaced([("state", both(&DEACTIVATED, |state| name(*state)))])
+        }
+        EventData::ActorReactivated(_) => {
+            replaced([("state", both(&REACTIVATED, |state| name(*state)))])
+        }
+        EventData::GrantGiven(grant) => created(self::grant(grant)),
+        EventData::GrantRevoked(grant) => removed(self::grant(grant)),
         EventData::TokenCreated(token) => created([
             ("name", text(token.name())),
             ("actor", actor(token.actor())),
@@ -75,6 +96,7 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("expires_at", optional_time(token.expires_at())?),
             ("revoked_at", optional_time(token.revoked_at())?),
         ]),
+        EventData::TokenRevoked(change) => created([("revoked_at", time(change.revoked_at)?)]),
         EventData::LabelCreated(label) => created([
             ("name", text(label.name())),
             (
@@ -85,21 +107,22 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
             ("description", optional(label.description(), text)),
         ]),
         EventData::LabelUpdated(change) => label_updated(change),
-        EventData::LabelArchived(_) => archiving(true),
-        EventData::LabelRestored(_) => archiving(false),
+        EventData::LabelArchived(_) | EventData::LaneArchived(_) | EventData::StatusArchived(_) => {
+            archiving(true)
+        }
+        EventData::LabelRestored(_) | EventData::LaneRestored(_) | EventData::StatusRestored(_) => {
+            archiving(false)
+        }
         EventData::LaneCreated(lane) => created([
             ("key", text(lane.key())),
             ("name", text(lane.name())),
             ("description", optional(lane.description(), text)),
             ("default_status", status(lane.default_status())),
         ]),
-        EventData::StatusCreated(status) => created([
-            ("lane", lane(status.lane())),
-            ("name", text(status.name())),
-            ("type", name(status.status_type())),
-            ("position", status.position().into()),
-        ]),
-        EventData::TaskCreated(task) => task_created(task)?,
+        EventData::LaneUpdated(change) => lane_updated(change),
+        EventData::StatusCreated(status) => status_created(status),
+        EventData::StatusUpdated(change) => status_updated(change),
+        EventData::TaskCreated(task) => task_created(task, access)?,
         EventData::TaskUpdated(change) => updated(change)?,
         EventData::TaskParentChanged(change) => replaced([(
             "parent",
@@ -107,13 +130,10 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
                 optional(parent.as_ref(), |id| task(*id))
             }),
         )]),
-        EventData::TaskStatusChanged(change) => replaced([
-            ("status", both(&change.status, |id| status(*id))),
-            (
-                "status_type",
-                both(&change.status_type, |value| name(*value)),
-            ),
-        ]),
+        EventData::TaskStatusChanged(change) => {
+            replaced(new_status(&change.status, change.status_type))
+        }
+        EventData::TaskLaneChanged(change) => lane_changed(change, access),
         EventData::TaskBlocked(_) => blocked(true),
         EventData::TaskUnblocked(_) => blocked(false),
         EventData::TaskSubTasksClosed(_) => replaced([(
@@ -149,12 +169,30 @@ fn changes(data: &EventData) -> Result<Changes, StoreError> {
     Ok(changes)
 }
 
-fn task_created(task: &Task) -> Result<Changes, StoreError> {
+fn status_created(status: &Status) -> Changes {
+    created([
+        ("lane", lane(status.lane())),
+        ("name", text(status.name())),
+        ("type", name(status.status_type())),
+        ("position", status.position().into()),
+        ("color", optional(status.color(), text)),
+        ("description", optional(status.description(), text)),
+    ])
+}
+
+fn task_created(task: &Task, access: &Access) -> Result<Changes, StoreError> {
     Ok(created([
-        ("key", text(task.key())),
+        ("key", in_task_lane(access, task.lane(), text(task.key()))),
         ("title", text(task.title())),
-        ("description", optional(task.description(), text)),
-        ("lane", lane(task.lane())),
+        (
+            "description",
+            optional(task.description(), |value| text(&value.text)),
+        ),
+        (
+            "description_origin",
+            optional(task.description(), |value| name(value.origin)),
+        ),
+        ("lane", in_task_lane(access, task.lane(), lane(task.lane()))),
         ("status", status(task.status())),
         ("status_type", name(task.status_type())),
         (
@@ -170,6 +208,61 @@ fn task_created(task: &Task) -> Result<Changes, StoreError> {
         ("created_by", actor(task.created_by())),
         ("created_at", time(task.created_at())?),
     ]))
+}
+
+/// It has a status only if no `task.status_changed` comes for it.
+fn lane_changed(change: &TaskLaneChanged, access: &Access) -> Changes {
+    let status = change.status.map(|change| {
+        let same_type = Replaced {
+            old: change.status_type,
+            new: change.status_type,
+        };
+
+        new_status(&change.status, same_type)
+    });
+
+    let Replaced { old, new } = change.lane;
+    let lanes = Change {
+        old: in_task_lane(access, old, lane(old)),
+        new: in_task_lane(access, new, lane(new)),
+    };
+    let keys = Change {
+        old: in_task_lane(access, old, text(&change.key.old)),
+        new: in_task_lane(access, new, text(&change.key.new)),
+    };
+
+    replaced(
+        [("lane", lanes), ("key", keys)]
+            .into_iter()
+            .chain(status.into_iter().flatten()),
+    )
+}
+
+/// A value in the event of a task that shows the lane.
+fn in_task_lane(access: &Access, lane: LaneId, value: Value) -> Value {
+    if access.shows_lane_in_event(ObjectType::Task, lane) {
+        value
+    } else {
+        json!(HiddenValue::HIDDEN)
+    }
+}
+
+fn new_status(
+    status: &Replaced<StatusId>,
+    status_type: Replaced<StatusType>,
+) -> [(&'static str, Change); 2] {
+    [
+        ("status", both(status, |id| self::status(*id))),
+        ("status_type", both(&status_type, |value| name(*value))),
+    ]
+}
+
+fn grant(grant: &Grant) -> [(&'static str, Value); 3] {
+    [
+        ("actor", actor(grant.actor())),
+        ("level", name(grant.level())),
+        ("scope", scope(grant.scope())),
+    ]
 }
 
 fn blocked(is_blocked: bool) -> Changes {
@@ -201,27 +294,58 @@ fn label_updated(change: &LabelUpdated) -> Changes {
     } = change;
     let fields = [
         ("name", name.as_ref().map(|name| both(name, text))),
+        ("color", color.as_ref().map(both_optional)),
+        ("description", description.as_ref().map(both_optional)),
+    ];
+
+    changed(fields)
+}
+
+/// It has only the fields that changed.
+fn lane_updated(change: &LaneUpdated) -> Changes {
+    let LaneUpdated {
+        lane: _,
+        name,
+        description,
+        default_status,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        ("description", description.as_ref().map(both_optional)),
         (
-            "color",
-            color
+            "default_status",
+            default_status
                 .as_ref()
-                .map(|color| both(color, |color| optional(color.as_ref(), text))),
-        ),
-        (
-            "description",
-            description.as_ref().map(|description| {
-                both(description, |description| {
-                    optional(description.as_ref(), text)
-                })
-            }),
+                .map(|change| both(change, |id| status(*id))),
         ),
     ];
 
-    replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    )
+    changed(fields)
+}
+
+/// It has only the fields that changed.
+fn status_updated(change: &StatusUpdated) -> Changes {
+    let StatusUpdated {
+        status: _,
+        lane: _,
+        name,
+        color,
+        description,
+        position,
+    } = change;
+    let fields = [
+        ("name", name.as_ref().map(|name| both(name, text))),
+        ("color", color.as_ref().map(both_optional)),
+        ("description", description.as_ref().map(both_optional)),
+        (
+            "position",
+            position
+                .as_ref()
+                .map(|position| both(position, |position| (*position).into())),
+        ),
+    ];
+
+    changed(fields)
 }
 
 fn archiving(is_archived: bool) -> Changes {
@@ -257,7 +381,15 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
             "description",
             description.as_ref().map(|description| {
                 both(description, |description| {
-                    optional(description.as_ref(), text)
+                    optional(description.as_ref(), |value| text(&value.text))
+                })
+            }),
+        ),
+        (
+            "description_origin",
+            description.as_ref().map(|description| {
+                both(description, |description| {
+                    optional(description.as_ref(), |value| name(value.origin))
                 })
             }),
         ),
@@ -270,11 +402,7 @@ fn updated(change: &TaskUpdated) -> Result<Changes, StoreError> {
         ("due_at", due_at),
     ];
 
-    Ok(replaced(
-        fields
-            .into_iter()
-            .filter_map(|(field, change)| Some((field, change?))),
-    ))
+    Ok(changed(fields))
 }
 
 fn assignment(change: &AssignmentChange) -> Result<[(&'static str, Change); 3], StoreError> {
@@ -311,6 +439,15 @@ fn assignment(change: &AssignmentChange) -> Result<[(&'static str, Change); 3], 
     ])
 }
 
+/// Leaves out each field that did not change.
+fn changed<const N: usize>(fields: [(&str, Option<Change>); N]) -> Changes {
+    replaced(
+        fields
+            .into_iter()
+            .filter_map(|(field, change)| Some((field, change?))),
+    )
+}
+
 fn replaced<'a>(fields: impl IntoIterator<Item = (&'a str, Change)>) -> Changes {
     fields
         .into_iter()
@@ -325,6 +462,11 @@ fn both<T>(values: &Replaced<T>, write: impl Fn(&T) -> Value) -> Change {
     }
 }
 
+/// The same for texts that the object can be without.
+fn both_optional(values: &Replaced<Option<impl ToString>>) -> Change {
+    both(values, |value| optional(value.as_ref(), text))
+}
+
 /// The fields of a new object, which have no old values.
 fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
     fields
@@ -337,7 +479,7 @@ fn created<const N: usize>(fields: [(&str, Value); N]) -> Changes {
         .collect()
 }
 
-/// The fields of an object that is gone, which have no new values.
+/// The fields of an object that is gone or revoked, which have no new values.
 fn removed<const N: usize>(fields: [(&str, Value); N]) -> Changes {
     created(fields)
         .into_iter()

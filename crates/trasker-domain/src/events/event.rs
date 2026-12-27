@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EventType;
 use crate::{
-    ActorId, Color, EventId, GrantId, LabelId, LaneId, LongText, Name, RelationId, StatusId,
-    Summary, TaskId, Timestamp, TokenId, WorkspaceId,
-    access::{Actor, Grant, Scope, Token, TokenKind, Workspace},
+    ActorId, Color, EventId, GrantId, LabelId, LaneId, Name, RelationId, StatusId, Summary, TaskId,
+    Timestamp, TokenId, WorkspaceId,
+    access::{Actor, Grant, Scope, Token, TokenKind, Workspace, WorkspaceName},
     flow::{Lane, Status, StatusType},
     work::{
-        Assignment, Label, MetadataKey, MetadataValue, Priority, Relation, ReleaseReason, Task,
-        Title,
+        Assignment, Description, Label, MetadataKey, MetadataValue, Priority, Relation,
+        ReleaseReason, Task, TaskKey, Title,
     },
 };
 
@@ -88,19 +88,32 @@ impl Cause {
 #[expect(missing_docs, reason = "each name is the type of the event")]
 pub enum EventData {
     WorkspaceInitialized(Workspace),
+    WorkspaceUpdated(WorkspaceUpdated),
     ActorCreated(Actor),
+    ActorUpdated(ActorUpdated),
+    ActorDeactivated(ActorId),
+    ActorReactivated(ActorId),
     GrantGiven(Grant),
+    GrantRevoked(Grant),
     TokenCreated(Token),
+    TokenRevoked(TokenRevoked),
     LabelCreated(Label),
     LabelUpdated(LabelUpdated),
     LabelArchived(LabelArchiving),
     LabelRestored(LabelArchiving),
     LaneCreated(Lane),
+    LaneUpdated(LaneUpdated),
+    LaneArchived(LaneId),
+    LaneRestored(LaneId),
     StatusCreated(Status),
+    StatusUpdated(StatusUpdated),
+    StatusArchived(StatusArchiving),
+    StatusRestored(StatusArchiving),
     TaskCreated(Task),
     TaskUpdated(TaskUpdated),
     TaskParentChanged(TaskParentChanged),
     TaskStatusChanged(TaskStatusChanged),
+    TaskLaneChanged(TaskLaneChanged),
     TaskBlocked(TaskOfLane),
     TaskUnblocked(TaskOfLane),
     TaskSubTasksClosed(TaskOfLane),
@@ -119,6 +132,33 @@ pub enum EventData {
 pub struct Replaced<T> {
     pub old: T,
     pub new: T,
+}
+
+/// A new name of the workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    missing_docs,
+    reason = "the methods of `Workspace` describe the values"
+)]
+pub struct WorkspaceUpdated {
+    pub workspace: WorkspaceId,
+    pub name: Replaced<WorkspaceName>,
+}
+
+/// A new display name of an actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Actor` describe the values")]
+pub struct ActorUpdated {
+    pub actor: ActorId,
+    pub display_name: Replaced<Name>,
+}
+
+/// The end of a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Token` describe the values")]
+pub struct TokenRevoked {
+    pub token: TokenId,
+    pub revoked_at: Timestamp,
 }
 
 /// New values of a label. A value that did not change is `None`.
@@ -140,13 +180,43 @@ pub struct LabelArchiving {
     pub scope: Scope,
 }
 
+/// New values of a lane. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Lane` describe the values")]
+pub struct LaneUpdated {
+    pub lane: LaneId,
+    pub name: Option<Replaced<Name>>,
+    pub description: Option<Replaced<Option<Summary>>>,
+    pub default_status: Option<Replaced<StatusId>>,
+}
+
+/// New values of a status. A value that did not change is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Status` describe the values")]
+pub struct StatusUpdated {
+    pub status: StatusId,
+    pub lane: LaneId,
+    pub name: Option<Replaced<Name>>,
+    pub color: Option<Replaced<Option<Color>>>,
+    pub description: Option<Replaced<Option<Summary>>>,
+    pub position: Option<Replaced<u32>>,
+}
+
+/// An archive or a restore of a status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Status` describe the values")]
+pub struct StatusArchiving {
+    pub status: StatusId,
+    pub lane: LaneId,
+}
+
 /// New content of a task. A value that did not change is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the methods of `Task` describe the values")]
 pub struct TaskUpdated {
     pub of: TaskOfLane,
     pub title: Option<Replaced<Title>>,
-    pub description: Option<Replaced<Option<LongText>>>,
+    pub description: Option<Replaced<Option<Description>>>,
     pub priority: Option<Replaced<Priority>>,
     pub due_at: Option<Replaced<Option<Timestamp>>>,
 }
@@ -168,6 +238,26 @@ pub struct TaskStatusChanged {
     /// The two types can be equal, because a lane can have many statuses of one
     /// type.
     pub status_type: Replaced<StatusType>,
+}
+
+/// The move of a task to a different lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct TaskLaneChanged {
+    pub task: TaskId,
+    pub lane: Replaced<LaneId>,
+    pub key: Replaced<TaskKey>,
+    /// `None` if the status also gets a different type. Then a
+    /// `TaskStatusChanged` comes later, and it has the new status.
+    pub status: Option<SameTypeStatus>,
+}
+
+/// A different status with the same type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the methods of `Task` describe the values")]
+pub struct SameTypeStatus {
+    pub status: Replaced<StatusId>,
+    pub status_type: StatusType,
 }
 
 /// The task of an event. An event has nothing more if it has no old or new
@@ -247,19 +337,32 @@ impl EventData {
     pub fn event_type(&self) -> EventType {
         match self {
             Self::WorkspaceInitialized(_) => EventType::WorkspaceInitialized,
+            Self::WorkspaceUpdated(_) => EventType::WorkspaceUpdated,
             Self::ActorCreated(_) => EventType::ActorCreated,
+            Self::ActorUpdated(_) => EventType::ActorUpdated,
+            Self::ActorDeactivated(_) => EventType::ActorDeactivated,
+            Self::ActorReactivated(_) => EventType::ActorReactivated,
             Self::GrantGiven(_) => EventType::GrantGiven,
+            Self::GrantRevoked(_) => EventType::GrantRevoked,
             Self::TokenCreated(_) => EventType::TokenCreated,
+            Self::TokenRevoked(_) => EventType::TokenRevoked,
             Self::LabelCreated(_) => EventType::LabelCreated,
             Self::LabelUpdated(_) => EventType::LabelUpdated,
             Self::LabelArchived(_) => EventType::LabelArchived,
             Self::LabelRestored(_) => EventType::LabelRestored,
             Self::LaneCreated(_) => EventType::LaneCreated,
+            Self::LaneUpdated(_) => EventType::LaneUpdated,
+            Self::LaneArchived(_) => EventType::LaneArchived,
+            Self::LaneRestored(_) => EventType::LaneRestored,
             Self::StatusCreated(_) => EventType::StatusCreated,
+            Self::StatusUpdated(_) => EventType::StatusUpdated,
+            Self::StatusArchived(_) => EventType::StatusArchived,
+            Self::StatusRestored(_) => EventType::StatusRestored,
             Self::TaskCreated(_) => EventType::TaskCreated,
             Self::TaskUpdated(_) => EventType::TaskUpdated,
             Self::TaskParentChanged(_) => EventType::TaskParentChanged,
             Self::TaskStatusChanged(_) => EventType::TaskStatusChanged,
+            Self::TaskLaneChanged(_) => EventType::TaskLaneChanged,
             Self::TaskBlocked(_) => EventType::TaskBlocked,
             Self::TaskUnblocked(_) => EventType::TaskUnblocked,
             Self::TaskSubTasksClosed(_) => EventType::TaskSubTasksClosed,
@@ -278,17 +381,28 @@ impl EventData {
     pub fn subject(&self) -> Subject {
         match self {
             Self::WorkspaceInitialized(workspace) => Subject::Workspace(workspace.id()),
+            Self::WorkspaceUpdated(change) => Subject::Workspace(change.workspace),
             Self::ActorCreated(actor) => Subject::Actor(actor.id()),
-            Self::GrantGiven(grant) => Subject::Grant(grant.id()),
+            Self::ActorUpdated(change) => Subject::Actor(change.actor),
+            Self::ActorDeactivated(actor) | Self::ActorReactivated(actor) => Subject::Actor(*actor),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => Subject::Grant(grant.id()),
             Self::TokenCreated(token) => Subject::Token(token.id()),
+            Self::TokenRevoked(change) => Subject::Token(change.token),
             Self::LabelCreated(label) => Subject::Label(label.id()),
             Self::LabelUpdated(change) => Subject::Label(change.label),
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
                 Subject::Label(change.label)
             }
             Self::LaneCreated(lane) => Subject::Lane(lane.id()),
+            Self::LaneUpdated(change) => Subject::Lane(change.lane),
+            Self::LaneArchived(lane) | Self::LaneRestored(lane) => Subject::Lane(*lane),
             Self::StatusCreated(status) => Subject::Status(status.id()),
+            Self::StatusUpdated(change) => Subject::Status(change.status),
+            Self::StatusArchived(change) | Self::StatusRestored(change) => {
+                Subject::Status(change.status)
+            }
             Self::TaskCreated(task) => Subject::Task(task.id()),
+            Self::TaskLaneChanged(change) => Subject::Task(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
@@ -312,8 +426,13 @@ impl EventData {
     pub fn lanes(&self) -> Vec<LaneId> {
         match self {
             Self::LaneCreated(lane) => vec![lane.id()],
+            Self::LaneUpdated(change) => vec![change.lane],
+            Self::LaneArchived(lane) | Self::LaneRestored(lane) => vec![*lane],
             Self::StatusCreated(status) => vec![status.lane()],
+            Self::StatusUpdated(change) => vec![change.lane],
+            Self::StatusArchived(change) | Self::StatusRestored(change) => vec![change.lane],
             Self::TaskCreated(task) => vec![task.lane()],
+            Self::TaskLaneChanged(change) => vec![change.lane.old, change.lane.new],
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
@@ -334,15 +453,22 @@ impl EventData {
                     vec![source, target]
                 }
             }
-            Self::GrantGiven(grant) => grant.scope().lane().into_iter().collect(),
+            Self::GrantGiven(grant) | Self::GrantRevoked(grant) => {
+                grant.scope().lane().into_iter().collect()
+            }
             Self::LabelCreated(label) => label.scope().lane().into_iter().collect(),
             Self::LabelUpdated(change) => change.scope.lane().into_iter().collect(),
             Self::LabelArchived(change) | Self::LabelRestored(change) => {
                 change.scope.lane().into_iter().collect()
             }
-            Self::WorkspaceInitialized(_) | Self::ActorCreated(_) | Self::TokenCreated(_) => {
-                Vec::new()
-            }
+            Self::WorkspaceInitialized(_)
+            | Self::WorkspaceUpdated(_)
+            | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
+            | Self::ActorDeactivated(_)
+            | Self::ActorReactivated(_)
+            | Self::TokenCreated(_)
+            | Self::TokenRevoked(_) => Vec::new(),
         }
     }
 
@@ -352,20 +478,33 @@ impl EventData {
     pub fn versioned_task(&self) -> Option<TaskId> {
         match self {
             Self::TaskCreated(task) => Some(task.id()),
+            Self::TaskLaneChanged(change) => Some(change.task),
             Self::TaskUpdated(TaskUpdated { of, .. })
             | Self::TaskParentChanged(TaskParentChanged { of, .. })
             | Self::TaskStatusChanged(TaskStatusChanged { of, .. })
             | Self::TaskLabelsChanged(TaskLabelsChanged { of, .. }) => Some(of.task),
             Self::WorkspaceInitialized(_)
+            | Self::WorkspaceUpdated(_)
             | Self::ActorCreated(_)
+            | Self::ActorUpdated(_)
+            | Self::ActorDeactivated(_)
+            | Self::ActorReactivated(_)
             | Self::GrantGiven(_)
+            | Self::GrantRevoked(_)
             | Self::TokenCreated(_)
+            | Self::TokenRevoked(_)
             | Self::LabelCreated(_)
             | Self::LabelUpdated(_)
             | Self::LabelArchived(_)
             | Self::LabelRestored(_)
             | Self::LaneCreated(_)
+            | Self::LaneUpdated(_)
+            | Self::LaneArchived(_)
+            | Self::LaneRestored(_)
             | Self::StatusCreated(_)
+            | Self::StatusUpdated(_)
+            | Self::StatusArchived(_)
+            | Self::StatusRestored(_)
             | Self::TaskBlocked(_)
             | Self::TaskUnblocked(_)
             | Self::TaskSubTasksClosed(_)

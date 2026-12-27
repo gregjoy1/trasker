@@ -16,26 +16,32 @@ mod home;
 #[path = "../../../trasker-operations/tests/suite/takes.rs"]
 mod takes;
 
+mod actor;
 mod assignment;
 mod client;
 mod client_home;
 mod event;
+mod grant;
 mod guide;
 mod init;
 mod kill;
 mod label;
 mod lane;
 mod lost_reply;
+mod move_lane;
 mod next;
 mod relation;
 mod sample;
 mod shared_repository;
+mod status;
 mod story;
 mod sub_tasks;
 mod task;
 mod task_change;
 mod task_filter;
 mod task_metadata;
+mod token;
+mod workspace;
 
 /// `home` finds the server with this function. Cargo gives a test only the path
 /// of the programs of its own crate.

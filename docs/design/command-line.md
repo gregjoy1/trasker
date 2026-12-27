@@ -20,7 +20,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 **Arguments**
 
-1. The object comes first, then a maximum of one main value. All other values are flags.
+1. The object comes first, then a maximum of one main value. All other values are flags. `grant give` is an exception, with two values: the actor and the level.
 2. `-` as the value of a text argument reads the text from standard input, such as `--description - < spec.md`. The text arguments are a title, a description, a reason, an `external_ref`, and the new name of an object. One command can do this only one time.
 
    Programs such as `echo` add a line end to their output. For a [short text](text.md#text-that-the-tracker-refuses-first), the command line thus removes exactly one line end (LF or CRLF) from the end of standard input. It sends a long text exactly as it reads it.
@@ -28,19 +28,24 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 4. `question reply` takes a task key, if the task has exactly one open question for the caller. Otherwise the command refuses and lists the questions, and the caller gives the identifier of the question. With `--accept`, the reply also becomes the answer.
 5. `question accept` and `question reply --accept` need `--replace` if the question already has an answer.
 6. `question list` shows the open questions to and from the caller. `--my-turn` shows only those where it is the [turn](collaboration.md#comment-first) of the caller.
-7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one.
+7. `subscription create` and `event list` accept the [event filters](events.md#filters-first) `--lane`, `--type` and `--subject`. A caller can repeat each one. `event list` says how many lanes of an event are [hidden](access.md#grant-first), and shows the reason of a release.
 8. `listener run` takes the name of a subscription, and the command after `--`. See [Listener](running.md#listener-first).
-9. `token create` with `--save` [saves the secret](running.md#identity) and does not print it. `--replace` permits a saved name that exists.
+9. `token create` takes the actor. `--name` gives the token a name, and `--kind` selects `human` or `agent`. `--expires-at` takes the same values as `--due-at`. Without `--save`, the command prints the secret one time. With `--save`, it [saves the secret](running.md#identity) and does not print it. The usual name of the token is then the saved name, and otherwise the name of its kind. `--replace` permits a saved name that exists. `token revoke` takes the identifier of a token.
 10. `--mine` limits `question list` to the questions that the session of the caller asked. It limits `summary` as the [attention list](queries.md#attention-list-first) describes. Without a session name, the command refuses it.
 11. `task update --clear <field>` removes a value, such as `--clear parent --clear due-at`. A caller can repeat it, and the help lists the permitted fields. The command refuses an empty value, such as `--parent ""`, because an empty shell variable could then remove data.
 12. `--label` adds a label, in `task create` and in `task update`. `--remove-label` removes one. A caller can repeat both.
 13. `--due-at` takes a date, which means the end of that day in the time zone of the user, or a time with an offset. If the client cannot find the time zone, it refuses a date.
-14. `label update`, `label archive` and `label restore` take the name of a label of the workspace. For a label of a lane, the caller also gives `--lane`. An identifier needs no lane. These commands and `label create` ignore the lane of the directory, because a label for the workspace and one for a lane are different.
+14. `label update`, `label archive` and `label restore` take the name of a label of the workspace. For a label of a lane, the caller also gives `--lane`. An identifier needs no lane. These commands and `label create` ignore the lane of the directory, because a label for the workspace and one for a lane are different. The commands of `lane` take the key or the identifier of the lane, and also ignore the lane of the directory. `lane list --archived` adds the archived lanes.
 15. `task set-metadata` takes a text with `--set <key>=<text>`, and a number, true or false with `--set-json <key>=<value>`. `--remove <key>` removes a key. Thus `--set ci.version=1.10` never becomes the number `1.1`.
 16. The conditions of `task set-metadata` are `--if-empty <key>`, `--if-value <key>=<text>` and `--if-value-json <key>=<value>`. A caller can repeat each flag of the command, but it can use a key only one time for a change and one time for a condition.
 17. `task create` takes metadata with `--metadata <key>=<text>` and `--metadata-json <key>=<value>`. `--external-ref` gives the identifier in the other system. `--origin external` marks the text as external.
 18. `relation add` and `relation remove` take one task, and one flag with the other task, such as `relation add ENG-3 --blocked-by ENG-2`. The flags are the names in the [list of links](work.md#relation-first): `--blocks`, `--blocked-by`, `--duplicates`, `--duplicated-by`, `--relates-to`, `--spawned-from` and `--spawned`. `task create` accepts them too, and a caller can repeat them there.
 19. `--parent` gives a task its parent, in `task create` and in `task update`. `task set-status --cancel-sub-tasks` also cancels all open sub-tasks, if the new status has the type `canceled`.
+20. `workspace show` and `workspace update --name <name>` name no workspace, because a server has only one. `--workspace` selects the server, by its [local name](running.md#client-configuration). After `workspace update`, a notice says that this local name and all files stay as they are.
+21. `actor create` takes the handle, and needs `--kind human` or `--kind agent`. `--display-name` gives a different name for display, and `--origin external` makes an importer. The help and a [notice](#output-first) say that the handle is permanent. `actor update` changes only the `--display-name`. `actor deactivate` and `actor reactivate` take the handle or the identifier. The help says that `actor deactivate` releases the tasks of the actor. `actor list` marks a deactivated actor for a workspace admin.
+22. `grant give <actor> <level>` needs exactly one of `--lane <key>` and `--whole-workspace`. It ignores the lane of the directory and `TRASKER_LANE`, so that no one gives access by mistake. The flag is not `--workspace`, because that one selects the workspace of the client. `grant revoke` takes the identifier of the grant, which `grant give` and `grant list` print.
+23. The commands of `status` need `--lane`, and ignore the lane of the directory and `TRASKER_LANE`, because they change the work of all actors in the lane. `status update`, `status archive` and `status restore` take the name of the status, or its identifier, which needs no lane. `status create` takes the name, and needs `--type`. `status reorder` takes the complete new [order](flow.md#status-first), with one `--status` for each status, such as `status reorder --lane EMAIL --status Triage --status Planning --status Done --status Canceled`. `lane show` lists the statuses.
+24. `task move-lane` takes the task and the key of the new lane, such as `task move-lane ENG-2 OPS`. `--status` or `--type` selects the new status, as in `task create`. `--cancel-sub-tasks` operates as in `task set-status`. The command prints a [warning](#confirmation-first) and asks, unless the caller gives `--yes`. If the task is already in this lane, the command changes nothing, so it does not warn or ask. The server then refuses a different status, and the error names `trasker task set-status`.
 
 **Wrong arguments**
 
@@ -84,7 +89,7 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 A list command prints one [page](queries.md#pages-first). If there are more rows, it prints a notice with the exact `--after` flag to standard error. With `--json`, the field `next_cursor` contains the cursor, or `null` on the last page. `--all` continues from the cursor in `--after`, if there is one.
 
-**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it. The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
+**Common flags.** Each command accepts `--config`, `--workspace`, `--connection`, `--as`, `--session` and `--timeout`. Each one also has an environment variable. `trasker init` [ignores](running.md#connect-a-directory) the one for the workspace. Each command also accepts `--request-id`, which has no variable, because each command needs its own. A query ignores it, and `token create` [refuses it](#lost-replies-first). The default identity is the agent, so a human adds `--as human`. See [Client configuration](running.md#client-configuration).
 
 ## Expected version [first]
 
@@ -221,7 +226,7 @@ If the connection stops after the client sent a write, the command could have su
 
 A lost reply is a connection that stops too soon, or a time limit that ends. If the server answers the repeat with an error of the class `unavailable`, `unauthenticated` or `internal`, or if no server answers it, the code is also `outcome_unknown`. Such an error can come before the server looks for the `request_id`, so nothing says what became of the first command. The message and the detail `repeat_error` give the code of that error. If the reply is for a repeat, the command line prints a notice with the code `repeated`.
 
-`token create` has no `request_id`, so the command line never repeats it. The message says to list the tokens, and to revoke one that is not wanted.
+`token create` has no `request_id`, so the command line never repeats it, and refuses `--request-id`. The message says to list the tokens, and to revoke one that is not wanted.
 
 **Time limit.** The command line waits 30 seconds for a reply. This includes the time to connect. The repeat has its own 30 seconds, so a write stops after a maximum of 60 seconds. The caller can [change this](running.md#client-configuration).
 
@@ -236,6 +241,21 @@ Only the flag `--timeout` changes the limit of these two. The variable and the c
 ## Confirmation [first]
 
 Some commands need a warning first, such as `task move-lane`. In a terminal, the command shows the warning and asks. Without a terminal, it prints the warning and refuses with the code `1`, unless the caller gives `--yes`. The commands of `trasker-server` do the same.
+
+```text
+Move ENG-2 to the lane OPS.
+  All readers of OPS can then read the full history of the task, also old texts.
+  The task loses the labels of its old lane.
+  If its assignee cannot work in OPS, the task is released.
+  For private work, make a new task in OPS, and do not move this one.
+Move the task? [y/N]
+```
+
+`task move-lane` always reads the task before it asks, also with `--version`:
+
+- If the task is already in the lane, there is no warning and no question.
+- Without `--version`, it sends the [version](#expected-version-first) that it read. Thus the server refuses the move if the task changed while the person read the warning.
+- With `--version`, it warns and asks also if it cannot find the task. With `--request-id`, the command can be a repeat, and the first one perhaps moved the task to a lane that the caller cannot read.
 
 ## Why the command line has this form
 

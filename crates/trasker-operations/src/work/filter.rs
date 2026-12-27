@@ -6,23 +6,22 @@ use serde_json::Map;
 use trasker_domain::{
     LabelId, LaneId, StatusId, TaskId,
     access::{Level, Scope},
-    flow::{Status, StatusChoice, StatusType},
+    flow::{Status, StatusChoice, StatusError, StatusType},
     work::{
-        Label, LabelChoice, LabelError, MetadataKey, MetadataValue, Obstacles, StatusUnknown, Task,
-        TaskFacts, TaskFilter,
+        Label, LabelChoice, LabelError, MetadataKey, MetadataValue, Obstacles, Task, TaskFacts,
+        TaskFilter,
     },
 };
 
 use super::{
     label::{label_choices, label_error, visible_labels},
     sub_tasks::stored_parent,
-    task::{named_status, status_unknown},
 };
 use crate::{
     OperationError, TaskReference,
     caller::Caller,
     fields::{Fields, Problem},
-    flow::requested_type,
+    flow::{named_status, requested_type, status_error},
     metadata::value_from_json,
     page::ListIdentity,
     store::{Reader, StoreError},
@@ -194,7 +193,8 @@ fn find_tasks(
 }
 
 /// Many lanes can have a status with the same name, and the filter selects all of
-/// them. A name without a status is a mistake, and not an empty list.
+/// them, also the archived ones, because closed tasks keep them. A name without a
+/// status is a mistake, and not an empty list.
 fn find_statuses(
     reader: &dyn Reader,
     choices: &[StatusChoice],
@@ -218,7 +218,7 @@ fn find_statuses(
             .collect();
 
         if statuses.is_empty() {
-            return Err(status_unknown(StatusUnknown(Some(choice.clone()))));
+            return Err(status_error(StatusError::Unknown(Some(choice.clone()))));
         }
 
         found.extend(statuses);

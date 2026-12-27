@@ -4,13 +4,15 @@ use trasker_domain::{
     ActorId, Color, EventId, GrantId, HistoryId, LabelId, LaneId, LongText, Name, RelationId,
     ShortText, StatusId, TaskId, Timestamp, TokenId, WorkspaceId,
     access::{
-        Actor, Grant, Handle, Scope, StoredActor, StoredToken, Token, Workspace, WorkspaceName,
+        Actor, Grant, Handle, Level, Scope, StoredActor, StoredGrant, StoredToken, Token,
+        Workspace, WorkspaceName,
     },
     events::{Cause, ContentHash, Event, EventNumber, SavedRequest, SentRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType, StoredLane, StoredStatus},
     work::{
-        Assignment, ExternalRef, Hold, Label, Obstacles, Priority, Relation, RelationType,
-        SavedTask, StoredLabel, StoredRelation, StoredTask, Task, TaskKey, TaskNumber, Title,
+        Assignment, Description, ExternalRef, Hold, Label, Obstacles, Priority, Relation,
+        RelationType, SavedTask, StoredLabel, StoredRelation, StoredTask, Task, TaskKey,
+        TaskNumber, Title,
     },
 };
 use uuid::Uuid;
@@ -21,15 +23,40 @@ use crate::{
     events::format::{self, StoredData},
     metadata,
     store::{
-        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedLink, ListedTask, OtherTask,
-        Position, Reader, StoreError, TaskSelection,
+        EventSelection, LinkKind, LinkPlace, LinkSelection, ListedGrant, ListedLink, ListedTask,
+        OtherTask, Position, Reader, StoreError, TaskSelection, TokenSelection,
     },
-    stored_name::{StoredName, stored_scope},
+    stored_name::{StoredName, scope_name, stored_scope},
 };
+
+/// Selects the values of actors. A `WHERE` can follow it.
+const ACTORS: &str = "SELECT id, handle, display_name, kind, origin, state FROM actors";
+
+/// Selects the values of tokens. A `WHERE` can follow it.
+const TOKENS: &str = "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
+     FROM tokens";
+
+/// Selects the values of labels. A `WHERE` can follow it.
+const LABELS: &str = "SELECT id, lane_id, name, color, description, is_archived FROM labels";
+
+/// Selects the values of lanes. A `WHERE` can follow it.
+const LANES: &str = "SELECT id, key, name, description, default_status_id, is_archived
+     FROM lanes";
+
+/// Selects the values of statuses. A `WHERE` can follow it.
+const STATUSES: &str = "SELECT id, lane_id, name, type, position, color, description, is_archived
+     FROM statuses";
+
+/// Selects the values of grants. A `WHERE` can follow it.
+const LISTED_GRANTS: &str = "SELECT grants.id, actor_id, level, scope, lane_id, is_revoked,
+        actors.handle, lanes.key AS lane_key
+     FROM grants
+     JOIN actors ON actors.id = actor_id
+     LEFT JOIN lanes ON lanes.id = lane_id";
 
 /// Selects the values of tasks. A `WHERE` can follow it.
 const TASKS: &str = "SELECT tasks.id, lanes.key AS lane_key, tasks.number, title,
-        tasks.description, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
+        tasks.description, description_origin, tasks.lane_id, status_id, statuses.type AS status_type, parent_id,
         priority, due_at, assignee_id, assignee_session, taken_at,
         tasks.origin, external_ref, created_by, created_at, updated_at, version,
         (SELECT json_group_array(label_id) FROM task_labels WHERE task_id = tasks.id) AS labels,
@@ -113,7 +140,7 @@ impl<T: HasConnection> Reader for T {
     fn actor(&self, id: ActorId) -> Result<Option<Actor>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE id = ?1",
+            &format!("{ACTORS} WHERE id = ?1"),
             params![id.to_string()],
             actor,
         )
@@ -122,8 +149,18 @@ impl<T: HasConnection> Reader for T {
     fn actor_by_handle(&self, handle: &Handle) -> Result<Option<Actor>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, handle, display_name, kind, origin, state FROM actors WHERE handle = ?1",
+            &format!("{ACTORS} WHERE handle = ?1"),
             params![handle.as_str()],
+            actor,
+        )
+    }
+
+    fn actors(&self, after: Option<&str>, limit: u32) -> Result<Vec<Actor>, StoreError> {
+        many(
+            self.connection(),
+            // Each handle comes after the empty text.
+            &format!("{ACTORS} WHERE handle > ?1 ORDER BY handle LIMIT ?2"),
+            params![after.unwrap_or_default(), limit],
             actor,
         )
     }
@@ -131,51 +168,93 @@ impl<T: HasConnection> Reader for T {
     fn grants(&self, actor: ActorId) -> Result<Vec<Grant>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, actor_id, level, scope, lane_id FROM grants WHERE actor_id = ?1 ORDER BY id",
+            "SELECT id, actor_id, level, scope, lane_id, is_revoked FROM grants
+             WHERE actor_id = ?1 AND NOT is_revoked ORDER BY id",
             params![actor.to_string()],
-            |row| {
-                let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
+            grant,
+        )
+    }
 
-                Ok(Grant::from_stored(
-                    GrantId::new(uuid(row, "id")?),
-                    ActorId::new(uuid(row, "actor_id")?),
-                    named(row, "level")?,
-                    checked(row, "scope", |name| stored_scope(&name, lane))?,
-                ))
-            },
+    fn grant(&self, id: GrantId) -> Result<Option<ListedGrant>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{LISTED_GRANTS} WHERE grants.id = ?1"),
+            params![id.to_string()],
+            listed_grant,
+        )
+    }
+
+    fn all_grants(&self) -> Result<Vec<ListedGrant>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{LISTED_GRANTS} WHERE NOT is_revoked ORDER BY grants.id"),
+            [],
+            listed_grant,
         )
     }
 
     fn token_by_hash(&self, hash: &SecretHash) -> Result<Option<Token>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, name, actor_id, kind, created_at, expires_at, revoked_at
-             FROM tokens WHERE secret_hash = ?1",
+            &format!("{TOKENS} WHERE secret_hash = ?1"),
             params![hash.as_bytes()],
-            |row| {
-                let time = |column| -> Result<_, StoreError> {
-                    let millis: Option<i64> = row.get(column)?;
+            token,
+        )
+    }
 
-                    Ok(millis.map(Timestamp::from_unix_millis))
-                };
+    fn token(&self, id: TokenId) -> Result<Option<Token>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{TOKENS} WHERE id = ?1"),
+            params![id.to_string()],
+            token,
+        )
+    }
 
-                Ok(Token::from_stored(StoredToken {
-                    id: TokenId::new(uuid(row, "id")?),
-                    name: checked(row, "name", |name| Name::new(name).ok())?,
-                    actor: ActorId::new(uuid(row, "actor_id")?),
-                    kind: named(row, "kind")?,
-                    created_at: Timestamp::from_unix_millis(row.get("created_at")?),
-                    expires_at: time("expires_at")?,
-                    revoked_at: time("revoked_at")?,
-                }))
-            },
+    fn tokens(&self, selection: &TokenSelection) -> Result<Vec<Token>, StoreError> {
+        let TokenSelection {
+            actor,
+            after,
+            limit,
+        } = selection;
+        let (created_at, id) = after.unzip();
+
+        many(
+            self.connection(),
+            &format!(
+                "{TOKENS}
+                 WHERE (?1 IS NULL OR actor_id = ?1)
+                 AND (?2 IS NULL OR (created_at, id) > (?2, ?3))
+                 ORDER BY created_at, id LIMIT ?4"
+            ),
+            params![
+                actor.map(|actor| actor.to_string()),
+                created_at.map(Timestamp::unix_millis),
+                id.map(|id| id.to_string()),
+                limit,
+            ],
+            token,
+        )
+    }
+
+    fn admin_tokens(&self) -> Result<Vec<Token>, StoreError> {
+        many(
+            self.connection(),
+            &format!(
+                "{TOKENS}
+                 WHERE actor_id IN (
+                     SELECT actor_id FROM grants WHERE scope = ?1 AND level = ?2 AND NOT is_revoked
+                 )"
+            ),
+            params![scope_name(Scope::Workspace), Level::Admin.stored_name()],
+            token,
         )
     }
 
     fn label(&self, id: LabelId) -> Result<Option<Label>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, lane_id, name, color, description, is_archived FROM labels WHERE id = ?1",
+            &format!("{LABELS} WHERE id = ?1"),
             params![id.to_string()],
             label,
         )
@@ -184,7 +263,7 @@ impl<T: HasConnection> Reader for T {
     fn labels(&self) -> Result<Vec<Label>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, lane_id, name, color, description, is_archived FROM labels ORDER BY id",
+            &format!("{LABELS} ORDER BY id"),
             [],
             label,
         )
@@ -193,7 +272,7 @@ impl<T: HasConnection> Reader for T {
     fn lane(&self, id: LaneId) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes WHERE id = ?1",
+            &format!("{LANES} WHERE id = ?1"),
             params![id.to_string()],
             lane,
         )
@@ -202,7 +281,7 @@ impl<T: HasConnection> Reader for T {
     fn lane_by_key(&self, key: &LaneKey) -> Result<Option<Lane>, StoreError> {
         one(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes WHERE key = ?1",
+            &format!("{LANES} WHERE key = ?1"),
             params![key.as_str()],
             lane,
         )
@@ -211,7 +290,7 @@ impl<T: HasConnection> Reader for T {
     fn lanes(&self) -> Result<Vec<Lane>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, key, name, description, default_status_id FROM lanes ORDER BY key",
+            &format!("{LANES} ORDER BY key"),
             [],
             lane,
         )
@@ -220,19 +299,27 @@ impl<T: HasConnection> Reader for T {
     fn lane_statuses(&self, lane: LaneId) -> Result<Vec<Status>, StoreError> {
         many(
             self.connection(),
-            "SELECT id, lane_id, name, type, position FROM statuses
-             WHERE lane_id = ?1 ORDER BY position, id",
+            &format!("{STATUSES} WHERE lane_id = ?1 ORDER BY position, id"),
             params![lane.to_string()],
-            |row| {
-                Ok(Status::from_stored(StoredStatus {
-                    id: StatusId::new(uuid(row, "id")?),
-                    lane: LaneId::new(uuid(row, "lane_id")?),
-                    name: checked(row, "name", |name| Name::new(name).ok())?,
-                    status_type: named(row, "type")?,
-                    position: row.get("position")?,
-                }))
-            },
+            status,
         )
+    }
+
+    fn status(&self, id: StatusId) -> Result<Option<Status>, StoreError> {
+        one(
+            self.connection(),
+            &format!("{STATUSES} WHERE id = ?1"),
+            params![id.to_string()],
+            status,
+        )
+    }
+
+    fn open_tasks_with_status(&self, status: StatusId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.id", status.as_uuid())
+    }
+
+    fn open_tasks_in_lane(&self, lane: LaneId) -> Result<u32, StoreError> {
+        open_task_count(self.connection(), "statuses.lane_id", lane.as_uuid())
     }
 
     fn next_task_number(&self, lane: LaneId) -> Result<TaskNumber, StoreError> {
@@ -377,6 +464,15 @@ impl<T: HasConnection> Reader for T {
         )
     }
 
+    fn tasks_assigned_to(&self, actor: ActorId) -> Result<Vec<Task>, StoreError> {
+        many(
+            self.connection(),
+            &format!("{TASKS} WHERE assignee_id = ?1 ORDER BY created_at, tasks.id"),
+            params![actor.to_string()],
+            |row| Ok(task(row)?.task),
+        )
+    }
+
     fn relations(&self, task: TaskId) -> Result<Vec<Relation>, StoreError> {
         many(
             self.connection(),
@@ -513,6 +609,22 @@ impl<T: HasConnection> Reader for T {
     }
 }
 
+/// Counts the open tasks whose status has this value in a column.
+fn open_task_count(connection: &Connection, column: &str, id: Uuid) -> Result<u32, StoreError> {
+    let closed = tasks::closed_types();
+    let count = one(
+        connection,
+        &format!(
+            "SELECT count(*) AS count FROM statuses JOIN tasks ON status_id = statuses.id
+             WHERE {column} = ?1 AND type NOT IN {closed}"
+        ),
+        params![id.to_string()],
+        |row| Ok(row.get("count")?),
+    )?;
+
+    Ok(count.unwrap_or_default())
+}
+
 fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
     Ok(Actor::from_stored(StoredActor {
         id: ActorId::new(uuid(row, "id")?),
@@ -524,17 +636,58 @@ fn actor(row: &Row<'_>) -> Result<Actor, StoreError> {
     }))
 }
 
-fn label(row: &Row<'_>) -> Result<Label, StoreError> {
-    let color: Option<String> = row.get("color")?;
+fn grant(row: &Row<'_>) -> Result<Grant, StoreError> {
+    let lane = optional_uuid(row, "lane_id")?.map(LaneId::new);
 
+    Ok(Grant::from_stored(StoredGrant {
+        id: GrantId::new(uuid(row, "id")?),
+        actor: ActorId::new(uuid(row, "actor_id")?),
+        level: named(row, "level")?,
+        scope: checked(row, "scope", |name| stored_scope(&name, lane))?,
+        is_revoked: row.get("is_revoked")?,
+    }))
+}
+
+fn listed_grant(row: &Row<'_>) -> Result<ListedGrant, StoreError> {
+    let lane_key: Option<String> = row.get("lane_key")?;
+
+    Ok(ListedGrant {
+        grant: grant(row)?,
+        actor: checked(row, "handle", |handle| Handle::new(handle).ok())?,
+        lane: lane_key
+            .map(|key| LaneKey::new(key).map_err(|_| damaged("lane_key")))
+            .transpose()?,
+    })
+}
+
+fn label(row: &Row<'_>) -> Result<Label, StoreError> {
     Ok(Label::from_stored(StoredLabel {
         id: LabelId::new(uuid(row, "id")?),
         scope: optional_uuid(row, "lane_id")?
             .map_or(Scope::Workspace, |lane| Scope::Lane(LaneId::new(lane))),
         name: checked(row, "name", |name| Name::new(name).ok())?,
-        color: color
-            .map(|text| Color::new(text).map_err(|_| damaged("color")))
-            .transpose()?,
+        color: color(row)?,
+        description: optional_text(row, "description")?,
+        is_archived: row.get("is_archived")?,
+    }))
+}
+
+fn color(row: &Row<'_>) -> Result<Option<Color>, StoreError> {
+    let color: Option<String> = row.get("color")?;
+
+    color
+        .map(|text| Color::new(text).map_err(|_| damaged("color")))
+        .transpose()
+}
+
+fn status(row: &Row<'_>) -> Result<Status, StoreError> {
+    Ok(Status::from_stored(StoredStatus {
+        id: StatusId::new(uuid(row, "id")?),
+        lane: LaneId::new(uuid(row, "lane_id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        status_type: named(row, "type")?,
+        position: row.get("position")?,
+        color: color(row)?,
         description: optional_text(row, "description")?,
         is_archived: row.get("is_archived")?,
     }))
@@ -547,6 +700,7 @@ fn lane(row: &Row<'_>) -> Result<Lane, StoreError> {
         name: checked(row, "name", |name| Name::new(name).ok())?,
         description: optional_text(row, "description")?,
         default_status: StatusId::new(uuid(row, "default_status_id")?),
+        is_archived: row.get("is_archived")?,
     }))
 }
 
@@ -561,7 +715,12 @@ fn task(row: &Row<'_>) -> Result<SavedTask, StoreError> {
             key: TaskKey::new(lane_key, task_number(row, "number")?),
             title: checked(row, "title", |title| Title::new(title).ok())?,
             description: description
-                .map(|text| LongText::new(text).map_err(|_| damaged("description")))
+                .map(|text| {
+                    Ok::<_, StoreError>(Description {
+                        text: LongText::new(text).map_err(|_| damaged("description"))?,
+                        origin: named(row, "description_origin")?,
+                    })
+                })
                 .transpose()?,
             lane: LaneId::new(uuid(row, "lane_id")?),
             status: StatusId::new(uuid(row, "status_id")?),
@@ -628,6 +787,24 @@ fn listed_task(row: &Row<'_>) -> Result<ListedTask, StoreError> {
         updated_at: Timestamp::from_unix_millis(row.get("updated_at")?),
         version: EventNumber::new(row.get("version")?),
     })
+}
+
+fn token(row: &Row<'_>) -> Result<Token, StoreError> {
+    let time = |column| -> Result<_, StoreError> {
+        let millis: Option<i64> = row.get(column)?;
+
+        Ok(millis.map(Timestamp::from_unix_millis))
+    };
+
+    Ok(Token::from_stored(StoredToken {
+        id: TokenId::new(uuid(row, "id")?),
+        name: checked(row, "name", |name| Name::new(name).ok())?,
+        actor: ActorId::new(uuid(row, "actor_id")?),
+        kind: named(row, "kind")?,
+        created_at: Timestamp::from_unix_millis(row.get("created_at")?),
+        expires_at: time("expires_at")?,
+        revoked_at: time("revoked_at")?,
+    }))
 }
 
 fn relation(row: &Row<'_>) -> Result<Relation, StoreError> {

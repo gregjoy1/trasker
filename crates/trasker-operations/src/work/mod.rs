@@ -5,6 +5,7 @@ mod changed_task;
 mod filter;
 mod holder;
 mod label;
+mod lane_move;
 mod metadata;
 mod next;
 mod relation;
@@ -20,6 +21,7 @@ pub use label::{
     ArchiveLabel, CreateLabel, ListLabels, RestoreLabel, UpdateLabel, archive_label, create_label,
     list_labels, restore_label, update_label,
 };
+pub use lane_move::{MoveTaskLane, move_task_lane};
 pub use metadata::{ChangedMetadata, SetTaskMetadata, set_task_metadata};
 pub use next::{NextTask, next_task};
 pub use relation::{

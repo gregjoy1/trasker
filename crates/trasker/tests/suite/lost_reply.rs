@@ -20,14 +20,26 @@ use crate::{
 };
 
 /// Stands between the client and a real server. It loses some of the replies.
-struct LossySocket {
-    address: String,
+pub(crate) struct LossySocket {
+    pub(crate) address: String,
     /// Gives one value for each connection of a client.
     connections: mpsc::Receiver<()>,
 }
 
 impl LossySocket {
     fn new(client: &ClientHome, name: &str, replies_to_lose: Range<usize>) -> Self {
+        Self::with(client, name, move |number| {
+            replies_to_lose.contains(&number)
+        })
+    }
+
+    /// `loses_reply` runs after the server did the command, and before the client
+    /// knows it. It gets the number of the connection, from 0.
+    pub(crate) fn with(
+        client: &ClientHome,
+        name: &str,
+        loses_reply: impl Fn(usize) -> bool + Send + 'static,
+    ) -> Self {
         let path = client.home.path(name);
         let listener = UnixListener::bind(&path).unwrap();
         let server = client.home.socket("personal");
@@ -37,7 +49,7 @@ impl LossySocket {
         thread::spawn(move || {
             for (number, stream) in listener.incoming().enumerate() {
                 connected.send(()).ok();
-                forward(&stream.unwrap(), &server, replies_to_lose.contains(&number));
+                forward(&stream.unwrap(), &server, || loses_reply(number));
             }
         });
 
@@ -50,7 +62,7 @@ impl LossySocket {
 
 /// Sends the request on. The first bytes of a reply prove that the server did
 /// the command, so a lost reply ends there.
-fn forward(client: &UnixStream, server: &Path, loses_reply: bool) {
+fn forward(client: &UnixStream, server: &Path, loses_reply: impl FnOnce() -> bool) {
     let server = UnixStream::connect(server).unwrap();
     let mut from_client = client.try_clone().unwrap();
     let mut to_server = server.try_clone().unwrap();
@@ -58,7 +70,7 @@ fn forward(client: &UnixStream, server: &Path, loses_reply: bool) {
     let mut start = [0; 1_024];
     let size = (&server).read(&mut start).unwrap();
 
-    if !loses_reply {
+    if !loses_reply() {
         (&*client).write_all(&start[..size]).unwrap();
         // Until the client closes its side, the server keeps the connection.
         requests.join().unwrap().ok();
@@ -348,6 +360,25 @@ fn next_with_a_lost_reply_takes_only_one_task() {
 
     assert_eq!(list["items"][1]["key"], "ENG-2");
     assert_eq!(list["items"][1]["assignee"], Value::Null);
+}
+
+/// The server cannot give the secret again, so a repeat would make a second
+/// token.
+#[test]
+fn after_a_lost_reply_the_client_does_not_make_a_second_token() {
+    let (client, _server) = with_lane();
+    let socket = LossySocket::new(&client, "lossy", 0..1);
+    let lost = as_human(&client, &socket.address, &["token", "create", "agent"]);
+
+    lost.assert_error(4, "outcome_unknown");
+    assert!(lost.stderr.contains("trasker token list"), "{lost:?}");
+    assert!(lost.stderr.contains("trasker token revoke"), "{lost:?}");
+    assert!(!lost.stderr.contains("request-id"), "{lost:?}");
+    assert_eq!(socket.connections.try_iter().count(), 1);
+
+    let all = as_human(&client, &socket.address, &["token", "list"]).success();
+
+    assert_eq!(all.lines().count(), 3);
 }
 
 #[test]

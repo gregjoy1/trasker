@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::{
     client_home::{ClientHome, Finished, finish},
     home::run_in_terminal,
+    task::as_human,
 };
 
 const CONFIGURATION: &str = "config/trasker/cli/config.toml";
@@ -438,6 +439,33 @@ fn the_agent_cannot_make_a_lane() {
     assert_eq!(lanes(&client), "No lanes.\n");
 }
 
+/// The local agent has `work` on the first lane, and that gives it no right to
+/// add a second one.
+#[test]
+fn only_the_human_adds_a_later_lane_and_the_local_agent_gets_work_on_it() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let web = directory(&client, "web");
+
+    run_in(&client, &directory(&client, "shop"), &AS_HUMAN).success();
+
+    let before = configuration(&client);
+    let init = ["init", "--workspace", "personal", "--yes", "--as", "agent"];
+
+    run_in(&client, &web, &init).assert_error(1, "access_denied");
+    assert_eq!(configuration(&client), before);
+    assert_eq!(lanes(&client), "SHOP        shop\n");
+
+    run_in(&client, &web, &AS_HUMAN).success();
+    assert_eq!(lanes(&client), "SHOP        shop\nWEB         web\n");
+
+    // `task take` needs `work`. The default token is the agent.
+    run_in(&client, &web, &["task", "create", "One"]).success();
+    run_in(&client, &web, &["task", "take", "WEB-1"]).success();
+    run_in(&client, &web, &["lane", "update", "WEB", "--name", "Site"])
+        .assert_error(1, "access_denied");
+}
+
 #[test]
 fn only_init_creates_a_configuration_that_the_caller_names() {
     let client = ClientHome::new();
@@ -493,6 +521,41 @@ fn two_directories_can_use_one_lane() {
 
     unclear.assert_error(2, "invalid_value");
     assert!(unclear.stderr.contains("--key"));
+}
+
+/// The answer is the same for a token that sees only a part of the lane.
+#[test]
+fn init_refuses_an_archived_lane() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let human = |arguments: &[&str]| client.run(&[arguments, &["--as", "human"]].concat());
+    let shop = directory(&client, "shop");
+    let before = configuration(&client);
+
+    human(&["lane", "create", "Shop", "--key", "SHOP"]).success();
+    human(&["grant", "give", "agent", "submit", "--lane", "SHOP"]).success();
+    human(&["lane", "archive", "SHOP"]).success();
+
+    for flags in [["--lane", "Shop"], ["--lane", "shop"], ["--key", "shop"]] {
+        for token in ["human", "agent"] {
+            let identity = ["init", "--workspace", "personal", "--yes", "--as", token];
+            let refused = run_in(&client, &shop, &[&identity[..], &flags].concat());
+
+            refused.assert_error(1, "archived");
+            assert!(refused.stderr.contains("admin"), "{refused:?}");
+            assert!(refused.stderr.contains("trasker lane restore SHOP"));
+        }
+    }
+
+    assert_eq!(configuration(&client), before);
+
+    human(&["lane", "restore", "SHOP"]).success();
+    run_in(
+        &client,
+        &shop,
+        &[&AS_HUMAN[..], &["--lane", "Shop"]].concat(),
+    )
+    .success();
 }
 
 #[test]
@@ -636,4 +699,27 @@ fn the_path_of_an_entry_must_be_absolute() {
 
     refused.assert_error(2, "config_invalid");
     assert!(refused.stderr.contains("absolute"));
+}
+
+#[test]
+fn a_deactivated_local_agent_gets_work_that_operates_after_a_reactivate() {
+    let client = ClientHome::new();
+    let _server = client.serve();
+    let shop = directory(&client, "shop");
+    let create = ["task", "create", "Fix login"];
+
+    as_human(&client, &["actor", "deactivate", "agent"]).success();
+    run_in(&client, &shop, &AS_HUMAN).success();
+
+    let grants = as_human(&client, &["grant", "list"]).success();
+
+    assert!(
+        grants
+            .lines()
+            .any(|line| line.contains("agent") && line.contains("work") && line.contains("SHOP")),
+        "{grants}"
+    );
+    run_in(&client, &shop, &create).assert_error(1, "token_invalid");
+    as_human(&client, &["actor", "reactivate", "agent"]).success();
+    run_in(&client, &shop, &create).success();
 }

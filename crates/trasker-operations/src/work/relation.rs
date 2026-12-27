@@ -477,19 +477,31 @@ fn know_blockers(
 }
 
 /// Checks that the caller has `work` on one of the tasks, which it can all read.
+/// An archived lane permits no change, so a task in a different one is better.
 fn work_on_one_of<'a>(
     reader: &dyn Reader,
     caller: &'a Caller,
     first: &SavedTask,
     others: &[&SavedTask],
 ) -> Result<Permit<'a>, OperationError> {
-    let permitted = others
-        .iter()
-        .map(|task| task.scope())
-        .find(|scope| caller.access.permits(Level::Work, *scope));
+    let mut archived = None;
 
-    // Without a permitted one, the error names the first.
-    caller.check(reader, permitted.unwrap_or_else(|| first.scope()))
+    for task in [first].iter().chain(others) {
+        if !caller.access.permits(Level::Work, task.scope()) {
+            continue;
+        }
+
+        match caller.check(reader, task.scope()) {
+            Err(error @ OperationError::LaneArchived(_)) => archived = Some(error),
+            checked => return checked,
+        }
+    }
+
+    match archived {
+        Some(error) => Err(error),
+        // The error names the first.
+        None => caller.check(reader, first.scope()),
+    }
 }
 
 /// Gives the type of the relation, its source and its target.

@@ -1,6 +1,6 @@
 #![warn(clippy::wildcard_enum_match_arm)]
 
-use super::{Access, Level, Scope};
+use super::{Access, Grant, Level, Scope};
 use crate::{ActorId, LaneId, events::ObjectType};
 
 /// The objects of one type that an actor can read, together with their events.
@@ -37,9 +37,44 @@ impl Readable {
             Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
         }
     }
+
+    /// Says if the selection has this grant. The objects must be grants.
+    #[must_use]
+    pub fn has_grant(&self, grant: &Grant) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only { actor, lanes } => {
+                let lane = grant.scope().lane();
+
+                *actor == Some(grant.actor()) || lane.is_some_and(|lane| lanes.contains(&lane))
+            }
+            Self::BetweenTasksIn(_) | Self::WorkspaceAnd { .. } => false,
+        }
+    }
 }
 
 impl Access {
+    /// Says if an event about an object of this type shows which lane it
+    /// concerns. A moved object brings its old events to its new readers, and
+    /// they cannot always read its old lanes.
+    ///
+    /// `docs/design/access.md` gives the rule, in "Hidden lanes in an event".
+    #[must_use]
+    pub fn shows_lane_in_event(&self, object: ObjectType, lane: LaneId) -> bool {
+        match object {
+            // The scope says which access the actor got or lost.
+            ObjectType::Grant => true,
+            ObjectType::Workspace
+            | ObjectType::Actor
+            | ObjectType::Token
+            | ObjectType::Label
+            | ObjectType::Lane
+            | ObjectType::Status
+            | ObjectType::Task
+            | ObjectType::Relation => self.permits(Level::Read, Scope::Lane(lane)),
+        }
+    }
+
     /// The objects of a type whose events the actor `reader` can read, if it has
     /// this access. `lanes` is all lanes of the workspace.
     ///

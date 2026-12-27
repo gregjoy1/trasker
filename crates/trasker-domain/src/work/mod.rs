@@ -4,6 +4,7 @@ mod assignment;
 mod blockers;
 mod filter;
 mod label;
+mod lane_move;
 mod link_loop;
 mod metadata;
 mod next;
@@ -22,6 +23,7 @@ pub use filter::{TaskFacts, TaskFilter, TimeRange};
 pub use label::{
     Label, LabelChoice, LabelError, LabelNameTaken, LabelUpdate, NewLabel, StoredLabel,
 };
+pub use lane_move::LaneMove;
 pub use link_loop::LinkLoop;
 pub use metadata::{
     Metadata, MetadataChanged, MetadataFull, MetadataKey, MetadataKeyError, MetadataUpdate,
@@ -34,12 +36,11 @@ pub use relation::{
 };
 pub use sub_tasks::{OpenSubTasks, ParentClosed};
 pub use task::{
-    CreateTaskError, ExternalRef, NewTask, Priority, SavedTask, StatusUnknown, StoredTask, Task,
+    CreateTaskError, Description, ExternalRef, NewTask, Priority, SavedTask, StoredTask, Task,
     Title,
 };
-use task_change::replace;
 pub use task_change::{
-    ChangedStatus, Edit, NewParent, SetStatusError, StatusFacts, SubTaskChoice, TaskUpdate,
+    ChangedStatus, NewParent, SetStatusError, StatusFacts, SubTaskChoice, TaskUpdate,
     UpdateTaskError, VersionConflict,
 };
 pub use task_key::{TaskKey, TaskKeyError, TaskNumber};

@@ -15,9 +15,10 @@ The rules for tasks, relations and labels.
 | `title` | yes | |
 | `lane`, `status` | yes | The status must belong to the lane. |
 | `version` | yes | A value that prevents lost changes: the number of the last event that changed the task. See [R3](events.md#rules-for-all-changes) for the changes that count. |
-| `origin` | yes | `internal` or `external`. See [External content](external-content.md). |
+| `origin` | yes | `internal` or `external`. It never changes. See [External content](external-content.md). |
 | `created_by`, `created_at`, `updated_at` | yes | The server sets them. A take, a release and an assignment set `updated_at`, but do not change the `version`. |
 | `description` | no | Markdown. |
+| `description_origin` | with a description | `internal` or `external`. The server sets it with each new description. See [External content](external-content.md). |
 | `assignee`, `assignee_session`, `taken_at` | no | The actor that must do the task, its session, and the start of the hold. See below. |
 | `priority` | yes | `low`, `medium` (default), `high` or `urgent`. |
 | `parent` | no | One parent task, in any lane. |
@@ -55,7 +56,8 @@ The rules for tasks, relations and labels.
 9. A release also ends a reservation from `assign`. To reserve the task again, use `assign` again. Any session of the assigned actor can release the task, but it must [name the hold](command-line.md#expected-holder-first) of a different session. Thus a new session can continue after the old one stopped. A lane admin can release it too.
 10. If a task is assigned to a different actor, only that actor or a lane admin can use `assign`.
 11. A task that closes is always released. The caller does not need the right to release it.
-12. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
+12. A task is never assigned to a [deactivated actor](access.md#actor-first). The tracker releases all tasks of an actor when an admin deactivates it, and they keep their statuses. `assign` refuses a deactivated actor. The end of a grant releases nothing.
+13. A hold has no time limit. Lists show how long each task is held, so a human can find an agent that stopped.
 
 **Find the next task**
 
@@ -79,12 +81,13 @@ The rules for tasks, relations and labels.
 **Move to a different lane**
 
 1. The task gets a new key. The old key continues to find the task.
-2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
-3. The tracker removes labels that belong to the old lane.
-4. The tracker releases the task if the assignee cannot work in the new lane.
-5. The full history moves with the task. Thus readers of the new lane can read the old events. The client warns the user before the move.
+2. The caller can select the new status. Otherwise the task gets the first status of the same type. If there is none, the task gets the default status. An archived status is never selected. The rules for a new status also apply here: for sub-tasks, a closed parent, blockers and holds. If the status type changes, the tracker also publishes `task.status_changed`. Thus a [filter](events.md#filters-first) for closed tasks finds the move.
+3. The tracker removes labels that belong to the old lane. The labels of the workspace stay, and so do the parent, the sub-tasks and the relations.
+4. The tracker releases the task if the assignee cannot work in the new lane. Otherwise a hold or a reservation stays.
+5. The full history moves with the task. Thus readers of the new lane can read the old events. The events do not show them a [lane that they cannot read](access.md#grant-first), or the key that the task had there. The client warns the user before the move.
 6. The caller needs `admin` on the old lane and `submit` on the new lane. Thus a deceived agent cannot show a private history to a different lane.
 7. For private work, create a new task in the other lane, and do not move the old one.
+8. A move to the lane that the task has changes nothing, so the client does not warn the user. The tracker refuses it with the code `already_in_lane` if the caller selects a different status, or a type that the status of the task does not have. Use `set_status` for that.
 
 **Metadata**
 
@@ -178,7 +181,7 @@ A user writes `#EMAIL-12` in the description or a comment of a task. [Names and 
 5. The author does not need access to the mentioned task. The reply never tells the author whether the tracker found it.
 6. The relation uses the permanent `id`. Thus it continues to operate when a task moves and gets a new key.
 7. The tracker ignores a key that does not exist, a task that mentions itself, and text in Markdown code.
-8. External text makes no mentions. Otherwise an email could connect itself to internal tasks. The `origin` of the task or the comment decides, also after a later edit.
+8. External text makes no mentions. Otherwise an email could connect itself to internal tasks. The `description_origin` of the task or the `origin` of the comment decides. If an external actor replaces the description of an internal task, the mentions of the old description go. If an internal actor then writes a new description, that one makes mentions again.
 9. A mention gives no access, does not block a task, and does not change the `version` of either task.
 
 Sub-tasks, relations and mentions together make a graph of tasks. One query returns all direct links of a task. A client repeats it to follow the graph. For a task that the caller cannot read, it shows only the key and whether the task is open. The parent has the name `sub_task_of`, and a sub-task has the name `parent_of`. `update` changes the parent, and the commands of `Relation` do not accept these names.

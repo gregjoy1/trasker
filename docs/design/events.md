@@ -18,7 +18,7 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `token`, `token_kind` | The identifier of the token, and `human` or `agent`. Never the secret. The server sets both. They are empty for the `system` actor and offline commands. |
 | `type` | Such as `task.lane_changed`. |
 | `subject` | The object that changed. |
-| `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. |
+| `lanes` | The lanes that the change concerns. A lane move has two. Filters use this value. It does not control access. The reply [hides a lane](access.md#grant-first) that the caller cannot read. |
 | `changes` | Old and new values. They are complete, so a reader can build the current state from the events. For a status, they also give the old and new status type. |
 | `caused_by` | Optional. The event that made the caller act. The listener and the command line set it automatically. |
 | `request_id` | Optional. The caller supplies it to make a retry safe. See R8. |
@@ -46,7 +46,22 @@ The rules for events, subscriptions and every write. R1 to R9 are here.
 | `Subscription` | `subscription.created`, `subscription.updated`, `subscription.removed` |
 | Removed text | `redacted` for each object, such as `task.redacted` or `lane.redacted` |
 
+A `reorder` of statuses gives one `status.updated`, with the old and the new `position`, for each status whose position changed. The events of one command can show two statuses with the same position until the last one.
+
+`task.lane_changed` has the old and the new lane and key. The stored event always has both. A reply [hides](access.md#grant-first) the lane and the key of each side that the caller cannot read. The new status is in exactly one event:
+
+- If the status type stays the same, `task.lane_changed` has the old and the new status.
+- If the type changes, `task.status_changed` comes after `task.lane_changed` and has them.
+
+The other events of a move come after `task.lane_changed`, and name only the new lane in `lanes`: `task.labels_changed`, `task.status_changed` and `task.released`. The sub-tasks that the command cancels come before all of these.
+
+`grant.revoked` has the old actor, level and scope, and no new values. Thus a reader learns which access ended without `grant.given`.
+
 The subject of each question event is the question, not the reply. The `system` actor causes the calculated events and the events of [offline commands](running.md#offline-commands). For a calculated event, `caused_by` is the event that started the calculation. It has no `session` or `request_id`, because the event in `caused_by` has them.
+
+`task.released` is a calculated event if a deactivation causes it. After `actor.deactivated`, each task of the actor gets one `task.released`. Its actor is `system`, its `caused_by` is the `actor.deactivated` event, and its reason is `assignee deactivated`. In all other cases, the caller causes `task.released`.
+
+Only the actor and the workspace admins can read `actor.deactivated`. A different reader of the task sees the release with its reason, and only the identifier in `caused_by`. Thus the reason tells each reader of the task that its assignee was deactivated.
 
 **What the log records.** The log records successful writes only. It does not record reads or refused commands. For an incident, it shows who changed what, when, and why. It cannot show which information an actor read. A saved position of a `Subscription` is not a domain change, and it has no event.
 

@@ -6,30 +6,19 @@ use std::{
 use thiserror::Error;
 
 use super::{
-    Blockers, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
-    OpenSubTasks, ParentClosed, Priority, SavedTask, StatusUnknown, Task, Title, link_loop,
-    sub_tasks,
+    Blockers, Description, HolderCheck, HolderCheckError, Label, LabelChoice, LabelError, LinkLoop,
+    OpenSubTasks, ParentClosed, Priority, SavedTask, Task, Title, link_loop, sub_tasks,
 };
 use crate::{
-    Changed, LaneId, LongText, TaskId, Timestamp,
+    Changed, Edit, LaneId, LongText, TaskId, Timestamp,
+    access::Origin,
+    edit::replace,
     events::{
         EventData, EventNumber, Replaced, TaskLabelsChanged, TaskOfLane, TaskParentChanged,
         TaskStatusChanged, TaskUpdated,
     },
-    flow::{Status, StatusChoice, StatusType},
+    flow::{Status, StatusChoice, StatusError, StatusType},
 };
-
-/// What a command does with a value that an object does not need.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Edit<T> {
-    /// Does not change it.
-    #[default]
-    Keep,
-    /// Gives it this value.
-    Set(T),
-    /// Removes it.
-    Clear,
-}
 
 /// The new values of a task. It keeps each value that is `None` or `Keep`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,7 +127,7 @@ pub enum SetStatusError {
     #[error(transparent)]
     VersionConflict(#[from] VersionConflict),
     #[error(transparent)]
-    StatusUnknown(#[from] StatusUnknown),
+    Status(#[from] StatusError),
     #[error(transparent)]
     Holder(#[from] HolderCheckError),
     #[error(transparent)]
@@ -149,12 +138,16 @@ pub enum SetStatusError {
         /// with the same command.
         can_cancel: bool,
     },
+    /// Only a move between lanes gives this one.
+    #[error("the task is already in the lane, so it does not get the selected status")]
+    AlreadyInLane,
 }
 
 impl SavedTask {
     /// Changes the content of the task. `expected` is the version that the
-    /// caller read, and `labels` has all labels that the caller can use. `open`
-    /// has the direct open sub-tasks of the parent that the task has now.
+    /// caller read, `author` is the origin of the caller, and `labels` has all
+    /// labels that the caller can use. `open` has the direct open sub-tasks of the
+    /// parent that the task has now.
     ///
     /// # Errors
     ///
@@ -165,6 +158,7 @@ impl SavedTask {
         &self,
         expected: EventNumber,
         update: TaskUpdate,
+        author: Origin,
         labels: &[Label],
         open: OpenSubTasks,
         now: Timestamp,
@@ -185,7 +179,10 @@ impl SavedTask {
         let content = TaskUpdated {
             of: TaskOfLane::of(&self.task),
             title: title.and_then(|title| replace(&mut values.title, title)),
-            description: description.apply(&mut values.description),
+            description: self
+                .task
+                .edited_description(description, author)
+                .apply(&mut values.description),
             priority: priority.and_then(|priority| replace(&mut values.priority, priority)),
             due_at: due_at.apply(&mut values.due_at),
         };
@@ -229,54 +226,22 @@ impl SavedTask {
     /// # Errors
     ///
     /// Refuses each version except the current one, and a status that the lane
-    /// does not have. Refuses to close a task above open work, and to open one
+    /// does not have or that is archived. Refuses to close a task above open work, and to open one
     /// below closed work (R6).
     pub fn set_status(
         &self,
         expected: EventNumber,
-        choice: StatusChoice,
+        choice: &StatusChoice,
         sub_tasks: SubTaskChoice,
         facts: StatusFacts,
         now: Timestamp,
     ) -> Result<ChangedStatus, SetStatusError> {
         self.check_version(expected)?;
 
-        let StatusFacts {
-            statuses,
-            parent,
-            sub_tasks: open_sub_tasks,
-            mut blockers,
-            mut open,
-        } = facts;
-        let status = find_status(&statuses, self.task.lane(), choice)?;
-        let new_type = status.status_type();
+        let status = find_status(&facts.statuses, self.task.lane(), choice)?.clone();
+        let unchanged = Changed::existing(self.task.clone(), []);
 
-        sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
-
-        let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
-
-        if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
-            return Err(SetStatusError::SubTasksOpen {
-                can_cancel: new_type == StatusType::Canceled,
-            });
-        }
-
-        let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };
-        let canceled: Result<_, SetStatusError> = to_cancel
-            .iter()
-            .rev()
-            .map(|task| {
-                let choice = StatusChoice::Type(StatusType::Canceled);
-                let status = find_status(&statuses, task.lane(), choice)?;
-
-                Ok(task.move_to(status, &mut blockers, &mut open, now))
-            })
-            .collect();
-
-        Ok(ChangedStatus {
-            canceled: canceled?,
-            task: self.task.move_to(status, &mut blockers, &mut open, now),
-        })
+        with_status(unchanged, &status, sub_tasks, facts, now)
     }
 
     /// Moves the task like `set_status`, and also releases it.
@@ -287,7 +252,7 @@ impl SavedTask {
     pub fn set_status_and_release(
         &self,
         expected: EventNumber,
-        choice: StatusChoice,
+        choice: &StatusChoice,
         sub_tasks: SubTaskChoice,
         facts: StatusFacts,
         check: &HolderCheck<'_>,
@@ -318,6 +283,21 @@ impl SavedTask {
 }
 
 impl Task {
+    /// Gives a new description its origin. The same text is not a new one, so it
+    /// keeps the origin that it has. Otherwise a repeated text would become the
+    /// text of a different author.
+    fn edited_description(&self, edit: Edit<LongText>, author: Origin) -> Edit<Description> {
+        match edit {
+            Edit::Set(text) if self.description().is_some_and(|old| old.text == text) => Edit::Keep,
+            Edit::Set(text) => Edit::Set(Description {
+                text,
+                origin: author.of_new_object(Some(self.origin())),
+            }),
+            Edit::Keep => Edit::Keep,
+            Edit::Clear => Edit::Clear,
+        }
+    }
+
     /// Checks the new parent of this task.
     fn checked_parent(&self, parent: Edit<NewParent>) -> Result<Edit<TaskId>, UpdateTaskError> {
         Ok(match parent {
@@ -357,8 +337,8 @@ impl Task {
     }
 
     /// Decides what a different status changes. Each command that gives a task
-    /// a status of the same lane must come here. A task that closes is always
-    /// released.
+    /// a different status must come here, except a move to a different lane that
+    /// keeps the type. A task that closes is always released.
     fn move_to(
         &self,
         status: &Status,
@@ -400,39 +380,59 @@ impl Task {
     }
 }
 
+/// Gives a task a status, and checks the rules for its parent and its sub-tasks.
+/// `task` has the earlier changes of the same command.
+pub(super) fn with_status(
+    task: Changed<Task>,
+    status: &Status,
+    sub_tasks: SubTaskChoice,
+    facts: StatusFacts,
+    now: Timestamp,
+) -> Result<ChangedStatus, SetStatusError> {
+    let StatusFacts {
+        statuses,
+        parent,
+        sub_tasks: open_sub_tasks,
+        mut blockers,
+        mut open,
+    } = facts;
+    let new_type = status.status_type();
+
+    sub_tasks::refuse_closed(parent.as_ref(), new_type.is_closed())?;
+
+    let cancels = sub_tasks.for_status_type(new_type) == SubTaskChoice::Cancel;
+
+    if new_type.is_closed() && !cancels && !open_sub_tasks.is_empty() {
+        return Err(SetStatusError::SubTasksOpen {
+            can_cancel: new_type == StatusType::Canceled,
+        });
+    }
+
+    let to_cancel = if cancels { open_sub_tasks } else { Vec::new() };
+    let canceled: Result<_, SetStatusError> = to_cancel
+        .iter()
+        .rev()
+        .map(|task| {
+            let choice = StatusChoice::Type(StatusType::Canceled);
+            let status = find_status(&statuses, task.lane(), &choice)?;
+
+            Ok(task.move_to(status, &mut blockers, &mut open, now))
+        })
+        .collect();
+
+    Ok(ChangedStatus {
+        canceled: canceled?,
+        task: task.and_then(|task| task.move_to(status, &mut blockers, &mut open, now)),
+    })
+}
+
 /// Finds the selected status among the statuses of a lane.
-fn find_status(
-    statuses: &BTreeMap<LaneId, Vec<Status>>,
+fn find_status<'a>(
+    statuses: &'a BTreeMap<LaneId, Vec<Status>>,
     lane: LaneId,
-    choice: StatusChoice,
-) -> Result<&Status, StatusUnknown> {
-    statuses
-        .get(&lane)
-        .and_then(|statuses| choice.find(statuses))
-        .filter(|status| status.lane() == lane)
-        .ok_or(StatusUnknown(Some(choice)))
-}
-
-impl<T: Clone + PartialEq> Edit<T> {
-    /// Changes the value, and gives the old and the new one if they are
-    /// different.
-    pub(super) fn apply(self, value: &mut Option<T>) -> Option<Replaced<Option<T>>> {
-        match self {
-            Self::Keep => None,
-            Self::Set(new) => replace(value, Some(new)),
-            Self::Clear => replace(value, None),
-        }
-    }
-}
-
-pub(super) fn replace<T: Clone + PartialEq>(value: &mut T, new: T) -> Option<Replaced<T>> {
-    if *value == new {
-        return None;
-    }
-
-    let old = mem::replace(value, new.clone());
-
-    Some(Replaced { old, new })
+    choice: &StatusChoice,
+) -> Result<&'a Status, StatusError> {
+    choice.select(lane, statuses.get(&lane).map_or(&[], Vec::as_slice))
 }
 
 #[cfg(test)]
@@ -444,7 +444,7 @@ mod tests {
     use super::*;
     use crate::{
         ActorId, LabelId, Name, StatusId,
-        access::{Origin, Scope},
+        access::Scope,
         flow::StoredStatus,
         work::{Metadata, StoredLabel, StoredTask, TaskKey},
     };
@@ -461,6 +461,9 @@ mod tests {
             name: Name::new(name).unwrap(),
             status_type,
             position: u32::try_from(id).unwrap(),
+            color: None,
+            description: None,
+            is_archived: false,
         })
     }
 
@@ -480,7 +483,7 @@ mod tests {
                 id: TaskId::new(Uuid::from_u128(2)),
                 key: TaskKey::parse("ENG-12").unwrap(),
                 title: title("Fix login"),
-                description: Some(LongText::new("It fails.").unwrap()),
+                description: Some(description("It fails.")),
                 lane: LANE,
                 status: statuses()[0].id(),
                 status_type: StatusType::Todo,
@@ -508,7 +511,21 @@ mod tests {
     }
 
     fn update_of(before: &SavedTask, update: TaskUpdate) -> Result<Changed<Task>, UpdateTaskError> {
-        before.update(VERSION, update, &[], OpenSubTasks::default(), NOW)
+        before.update(
+            VERSION,
+            update,
+            Origin::Internal,
+            &[],
+            OpenSubTasks::default(),
+            NOW,
+        )
+    }
+
+    fn description(text: &str) -> Description {
+        Description {
+            text: LongText::new(text).unwrap(),
+            origin: Origin::Internal,
+        }
     }
 
     fn title(text: &str) -> Title {
@@ -549,7 +566,7 @@ mod tests {
                     new: title("Fix the login"),
                 }),
                 description: Some(Replaced {
-                    old: Some(LongText::new("It fails.").unwrap()),
+                    old: Some(description("It fails.")),
                     new: None,
                 }),
                 priority: None,
@@ -583,13 +600,43 @@ mod tests {
     }
 
     #[test]
+    fn a_new_description_is_external_if_the_task_or_the_author_is() {
+        use Origin::{External, Internal};
+
+        for (of_task, author, expected) in [
+            (Internal, Internal, Internal),
+            (Internal, External, External),
+            (External, Internal, External),
+            (External, External, External),
+        ] {
+            let mut before = saved();
+
+            before.task.0.origin = of_task;
+
+            let update = TaskUpdate {
+                description: Edit::Set(LongText::new("Look at #ENG-1.").unwrap()),
+                ..TaskUpdate::default()
+            };
+            let changed = before
+                .update(VERSION, update, author, &[], OpenSubTasks::default(), NOW)
+                .unwrap();
+            let task = changed.object();
+            let mentions = usize::from(expected == Internal);
+
+            assert_eq!(task.description().unwrap().origin, expected);
+            assert_eq!(task.mentioned_keys().len(), mentions);
+            assert_eq!(task.origin(), of_task);
+        }
+    }
+
+    #[test]
     fn a_status_change_records_both_statuses_and_both_types() {
         let before = saved();
         let [todo, planning, ..] = statuses();
         let changed = before
             .set_status(
                 VERSION,
-                named("planning"),
+                &named("planning"),
                 SubTaskChoice::Keep,
                 facts(&statuses()),
                 NOW,
@@ -625,11 +672,11 @@ mod tests {
     fn a_type_selects_its_first_status_also_for_a_task_with_this_type() {
         let mut task = saved();
         let [_, planning, execute, _] = statuses();
-        let mut set = |choice| {
+        let mut set = |choice: StatusChoice| {
             let changed = task
                 .set_status(
                     VERSION,
-                    choice,
+                    &choice,
                     SubTaskChoice::Keep,
                     facts(&statuses()),
                     NOW,
@@ -660,13 +707,13 @@ mod tests {
         for choice in [named("Doing"), StatusChoice::Id(elsewhere.id())] {
             let refused = saved().set_status(
                 VERSION,
-                choice.clone(),
+                &choice,
                 SubTaskChoice::Keep,
                 facts(from_ref(&elsewhere)),
                 NOW,
             );
 
-            assert_eq!(refused, Err(StatusUnknown(Some(choice)).into()));
+            assert_eq!(refused, Err(StatusError::Unknown(Some(choice)).into()));
         }
     }
 
@@ -683,6 +730,7 @@ mod tests {
                 saved().update(
                     expected,
                     TaskUpdate::default(),
+                    Origin::Internal,
                     &[],
                     OpenSubTasks::default(),
                     NOW
@@ -694,7 +742,7 @@ mod tests {
                 assert_eq!(
                     saved().set_status(
                         expected,
-                        named(name),
+                        &named(name),
                         SubTaskChoice::Keep,
                         facts(&statuses()),
                         NOW
@@ -746,7 +794,14 @@ mod tests {
             ..TaskUpdate::default()
         };
         let changed = before
-            .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+            .update(
+                VERSION,
+                update,
+                Origin::Internal,
+                &labels,
+                OpenSubTasks::default(),
+                NOW,
+            )
             .unwrap();
 
         assert_eq!(changed.object().labels(), &[bug, api].into());
@@ -792,7 +847,14 @@ mod tests {
                 ..TaskUpdate::default()
             };
             let changed = before
-                .update(VERSION, update, &labels, OpenSubTasks::default(), NOW)
+                .update(
+                    VERSION,
+                    update,
+                    Origin::Internal,
+                    &labels,
+                    OpenSubTasks::default(),
+                    NOW,
+                )
                 .unwrap();
 
             assert_eq!(changed.object(), &before.task);
@@ -824,7 +886,14 @@ mod tests {
             unknown(label_named("missing")),
         ] {
             assert_eq!(
-                saved().update(VERSION, adds(choice), &labels, OpenSubTasks::default(), NOW),
+                saved().update(
+                    VERSION,
+                    adds(choice),
+                    Origin::Internal,
+                    &labels,
+                    OpenSubTasks::default(),
+                    NOW
+                ),
                 Err(error.into())
             );
         }
@@ -833,6 +902,7 @@ mod tests {
             saved().update(
                 EventNumber::new(39),
                 adds(label_named("missing")),
+                Origin::Internal,
                 &labels,
                 OpenSubTasks::default(),
                 NOW
@@ -859,6 +929,7 @@ mod tests {
             .update(
                 VERSION,
                 update,
+                Origin::Internal,
                 from_ref(&archived),
                 OpenSubTasks::default(),
                 NOW,

@@ -4,7 +4,7 @@ use axum::{
 };
 use serde_json::{Map, Value};
 use trasker_operations::fields::Fields;
-use trasker_protocol::MAX_BODY_BYTES;
+use trasker_protocol::{MAX_BODY_BYTES, Operation};
 
 use super::{error::ApiError, operations::PathValues};
 
@@ -43,12 +43,35 @@ pub(super) fn from_query(query: Option<&str>) -> Fields {
 }
 
 /// Adds the values in the path, such as the task in `/v1/tasks/{task}`.
-pub(super) fn add_path(fields: &mut Fields, uri: &Uri, path: PathValues) -> Result<(), ApiError> {
+pub(super) fn add_path(
+    fields: &mut Fields,
+    operation: Operation,
+    uri: &Uri,
+    path: PathValues,
+) -> Result<(), ApiError> {
     let values = path.map_err(|_| ApiError::route_unknown(uri.path()))?;
+
+    // The path of a different operation, such as `/v1/actors/create`, has no
+    // place for a value.
+    if (&values).into_iter().next().is_none()
+        && let Some(name) = last_value(operation.entry().path)
+    {
+        let value = uri.path().rsplit('/').next().unwrap_or_default();
+
+        fields.add_from_path(name, value.to_owned());
+    }
 
     for (name, value) in &values {
         fields.add_from_path(name, value.to_owned());
     }
 
     Ok(())
+}
+
+/// The name of the value at the end of a path, such as `task` for
+/// `/v1/tasks/{task}`.
+fn last_value(path: &str) -> Option<&str> {
+    let (_, last) = path.rsplit_once('/')?;
+
+    last.strip_prefix('{')?.strip_suffix('}')
 }

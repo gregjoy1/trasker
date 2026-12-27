@@ -4,7 +4,7 @@ use std::fmt::Display;
 
 use rusqlite::{Connection, params};
 use trasker_domain::{
-    Changed, Color, LongText, ShortText, Timestamp,
+    Changed, Color, ShortText, Timestamp,
     access::{Actor, Grant, Token, Workspace},
     events::SavedRequest,
     flow::{Lane, Status},
@@ -24,13 +24,14 @@ use crate::{
 pub(super) fn all(connection: &Connection, command: &Changes) -> Result<(), StoreError> {
     for change in &command.objects {
         match change {
-            Change::Workspace(changed) => workspace(connection, changed.object())?,
-            Change::Actor(changed) => actor(connection, changed.object())?,
-            Change::Grant(changed) => grant(connection, changed.object())?,
-            Change::Token(changed, hash) => token(connection, changed.object(), hash)?,
+            Change::Workspace(changed) => workspace(connection, changed)?,
+            Change::Actor(changed) => actor(connection, changed)?,
+            Change::Grant(changed) => grant(connection, changed)?,
+            Change::NewToken(changed, hash) => new_token(connection, changed.object(), hash)?,
+            Change::RevokedToken(changed) => revoked_token(connection, changed.object())?,
             Change::Label(changed) => label(connection, changed)?,
-            Change::Lane(changed) => lane(connection, changed.object())?,
-            Change::Status(changed) => status(connection, changed.object())?,
+            Change::Lane(changed) => lane(connection, changed)?,
+            Change::Status(changed) => status(connection, changed)?,
             Change::Task(changed) => task(connection, changed)?,
             Change::Relation(changed) => relation(connection, changed)?,
         }
@@ -74,53 +75,80 @@ fn request(connection: &Connection, request: &SavedRequest) -> Result<(), StoreE
     Ok(())
 }
 
-fn workspace(connection: &Connection, workspace: &Workspace) -> Result<(), StoreError> {
-    connection
-        .prepare_cached("INSERT INTO workspace (id, name) VALUES (?1, ?2)")?
-        .execute(params![
-            workspace.id().to_string(),
-            workspace.name().as_str()
-        ])?;
+fn workspace(connection: &Connection, changed: &Changed<Workspace>) -> Result<(), StoreError> {
+    let workspace = changed.object();
+    let sql = if changed.is_new() {
+        "INSERT INTO workspace (id, name) VALUES (?1, ?2)"
+    } else {
+        "UPDATE workspace SET name = ?2 WHERE id = ?1"
+    };
 
-    Ok(())
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        workspace.id().to_string(),
+        workspace.name().as_str(),
+    ])?;
+
+    check_saved(saved, "workspace", workspace.id())
 }
 
-fn actor(connection: &Connection, actor: &Actor) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO actors (id, handle, display_name, kind, origin, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?
-        .execute(params![
-            actor.id().to_string(),
-            actor.handle().as_str(),
-            actor.display_name().as_str(),
-            actor.kind().stored_name(),
-            actor.origin().stored_name(),
-            actor.state().stored_name(),
-        ])?;
+const NEW_ACTOR: &str = "INSERT INTO actors (id, handle, display_name, kind, origin, state)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_ACTOR`.
+const EXISTING_ACTOR: &str = "UPDATE actors SET
+     handle = ?2, display_name = ?3, kind = ?4, origin = ?5, state = ?6
+     WHERE id = ?1";
+
+fn actor(connection: &Connection, changed: &Changed<Actor>) -> Result<(), StoreError> {
+    let actor = changed.object();
+    let sql = if changed.is_new() {
+        NEW_ACTOR
+    } else {
+        EXISTING_ACTOR
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        actor.id().to_string(),
+        actor.handle().as_str(),
+        actor.display_name().as_str(),
+        actor.kind().stored_name(),
+        actor.origin().stored_name(),
+        actor.state().stored_name(),
+    ])?;
+
+    check_saved(saved, "actor", actor.id())
 }
 
-fn grant(connection: &Connection, grant: &Grant) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO grants (id, actor_id, level, scope, lane_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            grant.id().to_string(),
-            grant.actor().to_string(),
-            grant.level().stored_name(),
-            scope_name(grant.scope()),
-            grant.scope().lane().map(|lane| lane.to_string()),
-        ])?;
+const NEW_GRANT: &str = "INSERT INTO grants
+     (id, actor_id, level, scope, lane_id, is_revoked)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_GRANT`.
+const EXISTING_GRANT: &str = "UPDATE grants SET
+     actor_id = ?2, level = ?3, scope = ?4, lane_id = ?5, is_revoked = ?6
+     WHERE id = ?1";
+
+fn grant(connection: &Connection, changed: &Changed<Grant>) -> Result<(), StoreError> {
+    let grant = changed.object();
+    let sql = if changed.is_new() {
+        NEW_GRANT
+    } else {
+        EXISTING_GRANT
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        grant.id().to_string(),
+        grant.actor().to_string(),
+        grant.level().stored_name(),
+        scope_name(grant.scope()),
+        grant.scope().lane().map(|lane| lane.to_string()),
+        grant.is_revoked(),
+    ])?;
+
+    check_saved(saved, "grant", grant.id())
 }
 
-fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {
+fn new_token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<(), StoreError> {
     connection
         .prepare_cached(
             "INSERT INTO tokens
@@ -139,6 +167,17 @@ fn token(connection: &Connection, token: &Token, hash: &SecretHash) -> Result<()
         ])?;
 
     Ok(())
+}
+
+fn revoked_token(connection: &Connection, token: &Token) -> Result<(), StoreError> {
+    let saved = connection
+        .prepare_cached("UPDATE tokens SET revoked_at = ?2 WHERE id = ?1")?
+        .execute(params![
+            token.id().to_string(),
+            token.revoked_at().map(Timestamp::unix_millis),
+        ])?;
+
+    check_saved(saved, "token", token.id())
 }
 
 const NEW_LABEL: &str = "INSERT INTO labels
@@ -179,38 +218,65 @@ fn check_saved(rows: usize, object: &str, id: impl Display) -> Result<(), StoreE
     Ok(())
 }
 
-fn lane(connection: &Connection, lane: &Lane) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO lanes (id, key, name, description, default_status_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            lane.id().to_string(),
-            lane.key().as_str(),
-            lane.name().as_str(),
-            lane.description().map(ShortText::as_str),
-            lane.default_status().to_string(),
-        ])?;
+const NEW_LANE: &str = "INSERT INTO lanes
+     (id, key, name, description, default_status_id, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-    Ok(())
+/// It has the same values as `NEW_LANE`.
+const EXISTING_LANE: &str = "UPDATE lanes SET
+     key = ?2, name = ?3, description = ?4, default_status_id = ?5, is_archived = ?6
+     WHERE id = ?1";
+
+fn lane(connection: &Connection, changed: &Changed<Lane>) -> Result<(), StoreError> {
+    let lane = changed.object();
+    let sql = if changed.is_new() {
+        NEW_LANE
+    } else {
+        EXISTING_LANE
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        lane.id().to_string(),
+        lane.key().as_str(),
+        lane.name().as_str(),
+        lane.description().map(ShortText::as_str),
+        lane.default_status().to_string(),
+        lane.is_archived(),
+    ])?;
+
+    check_saved(saved, "lane", lane.id())
 }
 
-fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
-    connection
-        .prepare_cached(
-            "INSERT INTO statuses (id, lane_id, name, type, position)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?
-        .execute(params![
-            status.id().to_string(),
-            status.lane().to_string(),
-            status.name().as_str(),
-            status.status_type().stored_name(),
-            status.position(),
-        ])?;
+const NEW_STATUS: &str = "INSERT INTO statuses
+     (id, lane_id, name, type, position, color, description, is_archived)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 
-    Ok(())
+/// It has the same values as `NEW_STATUS`.
+const EXISTING_STATUS: &str = "UPDATE statuses SET
+     lane_id = ?2, name = ?3, type = ?4, position = ?5, color = ?6, description = ?7,
+     is_archived = ?8
+     WHERE id = ?1";
+
+fn status(connection: &Connection, changed: &Changed<Status>) -> Result<(), StoreError> {
+    let status = changed.object();
+    let sql = if changed.is_new() {
+        NEW_STATUS
+    } else {
+        EXISTING_STATUS
+    };
+
+    let saved = connection.prepare_cached(sql)?.execute(params![
+        status.id().to_string(),
+        status.lane().to_string(),
+        status.name().as_str(),
+        status.status_type().stored_name(),
+        status.position(),
+        status.color().map(Color::as_str),
+        status.description().map(ShortText::as_str),
+        status.is_archived(),
+    ])?;
+
+    check_saved(saved, "status", status.id())
 }
 
 /// The version 0 is not a number of an event. If no event gives a new task its
@@ -218,8 +284,9 @@ fn status(connection: &Connection, status: &Status) -> Result<(), StoreError> {
 const NEW_TASK: &str = "INSERT INTO tasks
      (id, lane_id, number, title, description, status_id, priority, due_at,
       created_by, created_at, updated_at, assignee_id, assignee_session, taken_at,
-      origin, external_ref, parent_id, version)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0)";
+      origin, external_ref, parent_id, description_origin, version)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, 0)";
 
 /// It has the same values as `NEW_TASK`, but it keeps the version. Only an event
 /// changes that.
@@ -227,12 +294,17 @@ const EXISTING_TASK: &str = "UPDATE tasks SET
      lane_id = ?2, number = ?3, title = ?4, description = ?5, status_id = ?6, priority = ?7,
      due_at = ?8, created_by = ?9, created_at = ?10, updated_at = ?11,
      assignee_id = ?12, assignee_session = ?13, taken_at = ?14, origin = ?15, external_ref = ?16,
-     parent_id = ?17
+     parent_id = ?17, description_origin = ?18
      WHERE id = ?1";
 
 fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreError> {
     let task = changed.object();
     let number = task.key().number().get();
+
+    if !changed.is_new() {
+        old_key(connection, task)?;
+    }
+
     let assignment = task.assignment();
     let hold = assignment.and_then(|assignment| assignment.hold.as_ref());
     let sql = if changed.is_new() {
@@ -246,7 +318,8 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.lane().to_string(),
         number,
         task.title().as_str(),
-        task.description().map(LongText::as_str),
+        task.description()
+            .map(|description| description.text.as_str()),
         task.status().to_string(),
         task.priority().rank(),
         task.due_at().map(Timestamp::unix_millis),
@@ -259,6 +332,8 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         task.origin().stored_name(),
         task.external_ref().map(ShortText::as_str),
         task.parent().map(|parent| parent.to_string()),
+        task.description()
+            .map(|description| description.origin.stored_name()),
     ])?;
 
     check_saved(saved, "task", task.id())?;
@@ -271,6 +346,23 @@ fn task(connection: &Connection, changed: &Changed<Task>) -> Result<(), StoreErr
         .execute(params![task.lane().to_string(), number])?;
 
     task_metadata(connection, task)
+}
+
+/// Keeps the key that the store has, if the task gets a different one.
+fn old_key(connection: &Connection, task: &Task) -> Result<(), StoreError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO old_task_keys (lane_id, number, task_id)
+             SELECT lane_id, number, id FROM tasks
+             WHERE id = ?1 AND (lane_id, number) <> (?2, ?3)",
+        )?
+        .execute(params![
+            task.id().to_string(),
+            task.lane().to_string(),
+            task.key().number().get(),
+        ])?;
+
+    Ok(())
 }
 
 fn task_metadata(connection: &Connection, task: &Task) -> Result<(), StoreError> {

@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use toml_edit::{DocumentMut, table, value};
+
 use crate::{
     configuration::{Configuration, ConfigurationError, read_contents, usual_path},
     error::ClientError,
@@ -14,6 +16,15 @@ use crate::{
 /// Long for a change that takes milliseconds, and short for a person.
 const LOCK_LIMIT: Duration = Duration::from_secs(10);
 
+/// A saved token of one workspace, by its name in the client configuration.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SavedToken<'a> {
+    pub(crate) workspace: &'a str,
+    pub(crate) name: &'a str,
+    /// The file with the secret.
+    pub(crate) file: &'a Path,
+}
+
 /// The file of the client configuration, for a command that adds to it. The
 /// file can be missing.
 #[derive(Debug)]
@@ -21,11 +32,17 @@ pub(crate) struct ConfigurationFile {
     pub(crate) path: PathBuf,
     pub(crate) configuration: Configuration,
     lock_limit: Duration,
+    /// How an error tells the user to try the command again.
+    again: &'static str,
 }
 
 impl ConfigurationFile {
-    /// Opens the file that the caller names, or the usual one.
-    pub(crate) fn find(named: Option<PathBuf>) -> Result<Self, ConfigurationError> {
+    /// Opens the file that the caller names, or the usual one. `again` is the
+    /// last part of an error, such as `run trasker init again.`
+    pub(crate) fn find(
+        named: Option<PathBuf>,
+        again: &'static str,
+    ) -> Result<Self, ConfigurationError> {
         let path = named
             .or_else(usual_path)
             .ok_or(ConfigurationError::HomeMissing)?;
@@ -45,6 +62,7 @@ impl ConfigurationFile {
             path,
             configuration,
             lock_limit: LOCK_LIMIT,
+            again,
         })
     }
 
@@ -55,7 +73,9 @@ impl ConfigurationFile {
         let existing = read_contents(&target)?.unwrap_or_default();
 
         self.contents_with(&existing, additions)?;
-        check_writable(&target).map_err(|source| self.write_error(source))
+        check_writable(&target).map_err(|source| self.write_error(source))?;
+
+        Ok(())
     }
 
     /// Adds to the end of the file. Thus the text and the comments of the user
@@ -69,17 +89,36 @@ impl ConfigurationFile {
         additions: &Configuration,
         first: impl FnOnce() -> Result<(), ClientError>,
     ) -> Result<(), ClientError> {
-        self.update(|existing| self.contents_with(existing, additions), first)
+        self.update(
+            |existing| Ok(self.contents_with(existing, additions)?),
+            first,
+        )
+    }
+
+    /// Adds the name of a saved token to its workspace. `first` must write its
+    /// file. The other text and the comments of the user stay as they are.
+    ///
+    /// With `replaces`, the name can exist, and then only the file changes.
+    pub(crate) fn add_token<T>(
+        &self,
+        token: &SavedToken<'_>,
+        replaces: bool,
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
+        self.update(
+            |existing| self.contents_with_token(existing, token, replaces),
+            first,
+        )
     }
 
     /// Changes the contents of the file. Each command that writes the file must
     /// use this: it holds the lock from the read to the write, so no command
-    /// loses the change of another one.
-    fn update(
+    /// loses the change of another one. It gives the result of `first`.
+    fn update<T>(
         &self,
-        change: impl FnOnce(&str) -> Result<String, ConfigurationError>,
-        first: impl FnOnce() -> Result<(), ClientError>,
-    ) -> Result<(), ClientError> {
+        change: impl FnOnce(&str) -> Result<String, ClientError>,
+        first: impl FnOnce() -> Result<T, ClientError>,
+    ) -> Result<T, ClientError> {
         let target = resolve(&self.path)?;
         let directory = target.parent().unwrap_or(&target);
 
@@ -101,13 +140,15 @@ impl ConfigurationFile {
         let result = write_new(&temporary, &target, &contents)
             .map_err(|source| self.write_error(source).into())
             .and_then(|()| first())
-            .and_then(|()| {
+            .and_then(|made| {
                 // A text editor does not use the lock.
                 if read_contents(&target)? != existing {
                     return Err(self.changed().into());
                 }
 
-                fs::rename(&temporary, &target).map_err(|source| self.write_error(source).into())
+                fs::rename(&temporary, &target).map_err(|source| self.write_error(source))?;
+
+                Ok(made)
             });
 
         if result.is_err() {
@@ -134,6 +175,7 @@ impl ConfigurationFile {
                 return Err(ConfigurationError::Locked {
                     path: self.path.clone(),
                     directory: directory.to_owned(),
+                    again: self.again,
                 });
             }
 
@@ -166,8 +208,63 @@ impl ConfigurationFile {
             Err(_) => Err(ConfigurationError::CannotAdd {
                 path: self.path.clone(),
                 text,
+                again: self.again,
             }),
         }
+    }
+
+    fn contents_with_token(
+        &self,
+        existing: &str,
+        token: &SavedToken<'_>,
+        replaces: bool,
+    ) -> Result<String, ClientError> {
+        let SavedToken {
+            workspace,
+            name,
+            file,
+        } = *token;
+        let mut expected = Configuration::parse(&self.path, existing)?;
+        let configured = expected
+            .workspaces
+            .get_mut(workspace)
+            .ok_or_else(|| self.changed())?;
+
+        match configured.tokens.get(name) {
+            None => {}
+            Some(_) if !replaces => {
+                return Err(ClientError::SavedTokenExists {
+                    workspace: workspace.to_owned(),
+                    name: name.to_owned(),
+                });
+            }
+            Some(same) if same == file => return Ok(existing.to_owned()),
+            Some(_) => return Err(self.changed().into()),
+        }
+
+        let path = file
+            .to_str()
+            .ok_or_else(|| ConfigurationError::TokenPathNotText(file.to_owned()))?;
+
+        configured.tokens.insert(name.to_owned(), file.to_owned());
+
+        // The library cannot add to each correct form, so compare the result.
+        with_token(existing, workspace, name, path)
+            .filter(|contents| {
+                Configuration::parse(&self.path, contents).is_ok_and(|result| result == expected)
+            })
+            .ok_or_else(|| {
+                let mut tokens = DocumentMut::new();
+
+                tokens["workspaces"][workspace]["tokens"][name] = value(path);
+
+                ConfigurationError::CannotAdd {
+                    path: self.path.clone(),
+                    text: tokens.to_string(),
+                    again: self.again,
+                }
+                .into()
+            })
     }
 
     /// The additions that another command did not make in the meantime. It
@@ -205,12 +302,33 @@ impl ConfigurationFile {
         ConfigurationError::Write {
             path: self.path.clone(),
             source,
+            again: self.again,
         }
     }
 
     fn changed(&self) -> ConfigurationError {
-        ConfigurationError::Changed(self.path.clone())
+        ConfigurationError::Changed {
+            path: self.path.clone(),
+            again: self.again,
+        }
     }
+}
+
+/// Adds one key to the table of the tokens, and keeps all other text.
+fn with_token(existing: &str, workspace: &str, name: &str, path: &str) -> Option<String> {
+    let mut document: DocumentMut = existing.parse().ok()?;
+
+    document
+        .get_mut("workspaces")?
+        .as_table_like_mut()?
+        .get_mut(workspace)?
+        .as_table_like_mut()?
+        .entry("tokens")
+        .or_insert_with(table)
+        .as_table_like_mut()?
+        .insert(name, value(path));
+
+    Some(document.to_string())
 }
 
 /// The file behind symbolic links. A change replaces this file, so a link stays
@@ -232,12 +350,13 @@ fn resolve(path: &Path) -> Result<PathBuf, ConfigurationError> {
     }
 }
 
-/// A rename needs no permission on the file itself, so it would also replace a
-/// read-only file.
-fn check_writable(target: &Path) -> io::Result<()> {
+/// Refuses a read-only file, and says if the file exists. A rename needs no
+/// permission on the file itself, so it would also replace a read-only one.
+pub(crate) fn check_writable(target: &Path) -> io::Result<bool> {
     match OpenOptions::new().write(true).open(target) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -267,7 +386,7 @@ mod tests {
     use super::*;
 
     fn file_in(directory: &Path) -> ConfigurationFile {
-        ConfigurationFile::find(Some(directory.join("config.toml"))).unwrap()
+        ConfigurationFile::find(Some(directory.join("config.toml")), "run it again.").unwrap()
     }
 
     fn entry(file: &ConfigurationFile, lane: &str) -> Configuration {
@@ -295,7 +414,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(ClientError::Configuration(ConfigurationError::Changed(_)))
+            Err(ClientError::Configuration(
+                ConfigurationError::Changed { .. }
+            ))
         ));
         assert_eq!(
             fs::read_to_string(&file.path).unwrap(),
@@ -364,8 +485,91 @@ mod tests {
         add("SHOP").unwrap();
         assert!(matches!(
             add("WEB"),
-            Err(ClientError::Configuration(ConfigurationError::Changed(_)))
+            Err(ClientError::Configuration(
+                ConfigurationError::Changed { .. }
+            ))
         ));
         assert_eq!(fs::read_to_string(&file.path).unwrap(), before);
+    }
+
+    const TOKENS: &str = "# Mine\n[workspaces.personal]\nconnection = \"unix:///s\"   # here\n\n\
+                          [workspaces.personal.tokens]\nagent = \"/t/agent\" # the agent\n\n\
+                          [[directories]]\npath = \"/shop\"\nworkspace = \"personal\"\n";
+
+    fn mail<'a>() -> SavedToken<'a> {
+        SavedToken {
+            workspace: "personal",
+            name: "mail",
+            file: Path::new("/t/mail"),
+        }
+    }
+
+    #[test]
+    fn a_new_saved_token_changes_only_one_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+
+        fs::write(&file.path, TOKENS).unwrap();
+        file.add_token(&mail(), false, || Ok(())).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&file.path).unwrap(),
+            TOKENS.replace("# the agent\n", "# the agent\nmail = \"/t/mail\"\n")
+        );
+    }
+
+    #[test]
+    fn a_token_fits_in_each_form_of_the_configuration() {
+        let connection = "connection = \"unix:///s\"";
+
+        for contents in [
+            format!("[workspaces.personal]\n{connection}\n"),
+            format!("workspaces.personal.{connection}\n"),
+            format!("[workspaces]\npersonal = {{ {connection} }}\n"),
+            format!("[workspaces.personal]\n{connection}\ntokens = {{ agent = \"/t/agent\" }}\n"),
+            format!("[workspaces.personal]\n{connection}\ntokens.agent = \"/t/agent\"\n"),
+            format!("[workspaces.personal]\n{connection}\n[workspaces.work]\n{connection}\n"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let file = file_in(directory.path());
+
+            fs::write(&file.path, &contents).unwrap();
+            file.add_token(&mail(), false, || Ok(())).unwrap();
+
+            let result = file_in(directory.path()).configuration;
+
+            assert_eq!(
+                result.workspaces["personal"].tokens["mail"],
+                Path::new("/t/mail"),
+                "{contents}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_replace_accepts_a_name_that_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = file_in(directory.path());
+        let agent = SavedToken {
+            name: "agent",
+            file: Path::new("/t/agent"),
+            ..mail()
+        };
+
+        fs::write(&file.path, TOKENS).unwrap();
+
+        let refused = file.add_token::<()>(&agent, false, || panic!("the token comes too soon"));
+
+        assert!(matches!(refused, Err(ClientError::SavedTokenExists { .. })));
+
+        let mut replaced = false;
+
+        file.add_token(&agent, true, || {
+            replaced = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(replaced);
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), TOKENS);
     }
 }

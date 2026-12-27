@@ -1,20 +1,28 @@
 //! The commands. Each one has a struct for its arguments, one function that
 //! makes the request, and one that writes the reply as text.
 
+pub(crate) mod actor;
 pub(crate) mod event;
+pub(crate) mod grant;
 pub(crate) mod guide;
 pub(crate) mod init;
 pub(crate) mod label;
 pub(crate) mod lane;
 pub(crate) mod relation;
+pub(crate) mod status;
 pub(crate) mod task;
+pub(crate) mod token;
+pub(crate) mod workspace;
 
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{
+    Args,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use trasker_protocol::{Call, Edit, MAX_PAGE_ROWS, Page, PageRequest};
+use trasker_protocol::{Call, Choice, Edit, MAX_PAGE_ROWS, Page, PageRequest};
 
 use crate::{
     arguments::{Arguments, Command, CommonArguments},
@@ -46,12 +54,17 @@ pub(crate) fn run(arguments: Arguments, output: Output) -> Result<Completion, Cl
 
     match command {
         Command::Init(arguments) => init::run(&arguments, &common, output),
+        Command::Actor(command) => actor::run(command, &common, output),
         Command::Event(command) => event::run(command, &common, output),
+        Command::Grant(command) => grant::run(command, &common, output),
         Command::Guide => guide::run(),
         Command::Label(command) => label::run(command, &common, output),
         Command::Lane(command) => lane::run(command, &common, output),
         Command::Relation(command) => relation::run(command, &common, output),
+        Command::Status(command) => status::run(command, &common, output),
         Command::Task(command) => return task::run(*command, &common, output),
+        Command::Token(command) => token::run(command, &common, output),
+        Command::Workspace(command) => workspace::run(command, &common, output),
     }
     .map(|()| Completion::Done)
 }
@@ -171,6 +184,41 @@ fn pages<C: Call>(
     Ok(reply)
 }
 
+/// Gives the rows of all pages of a list, for a command that needs them itself.
+fn all_rows<C, Row>(
+    selection: &Selection,
+    output: Output,
+    request: impl Fn(PageRequest) -> C,
+) -> Result<Vec<Row>, ClientError>
+where
+    C: Call<Response = Page<Row>>,
+    Row: DeserializeOwned,
+{
+    let all = PageArguments {
+        all: true,
+        ..PageArguments::default()
+    };
+    let reply = pages(selection, output, all, request)?;
+    let page: Page<Row> = serde_json::from_value(reply).map_err(|_| ClientError::ReplyNotKnown)?;
+
+    Ok(page.items)
+}
+
+/// The end of the row of an object that can be archived.
+fn archived_mark(is_archived: bool) -> &'static str {
+    if is_archived { "  (archived)" } else { "" }
+}
+
+/// Adds the lines for the values that a label and a status can have.
+fn with_details(row: String, description: Option<&str>, color: Option<&str>) -> String {
+    let mut lines = vec![row];
+
+    lines.extend(description.map(|text| format!("  {text}")));
+    lines.extend(color.map(|color| format!("  Color: {color}")));
+
+    lines.join("\n")
+}
+
 /// The command line accepts a key in each case, and the API only one.
 fn key(text: &str) -> String {
     text.to_ascii_uppercase()
@@ -178,6 +226,12 @@ fn key(text: &str) -> String {
 
 fn keys(texts: &[String]) -> Vec<String> {
     texts.iter().map(|text| key(text)).collect()
+}
+
+/// Permits the names of a fixed list, and shows them in the help.
+fn choices<T: Choice + Send + Sync>() -> impl TypedValueParser<Value = T> {
+    PossibleValuesParser::new(T::ALL.iter().map(|choice| choice.name()))
+        .try_map(|name| T::from_name(&name).ok_or("it is not in the list"))
 }
 
 /// Joins a flag that gives a value with `--clear`, which removes it.

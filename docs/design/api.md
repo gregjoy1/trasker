@@ -21,6 +21,7 @@ These routes have a different form:
 
 | Route | Function |
 | --- | --- |
+| `GET /v1/workspace`, `POST /v1/workspace/update` | The name of the [workspace](access.md#workspace-first). A server has only one workspace, so the path names none. |
 | `GET /v1/summary`, `GET /v1/search` | The [summary and the search](queries.md). The summary accepts `mentions`, the maximum number of mentions, and `session`. |
 | `GET /v1/events/stream` | The [event stream](#event-stream-first) |
 | `GET /v1/subscriptions/<id>/events`, `GET /v1/subscriptions/<id>/stream` | The events of a [subscription](events.md#subscription-first) |
@@ -36,6 +37,7 @@ These routes have a different form:
 
 - Free names are not permitted in a path, because they can contain `/` and spaces. The command line finds the `id` when a user gives a name.
 - The server always reads a value in the form of a UUID as an `id`.
+- A handle can also be the name of an operation. Thus `GET /v1/actors/create` reads the actor `create`.
 - An old task key operates. The reply contains the current key.
 
 ## Versions [first]
@@ -51,11 +53,14 @@ The number in the path is the version of the API.
 
 - **Token.** Each request has the header `Authorization: Bearer <secret>`. Only `GET /v1/server` does not need it. The server checks the version in the path first, then that a token is present, then the route. Thus an unknown path without a token gets `token_invalid`.
 - **Other values.** `session`, `request_id`, `caused_by` and the expected version or holder are fields in the JSON body of a write. A session name can contain any letter, and HTTP headers cannot carry all letters safely.
+- **No repeat.** `POST /v1/tokens/create` refuses a `request_id`, because the tracker does not keep the secret for a second reply. A client must not send this command again after a lost reply.
 - **Expected holder.** A command that checks the holder has the fields `expected_assignee`, `expected_assignee_session` and `expected_taken_at`, copied from the task. `expected_assignee` is always necessary, and is `null` if the task had no assignee. Otherwise a forgotten field would look like a task without an assignee.
 - **Missing fields.** In a change, a missing optional field means "no change", and `null` means "remove". The server refuses `null` for a value that the object always needs, such as a title. In a `create`, a missing optional field gets its default value.
 - **Labels of a task.** `create` accepts the list `labels`. `update` accepts `add_labels` and `remove_labels`, so a caller does not replace a label that it did not see. The server refuses a request that adds and removes the same label.
 - **Unknown fields.** The server refuses an unknown field or query parameter. Otherwise a misspelled filter returns too many rows.
 - **Size.** A JSON body has a maximum of 4 MB. The server refuses a larger one with `too_large`.
+- **Default status of a lane.** `POST /v1/lanes/<id>/update` accepts the name or the `id` of a status in `default_status`. For a closed status, the error is `invalid_value`.
+- **Statuses.** A `create` has `lane`, `name` and `type`, and can have `color` and `description`. `POST /v1/statuses/reorder` has `lane`, and in `statuses` the names or the `id`s of all statuses in the new [order](flow.md#status-first). For an incomplete order or a repeated status, the error is `invalid_value`.
 - **Lists.** A list in a request, such as the values of one filter, has a maximum of 200 values. Otherwise the query becomes too large for the store. The error is also `too_large`.
 
 **Parent.** `create` and `update` name the parent in `parent`. In a reply, `parent` has the form of a task in the list of links. A `set-status` that cancels a task accepts `cancel_sub_tasks`.
@@ -68,24 +73,33 @@ The number in the path is the version of the API.
 
 The event `task.metadata_changed` has the field `metadata`. Its `old` and `new` have only the keys that changed, and `null` for an empty key.
 
+**Grants.** `POST /v1/grants/give` has `actor`, `level`, and exactly one of `lane` and `"whole_workspace": true`. Without one of them, the server refuses, because a forgotten lane must not give access to everything. In a reply, `scope` is `{"type": "workspace"}` or `{"type": "lane", "id": "...", "key": "ENG"}`.
+
+**Move to a different lane.** `POST /v1/tasks/<task>/move-lane` has `version` and `lane`, and optionally `status` or `status_type`, and `cancel_sub_tasks`.
+
 **Origin.** `create` accepts only the value `external` for `origin`. Without it, the object has the origin of its actor.
 
 ## Replies [first]
 
 - **Field names** use `snake_case`.
 - **Empty values.** Each field is always present. An empty one is `null`, and an empty list is `[]`.
+- **A part of a lane.** For a caller with only `submit`, the fields `description`, `default_status` and `archived` of a lane are always `null`.
+- **Statuses of a lane.** The reply for a lane has all its statuses by position, also the archived ones. Each one has `id`, `name`, `type`, `position`, `color`, `description` and `archived`. A caller with only `submit` also gets them.
 - **Linked objects** have their `id` and their visible name, such as `"lane": {"id": "...", "key": "ENG"}`. A linked status also has its `type`, because all rules use it. In an event they have only the `id`, because of the [access rules](access.md#grant-first).
 - **Position.** The reply to each `GET` of JSON has the header `Trasker-Position`, except `GET /v1/server`, which does not read the store. It gives the [position](#positions) at which the server read the data. A user interface loads its data, then starts a stream from that position. Thus it misses no event between the two.
 
 **Times.** A reply gives each time in UTC, such as `2026-12-31T16:00:00.000Z`. A client shows it in the time zone of its user. A request can use any offset, such as `2026-12-31T17:00:00+01:00`, and the server changes it to UTC. The server refuses a time without an offset, because it cannot know the time zone. It also refuses a time with the name of a zone, such as `[Europe/Paris]`, because the name can contradict the offset.
 
-**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are four exceptions:
+**Reply to a write.** The reply contains the object in its current state, in the same form as its `GET`. Thus an agent does not need a second request. There are seven exceptions:
 
 | Case | Reply |
 | --- | --- |
 | The caller can create a task but not read it | Only the key |
 | The command adds or removes a relation | The first page of the links of the task. A relation has no `GET` of its own. If the caller cannot read the task, it gets the links of the other one. |
+| `create`, `update`, `archive` or `restore` of a status | The status, with the fields that it has in its lane, and `lane`. A status has no `GET` of its own. |
+| `reorder` of the statuses | The lane |
 | The write made the object unreadable to the caller, such as a move to a different lane | Only the key or the `id` |
+| `POST /v1/tokens/create` | The token, and also its `secret`. No other reply has this field. |
 | A repeat with a known `request_id` | The object as it is now, with `"repeated": true`. No other reply has this field. |
 
 A repeat shows only what the caller can see now. If the caller can no longer read the task but has `submit` in its lane, it gets only the key. If it can no longer see the lane of the task, or a different object, it gets `not_found` with the `id` of that object. Otherwise the current key could name a hidden lane, after another actor moved the task. The first command still succeeded.
@@ -127,6 +141,9 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 
 - In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
 - `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
+- `GET /v1/actors` returns all actors. In each reply, the `origin` and the `state` of an actor are `null` if the caller [cannot read them](access.md#grant-first).
+- `GET /v1/grants` returns the grants of the caller and those in the scopes that it administers, by the handle of the actor. It has no revoked grants.
+- `GET /v1/lanes` returns the lanes that the caller can see, by key. `archived=true` adds the archived lanes.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
@@ -170,6 +187,14 @@ An event has the same form in a list and in a stream:
 ```
 
 `changes` has the fields of the object under their names in its own reply. `format_version` is the version of this form, and not of the stored one.
+
+If the caller [cannot read a lane](access.md#grant-first) of an event, `{"hidden": true}` is in the place of the value. Thus a program can tell a hidden value from an empty one, which is `null`. Only these values can be hidden: a lane in `lanes`, and `lane` and `key` in the `changes` of a task event. `lanes` keeps its length and its order. For example, this is a move from a hidden lane:
+
+```json
+{"type": "task.lane_changed", "lanes": [{"hidden": true}, {"id": "..."}],
+ "changes": {"lane": {"old": {"hidden": true}, "new": {"id": "..."}},
+             "key": {"old": {"hidden": true}, "new": "OPS-1"}}}
+```
 
 ### Positions
 

@@ -8,6 +8,7 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `id`, `name`.
 - **Commands.** `initialize`, `update`.
 - **Initialize.** `trasker-server init` makes a new workspace. See [Make a workspace](running.md#make-a-workspace).
+- **Name.** The name is only for display, and `update` changes it. A new name changes no file. See [Workspace names](running.md#client-configuration).
 - **Constraints.** A store has exactly one workspace. To serve two workspaces, run two servers.
 
 ## `Actor` [first]
@@ -15,10 +16,12 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Definition.** A user of the tracker. Each user is an actor, and the same rules apply to all.
 - **Attributes.** `id`, `handle`, `display_name`, `kind`, `origin`, `state`.
 - **Kinds.** `human`, `agent` or `system`. The kind is a label. It gives no access and changes no rule. It selects only the first grants of a new actor and the usual kind of its tokens.
-- **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
+- **Origin.** The usual value is `internal`. Set `external` for an importer. Then the tracker marks everything that this actor creates as external, also a new actor. An internal actor can also mark one object as external, for example when it pastes an email. No one can change the mark to `internal`.
 - **System.** The `system` actor is the tracker itself. It has no token. It causes the calculated events and the events of [offline commands](running.md#offline-commands).
 - **Commands.** `create`, `update`, `deactivate`, `reactivate`, `redact`.
-- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The tracker refuses to remove or limit the last workspace admin.
+- **Constraints.** The [handle](text.md#handles-first) is unique and cannot change. `actor create` says so. A deactivated actor stays in the history, and its tokens do not operate. The `system` actor cannot be deactivated.
+- **Last admin.** The tracker refuses a command that would leave no usable workspace admin, with the code `last_one`. A usable admin is an active actor that has `admin` on the workspace and a token that operates. This one rule applies to `grant revoke`, `actor deactivate` and `token revoke`. A token that expires later counts until then.
+- **Deactivate.** All tokens of the actor stop from the next command. The same command [releases](work.md#task-first) each task that the actor holds or that is reserved for it, in all lanes. Thus no task waits for an actor that cannot work. This release needs no other access. The actor keeps its grants and its tokens. `reactivate` makes the tokens and grants operate again, except those that were revoked or expired. It gives no task back. Each release has the reason `assignee deactivated`, which [all readers of the task see](events.md#event-first). Thus they learn that this actor was deactivated then. They still cannot read its `state` or its events. A repeat of either command changes nothing.
 - **Sessions.** A command can carry a free-text `session` name. The tracker records it on the event. It can separate subagents that share one actor. The orchestrator selects it. The caller supplies it, so it is not proof of identity.
 
 ## `Token` [first]
@@ -27,8 +30,13 @@ The rules for workspaces, actors, tokens, roles and grants.
 - **Attributes.** `name`, `actor`, `kind`, `created_at`, `expires_at`, `revoked_at`.
 - **Commands.** `create`, `revoke`, `redact`.
 - **Constraints.** The tracker shows the secret one time and stores only a hash of it. The command line can [save it](running.md#identity) and not print it.
+- **Name.** It is optional, and tells the tokens of an actor apart. The usual name is that of the kind, `human` or `agent`. It is not unique, so `revoke` needs the `id` of the token.
 - **Kind.** Each token is for `human` or `agent` use. The usual value is the kind of its actor. An admin can select the other one. Thus a human can also have a token for an agent that works in the name of that human. The kind cannot change.
 - **Effect of the kind.** Each event records the token and its kind. Thus the history shows if a human or an agent used the actor. The kind is a label, as for an actor, and it does not limit access. Give an agent its own actor if it needs less access.
+- **Time limit.** `create` accepts an optional `expires_at`. The token does not operate from that time. Without it, only `revoke` stops the token.
+- **Revoke.** The token does not operate from the next command, also for a command that already waits. No one can start it again. A second `revoke` changes nothing.
+- **Last admin token.** The tracker refuses to revoke the last token of the [last admin](#actor-first). Make a new token first.
+- **Usable.** A reply says in `is_usable` if the token operates now: it is not expired or revoked, and its actor is active.
 - **Lost token.** An admin makes a new token for any other actor. If the admin token itself is lost, `trasker-server reset-token` replaces it. This offline command needs access to the data directory. See [Reset a lost admin token](running.md#reset-a-lost-admin-token-first).
 
 ## `Role` [later]
@@ -50,7 +58,11 @@ A lane can represent a department. Roles then show who can see it:
 ## `Grant` [first]
 
 - **Definition.** A permission level in one scope. It belongs to exactly one `Actor`, or later to one `Role`.
+- **Attributes.** `actor`, `level`, `scope`, `revoked`.
 - **Commands.** `give`, `revoke`.
+- **Give.** The caller always names the scope: one lane, or the whole workspace. No default selects it, so that no one gives access by mistake. If the actor already has a grant with the same level and scope, nothing changes. A different level in the same scope is a second grant.
+- **Revoke.** A revoked grant gives no access, and lists do not show it. It never operates again: a new `give` makes a new grant.
+- **Constraints.** The `system` actor has no token, so it can have no grants. The tracker refuses to revoke the grant of the [last admin](#actor-first).
 
 **Levels**
 
@@ -88,7 +100,7 @@ A lane can represent a department. Roles then show who can see it:
 6. A new assignee must have `work` on the task.
 7. Only a workspace admin can redact, make or list snapshots, or manage actors, grants of the workspace and tokens.
 8. An actor needs `work` on a project to add a task to it.
-9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release.
+9. If an admin removes a grant, access stops immediately, also for a holder. The task stays assigned until a release. Only a [deactivation](#actor-first) releases the tasks of an actor.
 10. If a token is revoked or an actor is deactivated, the server also closes its open event streams.
 
 **Who can read and create other objects**
@@ -98,7 +110,7 @@ The same rules apply to an object and to its events.
 | Object | Who can read it | Who can create or change it |
 | --- | --- | --- |
 | Handle, display name and kind of an actor | Each actor with a token | Workspace admin |
-| Other data and events of an actor | The actor and workspace admins | Workspace admin |
+| Other data and events of an actor | The actor and workspace admins. The [release of a task](#actor-first) shows a deactivation to the readers of the task. | Workspace admin |
 | Name of the workspace, and labels of the workspace | Each actor with a token | Workspace admin |
 | `Lane`, `Status` and the labels of a lane | `read` on the lane. `submit` shows only the lane name, key and statuses. | `admin` on the lane. A new lane needs `admin` on the workspace. |
 | `Relation` of the type `mentions` | `read` on the current lanes of both tasks | The tracker |
@@ -109,13 +121,27 @@ The same rules apply to an object and to its events.
 | `Token` (never the secret) | The actor that has it, and workspace admins | Workspace admin |
 | `Subscription` | Its owner and workspace admins | Its owner |
 
+A change in an [archived lane](flow.md#lane-first) is refused also for its admin. But the admin can still give and revoke the grants of the lane.
+
 `submit` shows a part of a lane, but no event of it, because `lane.created` also contains the description. It also does not show the labels of the lane. Thus a caller with only `submit` can create a task with the labels of the workspace, and all other labels are unknown to it. An actor always knows the handles of the others, but not their events.
 
 A relation event needs `read` on both tasks, because it contains the `id` of each one. The list of links shows no `id` of a hidden task.
 
 A parent is different: `task.created` and `task.parent_changed` show its `id`, also to a caller that cannot read it. The `id` shows only that the parent exists.
 
-An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show an object that the reader cannot read.
+A list of grants shows the grants of the caller, and those in each scope that it administers. After a revoke, the actor and these admins can still read the two events of the grant. The events have only the `id` of the lane, but the grant itself shows its key. Thus an actor that can no longer see the lane finds the events, and the grant is hidden.
+
+An event names other objects only by their identifiers, never by their text. For example, `relation.added` does not contain the title of the other task. Thus an event does not show the text of an object that the reader cannot read.
+
+**Hidden lanes in an event.** A reader of the current lane of a task sees the full history of the task: the contents, old texts, and each change of the status, the labels and the assignee. But the history does not say which lane the task was in, if the reader does not have `read` on that lane now.
+
+- The reply [hides](api.md#form-of-an-event) the `id` of the lane, also in `lanes`, and the key that the task had there. For example, a task moves from ENG to HR and then to OPS. A reader of only OPS sees that the task moved two times, and sees the key `OPS-1`. It does not see `ENG-1`, `HR-1` or the two lanes.
+- `submit` on the old lane is not sufficient, because it shows no task of the lane.
+- The access at the time of the read decides. After a new grant, the reader sees the values. After a revoke, they are hidden again.
+- All other values stay. The `id` of a status or a label of the old lane shows only that the object exists. A text that a person wrote does not change, also if it contains an old key.
+- An event of a relation also hides the old lanes of its two tasks.
+- An event of a grant always shows the `id` of its lane. Otherwise the actor could not know which access it got or lost.
+- An old key continues to find the task. Thus a reader that already knows `HR-1` can use it.
 
 **Access by status [later]**
 1. An actor with a grant for some statuses can move a task to any status of that lane. This is how it hands the task to the next actor.

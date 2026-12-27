@@ -6,11 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use trasker_domain::{
     ActorId, LabelId, LaneId, LongText, Name, StatusId, TaskId, Timestamp,
+    access::Origin,
     events::{
-        AssignmentChange, EventData, Replaced, TaskLabelsChanged, TaskMetadataChanged, TaskOfLane,
-        TaskParentChanged, TaskStatusChanged, TaskUpdated,
+        AssignmentChange, EventData, Replaced, SameTypeStatus, TaskLabelsChanged, TaskLaneChanged,
+        TaskMetadataChanged, TaskOfLane, TaskParentChanged, TaskStatusChanged, TaskUpdated,
     },
-    work::{Assignment, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title},
+    flow::StatusType,
+    work::{
+        Assignment, Description, Hold, MetadataKey, ReleaseReason, StoredTask, Task, TaskKey, Title,
+    },
 };
 use uuid::Uuid;
 
@@ -27,6 +31,8 @@ struct TaskChanges {
     key: Values<String>,
     title: Values<String>,
     description: Values<String>,
+    /// It is empty if and only if the description is.
+    description_origin: Values<String>,
     lane: Values<Uuid>,
     status: Values<Uuid>,
     status_type: Values<String>,
@@ -48,6 +54,9 @@ struct TaskContentChanges {
     title: Option<Values<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<Values<String>>,
+    /// It comes with each new description, also if the origin stays the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description_origin: Option<Values<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     priority: Option<Values<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +72,15 @@ struct TaskParentChanges {
 struct TaskStatusChanges {
     status: Values<Uuid>,
     status_type: Values<String>,
+}
+
+/// If the type of the status also changes, `task.status_changed` has the status.
+#[derive(Debug, Serialize, Deserialize)]
+struct TaskLaneChanges {
+    lane: Values<Uuid>,
+    key: Values<String>,
+    #[serde(flatten)]
+    status: Option<TaskStatusChanges>,
 }
 
 /// A calculated value of a task. The event type already gives it, but a reader of
@@ -108,7 +126,14 @@ pub(super) fn encode_created(task: &Task) -> serde_json::Result<String> {
     serde_json::to_string(&TaskChanges {
         key: Values::created(task.key().to_string()),
         title: Values::created(task.title().to_string()),
-        description: Values::created_optional(task.description().map(ToString::to_string)),
+        description: Values::created_optional(
+            task.description()
+                .map(|description| description.text.to_string()),
+        ),
+        description_origin: Values::created_optional(
+            task.description()
+                .map(|description| description.origin.stored_name().to_owned()),
+        ),
         lane: Values::created(task.lane().as_uuid()),
         status: Values::created(task.status().as_uuid()),
         status_type: created_name(task.status_type()),
@@ -133,7 +158,10 @@ pub(super) fn encode_updated(change: &TaskUpdated) -> serde_json::Result<String>
         description: change
             .description
             .as_ref()
-            .map(|description| replaced_optional(description, ToString::to_string)),
+            .map(|description| replaced_optional(description, |value| value.text.to_string())),
+        description_origin: change.description.as_ref().map(|description| {
+            replaced_optional(description, |value| value.origin.stored_name().to_owned())
+        }),
         priority: change
             .priority
             .as_ref()
@@ -156,6 +184,26 @@ pub(super) fn encode_status_changed(change: &TaskStatusChanged) -> serde_json::R
         status: replaced(&change.status, |status| status.as_uuid()),
         status_type: replaced(&change.status_type, |value| value.stored_name().to_owned()),
     })
+}
+
+pub(super) fn encode_lane_changed(change: &TaskLaneChanged) -> serde_json::Result<String> {
+    serde_json::to_string(&TaskLaneChanges {
+        lane: replaced(&change.lane, |lane| lane.as_uuid()),
+        key: replaced(&change.key, ToString::to_string),
+        status: change.status.map(|change| TaskStatusChanges {
+            status: replaced(&change.status, |status| status.as_uuid()),
+            status_type: same_type(change.status_type),
+        }),
+    })
+}
+
+fn same_type(status_type: StatusType) -> Values<String> {
+    let name = status_type.stored_name().to_owned();
+
+    Values {
+        old: Some(name.clone()),
+        new: Some(name),
+    }
 }
 
 pub(super) fn encode_blocked(is_blocked: bool) -> serde_json::Result<String> {
@@ -260,12 +308,7 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
         title: changes
             .title
             .read("title", |title| Title::new(title).ok())?,
-        description: changes
-            .description
-            .new
-            .map(LongText::new)
-            .transpose()
-            .map_err(|_| FormatError::Field("description"))?,
+        description: description(changes.description.new, changes.description_origin.new)?,
         lane: changes.lane.read("lane", |id| Some(LaneId::new(id)))?,
         status: changes
             .status
@@ -287,6 +330,24 @@ pub(super) fn decode_created(stored: &StoredData) -> Result<EventData, FormatErr
     })))
 }
 
+fn description(
+    text: Option<String>,
+    origin: Option<String>,
+) -> Result<Option<Description>, FormatError> {
+    let origin = origin
+        .map(|name| Origin::from_stored_name(&name).ok_or(FormatError::Field("description_origin")))
+        .transpose()?;
+
+    match (text, origin) {
+        (Some(text), Some(origin)) => Ok(Some(Description {
+            text: LongText::new(text).map_err(|_| FormatError::Field("description"))?,
+            origin,
+        })),
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err(FormatError::Field("description_origin")),
+    }
+}
+
 pub(super) fn decode_updated(stored: &StoredData) -> Result<EventData, FormatError> {
     let changes: TaskContentChanges = parse(stored)?;
 
@@ -298,7 +359,16 @@ pub(super) fn decode_updated(stored: &StoredData) -> Result<EventData, FormatErr
             .transpose()?,
         description: changes
             .description
-            .map(|values| values.read_both_optional("description", |text| LongText::new(text).ok()))
+            .map(|text| {
+                let origin = changes
+                    .description_origin
+                    .ok_or(FormatError::Field("description_origin"))?;
+
+                Ok::<_, FormatError>(Replaced {
+                    old: description(text.old, origin.old)?,
+                    new: description(text.new, origin.new)?,
+                })
+            })
             .transpose()?,
         priority: changes
             .priority
@@ -337,6 +407,30 @@ pub(super) fn decode_status_changed(stored: &StoredData) -> Result<EventData, Fo
         status_type: changes
             .status_type
             .read_both("status_type", |name| StoredName::from_stored_name(&name))?,
+    }))
+}
+
+pub(super) fn decode_lane_changed(stored: &StoredData) -> Result<EventData, FormatError> {
+    let changes: TaskLaneChanges = parse(stored)?;
+    let status = changes
+        .status
+        .map(|changes| {
+            Ok::<_, FormatError>(SameTypeStatus {
+                status: changes
+                    .status
+                    .read_both("status", |id| Some(StatusId::new(id)))?,
+                status_type: read_name(changes.status_type, "status_type")?,
+            })
+        })
+        .transpose()?;
+
+    Ok(EventData::TaskLaneChanged(TaskLaneChanged {
+        task: TaskId::new(stored.subject),
+        lane: changes.lane.read_both("lane", |id| Some(LaneId::new(id)))?,
+        key: changes
+            .key
+            .read_both("key", |key| TaskKey::parse(&key).ok())?,
+        status,
     }))
 }
 
