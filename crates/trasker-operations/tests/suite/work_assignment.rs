@@ -5,7 +5,7 @@ use std::{sync::Barrier, thread};
 use serde_json::{Value, json};
 use trasker_domain::{Name, Timestamp, access::Level, events::EventData};
 use trasker_operations::{
-    Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
     fields::{Fields, FromFields, ResponseTo},
     work::{
         CreateTask, ListTasks, ShowTask, assign_task, create_task, list_tasks, release_task,
@@ -20,7 +20,7 @@ const MINUTE: i64 = 60_000;
 /// `NOW`, in the form of a reply.
 const NOW_TEXT: &str = "2027-01-15T08:00:00.000Z";
 
-type Steps<Q> = fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>;
+type Steps<Q> = fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>;
 
 /// A workspace with the lane `ENG`, one task in it, and an agent with `work`.
 fn with_task() -> (TestWorkspace, Task) {
@@ -42,7 +42,7 @@ fn with_task() -> (TestWorkspace, Task) {
 /// Sends a command for the task, with these values.
 fn send<Q: FromFields<Call: trasker_protocol::Call<Response = TaskOrKey>>>(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     steps: Steps<Q>,
     values: &Value,
 ) -> Answer<TaskOrKey> {
@@ -55,7 +55,7 @@ fn send<Q: FromFields<Call: trasker_protocol::Call<Response = TaskOrKey>>>(
     steps(workspace.context(), sender, read(&request).unwrap())
 }
 
-fn take(workspace: &TestWorkspace, sender: &Credentials) -> Answer<TaskOrKey> {
+fn take(workspace: &TestWorkspace, sender: &Sender) -> Answer<TaskOrKey> {
     send(workspace, sender, take_task, &json!({}))
 }
 
@@ -70,13 +70,13 @@ fn expecting(task: &Task, values: Value) -> Value {
     request
 }
 
-fn release(workspace: &TestWorkspace, sender: &Credentials, read: &Task) -> Answer<TaskOrKey> {
+fn release(workspace: &TestWorkspace, sender: &Sender, read: &Task) -> Answer<TaskOrKey> {
     send(workspace, sender, release_task, &expecting(read, json!({})))
 }
 
 fn assign(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     read: &Task,
     assignee: &str,
 ) -> Answer<TaskOrKey> {
@@ -105,15 +105,15 @@ fn error(answer: Answer<TaskOrKey>) -> ErrorBody {
     answer.result.unwrap_err().body()
 }
 
-fn in_session(sender: Credentials, session: &str) -> Credentials {
-    Credentials {
+fn in_session(sender: Sender, session: &str) -> Sender {
+    Sender {
         session: Some(Name::new(session).unwrap()),
         ..sender
     }
 }
 
-fn without_session(sender: Credentials) -> Credentials {
-    Credentials {
+fn without_session(sender: Sender) -> Sender {
+    Sender {
         session: None,
         ..sender
     }
@@ -674,13 +674,13 @@ fn a_repeat_of_a_take_starts_no_second_hold() {
     let take = || {
         let request = json!({"task": "ENG-1", "request_id": "first"});
         let mut fields = Fields::new(request.as_object().unwrap().clone());
-        let credentials = Credentials::of_command(
+        let sender = Sender::of_command(
             agent.token,
             trasker_protocol::Operation::TaskTake,
             &mut fields,
         );
 
-        take_task(workspace.context(), &credentials, fields.read().unwrap())
+        take_task(workspace.context(), &sender, fields.read().unwrap())
     };
     let held = full(take());
     let repeat = take();

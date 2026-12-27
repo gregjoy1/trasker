@@ -14,7 +14,7 @@ use trasker_domain::{
     },
 };
 use trasker_operations::{
-    Credentials,
+    Sender,
     store::{Reader, Store},
     work::{
         assign_task, create_label, create_task, list_tasks, next_task, set_task_status, show_task,
@@ -31,7 +31,7 @@ use crate::{
 
 fn list(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Page<TaskRow>, ErrorBody> {
     list_tasks(workspace.context(), sender, read(request).unwrap())
@@ -50,7 +50,7 @@ fn listed(workspace: &TestWorkspace, request: &Value) -> String {
 
 fn next(
     workspace: &TestWorkspace,
-    sender: &Credentials,
+    sender: &Sender,
     request: &Value,
 ) -> Result<Option<String>, ErrorBody> {
     next_task(workspace.context(), sender, read(request).unwrap())
@@ -881,7 +881,7 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn new(reader: &'a dyn Reader, sender: &Credentials) -> Self {
+    fn new(reader: &'a dyn Reader, sender: &Sender) -> Self {
         let token = reader.token_by_hash(&sender.token).unwrap().unwrap();
 
         Self {
@@ -1111,7 +1111,7 @@ impl OnlyOfList {
 }
 
 /// All pages, with three rows in each.
-fn all_pages(workspace: &TestWorkspace, sender: &Credentials, mut request: Value) -> Vec<TaskRow> {
+fn all_pages(workspace: &TestWorkspace, sender: &Sender, mut request: Value) -> Vec<TaskRow> {
     let mut rows = Vec::new();
 
     request["limit"] = 3.into();

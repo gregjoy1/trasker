@@ -10,7 +10,7 @@ use trasker_domain::{
     flow::LaneKey,
 };
 use trasker_operations::{
-    Credentials,
+    Sender,
     events::list_events,
     store::Store,
     work::{
@@ -38,7 +38,7 @@ fn with_lanes() -> TestWorkspace {
 
 fn try_create(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     lane: &str,
     values: &Value,
 ) -> Result<TaskOrKey, ErrorBody> {
@@ -47,7 +47,7 @@ fn try_create(
     request["lane"] = lane.into();
     request["title"] = format!("Work in {lane}").into();
 
-    create_task(workspace.context(), credentials, read(&request).unwrap())
+    create_task(workspace.context(), sender, read(&request).unwrap())
         .result
         .map_err(|error| error.body())
 }
@@ -66,7 +66,7 @@ fn add_tasks(workspace: &TestWorkspace, count: usize) {
     }
 }
 
-fn add(workspace: &TestWorkspace, by: &Credentials, [task, kind, other]: [&str; 3]) -> Links {
+fn add(workspace: &TestWorkspace, by: &Sender, [task, kind, other]: [&str; 3]) -> Links {
     let request = json!({"task": task, "type": kind, "other": other});
 
     add_relation(workspace.context(), by, read(&request).unwrap())
@@ -74,7 +74,7 @@ fn add(workspace: &TestWorkspace, by: &Credentials, [task, kind, other]: [&str; 
         .map_err(|error| error.body())
 }
 
-fn remove(workspace: &TestWorkspace, by: &Credentials, [task, kind, other]: [&str; 3]) -> Links {
+fn remove(workspace: &TestWorkspace, by: &Sender, [task, kind, other]: [&str; 3]) -> Links {
     let request = json!({"task": task, "type": kind, "other": other});
 
     remove_relation(workspace.context(), by, read(&request).unwrap())
@@ -82,7 +82,7 @@ fn remove(workspace: &TestWorkspace, by: &Credentials, [task, kind, other]: [&st
         .map_err(|error| error.body())
 }
 
-fn list(workspace: &TestWorkspace, by: &Credentials, request: &Value) -> Links {
+fn list(workspace: &TestWorkspace, by: &Sender, request: &Value) -> Links {
     list_relations(workspace.context(), by, read(request).unwrap())
         .result
         .map_err(|error| error.body())
@@ -291,7 +291,7 @@ fn a_loop_of_blockers_is_refused_and_names_only_the_readable_tasks() {
     add(&workspace, &human, ["OPS-1", "blocks", "ENG-2"]).unwrap();
     workspace.give_agent(Level::Work, workspace.lane_scope("ENG"));
 
-    let refused = |by: &Credentials| {
+    let refused = |by: &Sender| {
         let error = add(&workspace, by, ["ENG-2", "blocks", "ENG-1"]).unwrap_err();
         let keys: Vec<_> = error.details["tasks"]
             .as_array()
@@ -391,13 +391,13 @@ fn the_system_causes_a_calculated_event_from_the_event_of_the_caller() {
     create(&workspace, "OPS", &json!({}));
 
     let request = json!({"task": "ENG-1", "type": "blocks", "other": "OPS-1"});
-    let mut credentials = workspace.human();
+    let mut sender = workspace.human();
     let events = events_of(&workspace, || {
-        credentials.request = Some(SentRequest {
+        sender.request = Some(SentRequest {
             id: Name::new("first").unwrap(),
             content: ContentHash::new([1; 32]),
         });
-        add_relation(workspace.context(), &credentials, read(&request).unwrap())
+        add_relation(workspace.context(), &sender, read(&request).unwrap())
             .result
             .unwrap();
     });
@@ -748,7 +748,7 @@ fn the_events_of_a_relation_need_read_on_both_tasks() {
     add(&workspace, &human, relation).unwrap();
     remove(&workspace, &human, relation).unwrap();
 
-    let events = |by: &Credentials| {
+    let events = |by: &Sender| {
         let request = read(&json!({"type": "relation"})).unwrap();
 
         list_events(workspace.context(), by, request)

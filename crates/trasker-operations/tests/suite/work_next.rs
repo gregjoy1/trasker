@@ -11,7 +11,7 @@ use trasker_domain::{
     work::{Obstacles, RelationType, Task as DomainTask, TaskFilter, TaskKey, TaskOrder},
 };
 use trasker_operations::{
-    Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
     fields::Fields,
     store::{Reader, Store, TaskSelection},
     work::{assign_task, create_task, next_task, take_task},
@@ -26,18 +26,18 @@ use crate::{
 };
 
 /// Sends the JSON of the command, as the server receives it.
-fn next_in(context: Context<'_>, sender: &Credentials, request: &Value) -> Answer<TakenTask> {
+fn next_in(context: Context<'_>, sender: &Sender, request: &Value) -> Answer<TakenTask> {
     let mut fields = Fields::new(request.as_object().unwrap().clone());
-    let sent = Credentials::of_command(sender.token, Operation::TaskNext, &mut fields);
-    let credentials = Credentials {
+    let sent = Sender::of_command(sender.token, Operation::TaskNext, &mut fields);
+    let sender = Sender {
         session: sent.session.or_else(|| sender.session.clone()),
         ..sent
     };
 
-    next_task(context, &credentials, fields.read().unwrap())
+    next_task(context, &sender, fields.read().unwrap())
 }
 
-fn next(workspace: &TestWorkspace, sender: &Credentials, request: &Value) -> Answer<TakenTask> {
+fn next(workspace: &TestWorkspace, sender: &Sender, request: &Value) -> Answer<TakenTask> {
     next_in(workspace.context(), sender, request)
 }
 
@@ -310,7 +310,7 @@ fn next_without_a_ready_task_changes_nothing_and_a_repeat_looks_again() {
 /// The tasks that the domain gives to an actor, in the default list order. The
 /// facts come from the tasks and the relations, and not from the queries that
 /// the operation uses.
-pub(crate) fn ready_in_domain(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
+pub(crate) fn ready_in_domain(workspace: &TestWorkspace, sender: &Sender) -> Vec<TaskId> {
     let reader = workspace.test.store.reader().unwrap();
     let actor = reader
         .token_by_hash(&sender.token)
@@ -380,7 +380,7 @@ pub(crate) fn all_tasks(reader: &dyn Reader) -> Vec<DomainTask> {
 }
 
 /// The same tasks, from the query of the store.
-pub(crate) fn ready_in_store(workspace: &TestWorkspace, sender: &Credentials) -> Vec<TaskId> {
+pub(crate) fn ready_in_store(workspace: &TestWorkspace, sender: &Sender) -> Vec<TaskId> {
     let reader = workspace.test.store.reader().unwrap();
     let actor = reader
         .token_by_hash(&sender.token)
@@ -459,7 +459,7 @@ fn many_sessions_that_ask_at_the_same_time_each_get_different_tasks() {
             let workers: Vec<_> = (0..50)
                 .map(|number| {
                     let session = format!("worker {number}");
-                    let sender = Credentials {
+                    let sender = Sender {
                         session: Some(Name::new(session.as_str()).unwrap()),
                         ..senders[number % 2].clone()
                     };

@@ -15,7 +15,7 @@ use trasker_domain::{
     flow::LaneKey,
 };
 use trasker_operations::{
-    Clock, Context, Credentials, Identifiers,
+    Clock, Context, Identifiers, Sender,
     access::{Initialized, Secret, initialize},
     fields::{Fields, FromFields, Mistakes},
     flow::{CreateLane, create_lane},
@@ -131,13 +131,13 @@ impl TestWorkspace {
     }
 
     /// The workspace admin `greg`.
-    pub(crate) fn human(&self) -> Credentials {
-        credentials(&self.secrets.human)
+    pub(crate) fn human(&self) -> Sender {
+        sender(&self.secrets.human)
     }
 
     /// The actor `agent`, which has no grants yet.
-    pub(crate) fn agent(&self) -> Credentials {
-        credentials(&self.secrets.agent)
+    pub(crate) fn agent(&self) -> Sender {
+        sender(&self.secrets.agent)
     }
 
     /// Makes a lane, and gives the scope of its grants.
@@ -184,8 +184,8 @@ impl TestWorkspace {
     }
 }
 
-fn credentials(secret: &Secret) -> Credentials {
-    Credentials {
+fn sender(secret: &Secret) -> Sender {
+    Sender {
         request: None,
         token: secret.hash(),
         session: Some(Name::new("worker 1").unwrap()),

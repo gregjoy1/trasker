@@ -9,7 +9,7 @@ use super::{
     task::task_reference,
 };
 use crate::{
-    ActorReference, Answer, Context, Credentials, OperationError, TaskReference,
+    ActorReference, Answer, Context, OperationError, Sender, TaskReference,
     fields::{Fields, FromFields},
     store::Change,
 };
@@ -32,12 +32,8 @@ impl FromFields for TakeTask {
 }
 
 /// Starts a hold of the caller and its session.
-pub fn take_task(
-    context: Context<'_>,
-    credentials: &Credentials,
-    request: TakeTask,
-) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+pub fn take_task(context: Context<'_>, sender: &Sender, request: TakeTask) -> Answer<TaskOrKey> {
+    context.command(sender, request, |reader, caller, request| {
         let (saved, permit) = caller.task(reader, &request.task)?;
         let task = &saved.task;
         let holder = || TaskHolder::load(reader, task, caller.now).map(Box::new);
@@ -84,10 +80,10 @@ impl FromFields for ReleaseTask {
 /// Removes the assignee of a task, and its hold if there is one.
 pub fn release_task(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ReleaseTask,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (saved, permit) = caller.task(reader, &request.task)?;
         let task = &saved.task;
         let check = request.expected.check(reader, caller)?;
@@ -131,10 +127,10 @@ impl FromFields for AssignTask {
 /// Reserves a task for one actor.
 pub fn assign_task(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: AssignTask,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (saved, permit) = caller.task(reader, &request.task)?;
         let task = &saved.task;
         let check = request.expected.check(reader, caller)?;

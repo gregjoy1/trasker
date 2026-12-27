@@ -7,7 +7,7 @@ use trasker_domain::{
     access::{Handle, WorkspaceName},
 };
 use trasker_operations::{
-    Context, Credentials, Identifiers,
+    Context, Identifiers, Sender,
     access::{Initialized, initialize},
     fields::{Fields, FromFields},
     flow::create_lane,
@@ -41,7 +41,7 @@ pub(crate) struct SampleWorkspace {
 
 /// Who sends a command.
 #[derive(Clone, Copy)]
-pub(crate) enum Sender {
+pub(crate) enum SampleActor {
     /// The workspace admin.
     Human,
     /// The first agent, with the name of its session.
@@ -96,7 +96,7 @@ impl SampleWorkspace {
             local_agent_works: true,
         })?;
 
-        create_lane(self.context(), &self.credentials(Sender::Human)?, request).result?;
+        create_lane(self.context(), &self.sender(SampleActor::Human)?, request).result?;
 
         Ok(())
     }
@@ -115,15 +115,18 @@ impl SampleWorkspace {
             description: Some(description.to_owned()),
         })?;
 
-        create_label(self.context(), &self.credentials(Sender::Human)?, request).result?;
+        create_label(self.context(), &self.sender(SampleActor::Human)?, request).result?;
 
         Ok(())
     }
 
     /// Gives the key of the new task.
-    pub(crate) fn task(&self, sender: Sender, task: &CreateTask) -> Result<String, SampleError> {
-        let created =
-            create_task(self.context(), &self.credentials(sender)?, checked(task)?).result?;
+    pub(crate) fn task(
+        &self,
+        actor: SampleActor,
+        task: &CreateTask,
+    ) -> Result<String, SampleError> {
+        let created = create_task(self.context(), &self.sender(actor)?, checked(task)?).result?;
 
         Ok(match created {
             TaskOrKey::Task(task) => task.key,
@@ -131,12 +134,12 @@ impl SampleWorkspace {
         })
     }
 
-    pub(crate) fn take(&self, sender: Sender, task: &str) -> Result<(), SampleError> {
+    pub(crate) fn take(&self, actor: SampleActor, task: &str) -> Result<(), SampleError> {
         let request = checked(&TakeTask {
             task: task.to_owned(),
         })?;
 
-        take_task(self.context(), &self.credentials(sender)?, request).result?;
+        take_task(self.context(), &self.sender(actor)?, request).result?;
 
         Ok(())
     }
@@ -153,42 +156,42 @@ impl SampleWorkspace {
             },
         })?;
 
-        assign_task(self.context(), &self.credentials(Sender::Human)?, request).result?;
+        assign_task(self.context(), &self.sender(SampleActor::Human)?, request).result?;
 
         Ok(())
     }
 
     pub(crate) fn move_to(
         &self,
-        sender: Sender,
+        actor: SampleActor,
         task: &str,
         status_type: StatusType,
     ) -> Result<(), SampleError> {
-        self.set_status(sender, task, status_type, false)
+        self.set_status(actor, task, status_type, false)
     }
 
-    /// Moves a task and ends the hold of the sender.
+    /// Moves a task and ends the hold of the actor.
     pub(crate) fn hand_over(
         &self,
-        sender: Sender,
+        actor: SampleActor,
         task: &str,
         status_type: StatusType,
     ) -> Result<(), SampleError> {
-        self.set_status(sender, task, status_type, true)
+        self.set_status(actor, task, status_type, true)
     }
 
     fn set_status(
         &self,
-        sender: Sender,
+        actor: SampleActor,
         task: &str,
         status_type: StatusType,
         release: bool,
     ) -> Result<(), SampleError> {
-        let credentials = self.credentials(sender)?;
+        let sender = self.sender(actor)?;
         let request = checked(&ShowTask {
             task: task.to_owned(),
         })?;
-        let read = show_task(self.context(), &credentials, request).result?;
+        let read = show_task(self.context(), &sender, request).result?;
         let request = checked(&SetTaskStatus {
             task: task.to_owned(),
             version: read.version,
@@ -203,14 +206,14 @@ impl SampleWorkspace {
             }),
         })?;
 
-        set_task_status(self.context(), &credentials, request).result?;
+        set_task_status(self.context(), &sender, request).result?;
 
         Ok(())
     }
 
     pub(crate) fn set_metadata(
         &self,
-        sender: Sender,
+        actor: SampleActor,
         task: &str,
         key: &str,
         value: impl Into<Value>,
@@ -222,7 +225,7 @@ impl SampleWorkspace {
             expected: BTreeMap::new(),
         })?;
 
-        set_task_metadata(self.context(), &self.credentials(sender)?, request).result?;
+        set_task_metadata(self.context(), &self.sender(actor)?, request).result?;
 
         Ok(())
     }
@@ -240,13 +243,13 @@ impl SampleWorkspace {
         }
     }
 
-    fn credentials(&self, sender: Sender) -> Result<Credentials, SampleError> {
-        let (secret, session) = match sender {
-            Sender::Human => (&self.secrets.human, None),
-            Sender::Agent(session) => (&self.secrets.agent, Some(Name::new(session)?)),
+    fn sender(&self, actor: SampleActor) -> Result<Sender, SampleError> {
+        let (secret, session) = match actor {
+            SampleActor::Human => (&self.secrets.human, None),
+            SampleActor::Agent(session) => (&self.secrets.agent, Some(Name::new(session)?)),
         };
 
-        Ok(Credentials {
+        Ok(Sender {
             token: secret.hash(),
             session,
             request: None,

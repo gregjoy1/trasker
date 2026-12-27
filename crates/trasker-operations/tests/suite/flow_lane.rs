@@ -8,7 +8,7 @@ use trasker_domain::{
     flow::LaneKey,
 };
 use trasker_operations::{
-    Answer, Credentials, OperationError,
+    Answer, OperationError, Sender,
     access::SecretHash,
     fields::{Fields, Mistakes},
     flow::{CreateLane, ListLanes, create_lane, list_lanes},
@@ -18,13 +18,13 @@ use trasker_protocol::{ErrorClass, Lane, Page, StatusType};
 
 use crate::common::{NOW, TestWorkspace, all_events, change_store};
 
-fn create(workspace: &TestWorkspace, credentials: &Credentials, key: &str) -> Answer<Lane> {
-    create_with(workspace, credentials, key, false)
+fn create(workspace: &TestWorkspace, sender: &Sender, key: &str) -> Answer<Lane> {
+    create_with(workspace, sender, key, false)
 }
 
 fn create_with(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     key: &str,
     local_agent_works: bool,
 ) -> Answer<Lane> {
@@ -35,11 +35,11 @@ fn create_with(
         local_agent_works,
     };
 
-    create_lane(workspace.context(), credentials, request)
+    create_lane(workspace.context(), sender, request)
 }
 
-fn list(workspace: &TestWorkspace, credentials: &Credentials) -> Answer<Page<Lane>> {
-    list_lanes(workspace.context(), credentials, ListLanes::default())
+fn list(workspace: &TestWorkspace, sender: &Sender) -> Answer<Page<Lane>> {
+    list_lanes(workspace.context(), sender, ListLanes::default())
 }
 
 fn keys(answer: Answer<Page<Lane>>) -> Vec<String> {
@@ -319,10 +319,10 @@ fn the_list_has_only_the_lanes_that_the_caller_can_read_by_key() {
 #[test]
 fn a_token_that_does_not_operate_is_refused() {
     let workspace = TestWorkspace::new();
-    let unknown = Credentials::of_query(SecretHash::of("trasker_wrong"));
-    let refused = |credentials: &Credentials| {
-        let created = create(&workspace, credentials, "ENG");
-        let listed = list(&workspace, credentials);
+    let unknown = Sender::of_query(SecretHash::of("trasker_wrong"));
+    let refused = |sender: &Sender| {
+        let created = create(&workspace, sender, "ENG");
+        let listed = list(&workspace, sender);
 
         for error in [created.result.unwrap_err(), listed.result.unwrap_err()] {
             assert!(matches!(error, OperationError::TokenInvalid(_)));

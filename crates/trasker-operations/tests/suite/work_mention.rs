@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use trasker_domain::access::Level;
 use trasker_operations::{
-    Credentials,
+    Sender,
     events::list_events,
     work::{add_relation, create_task, list_relations, show_task, update_task},
 };
@@ -31,7 +31,7 @@ fn task(reply: TaskOrKey) -> Task {
 
 fn create_as(
     workspace: &TestWorkspace,
-    by: &Credentials,
+    by: &Sender,
     lane: &str,
     values: &Value,
 ) -> Result<Task, ErrorBody> {
@@ -62,7 +62,7 @@ fn show(workspace: &TestWorkspace, key: &str) -> Task {
 
 fn update_as(
     workspace: &TestWorkspace,
-    by: &Credentials,
+    by: &Sender,
     key: &str,
     values: &Value,
 ) -> Result<Task, ErrorBody> {
@@ -83,13 +83,13 @@ fn describe(workspace: &TestWorkspace, key: &str, description: &str) -> Task {
     update_as(workspace, &workspace.human(), key, &values).unwrap()
 }
 
-fn page(workspace: &TestWorkspace, by: &Credentials, request: &Value) -> Page<TaskLink> {
+fn page(workspace: &TestWorkspace, by: &Sender, request: &Value) -> Page<TaskLink> {
     list_relations(workspace.context(), by, read(request).unwrap())
         .result
         .unwrap()
 }
 
-fn links_as(workspace: &TestWorkspace, by: &Credentials, key: &str) -> Vec<String> {
+fn links_as(workspace: &TestWorkspace, by: &Sender, key: &str) -> Vec<String> {
     page(workspace, by, &json!({"task": key}))
         .items
         .iter()
@@ -101,7 +101,7 @@ fn links(workspace: &TestWorkspace, key: &str) -> Vec<String> {
     links_as(workspace, &workspace.human(), key)
 }
 
-fn relation_events(workspace: &TestWorkspace, by: &Credentials, filter: &Value) -> Vec<String> {
+fn relation_events(workspace: &TestWorkspace, by: &Sender, filter: &Value) -> Vec<String> {
     let mut request = filter.clone();
 
     request["type"] = "relation".into();

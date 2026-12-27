@@ -9,7 +9,7 @@ use trasker_domain::{
     work::Priority,
 };
 use trasker_operations::{
-    Answer, Credentials, OperationError,
+    Answer, OperationError, Sender,
     fields::FromFields,
     work::{
         CreateTask, SetTaskStatus, ShowTask, UpdateTask, create_task, set_task_status, show_task,
@@ -60,24 +60,24 @@ fn request<T: FromFields>(version: i64, values: &Value) -> T {
 
 fn update(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     version: i64,
     values: &Value,
 ) -> Answer<TaskOrKey> {
     let request: UpdateTask = request(version, values);
 
-    update_task(workspace.context(), credentials, request)
+    update_task(workspace.context(), sender, request)
 }
 
 fn set_status(
     workspace: &TestWorkspace,
-    credentials: &Credentials,
+    sender: &Sender,
     version: i64,
     values: &Value,
 ) -> Answer<TaskOrKey> {
     let request: SetTaskStatus = request(version, values);
 
-    set_task_status(workspace.context(), credentials, request)
+    set_task_status(workspace.context(), sender, request)
 }
 
 fn show(workspace: &TestWorkspace) -> Task {

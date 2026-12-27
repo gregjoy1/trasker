@@ -24,8 +24,8 @@ use super::{
     sub_tasks::{parent_closed, requested_parent, stored_parent},
 };
 use crate::{
-    ActorReference, Answer, Context, Credentials, LaneReference, OperationError, PageRequest,
-    Reference, TaskReference,
+    ActorReference, Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
+    TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     flow::{linked_status, reply_type, requested_type},
@@ -126,10 +126,10 @@ pub(super) fn status_choice(fields: &mut Fields) -> Option<Option<StatusChoice>>
 /// shows that task (R4).
 pub fn create_task(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: CreateTask,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (lane, permit) = caller.lane(reader, &request.lane)?;
 
         if let Some(external_ref) = &request.external_ref
@@ -287,10 +287,10 @@ fn time_range(fields: &mut Fields, after: &str, before: &str) -> Option<TimeRang
 /// Lists the tasks that the caller can read.
 pub fn list_tasks(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListTasks,
 ) -> Answer<Page<protocol::TaskRow>> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let ListTasks {
             lanes,
             closed,
@@ -502,10 +502,10 @@ pub(super) fn task_reference(fields: &mut Fields) -> Option<TaskReference> {
 /// Reads one task.
 pub fn show_task(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ShowTask,
 ) -> Answer<protocol::Task> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let (task, _permit) = caller.task(reader, &request.task)?;
 
         Ok(reply(reader, caller, &task)?)

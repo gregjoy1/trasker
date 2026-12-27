@@ -27,7 +27,7 @@ use trasker_domain::{
     work::{Label, TaskKey},
 };
 use trasker_operations::{
-    Answer, Context, Credentials, RandomIdentifiers, SystemClock,
+    Answer, Context, RandomIdentifiers, Sender, SystemClock,
     fields::{Fields, FromFields, ResponseTo},
     store::Store,
     work::{
@@ -295,7 +295,7 @@ fn label() -> impl Strategy<Value = Request> {
 struct Work<'a> {
     store: &'a dyn Store,
     /// Reads the facts that a command needs, because it can read everything.
-    human: Credentials,
+    human: Sender,
     /// The tasks that exist. A worker can use the tasks of the others.
     tasks: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
@@ -389,7 +389,7 @@ impl Work<'_> {
         request
     }
 
-    fn send_all(&self, sender: &Credentials, worker: usize, commands: &[Command]) {
+    fn send_all(&self, sender: &Sender, worker: usize, commands: &[Command]) {
         for (place, command) in commands.iter().enumerate() {
             if self.has_loop.load(Ordering::Relaxed) {
                 return;
@@ -405,7 +405,7 @@ impl Work<'_> {
         }
     }
 
-    fn send(&self, sender: &Credentials, command: &Command, id: Name) -> Sent {
+    fn send(&self, sender: &Sender, command: &Command, id: Name) -> Sent {
         let request = self.complete(command, &id);
         let result = match command.operation {
             Operation::TaskCreate => self.create(sender, &request),
@@ -433,7 +433,7 @@ impl Work<'_> {
         }
     }
 
-    fn create(&self, sender: &Credentials, request: &Value) -> Result<(), String> {
+    fn create(&self, sender: &Sender, request: &Value) -> Result<(), String> {
         let key = match self.run(sender, create_task, request)? {
             TaskOrKey::Task(task) => task.key,
             TaskOrKey::Key { key } => key,
@@ -448,7 +448,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn update(&self, sender: &Credentials, request: &Value) -> Result<(), String> {
+    fn update(&self, sender: &Sender, request: &Value) -> Result<(), String> {
         self.run(sender, update_task, request)?;
 
         let reader = self.store.reader().unwrap();
@@ -467,18 +467,18 @@ impl Work<'_> {
     /// code of its error.
     fn run<Q: FromFields>(
         &self,
-        sender: &Credentials,
-        steps: fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>,
+        sender: &Sender,
+        steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
         request: &Value,
     ) -> Result<ResponseTo<Q>, String> {
         let mut fields = Fields::new(request.as_object().unwrap().clone());
-        let sent = Credentials::of_command(sender.token, Q::Call::OPERATION, &mut fields);
-        let credentials = Credentials {
+        let sent = Sender::of_command(sender.token, Q::Call::OPERATION, &mut fields);
+        let sender = Sender {
             session: sender.session.clone(),
             ..sent
         };
 
-        steps(self.context(), &credentials, fields.read().unwrap())
+        steps(self.context(), &sender, fields.read().unwrap())
             .result
             .map_err(|error| error.body().code)
     }
@@ -572,7 +572,7 @@ impl Trial {
 
     /// If a rule breaks, a query can run forever, and nothing can stop its
     /// thread. The program then ends, so that the commands still appear.
-    fn run_workers(&self, work: &Work<'_>, senders: &[Credentials; 2], workers: &[Vec<Command>]) {
+    fn run_workers(&self, work: &Work<'_>, senders: &[Sender; 2], workers: &[Vec<Command>]) {
         let start = Barrier::new(workers.len());
         let (finished, all_finished) = mpsc::channel::<()>();
 
@@ -580,7 +580,7 @@ impl Trial {
             for (number, commands) in workers.iter().enumerate() {
                 // The two actors have two sessions each, so many workers also
                 // share a session.
-                let sender = Credentials {
+                let sender = Sender {
                     session: Some(Name::new(format!("session {}", number % 4)).unwrap()),
                     ..senders[number % 2].clone()
                 };

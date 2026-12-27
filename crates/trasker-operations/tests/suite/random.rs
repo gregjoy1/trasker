@@ -9,7 +9,7 @@ use proptest::{
 use serde_json::{Value, json};
 use trasker_domain::{Timestamp, access::Level};
 use trasker_operations::{
-    Answer, Context, Credentials,
+    Answer, Context, Sender,
     fields::{FromFields, ResponseTo},
     work::{assign_task, create_label, create_task, take_task},
 };
@@ -300,8 +300,8 @@ impl RandomTask {
 /// Runs a command, and gives the code of its error.
 fn refusal<Q: FromFields>(
     workspace: &TestWorkspace,
-    sender: &Credentials,
-    steps: fn(Context<'_>, &Credentials, Q) -> Answer<ResponseTo<Q>>,
+    sender: &Sender,
+    steps: fn(Context<'_>, &Sender, Q) -> Answer<ResponseTo<Q>>,
     request: &Value,
 ) -> Option<String> {
     let answer = steps(workspace.context(), sender, read(request).unwrap());

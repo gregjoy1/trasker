@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{SubjectReference, TypeFilter, reply::reply};
 use crate::{
-    Answer, Context, Credentials, LaneReference, OperationError, PageRequest, Reference,
+    Answer, Context, LaneReference, OperationError, PageRequest, Reference, Sender,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     page::ListIdentity,
@@ -64,10 +64,10 @@ impl FromFields for ListEvents {
 /// Lists the events that the caller can read, by number.
 pub fn list_events(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: ListEvents,
 ) -> Answer<Page<protocol::Event>> {
-    context.query(credentials, request, |reader, caller, request| {
+    context.query(sender, request, |reader, caller, request| {
         let ListEvents {
             lanes,
             types,

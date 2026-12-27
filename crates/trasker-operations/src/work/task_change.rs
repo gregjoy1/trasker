@@ -20,7 +20,7 @@ use super::{
     task::{requested_priority, status_choice, status_unknown, task_reference},
 };
 use crate::{
-    Answer, Context, Credentials, OperationError, TaskReference,
+    Answer, Context, OperationError, Sender, TaskReference,
     caller::Caller,
     fields::{Fields, FromFields, Problem},
     store::{Change, Reader},
@@ -74,10 +74,10 @@ impl FromFields for UpdateTask {
 /// Changes the content of a task.
 pub fn update_task(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: UpdateTask,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let labels = visible_labels(reader, caller)?;
         let values = TaskUpdate {
@@ -157,10 +157,10 @@ impl FromFields for SetTaskStatus {
 /// Moves a task to a different status of its lane.
 pub fn set_task_status(
     context: Context<'_>,
-    credentials: &Credentials,
+    sender: &Sender,
     request: SetTaskStatus,
 ) -> Answer<TaskOrKey> {
-    context.command(credentials, request, |reader, caller, request| {
+    context.command(sender, request, |reader, caller, request| {
         let (task, permit) = caller.task(reader, &request.task)?;
         let open_sub_tasks = reader.open_sub_tasks(task.task.id())?;
         let SetTaskStatus {

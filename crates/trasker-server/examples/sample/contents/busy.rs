@@ -9,9 +9,8 @@ use super::{
     SampleError,
     past::Span,
     workspace::{
-        SampleWorkspace,
-        Sender::{Agent, Human},
-        task,
+        SampleActor::{Agent, Human},
+        SampleWorkspace, task,
     },
 };
 

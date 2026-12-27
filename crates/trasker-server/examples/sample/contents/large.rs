@@ -11,9 +11,8 @@ use super::{
     busy::{labels, related},
     past::Span,
     workspace::{
-        SampleWorkspace,
-        Sender::{Agent, Human},
-        task,
+        SampleActor::{Agent, Human},
+        SampleWorkspace, task,
     },
 };
 
