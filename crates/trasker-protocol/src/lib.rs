@@ -33,9 +33,9 @@ pub use reply::Reply;
 pub use server::ServerState;
 pub use time::{TimeError, length_to_text, time_from_text, time_to_text};
 pub use work::{
-    AssignTask, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks, NextTask, Origin,
-    Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask, TakenTask, Task,
-    TaskOrKey, TaskRow, UpdateTask,
+    AssignTask, CalculatedValues, CreateTask, Edit, ExpectedHolder, ExternalOrigin, ListTasks,
+    NextTask, Origin, Priority, ReleaseTask, SetTaskMetadata, SetTaskStatus, ShowTask, TakeTask,
+    TakenTask, Task, TaskFilter, TaskOrKey, TaskRow, TaskSort, UpdateTask,
 };
 
 /// The version of the HTTP API. It is also the first part of each path, such as

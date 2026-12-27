@@ -91,7 +91,7 @@ A repeat shows only what the caller can see now. If the caller can no longer rea
 
 The same rules apply to a `create` with the [`external_ref`](events.md#rules-for-all-changes) of a task that exists. It is not a repeat, so its reply has no `repeated`.
 
-**Reply to `next`.** The reply contains the task in the field `task`. With nothing to take, it is a success with `"task": null`. `lane` limits the command to one or more lanes, and each of them needs `work`. Without it, `next` looks in all lanes where the caller has `work`.
+**Reply to `next`.** The reply contains the task in the field `task`. With nothing to take, it is a success with `"task": null`. `lane` limits the command to one or more lanes, and each of them needs `work`. Without it, `next` looks in all lanes where the caller has `work`. `next` also accepts some [filters of the task list](#lists-first).
 
 **An actor without grants.** Each reply of an operation to an actor that has no grants has the header `Trasker-Grants: none`, also a refusal. A reply that comes before the operation starts, such as `route_unknown` or a format mistake, does not have it, because the server did not read the store. Otherwise an empty list looks like a fault. The client prints this as a [notice](command-line.md#output-first).
 
@@ -104,13 +104,33 @@ GET /v1/tasks?lane=SHOP&lane=ENG&status_type=todo&limit=50&after=<cursor>
 ```
 
 - A task must match all filters.
-- `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones.
+- `GET /v1/tasks` returns only open tasks. `closed=true` adds the closed ones. With `status` or `status_type`, the list has exactly the tasks with these statuses, also closed ones.
 - A lane in the filter needs `read`, and the server refuses it like a lane in a command. Otherwise a hidden lane would look like one without tasks. Without a lane, the list has the tasks of all lanes that the caller can read.
-- A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels.
+- A repeated filter means "one of these". `label` is different: a repeated one means that the task has all of these labels. A repeated `without_label` means that it has none of them.
+
+`GET /v1/tasks` has these filters. [Queries](queries.md#queries-first) gives their rules.
+
+| Parameters | Value | Also in `next` |
+| --- | --- | --- |
+| `lane` | A key or an `id` | Yes |
+| `status`, `label`, `without_label` | A name or an `id` | Yes |
+| `status_type` | A type | Yes |
+| `parent`, `below` | A task. `parent` selects its direct sub-tasks, and `below` the tasks at all levels below it. | Yes |
+| `metadata` | A key and a text, such as `ci.version=1.10` | Yes |
+| `metadata_json` | A key and a value in JSON, such as `github.pr_number=123` | Yes |
+| `assignee` | The actor that holds the task, or for which it is reserved | No |
+| `assignee_session` | The session of the hold | No |
+| `held`, `ready`, `blocked`, `waits_for_review` | `true` or `false`. Without the parameter, the value has no effect. `ready` is for the caller. | No |
+| `priority` | A priority | No |
+| `created_after`, `created_before`, `updated_after`, `updated_before`, `due_after`, `due_before` | A time. The limit is not a part of the range. | No |
+
+- In the JSON body of `next`, a filter with many values is a list of texts, such as `"metadata": ["ci.version=1.10"]`.
+- `sort` selects the [order](queries.md#order-first): `priority`, `created_at`, `updated_at` or `due_at`. `reverse=true` reverses it.
 - `GET /v1/labels` returns the labels that the caller can read. `lane` selects the labels that tasks of that lane can have: those of the lane and those of the workspace. `name` selects one name, in any case. `archived=true` adds the archived labels.
 - `GET /v1/events` accepts the [event filters](events.md#filters-first), a [position](#positions), and `newest_first=true`.
 - `GET /v1/relations?task=ENG-40` gives the direct links of one task. Each row has the `type` from the side of that task, such as `blocked_by` or `sub_task_of`, and the other task. The oldest link is first. A sub-task has the place of its creation in the order, also if it got its parent later. Links to hidden tasks come last, in the order of their keys, so that neither the order nor a cursor shows when someone made them. For a hidden task, all fields except `key` and `is_open` are `null`. The types `mentions` and `mentioned_by` are only in this list, and never have a hidden task: the list leaves out the full row.
 - A row of a task list has `has_description`, and not the description.
+- A row and a full task have the [calculated values](work.md#task-first) `is_ready`, `is_blocked` and `waits_for_review`. `is_ready` is for the caller.
 - `next_cursor` is `null` on the last page. The cursor contains the sort values of the last row, and a hash of the filters and the order. [Pages](queries.md#pages-first) gives the rules.
 
 ## Errors [first]

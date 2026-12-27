@@ -54,17 +54,89 @@ impl Call for CreateTask {
     type Response = TaskOrKey;
 }
 
-/// Lists the tasks that the caller can read. The highest priority is first, and
-/// then the oldest task.
+/// Lists the tasks that the caller can read. A task must match all filters. A
+/// filter with many values selects the tasks with one of them, except `label`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ListTasks {
     /// The keys or the identifiers of the lanes. Without one, all lanes.
     pub lane: Vec<String>,
-    /// Adds the closed tasks to the open ones.
+    /// Adds the closed tasks to the open ones. A filter for a status or a type
+    /// does not need it.
     pub closed: bool,
+    /// The filters that `next` has too.
+    #[serde(flatten)]
+    pub filter: TaskFilter,
+    /// The handles or the identifiers of actors that hold the task, or for which
+    /// it is reserved.
+    pub assignee: Vec<String>,
+    /// The sessions that hold the task.
+    pub assignee_session: Vec<String>,
+    /// With `false`, the tasks that no one holds.
+    pub held: Option<bool>,
+    /// How important the tasks are.
+    pub priority: Vec<Priority>,
+    /// The tasks that an actor created after this time.
+    pub created_after: Option<String>,
+    /// The tasks that an actor created before this time.
+    pub created_before: Option<String>,
+    /// The tasks that changed last after this time.
+    pub updated_after: Option<String>,
+    /// The tasks that changed last before this time.
+    pub updated_before: Option<String>,
+    /// The tasks that must be complete after this time.
+    pub due_after: Option<String>,
+    /// The tasks that must be complete before this time.
+    pub due_before: Option<String>,
+    /// The tasks that are ready for the caller, or are not.
+    pub ready: Option<bool>,
+    /// The tasks that are blocked, or are not.
+    pub blocked: Option<bool>,
+    /// The tasks that wait for a review, or do not.
+    pub waits_for_review: Option<bool>,
+    /// The order. Without it, by priority.
+    pub sort: Option<TaskSort>,
+    /// Reverses the order.
+    pub reverse: bool,
     /// Selects the page.
     #[serde(flatten)]
     pub page: PageRequest,
+}
+
+/// The filters that `task list` and `task next` share.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TaskFilter {
+    /// The names or the identifiers of statuses.
+    pub status: Vec<String>,
+    /// The types of the statuses.
+    pub status_type: Vec<StatusType>,
+    /// The keys or the identifiers of tasks. It selects their direct sub-tasks.
+    pub parent: Vec<String>,
+    /// The keys or the identifiers of tasks. It selects the tasks at all levels
+    /// below them.
+    pub below: Vec<String>,
+    /// The names or the identifiers of labels. A task must have all of them.
+    pub label: Vec<String>,
+    /// The names or the identifiers of labels. A task must have none of them.
+    pub without_label: Vec<String>,
+    /// Metadata keys with a text, such as `ci.version=1.10`. Two values for one
+    /// key select the tasks with one of them.
+    pub metadata: Vec<String>,
+    /// Metadata keys with a value in JSON, such as `github.pr_number=123`.
+    pub metadata_json: Vec<String>,
+}
+
+choices! {
+    /// The value that decides the order of a task list.
+    TaskSort {
+        /// The highest priority is first, and then the oldest task.
+        Priority = "priority",
+        /// The oldest task is first.
+        CreatedAt = "created_at",
+        /// The last changed task is first.
+        UpdatedAt = "updated_at",
+        /// The earliest date is first. Tasks without a date are always last.
+        DueAt = "due_at",
+    }
 }
 
 impl Call for ListTasks {
@@ -107,12 +179,26 @@ pub struct TaskRow {
     pub external_ref: Option<String>,
     /// Says that the task has a description. Only the full task contains it.
     pub has_description: bool,
+    /// What the tracker calculates for this reply.
+    #[serde(flatten)]
+    pub calculated: CalculatedValues,
     /// The actor that created the task.
     pub created_by: LinkedActor,
     /// When the actor created it.
     pub created_at: String,
     /// When the task changed last.
     pub updated_at: String,
+}
+
+/// The values of a task that the tracker calculates and never stores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalculatedValues {
+    /// The caller can take the task now.
+    pub is_ready: bool,
+    /// An open task blocks this one.
+    pub is_blocked: bool,
+    /// The task has the type `review`, and no one holds it.
+    pub waits_for_review: bool,
 }
 
 /// Reads one task.
@@ -231,10 +317,13 @@ impl Call for TakeTask {
 /// Finds the ready task with the highest priority, and then the oldest one, and
 /// starts a hold of the caller on it. The session of the command is the session
 /// of the hold.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct NextTask {
     /// The keys or the identifiers of the lanes. Without one, all lanes.
     pub lane: Vec<String>,
+    /// Without a status and a type, only tasks of the type `todo`.
+    #[serde(flatten)]
+    pub filter: TaskFilter,
 }
 
 impl Call for NextTask {
@@ -394,6 +483,9 @@ pub struct Task {
     /// The keys and values of other programs. A value is a text, a number, or
     /// true or false.
     pub metadata: BTreeMap<String, Value>,
+    /// What the tracker calculates for this reply.
+    #[serde(flatten)]
+    pub calculated: CalculatedValues,
     /// The actor that created the task.
     pub created_by: LinkedActor,
     /// When the actor created it.

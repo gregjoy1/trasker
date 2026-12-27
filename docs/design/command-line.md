@@ -57,7 +57,18 @@ trasker question ask ENG-2 "7 or 30 days?" --to greg
 
 `TRASKER_LANE` replaces the lane of the directory. A flag replaces both.
 
-`task list` shows only open tasks. `--closed` adds the closed ones.
+`task list` shows only open tasks. `--closed` adds the closed ones. `--status` and `--type` show exactly the tasks that they name, also closed ones.
+
+**Filters of tasks.** A task must match all [filters](queries.md#queries-first). A caller can repeat each flag with a value, except the flags with a time.
+
+| Flags | Commands |
+| --- | --- |
+| `--status`, `--type`, `--label`, `--without-label`, `--parent`, `--below`, `--metadata`, `--metadata-json` | `task list`, `task next` |
+| `--assignee`, `--assignee-session`, `--unheld`, `--priority`, `--ready`, `--blocked`, `--waits-for-review` | `task list` |
+| `--created-after`, `--created-before`, `--updated-after`, `--updated-before`, `--due-after`, `--due-before` | `task list` |
+
+- The flags with a time also take a date. The day itself is then not a part of the result: `--due-before 2026-12-31` does not show a task that is due on that day.
+- The text of a row says if a task is blocked. `--json` gives all calculated values.
 
 **Order and pages**
 

@@ -34,6 +34,7 @@ mod story;
 mod sub_tasks;
 mod task;
 mod task_change;
+mod task_filter;
 mod task_metadata;
 
 /// `home` finds the server with this function. Cargo gives a test only the path

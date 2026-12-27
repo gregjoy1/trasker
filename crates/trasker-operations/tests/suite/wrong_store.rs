@@ -5,7 +5,7 @@ use trasker_domain::{
     access::{Actor, Grant, Handle, Token, Workspace},
     events::{Event, EventNumber, SavedRequest, TaskOfLane},
     flow::{Lane, LaneKey, Status, StatusType},
-    work::{ExternalRef, Label, Relation, SavedTask, TaskKey, TaskNumber},
+    work::{ExternalRef, Label, Relation, SavedTask, TaskFilter, TaskKey, TaskNumber},
 };
 use trasker_operations::{
     access::SecretHash,
@@ -64,7 +64,7 @@ impl Reader for WrongWriter<'_> {
         let lanes: Vec<_> = self.lanes()?.iter().map(Lane::id).collect();
         let all = TaskSelection {
             lanes: &lanes,
-            status_types: &StatusType::ALL,
+            filter: &TaskFilter::default(),
             free_for: None,
             limit: 1_000,
             ..*selection

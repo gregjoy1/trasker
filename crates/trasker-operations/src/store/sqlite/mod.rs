@@ -6,6 +6,7 @@ mod load;
 mod lock;
 mod save;
 mod schema;
+mod tasks;
 
 pub use lock::StoreLock;
 

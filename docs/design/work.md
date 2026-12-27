@@ -62,7 +62,7 @@ The rules for tasks, relations and labels.
 - `next` returns only open, unblocked tasks that no one holds and that have no open sub-tasks. Thus an agent gets a piece of the work, not its parent. The caller must have `work` on them.
 - It ignores tasks that are assigned to other actors.
 - It takes the task with the highest priority, and then the oldest. It ignores `due_at`. This is the default order of a [task list](queries.md#order-first), so a human can predict the result.
-- Without a filter for status or type, it uses the type `todo`. With a filter, it can find tasks for review, or tasks in Execute.
+- It accepts some of the [filters](queries.md#queries-first) of a task list. Without a filter for status or type, it uses the type `todo`. With a filter, it can find tasks for review, or tasks in Execute.
 - A released task keeps its status. If an agent stops in an `active` status, the default `next` does not find that task. Use a filter, or move the task to a `todo` status.
 
 **A hold is a signal, not a lock.** Any actor with `work` can still change a task that a different actor holds. The task `version` prevents lost changes.
